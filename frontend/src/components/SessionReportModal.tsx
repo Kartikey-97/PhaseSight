@@ -8,6 +8,7 @@ import {
   formatPhysicalRms,
   formatScaleBadge,
 } from "@/lib/calibration";
+import { openPrintableInspectionReport } from "@/lib/printReport";
 import {
   X,
   FileCheck,
@@ -18,6 +19,7 @@ import {
   Activity,
   CheckCircle2,
   Download,
+  Printer,
 } from "lucide-react";
 
 interface SessionReportModalProps {
@@ -308,6 +310,15 @@ export const SessionReportModal: React.FC<SessionReportModalProps> = ({
 
         {/* Footer actions */}
         <div className="flex items-center justify-end gap-3 pt-2 border-t border-white/10">
+          <button
+            type="button"
+            data-testid="btn-printable-report"
+            onClick={() => openPrintableInspectionReport(report)}
+            className="flex items-center gap-1.5 px-4 py-2 bg-[#22D3EE]/10 hover:bg-[#22D3EE]/20 border border-[#22D3EE]/40 text-[#22D3EE] rounded font-mono text-xs font-semibold transition"
+          >
+            <Printer className="w-3.5 h-3.5" />
+            Printable Report
+          </button>
           <button
             type="button"
             data-testid="btn-export-report-json"

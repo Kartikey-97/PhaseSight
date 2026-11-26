@@ -17,6 +17,7 @@ export interface ScaleCalibration {
 export interface Asset {
   asset_id: string;
   name: string;
+  nominal_speed_rpm?: number | null;
   nominal_rpm?: number | null;
   expected_fps?: number | null;
   default_target_roi?: ROI | null;

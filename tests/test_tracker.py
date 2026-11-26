@@ -411,3 +411,64 @@ def test_recalibrate_rejects_flat_patch_without_corrupting_references():
     sample = tracker.process(frames[1], 1 / config.fps)
     assert sample.valid is True
 
+
+def test_adaptive_keyframe_handles_gradual_brightness_drift():
+    """Verify adaptive zero-crossing keyframing absorbs +45% linear brightness drift cleanly."""
+    from phasesight.analysis import analyse_displacement
+
+    fps = 60
+    n_frames = 700
+    config = SyntheticConfig(
+        fps=fps,
+        duration_s=n_frames / fps,
+        vibration_frequency_hz=8.5,
+        vibration_amplitude_px=0.35,
+        camera_amplitude_px=0.0,
+        camera_y_amplitude_px=0.0,
+        lighting_flicker_depth=0.0,
+        noise_sigma=0.25,
+        seed=99,
+    )
+    frames, truth = make_scene(config)
+    assert len(frames) == n_frames
+
+    # Apply a gradual +45% linear brightness/gain ramp across the 700 frames
+    drifted_frames = []
+    for idx, frame in enumerate(frames):
+        gain = 1.0 + 0.45 * (idx / (n_frames - 1))
+        drifted = np.clip(frame.astype(np.float32) * gain, 0, 255).astype(np.uint8)
+        drifted_frames.append(drifted)
+
+    tracker = PhaseCorrelationTracker(
+        drifted_frames[0],
+        DEFAULT_TARGET_ROI,
+        DEFAULT_ANCHOR_ROI,
+        adaptive_keyframe=True,
+        keyframe_interval=300,
+    )
+
+    timestamps = []
+    measured = []
+    for idx, frame in enumerate(drifted_frames[1:], start=1):
+        ts = idx / fps
+        sample = tracker.process(frame, ts)
+        assert sample.valid is True
+        timestamps.append(ts)
+        measured.append(sample.relative_dx_px)
+
+    measured_arr = np.asarray(measured, dtype=np.float64)
+    truth_arr = truth[1:]
+    rmse = float(np.sqrt(np.mean((measured_arr - truth_arr) ** 2)))
+
+    res = analyse_displacement(
+        np.asarray(timestamps, dtype=np.float64),
+        measured_arr,
+        min_frequency_hz=0.5,
+        max_frequency_hz=fps * 0.4,
+        nperseg=256,
+    )
+
+    assert tracker.keyframe_updates >= 1
+    assert abs(res.dominant_frequency_hz - 8.5) <= 0.05
+    assert rmse < 0.08
+

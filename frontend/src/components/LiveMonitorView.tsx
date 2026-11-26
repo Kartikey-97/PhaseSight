@@ -1439,6 +1439,7 @@ export const LiveMonitorView: React.FC<LiveMonitorViewProps> = ({
               activeAsset?.active_baseline?.y_baseline?.dominant_frequency_hz_median ??
               null
             }
+            nominalRpm={activeAsset?.nominal_speed_rpm ?? activeAsset?.nominal_rpm ?? null}
             height={200}
           />
         </div>

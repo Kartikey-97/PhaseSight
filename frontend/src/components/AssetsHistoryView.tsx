@@ -3,6 +3,7 @@
 import React, { useState, useEffect, useCallback } from "react";
 import type { Asset, BaselineSummary, RunItem } from "@/lib/types";
 import { api } from "@/lib/api";
+import { openPrintableInspectionReport } from "@/lib/printReport";
 import { OscilloscopeCanvas } from "./OscilloscopeCanvas";
 import { SpectrumPlot } from "./SpectrumPlot";
 import {
@@ -19,6 +20,7 @@ import {
   Sliders,
   X,
   Download,
+  Printer,
 } from "lucide-react";
 
 interface AssetsHistoryViewProps {
@@ -706,6 +708,15 @@ export const AssetsHistoryView: React.FC<AssetsHistoryViewProps> = ({
 
               <button
                 type="button"
+                data-testid="btn-printable-inspector-report"
+                onClick={() => openPrintableInspectionReport(inspectedRun)}
+                className="flex items-center gap-1.5 px-3 py-1.5 bg-[#22D3EE]/10 hover:bg-[#22D3EE]/20 border border-[#22D3EE]/40 text-[#22D3EE] rounded font-mono text-xs font-semibold transition"
+              >
+                <Printer className="w-3.5 h-3.5" />
+                Printable Report
+              </button>
+              <button
+                type="button"
                 data-testid="btn-export-inspector-json"
                 onClick={() => {
                   const runId = inspectedRun.run_id || "run";
@@ -848,6 +859,13 @@ export const AssetsHistoryView: React.FC<AssetsHistoryViewProps> = ({
                       ? `Baseline (${overlayRunDetail.run_id.slice(0, 12)})`
                       : overlayRunDetail.run_id
                     : undefined
+                }
+                nominalRpm={
+                  currentAsset?.nominal_speed_rpm ??
+                  currentAsset?.nominal_rpm ??
+                  activeAsset?.nominal_speed_rpm ??
+                  activeAsset?.nominal_rpm ??
+                  null
                 }
                 height={200}
               />

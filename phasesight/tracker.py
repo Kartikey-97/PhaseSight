@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+import math
 from typing import Sequence
 
 import cv2
@@ -42,6 +43,22 @@ class MotionSample:
     rejection_reason: str | None = None
 
 
+@dataclass
+class _KeyframeChannelState:
+    ref: np.ndarray
+    ref_norm: np.ndarray
+    offset_x: float = 0.0
+    offset_y: float = 0.0
+    frames_since_keyframe: int = 0
+
+    def reset(self, new_ref: np.ndarray, new_ref_norm: np.ndarray) -> None:
+        self.ref = new_ref
+        self.ref_norm = new_ref_norm
+        self.offset_x = 0.0
+        self.offset_y = 0.0
+        self.frames_since_keyframe = 0
+
+
 class PhaseCorrelationTracker:
     """Measure target translation relative to a static anchor ROI.
 
@@ -57,6 +74,8 @@ class PhaseCorrelationTracker:
         *,
         min_texture_std: float = 2.0,
         min_response: float = 0.15,
+        adaptive_keyframe: bool = False,
+        keyframe_interval: int = 300,
     ) -> None:
         gray = to_gray_float(first_frame)
         target_roi.validate(gray.shape, name="target_roi")
@@ -70,6 +89,9 @@ class PhaseCorrelationTracker:
         if self.min_texture_std <= 0:
             raise ValueError("min_texture_std must be > 0")
         self.min_response = float(min_response)
+        self.adaptive_keyframe = bool(adaptive_keyframe)
+        self.keyframe_interval = max(1, int(keyframe_interval))
+        self.keyframe_updates: int = 0
         self._frame_shape: tuple[int, ...] | None = gray.shape
         self._target_ref = np.ascontiguousarray(target_roi.crop(gray))
         self._anchor_ref = np.ascontiguousarray(anchor_roi.crop(gray))
@@ -87,6 +109,12 @@ class PhaseCorrelationTracker:
 
         self._target_ref_norm = _normalise_patch(self._target_ref)
         self._anchor_ref_norm = _normalise_patch(self._anchor_ref)
+        self._target_kf = _KeyframeChannelState(
+            ref=self._target_ref, ref_norm=self._target_ref_norm
+        )
+        self._anchor_kf = _KeyframeChannelState(
+            ref=self._anchor_ref, ref_norm=self._anchor_ref_norm
+        )
 
         self._target_window = cv2.createHanningWindow(
             (target_roi.width, target_roi.height), cv2.CV_32F
@@ -106,6 +134,8 @@ class PhaseCorrelationTracker:
         frame_shape: tuple[int, int] | None = None,
         min_texture_std: float = 2.0,
         min_response: float = 0.15,
+        adaptive_keyframe: bool = False,
+        keyframe_interval: int = 300,
     ) -> "PhaseCorrelationTracker":
         """Initialize tracker directly from target and anchor image patches."""
         if min_texture_std <= 0:
@@ -157,11 +187,20 @@ class PhaseCorrelationTracker:
         tracker.anchor_roi = anchor_roi
         tracker.min_texture_std = float(min_texture_std)
         tracker.min_response = float(min_response)
+        tracker.adaptive_keyframe = bool(adaptive_keyframe)
+        tracker.keyframe_interval = max(1, int(keyframe_interval))
+        tracker.keyframe_updates = 0
         tracker._frame_shape = tuple(frame_shape) if frame_shape is not None else None
         tracker._target_ref = np.ascontiguousarray(target_gray)
         tracker._anchor_ref = np.ascontiguousarray(anchor_gray)
         tracker._target_ref_norm = _normalise_patch(tracker._target_ref)
         tracker._anchor_ref_norm = _normalise_patch(tracker._anchor_ref)
+        tracker._target_kf = _KeyframeChannelState(
+            ref=tracker._target_ref, ref_norm=tracker._target_ref_norm
+        )
+        tracker._anchor_kf = _KeyframeChannelState(
+            ref=tracker._anchor_ref, ref_norm=tracker._anchor_ref_norm
+        )
 
         tracker._target_window = cv2.createHanningWindow(
             (target_roi.width, target_roi.height), cv2.CV_32F
@@ -170,6 +209,42 @@ class PhaseCorrelationTracker:
             (anchor_roi.width, anchor_roi.height), cv2.CV_32F
         )
         return tracker
+
+    def _measure_channel(
+        self,
+        channel: _KeyframeChannelState,
+        raw_crop: np.ndarray,
+        norm_crop: np.ndarray,
+        window: np.ndarray,
+    ) -> tuple[float, float, float, bool]:
+        """Measure channel shift and optionally promote keyframe on a clean zero-crossing."""
+        (raw_dx, raw_dy), raw_response = cv2.phaseCorrelate(
+            channel.ref_norm, norm_crop, window
+        )
+        resp = float(np.clip(raw_response, 0.0, 1.0))
+        if not self.adaptive_keyframe:
+            return float(raw_dx), float(raw_dy), resp, False
+
+        total_dx = channel.offset_x + float(raw_dx)
+        total_dy = channel.offset_y + float(raw_dy)
+        channel.frames_since_keyframe += 1
+
+        promoted = False
+        if (
+            channel.frames_since_keyframe >= self.keyframe_interval
+            and resp >= 0.75
+            and math.hypot(float(raw_dx), float(raw_dy)) <= 0.20
+        ):
+            # Promote on near-zero-crossing so illumination drift resets without random-walk accumulation
+            channel.ref = np.ascontiguousarray(raw_crop)
+            channel.ref_norm = norm_crop
+            channel.offset_x += float(raw_dx)
+            channel.offset_y += float(raw_dy)
+            channel.frames_since_keyframe = 0
+            self.keyframe_updates += 1
+            promoted = True
+
+        return total_dx, total_dy, resp, promoted
 
     def recalibrate(self, target_patch: np.ndarray, anchor_patch: np.ndarray) -> None:
         """Replace target and anchor references with newly acquired patches."""
@@ -210,6 +285,8 @@ class PhaseCorrelationTracker:
         self._anchor_ref = new_anchor_ref
         self._target_ref_norm = new_target_ref_norm
         self._anchor_ref_norm = new_anchor_ref_norm
+        self._target_kf.reset(new_target_ref, new_target_ref_norm)
+        self._anchor_kf.reset(new_anchor_ref, new_anchor_ref_norm)
 
     def process_patches(
         self,
@@ -313,15 +390,18 @@ class PhaseCorrelationTracker:
         target = _normalise_patch(target_crop)
         anchor = _normalise_patch(anchor_crop)
 
-        (target_dx, target_dy), target_response = cv2.phaseCorrelate(
-            self._target_ref_norm, target, self._target_window
+        target_dx, target_dy, target_resp, target_promoted = self._measure_channel(
+            self._target_kf, target_crop, target, self._target_window
         )
-        (anchor_dx, anchor_dy), anchor_response = cv2.phaseCorrelate(
-            self._anchor_ref_norm, anchor, self._anchor_window
+        anchor_dx, anchor_dy, anchor_resp, anchor_promoted = self._measure_channel(
+            self._anchor_kf, anchor_crop, anchor, self._anchor_window
         )
-
-        target_resp = float(np.clip(target_response, 0.0, 1.0))
-        anchor_resp = float(np.clip(anchor_response, 0.0, 1.0))
+        if target_promoted:
+            self._target_ref = self._target_kf.ref
+            self._target_ref_norm = self._target_kf.ref_norm
+        if anchor_promoted:
+            self._anchor_ref = self._anchor_kf.ref
+            self._anchor_ref_norm = self._anchor_kf.ref_norm
 
         target_resp_ok = target_resp >= self.min_response
         anchor_resp_ok = anchor_resp >= self.min_response

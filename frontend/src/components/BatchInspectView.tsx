@@ -702,6 +702,13 @@ export const BatchInspectView: React.FC<BatchInspectViewProps> = ({
           <SpectrumPlot
             xMetrics={plotXMetrics}
             yMetrics={plotYMetrics}
+            nominalRpm={
+              assets.find((a) => a.asset_id === selectedAssetId)?.nominal_speed_rpm ??
+              assets.find((a) => a.asset_id === selectedAssetId)?.nominal_rpm ??
+              activeAsset?.nominal_speed_rpm ??
+              activeAsset?.nominal_rpm ??
+              null
+            }
             height={220}
           />
         </div>
