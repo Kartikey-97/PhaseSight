@@ -11,7 +11,12 @@ matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 import numpy as np
 
-from .analysis import analyse_displacement, classify_signal_quality, is_anchor_contaminated
+from .analysis import (
+    analyse_displacement,
+    classify_signal_quality,
+    compute_calibrated_axis_metrics,
+    is_anchor_contaminated,
+)
 from .tracker import PhaseCorrelationTracker, ROI
 
 
@@ -36,8 +41,24 @@ def analyse_video(
     max_frequency_hz: float | None = None,
     nperseg: int = 256,
     allow_unstable_sampling: bool = False,
+    grid_size: int = 1,
+    mm_per_px: float | None = None,
 ) -> dict:
     from .capture import CaptureStabilityReport, calculate_timestamp_stability
+
+    if int(grid_size) < 1:
+        raise ValueError("grid_size must be >= 1")
+    scale_calibration: dict | None = None
+    if mm_per_px is not None:
+        mm_val = float(mm_per_px)
+        if not np.isfinite(mm_val) or mm_val <= 0:
+            raise ValueError("mm_per_px must be a finite positive number")
+        scale_calibration = {
+            "pixel_distance": 1.0,
+            "physical_mm": mm_val,
+            "mm_per_px": mm_val,
+            "reference_label": "CLI --mm-per-px",
+        }
 
     video_path = Path(video_path)
     output_dir = Path(output_dir)
@@ -82,7 +103,9 @@ def analyse_video(
     )
     first_pts_val = float(first_pts_msec) if initial_pts_ok else 0.0
 
-    tracker = PhaseCorrelationTracker(first_frame, target_roi, anchor_roi)
+    tracker = PhaseCorrelationTracker(
+        first_frame, target_roi, anchor_roi, grid_size=int(grid_size)
+    )
     samples = []
     pts_s: list[float] = []
     backend_pts_reliable = initial_pts_ok and not is_override
@@ -230,6 +253,52 @@ def analyse_video(
     y_contaminated = is_anchor_contaminated(y_result, anchor_y_result)
     x_quality = "CONTAMINATED" if x_contaminated else classify_signal_quality(x_result, mean_phase_response=mean_response)
     y_quality = "CONTAMINATED" if y_contaminated else classify_signal_quality(y_result, mean_phase_response=mean_response)
+    mean_valid_patch_ratio = (
+        float(np.mean([s.valid_patch_ratio for s in samples])) if samples else 1.0
+    )
+
+    x_axis_dict = {
+        "dominant_frequency_hz": x_result.dominant_frequency_hz,
+        "rms_displacement_px": x_result.rms_px,
+        "peak_to_median_db": x_result.peak_to_median_db,
+        "signal_quality": x_quality,
+        "anchor_dominant_frequency_hz": anchor_x_result.dominant_frequency_hz,
+        "anchor_peak_to_median_db": anchor_x_result.peak_to_median_db,
+        "target_dominant_frequency_hz": target_x_result.dominant_frequency_hz,
+        "second_harmonic_ratio": x_result.second_harmonic_ratio if x_quality == "VALID" else None,
+        "frequency_resolution_hz": x_result.frequency_resolution_hz,
+        "sampling_rate_hz": x_result.sampling_rate_hz,
+    }
+    y_axis_dict = {
+        "dominant_frequency_hz": y_result.dominant_frequency_hz,
+        "rms_displacement_px": y_result.rms_px,
+        "peak_to_median_db": y_result.peak_to_median_db,
+        "signal_quality": y_quality,
+        "anchor_dominant_frequency_hz": anchor_y_result.dominant_frequency_hz,
+        "anchor_peak_to_median_db": anchor_y_result.peak_to_median_db,
+        "target_dominant_frequency_hz": target_y_result.dominant_frequency_hz,
+        "second_harmonic_ratio": y_result.second_harmonic_ratio if y_quality == "VALID" else None,
+        "frequency_resolution_hz": y_result.frequency_resolution_hz,
+        "sampling_rate_hz": y_result.sampling_rate_hz,
+    }
+    if scale_calibration is not None:
+        x_axis_dict.update(
+            compute_calibrated_axis_metrics(
+                x_result.rms_px,
+                x_result.dominant_frequency_hz,
+                x_quality,
+                scale_calibration,
+            )
+        )
+        y_axis_dict.update(
+            compute_calibrated_axis_metrics(
+                y_result.rms_px,
+                y_result.dominant_frequency_hz,
+                y_quality,
+                scale_calibration,
+            )
+        )
+
     summary = {
         "video": str(video_path),
         "fps_used": fps,
@@ -237,33 +306,14 @@ def analyse_video(
         "duration_s": float(timestamps[-1] - timestamps[0]),
         "timestamp_source": timestamp_source,
         "timebase_source": timestamp_source,
+        "grid_size": int(grid_size),
+        "valid_patch_ratio": mean_valid_patch_ratio,
+        "scale_calibration": scale_calibration,
         "temporal_stability": stability.to_dict(),
         "target_roi_xywh": asdict(target_roi),
         "anchor_roi_xywh": asdict(anchor_roi),
-        "x_axis": {
-            "dominant_frequency_hz": x_result.dominant_frequency_hz,
-            "rms_displacement_px": x_result.rms_px,
-            "peak_to_median_db": x_result.peak_to_median_db,
-            "signal_quality": x_quality,
-            "anchor_dominant_frequency_hz": anchor_x_result.dominant_frequency_hz,
-            "anchor_peak_to_median_db": anchor_x_result.peak_to_median_db,
-            "target_dominant_frequency_hz": target_x_result.dominant_frequency_hz,
-            "second_harmonic_ratio": x_result.second_harmonic_ratio if x_quality == "VALID" else None,
-            "frequency_resolution_hz": x_result.frequency_resolution_hz,
-            "sampling_rate_hz": x_result.sampling_rate_hz,
-        },
-        "y_axis": {
-            "dominant_frequency_hz": y_result.dominant_frequency_hz,
-            "rms_displacement_px": y_result.rms_px,
-            "peak_to_median_db": y_result.peak_to_median_db,
-            "signal_quality": y_quality,
-            "anchor_dominant_frequency_hz": anchor_y_result.dominant_frequency_hz,
-            "anchor_peak_to_median_db": anchor_y_result.peak_to_median_db,
-            "target_dominant_frequency_hz": target_y_result.dominant_frequency_hz,
-            "second_harmonic_ratio": y_result.second_harmonic_ratio if y_quality == "VALID" else None,
-            "frequency_resolution_hz": y_result.frequency_resolution_hz,
-            "sampling_rate_hz": y_result.sampling_rate_hz,
-        },
+        "x_axis": x_axis_dict,
+        "y_axis": y_axis_dict,
         "mean_min_phase_correlation_response": mean_response,
         "interpretation": "Screening measurement in pixels; not a calibrated vibration diagnosis.",
         "quality_notes": {
