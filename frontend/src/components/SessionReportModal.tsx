@@ -1,7 +1,13 @@
 "use client";
 
 import React from "react";
-import type { SessionReport } from "@/lib/types";
+import type { ScaleCalibration, SessionReport } from "@/lib/types";
+import {
+  CALIBRATION_DISCLOSURE,
+  formatPeakVelocity,
+  formatPhysicalRms,
+  formatScaleBadge,
+} from "@/lib/calibration";
 import {
   X,
   FileCheck,
@@ -30,6 +36,12 @@ export const SessionReportModal: React.FC<SessionReportModalProps> = ({
   const yMetrics = rep.y_metrics || rep.y_axis;
   const baseline = rep.baseline_assessment;
   const timing = rep.temporal_stability;
+  const scaleCal: ScaleCalibration | null = rep.scale_calibration ?? report.scale_calibration ?? null;
+  const scaleBadge = formatScaleBadge(scaleCal);
+  const xPhysRms = formatPhysicalRms(xMetrics, scaleCal);
+  const xPeakVel = formatPeakVelocity(xMetrics, scaleCal);
+  const yPhysRms = formatPhysicalRms(yMetrics, scaleCal);
+  const yPeakVel = formatPeakVelocity(yMetrics, scaleCal);
   const measuredFps = Number(rep.measured_fps || rep.fps_used || 30.0);
   const framesAnalysed = Number(rep.frames_analysed || rep.frame_count || 0);
   const durationS = Number(rep.duration_s || 0.0);
@@ -56,6 +68,11 @@ export const SessionReportModal: React.FC<SessionReportModalProps> = ({
                 <span className="px-2 py-0.5 rounded text-[11px] font-mono bg-white/5 border border-white/10 text-slate-300">
                   {rep.source_type || "continuous_monitoring"}
                 </span>
+                {scaleBadge && (
+                  <span className="px-2 py-0.5 rounded text-[11px] font-mono bg-emerald-950/50 border border-emerald-700/70 text-emerald-300">
+                    {scaleBadge}
+                  </span>
+                )}
               </div>
               <p className="text-xs text-slate-400 font-mono mt-0.5">
                 Run ID: <span className="text-slate-200">{report.run_id || rep.run_id || "Unsaved"}</span> · Session:{" "}
@@ -133,6 +150,12 @@ export const SessionReportModal: React.FC<SessionReportModalProps> = ({
                 <span className="text-lg font-bold text-white tabular-nums">
                   {xMetrics?.rms_displacement_px ? `${xMetrics.rms_displacement_px.toFixed(4)} px` : "--"}
                 </span>
+                {xPhysRms && (
+                  <span className="block text-[11px] text-emerald-300 tabular-nums mt-0.5">
+                    {xPhysRms}
+                    {xPeakVel ? ` · ${xPeakVel}` : ""}
+                  </span>
+                )}
               </div>
               <div>
                 <span className="text-[10px] text-slate-400 block">PEAK PROMINENCE</span>
@@ -182,6 +205,12 @@ export const SessionReportModal: React.FC<SessionReportModalProps> = ({
                 <span className="text-lg font-bold text-white tabular-nums">
                   {yMetrics?.rms_displacement_px ? `${yMetrics.rms_displacement_px.toFixed(4)} px` : "--"}
                 </span>
+                {yPhysRms && (
+                  <span className="block text-[11px] text-emerald-300 tabular-nums mt-0.5">
+                    {yPhysRms}
+                    {yPeakVel ? ` · ${yPeakVel}` : ""}
+                  </span>
+                )}
               </div>
               <div>
                 <span className="text-[10px] text-slate-400 block">PEAK PROMINENCE</span>
@@ -272,7 +301,7 @@ export const SessionReportModal: React.FC<SessionReportModalProps> = ({
               SCIENTIFIC DISCLOSURE & MEASUREMENT SCOPE
             </span>
             <p className="leading-relaxed">
-              Displacements are computed in relative image pixels (px) using sub-pixel phase correlation against reference ROI templates. Results serve optical screening purposes and indicate relative modal vibration frequencies, not calibrated absolute physical engineering units (mm/s or g).
+              Displacements are computed in relative image pixels (px) using sub-pixel phase correlation against reference ROI templates. Results serve optical screening purposes and indicate relative modal vibration frequencies{scaleBadge ? `; physical scale conversion (${CALIBRATION_DISCLOSURE.toLowerCase()}) assumes rigid co-planar motion.` : ", not calibrated absolute physical engineering units (mm/s or g)."}
             </p>
           </div>
         </div>

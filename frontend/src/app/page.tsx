@@ -28,6 +28,10 @@ export default function Home() {
       if (data.length > 0 && !hasAutoSelectedRef.current && !userClearedAssetRef.current) {
         hasAutoSelectedRef.current = true;
         setActiveAsset((prev) => prev ?? data[0]);
+      } else {
+        setActiveAsset((prev) =>
+          prev ? (data.find((a) => a.asset_id === prev.asset_id) ?? prev) : null
+        );
       }
     } catch (err) {
       console.error("Failed to load assets:", err);

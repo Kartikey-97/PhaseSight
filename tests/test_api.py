@@ -556,3 +556,181 @@ def test_browser_webcam_ignores_fps_override(client: TestClient):
     stop_resp = client.post(f"/api/v1/sessions/{sess_id}/stop")
     assert stop_resp.status_code == 200
 
+
+# ---------------------------------------------------------------------------
+# 12. Two-Point Physical Scale Calibration & Live RTSP / IP Stream Endpoints
+# ---------------------------------------------------------------------------
+
+
+def test_scale_calibration_asset_persistence_and_inheritance(client: TestClient):
+    """Verify 2-point scale calibration persists via POST/PATCH and inherits into runs and sessions."""
+    create_payload = {
+        "name": "Calibrated Fan F2",
+        "nominal_speed_rpm": 1200.0,
+        "target_roi": {"x": 360, "y": 110, "width": 160, "height": 160},
+        "anchor_roi": {"x": 60, "y": 100, "width": 160, "height": 160},
+        "expected_fps": 60.0,
+        "scale_calibration": {
+            "pixel_distance": 200.0,
+            "physical_mm": 50.0,
+            "reference_label": "50mm Flange Bolt",
+            "point_a": [100.0, 120.0],
+            "point_b": [300.0, 120.0],
+        },
+        "asset_id": "ast_calibrated_1",
+    }
+    resp_create = client.post("/api/v1/assets", json=create_payload)
+    assert resp_create.status_code == 201
+    asset = resp_create.json()
+    assert asset["scale_calibration"]["mm_per_px"] == pytest.approx(0.25)
+    assert asset["scale_calibration"]["reference_label"] == "50mm Flange Bolt"
+
+    # GET verifies SQLite persistence
+    resp_get = client.get("/api/v1/assets/ast_calibrated_1")
+    assert resp_get.status_code == 200
+    assert resp_get.json()["scale_calibration"]["mm_per_px"] == pytest.approx(0.25)
+
+    # Batch analyze inheriting asset's calibration automatically
+    analyze_payload = {
+        "preset_id": "portable_baseline",
+        "target_roi": {"x": 360, "y": 110, "width": 160, "height": 160},
+        "anchor_roi": {"x": 60, "y": 100, "width": 160, "height": 160},
+        "asset_id": "ast_calibrated_1",
+        "fps_override": 60.0,
+        "nperseg": 256,
+    }
+    resp_run = client.post("/api/v1/runs/analyze", json=analyze_payload)
+    assert resp_run.status_code == 200
+    run_data = resp_run.json()
+    assert run_data["scale_calibration"]["mm_per_px"] == pytest.approx(0.25)
+    x_m = run_data["x_metrics"]
+    assert x_m["signal_quality"] == "VALID"
+    assert x_m["rms_displacement_mm"] == pytest.approx(x_m["rms_displacement_px"] * 0.25)
+    assert x_m["rms_displacement_um"] == pytest.approx(x_m["rms_displacement_mm"] * 1000.0)
+    assert x_m["estimated_velocity_mm_s"] is not None
+    assert x_m["estimated_velocity_mm_s"] > 0.0
+
+    # Session start inherits asset calibration automatically
+    sess_resp = client.post(
+        "/api/v1/sessions",
+        json={
+            "source_type": "browser_webcam",
+            "target_roi": {"x": 360, "y": 110, "width": 96, "height": 96},
+            "anchor_roi": {"x": 60, "y": 100, "width": 96, "height": 96},
+            "asset_id": "ast_calibrated_1",
+        },
+    )
+    assert sess_resp.status_code == 201
+    sess_id = sess_resp.json()["session_id"]
+    telem = client.get(f"/api/v1/sessions/{sess_id}").json()
+    assert telem["scale_calibration"]["mm_per_px"] == pytest.approx(0.25)
+    assert client.post(f"/api/v1/sessions/{sess_id}/stop").status_code == 200
+
+    # PATCH update then clear calibration
+    resp_patch = client.patch(
+        "/api/v1/assets/ast_calibrated_1",
+        json={
+            "scale_calibration": {
+                "pixel_distance": 100.0,
+                "physical_mm": 50.0,
+                "reference_label": "Updated 50mm Span",
+            }
+        },
+    )
+    assert resp_patch.status_code == 200
+    assert resp_patch.json()["scale_calibration"]["mm_per_px"] == pytest.approx(0.5)
+
+    resp_clear = client.patch(
+        "/api/v1/assets/ast_calibrated_1",
+        json={"scale_calibration": None},
+    )
+    assert resp_clear.status_code == 200
+    assert resp_clear.json()["scale_calibration"] is None
+
+
+def test_rtsp_stream_snapshot_and_session_lifecycle(client: TestClient):
+    """Validate RTSP/IP snapshot, invalid URL 400 rejection, ACTIVE ~8.5 Hz streaming, and stop persistence."""
+    # Invalid stream URL validation -> 400
+    bad_snap = client.post(
+        "/api/v1/videos/stream-snapshot",
+        json={"stream_url": "ftp://invalid.host/stream"},
+    )
+    assert bad_snap.status_code == 400
+
+    bad_sess = client.post(
+        "/api/v1/sessions",
+        json={
+            "source_type": "rtsp_stream",
+            "stream_url": "ftp://invalid.host/stream",
+            "target_roi": {"x": 360, "y": 110, "width": 160, "height": 160},
+            "anchor_roi": {"x": 60, "y": 100, "width": 160, "height": 160},
+        },
+    )
+    assert bad_sess.status_code == 400
+
+    missing_url_sess = client.post(
+        "/api/v1/sessions",
+        json={
+            "source_type": "rtsp_stream",
+            "target_roi": {"x": 360, "y": 110, "width": 160, "height": 160},
+            "anchor_roi": {"x": 60, "y": 100, "width": 160, "height": 160},
+        },
+    )
+    assert missing_url_sess.status_code == 400
+
+    # Valid snapshot grab using local video fixture
+    snap_resp = client.post(
+        "/api/v1/videos/stream-snapshot",
+        json={"stream_url": "data/portable/baseline.mp4", "timeout_s": 5.0},
+    )
+    assert snap_resp.status_code == 200
+    snap = snap_resp.json()
+    assert snap["frame_width"] == 640
+    assert snap["frame_height"] == 360
+    assert snap["preview_image_base64"].startswith("data:image/jpeg;base64,")
+
+    # Live RTSP session reaching ACTIVE ~8.5 Hz with arrival clock
+    start_resp = client.post(
+        "/api/v1/sessions",
+        json={
+            "session_id": "rtsp_live_test",
+            "source_type": "rtsp_stream",
+            "stream_url": "data/portable/baseline.mp4",
+            "target_roi": {"x": 360, "y": 110, "width": 160, "height": 160},
+            "anchor_roi": {"x": 60, "y": 100, "width": 160, "height": 160},
+            "expected_fps": 60.0,
+            "nperseg_override": 64,
+        },
+    )
+    assert start_resp.status_code == 201
+    assert start_resp.json()["source_type"] == "rtsp_stream"
+
+    deadline = time.perf_counter() + 10.0
+    reached_active = False
+    latest_telem = None
+    while time.perf_counter() < deadline:
+        r = client.get("/api/v1/sessions/rtsp_live_test")
+        assert r.status_code == 200
+        latest_telem = r.json()
+        if latest_telem.get("state") == "ACTIVE":
+            reached_active = True
+            break
+        time.sleep(0.15)
+
+    assert reached_active is True, f"Last telemetry before timeout: {latest_telem}"
+    assert latest_telem["timebase_source"] == "rtsp_arrival_clock"
+    x_ax = latest_telem["x_axis"]
+    assert x_ax["signal_quality"] == "VALID"
+    assert abs(x_ax["dominant_frequency_hz"] - 8.5) < 0.75
+
+    frame_resp = client.get("/api/v1/sessions/rtsp_live_test/frame.jpg")
+    assert frame_resp.status_code == 200
+    assert frame_resp.content.startswith(b"\xff\xd8")
+
+    stop_resp = client.post("/api/v1/sessions/rtsp_live_test/stop")
+    assert stop_resp.status_code == 200
+    stop_data = stop_resp.json()
+    assert stop_data["state"] == "PERSISTED"
+    assert stop_data["run_id"] is not None
+    assert stop_data["report"]["timebase_source"] == "rtsp_arrival_clock"
+

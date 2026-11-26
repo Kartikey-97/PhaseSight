@@ -8,12 +8,19 @@ import type {
   Preset,
   ROI,
   RollingUpdate,
+  ScaleCalibration,
   SessionReport,
   TelemetrySnapshot,
   TraceSample,
   VideoPreview,
 } from "@/lib/types";
 import { api } from "@/lib/api";
+import {
+  CALIBRATION_DISCLOSURE,
+  formatPeakVelocity,
+  formatPhysicalRms,
+  formatScaleBadge,
+} from "@/lib/calibration";
 import { WebcamStreamer, WebcamInfo } from "@/lib/webcamStreamer";
 import { useTelemetrySocket } from "@/lib/useTelemetrySocket";
 import { RoiInteractiveCanvas } from "./RoiInteractiveCanvas";
@@ -36,6 +43,7 @@ import {
   ShieldAlert,
   Upload,
   Loader2,
+  Globe,
 } from "lucide-react";
 
 interface LiveMonitorViewProps {
@@ -45,10 +53,10 @@ interface LiveMonitorViewProps {
 export const LiveMonitorView: React.FC<LiveMonitorViewProps> = ({
   activeAsset,
 }) => {
-  // Source selection: browser_webcam vs video_replay
-  const [sourceType, setSourceType] = useState<"browser_webcam" | "video_replay">(
-    "video_replay"
-  );
+  // Source selection: browser_webcam vs video_replay vs rtsp_stream
+  const [sourceType, setSourceType] = useState<
+    "browser_webcam" | "video_replay" | "rtsp_stream"
+  >("video_replay");
 
   // Video Replay state
   const [presets, setPresets] = useState<Preset[]>([]);
@@ -59,6 +67,16 @@ export const LiveMonitorView: React.FC<LiveMonitorViewProps> = ({
   const [loopReplay, setLoopReplay] = useState<boolean>(true);
   const [uploadedFile, setUploadedFile] = useState<File | null>(null);
   const [isUploading, setIsUploading] = useState<boolean>(false);
+
+  // RTSP / IP Camera state
+  const [streamUrl, setStreamUrl] = useState<string>("");
+  const [streamPreviewData, setStreamPreviewData] = useState<VideoPreview | null>(null);
+  const [isGrabbingSnapshot, setIsGrabbingSnapshot] = useState<boolean>(false);
+
+  // Optional 2-point physical scale calibration
+  const [scaleCalibration, setScaleCalibration] = useState<ScaleCalibration | null>(
+    activeAsset?.scale_calibration ?? null,
+  );
 
   // Browser Webcam state
   const videoRef = useRef<HTMLVideoElement>(null);
@@ -317,6 +335,61 @@ export const LiveMonitorView: React.FC<LiveMonitorViewProps> = ({
     }
   };
 
+  useEffect(() => {
+    setScaleCalibration(activeAsset?.scale_calibration ?? null);
+  }, [activeAsset?.asset_id, activeAsset?.scale_calibration]);
+
+  const handleScaleCalibrationChange = useCallback(
+    async (cal: ScaleCalibration | null) => {
+      setScaleCalibration(cal);
+      if (activeAsset?.asset_id) {
+        try {
+          await api.updateAsset(activeAsset.asset_id, { scale_calibration: cal });
+        } catch (err: any) {
+          setErrorMessage(err.message || "Failed to persist asset scale calibration");
+        }
+      }
+    },
+    [activeAsset?.asset_id],
+  );
+
+  const handleGrabStreamSnapshot = async () => {
+    const trimmed = streamUrl.trim();
+    if (!trimmed) {
+      setErrorMessage("Enter an RTSP or HTTP IP camera stream URL first.");
+      return;
+    }
+    try {
+      setIsGrabbingSnapshot(true);
+      setErrorMessage(null);
+      const res = await api.grabStreamSnapshot({ stream_url: trimmed });
+      setStreamPreviewData(res);
+
+      const fw = res.frame_width || res.width || 1280;
+      const fh = res.frame_height || res.height || 720;
+      const outOfBounds =
+        targetRoi.x + targetRoi.width > fw ||
+        targetRoi.y + targetRoi.height > fh ||
+        anchorRoi.x + anchorRoi.width > fw ||
+        anchorRoi.y + anchorRoi.height > fh;
+      if (outOfBounds) {
+        const roiSize = fw < 400 || fh < 400 ? 64 : 96;
+        const cy = Math.max(8, Math.floor((fh - roiSize) / 2));
+        const ancX = Math.max(8, Math.floor(fw * 0.2 - roiSize / 2));
+        const tgtX = Math.min(
+          fw - roiSize - 8,
+          Math.max(ancX + roiSize + 16, Math.floor(fw * 0.65 - roiSize / 2)),
+        );
+        setAnchorRoi({ x: ancX, y: cy, width: roiSize, height: roiSize });
+        setTargetRoi({ x: tgtX, y: cy, width: roiSize, height: roiSize });
+      }
+    } catch (err: any) {
+      setErrorMessage(err.message || "Failed to grab snapshot from stream URL");
+    } finally {
+      setIsGrabbingSnapshot(false);
+    }
+  };
+
   // Start Session
   const handleStartSession = async () => {
     try {
@@ -344,9 +417,11 @@ export const LiveMonitorView: React.FC<LiveMonitorViewProps> = ({
               ? previewData?.upload_id || null
               : null
             : null,
+        stream_url: sourceType === "rtsp_stream" ? streamUrl.trim() : null,
         playback_rate: playbackRate,
         loop: loopReplay,
         fps_override: sourceType === "video_replay" ? fpsOverride : null,
+        scale_calibration: scaleCalibration,
       });
 
       setActiveSessionId(session.session_id);
@@ -473,8 +548,75 @@ export const LiveMonitorView: React.FC<LiveMonitorViewProps> = ({
                   <Camera className="w-3.5 h-3.5" />
                   Browser Camera
                 </button>
+                <button
+                  type="button"
+                  data-testid="mode-rtsp-stream"
+                  disabled={isStreaming}
+                  onClick={() => {
+                    setSourceType("rtsp_stream");
+                  }}
+                  className={`flex items-center gap-1.5 px-3 py-1 rounded transition ${
+                    sourceType === "rtsp_stream"
+                      ? "bg-[#22D3EE] text-black font-semibold"
+                      : "text-slate-400 hover:text-white"
+                  } disabled:opacity-40`}
+                >
+                  <Globe className="w-3.5 h-3.5" />
+                  RTSP / IP Camera
+                </button>
               </div>
             </div>
+
+            {/* Mode C: RTSP / IP Camera configuration */}
+            {sourceType === "rtsp_stream" && (
+              <div className="flex flex-col gap-2 text-xs font-mono">
+                <div className="flex flex-wrap items-end gap-2">
+                  <div className="flex-1 min-w-[240px]">
+                    <label className="text-[10px] text-slate-400 block mb-0.5">
+                      RTSP / HTTP IP CAMERA STREAM URL
+                    </label>
+                    <input
+                      type="text"
+                      data-testid="input-rtsp-url"
+                      disabled={isStreaming}
+                      value={streamUrl}
+                      onChange={(e) => setStreamUrl(e.target.value)}
+                      placeholder="rtsp://192.168.1.50:554/stream1 or http://.../video"
+                      className="w-full bg-[#131B26] border border-white/10 rounded px-2.5 py-1.5 text-slate-200 placeholder:text-slate-600"
+                    />
+                  </div>
+                  <button
+                    type="button"
+                    data-testid="btn-grab-rtsp-snapshot"
+                    disabled={isStreaming || isGrabbingSnapshot || !streamUrl.trim()}
+                    onClick={handleGrabStreamSnapshot}
+                    className="flex items-center gap-1.5 px-3 py-1.5 bg-slate-800 hover:bg-slate-700 text-[#22D3EE] border border-[#22D3EE]/40 rounded font-semibold transition disabled:opacity-40"
+                  >
+                    {isGrabbingSnapshot ? (
+                      <>
+                        <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                        Connecting...
+                      </>
+                    ) : (
+                      <>
+                        <Camera className="w-3.5 h-3.5" />
+                        Grab Live Snapshot
+                      </>
+                    )}
+                  </button>
+                </div>
+                {streamPreviewData && (
+                  <div className="text-[11px] text-emerald-400/90 flex items-center gap-2">
+                    <CheckCircle2 className="w-3.5 h-3.5" />
+                    <span>
+                      Snapshot locked ({streamPreviewData.frame_width || streamPreviewData.width}×
+                      {streamPreviewData.frame_height || streamPreviewData.height} px) · Arrival
+                      clock (rtsp_arrival_clock)
+                    </span>
+                  </div>
+                )}
+              </div>
+            )}
 
             {/* Mode A: Browser Camera configuration */}
             {sourceType === "browser_webcam" && (
@@ -666,17 +808,29 @@ export const LiveMonitorView: React.FC<LiveMonitorViewProps> = ({
                 ? previewData?.preview_image_base64 ||
                   (previewData as any)?.preview_png_base64 ||
                   null
+                : sourceType === "rtsp_stream"
+                ? streamPreviewData?.preview_image_base64 ||
+                  (streamPreviewData as any)?.preview_png_base64 ||
+                  null
                 : null
             }
-            mjpegSessionId={sourceType === "video_replay" ? activeSessionId : null}
+            mjpegSessionId={
+              sourceType === "video_replay" || sourceType === "rtsp_stream"
+                ? activeSessionId
+                : null
+            }
             nativeWidth={
               sourceType === "browser_webcam"
                 ? cameraInfo?.width || 1280
+                : sourceType === "rtsp_stream"
+                ? streamPreviewData?.frame_width || streamPreviewData?.width || 1280
                 : previewData?.frame_width || previewData?.width || 1280
             }
             nativeHeight={
               sourceType === "browser_webcam"
                 ? cameraInfo?.height || 720
+                : sourceType === "rtsp_stream"
+                ? streamPreviewData?.frame_height || streamPreviewData?.height || 720
                 : previewData?.frame_height || previewData?.height || 720
             }
             targetRoi={targetRoi}
@@ -693,6 +847,8 @@ export const LiveMonitorView: React.FC<LiveMonitorViewProps> = ({
                 streamerRef.current?.updateROIs(targetRoi, roi);
               }
             }}
+            scaleCalibration={scaleCalibration}
+            onScaleCalibrationChange={handleScaleCalibrationChange}
             presetId={
               sourceType === "video_replay"
                 ? uploadedFile
@@ -714,9 +870,9 @@ export const LiveMonitorView: React.FC<LiveMonitorViewProps> = ({
             }}
           />
 
-          {/* Pre-flight texture warning banner for browser_webcam mode */}
-          {sourceType === "browser_webcam" &&
-            isCameraActive &&
+          {/* Pre-flight texture warning banner for browser_webcam and rtsp_stream modes */}
+          {((sourceType === "browser_webcam" && isCameraActive) ||
+            (sourceType === "rtsp_stream" && streamPreviewData !== null)) &&
             !isStreaming &&
             liveTargetStd !== null &&
             liveAnchorStd !== null &&
@@ -756,7 +912,13 @@ export const LiveMonitorView: React.FC<LiveMonitorViewProps> = ({
                         liveTargetStd === null ||
                         liveAnchorStd === null ||
                         liveTargetStd < 2.0 ||
-                        liveAnchorStd < 2.0))
+                        liveAnchorStd < 2.0)) ||
+                    (sourceType === "rtsp_stream" &&
+                      (!streamUrl.trim() ||
+                        (streamPreviewData !== null &&
+                          liveTargetStd !== null &&
+                          liveAnchorStd !== null &&
+                          (liveTargetStd < 2.0 || liveAnchorStd < 2.0))))
                   }
                   onClick={handleStartSession}
                   className="flex items-center gap-2 px-5 py-2.5 bg-[#22D3EE] hover:bg-[#22D3EE]/90 text-black font-semibold rounded font-mono text-xs transition disabled:opacity-40 shadow-lg shadow-[#22D3EE]/20"
@@ -847,6 +1009,15 @@ export const LiveMonitorView: React.FC<LiveMonitorViewProps> = ({
                 </span>
               )}
             </div>
+
+            {formatScaleBadge(rollingUpdate?.scale_calibration ?? scaleCalibration) && (
+              <div
+                data-testid="live-scale-badge"
+                className="px-2 py-0.5 rounded bg-emerald-950/40 border border-emerald-700/60 text-emerald-300 text-[10px] font-mono w-fit"
+              >
+                {formatScaleBadge(rollingUpdate?.scale_calibration ?? scaleCalibration)}
+              </div>
+            )}
 
             {/* Warm-up progress bar */}
             {isStreaming &&
@@ -1014,6 +1185,22 @@ export const LiveMonitorView: React.FC<LiveMonitorViewProps> = ({
                       : "--"}
                   </span>
                 </div>
+                {(() => {
+                  const activeScale =
+                    rollingUpdate?.scale_calibration ?? scaleCalibration;
+                  const phys = formatPhysicalRms(rollingUpdate?.x_metrics, activeScale);
+                  const vel = formatPeakVelocity(rollingUpdate?.x_metrics, activeScale);
+                  if (!phys && !vel) return null;
+                  return (
+                    <div className="flex justify-between text-[10px] text-emerald-300">
+                      <span className="text-emerald-400/80">Physical:</span>
+                      <span className="tabular-nums">
+                        {phys}
+                        {vel ? ` · ${vel}` : ""}
+                      </span>
+                    </div>
+                  );
+                })()}
                 <div className="flex justify-between text-[11px]">
                   <span className="text-slate-400">Peak/Med:</span>
                   <span className="text-slate-200 tabular-nums">
@@ -1060,6 +1247,22 @@ export const LiveMonitorView: React.FC<LiveMonitorViewProps> = ({
                       : "--"}
                   </span>
                 </div>
+                {(() => {
+                  const activeScale =
+                    rollingUpdate?.scale_calibration ?? scaleCalibration;
+                  const phys = formatPhysicalRms(rollingUpdate?.y_metrics, activeScale);
+                  const vel = formatPeakVelocity(rollingUpdate?.y_metrics, activeScale);
+                  if (!phys && !vel) return null;
+                  return (
+                    <div className="flex justify-between text-[10px] text-emerald-300">
+                      <span className="text-emerald-400/80">Physical:</span>
+                      <span className="tabular-nums">
+                        {phys}
+                        {vel ? ` · ${vel}` : ""}
+                      </span>
+                    </div>
+                  );
+                })()}
                 <div className="flex justify-between text-[11px]">
                   <span className="text-slate-400">Peak/Med:</span>
                   <span className="text-slate-200 tabular-nums">
@@ -1071,6 +1274,12 @@ export const LiveMonitorView: React.FC<LiveMonitorViewProps> = ({
               </div>
             </div>
           </div>
+
+          {(rollingUpdate?.scale_calibration ?? scaleCalibration) && (
+            <p className="text-[10px] font-mono text-emerald-300/80 px-1">
+              * {CALIBRATION_DISCLOSURE}.
+            </p>
+          )}
 
           {/* Live Baseline Screening Card */}
           {(rollingUpdate?.baseline_assessment || activeBaseline) &&
