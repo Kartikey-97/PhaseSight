@@ -115,3 +115,15 @@
 .animate-border-rose-pulse {
   animation: pulse-border-rose 2s ease-in-out infinite;
 }
+
+/* Native top-layer modal containment (prevents background scroll chaining) */
+dialog:modal {
+  overscroll-behavior: contain;
+}
+
+dialog::backdrop {
+  background-color: rgba(0, 0, 0, 0.72);
+  backdrop-filter: blur(3px);
+  overflow: hidden;
+  overscroll-behavior: contain;
+}

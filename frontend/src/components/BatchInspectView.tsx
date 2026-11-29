@@ -1,7 +1,15 @@
 "use client";
 
 import React, { useState, useEffect, useCallback } from "react";
-import type { Asset, Preset, ROI, ScaleCalibration, VideoPreview } from "@/lib/types";
+import type {
+  Asset,
+  DiagnosticResult,
+  Preset,
+  ROI,
+  RunItem,
+  ScaleCalibration,
+  VideoPreview,
+} from "@/lib/types";
 import { api } from "@/lib/api";
 import {
   CALIBRATION_DISCLOSURE,
@@ -12,6 +20,7 @@ import {
 import { RoiInteractiveCanvas } from "./RoiInteractiveCanvas";
 import { OscilloscopeCanvas } from "./OscilloscopeCanvas";
 import { SpectrumPlot } from "./SpectrumPlot";
+import { DiagnosticPanel, type ReferenceRunOption } from "./DiagnosticPanel";
 import {
   Upload,
   Play,
@@ -53,6 +62,14 @@ export const BatchInspectView: React.FC<BatchInspectViewProps> = ({
   const [analysisResult, setAnalysisResult] = useState<any | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
+  const [assetRuns, setAssetRuns] = useState<RunItem[]>([]);
+  const [diagnosticResult, setDiagnosticResult] = useState<DiagnosticResult | null>(null);
+  const [isDiagnosing, setIsDiagnosing] = useState<boolean>(false);
+  const [diagError, setDiagError] = useState<string | null>(null);
+  const [diagRefRunId, setDiagRefRunId] = useState<string>("");
+  const [diagRpmOverride, setDiagRpmOverride] = useState<number | null>(null);
+  const [diagForceEval, setDiagForceEval] = useState<boolean>(false);
+
   // Sync activeAsset and persisted scale calibration
   useEffect(() => {
     if (activeAsset?.asset_id) {
@@ -73,6 +90,49 @@ export const BatchInspectView: React.FC<BatchInspectViewProps> = ({
       setScaleCalibration(found.scale_calibration ?? null);
     }
   }, [selectedAssetId, assets]);
+
+  useEffect(() => {
+    let cancelled = false;
+    api
+      .getRuns(selectedAssetId ? { asset_id: selectedAssetId } : undefined)
+      .then((list) => {
+        if (!cancelled) setAssetRuns(list);
+      })
+      .catch(() => {
+        if (!cancelled) setAssetRuns([]);
+      });
+    setDiagRefRunId("");
+    return () => {
+      cancelled = true;
+    };
+  }, [selectedAssetId]);
+
+  const runDiagnosticsForBatch = useCallback(
+    async (
+      runId: string,
+      opts?: { refId?: string; rpm?: number | null; force?: boolean },
+    ) => {
+      try {
+        setIsDiagnosing(true);
+        setDiagError(null);
+        const refId = opts?.refId !== undefined ? opts.refId : diagRefRunId;
+        const rpm = opts?.rpm !== undefined ? opts.rpm : diagRpmOverride;
+        const force = opts?.force !== undefined ? opts.force : diagForceEval;
+        const res = await api.evaluateDiagnostics({
+          run_id: runId,
+          baseline_run_id: refId || null,
+          nominal_rpm_override: rpm,
+          force_evaluate: force,
+        });
+        setDiagnosticResult(res);
+      } catch (err: any) {
+        setDiagError(err?.message || "Failed to evaluate local ML diagnostics");
+      } finally {
+        setIsDiagnosing(false);
+      }
+    },
+    [diagRefRunId, diagRpmOverride, diagForceEval],
+  );
 
   const handleScaleCalibrationChange = useCallback(
     async (cal: ScaleCalibration | null) => {
@@ -190,6 +250,13 @@ export const BatchInspectView: React.FC<BatchInspectViewProps> = ({
       });
 
       setAnalysisResult(res);
+      if (res?.run_id) {
+        api
+          .getRuns(selectedAssetId ? { asset_id: selectedAssetId } : undefined)
+          .then(setAssetRuns)
+          .catch(() => {});
+        await runDiagnosticsForBatch(res.run_id);
+      }
     } catch (err: any) {
       setErrorMessage(err.message || "Analysis failed");
     } finally {
@@ -712,6 +779,50 @@ export const BatchInspectView: React.FC<BatchInspectViewProps> = ({
             height={220}
           />
         </div>
+      )}
+
+      {/* Local AI Fault-Mechanism Screening Panel */}
+      {analysisResult && (
+        <DiagnosticPanel
+          result={diagnosticResult}
+          isLoading={isDiagnosing}
+          errorMessage={diagError}
+          availableReferenceRuns={assetRuns
+            .filter((r) => r.run_id !== analysisResult.run_id)
+            .map((r): ReferenceRunOption => {
+              const xf = r.x_dominant_frequency_hz ?? r.x_frequency_hz ?? null;
+              return {
+                run_id: r.run_id,
+                label: `${r.run_id.slice(0, 14)} · ${xf != null ? `${xf.toFixed(2)} Hz` : r.status}`,
+              };
+            })}
+          selectedReferenceRunId={diagRefRunId}
+          onReferenceRunChange={(newRefId) => {
+            setDiagRefRunId(newRefId);
+            if (analysisResult?.run_id) {
+              runDiagnosticsForBatch(analysisResult.run_id, { refId: newRefId });
+            }
+          }}
+          nominalRpmOverride={
+            diagRpmOverride ??
+            assets.find((a) => a.asset_id === selectedAssetId)?.nominal_speed_rpm ??
+            assets.find((a) => a.asset_id === selectedAssetId)?.nominal_rpm ??
+            null
+          }
+          onNominalRpmOverrideChange={(rpm) => setDiagRpmOverride(rpm)}
+          forceEvaluate={diagForceEval}
+          onForceEvaluateChange={(force) => {
+            setDiagForceEval(force);
+            if (analysisResult?.run_id) {
+              runDiagnosticsForBatch(analysisResult.run_id, { force });
+            }
+          }}
+          onRunEvaluate={() => {
+            if (analysisResult?.run_id) {
+              runDiagnosticsForBatch(analysisResult.run_id);
+            }
+          }}
+        />
       )}
     </div>
   );

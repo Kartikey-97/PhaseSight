@@ -1,7 +1,8 @@
 "use client";
 
 import React from "react";
-import type { ScaleCalibration, SessionReport } from "@/lib/types";
+import type { DiagnosticResult, ScaleCalibration, SessionReport } from "@/lib/types";
+import { DiagnosticPanel } from "./DiagnosticPanel";
 import {
   CALIBRATION_DISCLOSURE,
   formatPeakVelocity,
@@ -37,6 +38,8 @@ export const SessionReportModal: React.FC<SessionReportModalProps> = ({
   const xMetrics = rep.x_metrics || rep.x_axis;
   const yMetrics = rep.y_metrics || rep.y_axis;
   const baseline = rep.baseline_assessment;
+  const diagnosticResult: DiagnosticResult | null =
+    rep.diagnostic_result ?? report.diagnostic_result ?? null;
   const timing = rep.temporal_stability;
   const scaleCal: ScaleCalibration | null = rep.scale_calibration ?? report.scale_calibration ?? null;
   const scaleBadge = formatScaleBadge(scaleCal);
@@ -295,6 +298,9 @@ export const SessionReportModal: React.FC<SessionReportModalProps> = ({
           </div>
         )}
 
+        {/* AI Mechanism Screening Summary (when evaluated during session) */}
+        {diagnosticResult && <DiagnosticPanel result={diagnosticResult} compact={true} />}
+
         {/* Scientific disclosure footer */}
         <div className="p-3 bg-black/40 border border-white/5 rounded text-[11px] text-slate-400 flex items-start gap-2.5">
           <Info className="w-4 h-4 text-[#22D3EE] shrink-0 mt-0.5" />
@@ -337,6 +343,7 @@ export const SessionReportModal: React.FC<SessionReportModalProps> = ({
                 y_metrics: yMetrics || null,
                 temporal_stability: timing || null,
                 baseline_assessment: baseline || null,
+                diagnostic_result: diagnosticResult || null,
                 disclosures: rep.disclosures || null,
                 summary: rep.summary || rep,
               };

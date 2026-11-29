@@ -12,6 +12,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from backend.deps import get_manager, get_storage
 from backend.routes.assets import router as assets_router
 from backend.routes.baselines import router as baselines_router
+from backend.routes.diagnostics import router as diagnostics_router
 from backend.routes.health import router as health_router
 from backend.routes.runs import router as runs_router
 from backend.routes.sessions import router as sessions_router
@@ -65,6 +66,7 @@ def create_app() -> FastAPI:
     app.include_router(videos_router, prefix="/api/v1")
     app.include_router(runs_router, prefix="/api/v1")
     app.include_router(baselines_router, prefix="/api/v1")
+    app.include_router(diagnostics_router, prefix="/api/v1")
     app.include_router(sessions_router, prefix="/api/v1")
 
     # WebSocket router

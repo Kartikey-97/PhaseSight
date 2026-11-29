@@ -19,6 +19,7 @@ from backend.presets import resolve_video_path
 from backend.schemas import ScaleCalibration, sanitize_json
 from phasesight.analysis import analyse_displacement, compute_calibrated_axis_metrics
 from phasesight.baseline import evaluate_run_against_baseline
+from phasesight.ml import build_run_order_band_summary
 from phasesight.storage import RunArrays, StorageManager
 from phasesight.tracker import ROI
 from phasesight.video import analyse_video
@@ -301,6 +302,17 @@ async def analyze_video_run(
             run_status = eval_res.status
         except Exception:
             pass
+
+    obs_summary = build_run_order_band_summary(
+        nominal_rpm=existing_asset.nominal_speed_rpm if existing_asset else None,
+        f_usable_hz=0.45 * float(summary.get("fps_used", 30.0)),
+        freqs_x=arrays.x_frequencies_hz,
+        psd_x=arrays.x_psd_px2_per_hz,
+        freqs_y=arrays.y_frequencies_hz,
+        psd_y=arrays.y_psd_px2_per_hz,
+    )
+    if obs_summary is not None:
+        summary["order_band_summary"] = obs_summary
 
     # Persist into storage
     run_rec = storage.create_inspection_run(

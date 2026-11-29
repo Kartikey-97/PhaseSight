@@ -17,6 +17,8 @@ dependencies = [
   "uvicorn[standard]>=0.30",
   "python-multipart>=0.0.9",
   "websockets>=13.0",
+  "scikit-learn>=1.5",
+  "joblib>=1.4",
 ]
 
 [project.optional-dependencies]
@@ -25,6 +27,8 @@ backend = [
   "uvicorn[standard]>=0.30",
   "python-multipart>=0.0.9",
   "websockets>=13.0",
+  "scikit-learn>=1.5",
+  "joblib>=1.4",
 ]
 dev = [
   "pytest>=8.0",

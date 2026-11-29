@@ -263,3 +263,23 @@ class SessionStopResponse(BaseModel):
     run_id: str | None
     state: str
     report: dict[str, Any]
+
+
+class DiagnosticsEvaluateRequest(BaseModel):
+    run_id: str
+    baseline_run_id: str | None = None
+    nominal_rpm_override: float | None = Field(default=None, gt=0)
+    force_evaluate: bool = False
+
+
+class DiagnosticsEvaluateLiveRequest(BaseModel):
+    session_id: str
+    baseline_run_id: str | None = None
+    nominal_rpm_override: float | None = Field(default=None, gt=0)
+    force_evaluate: bool = False
+
+
+class DiagnosticsCopilotRequest(BaseModel):
+    diagnostic_result: dict[str, Any]
+    question: str = ""
+    model: str | None = None

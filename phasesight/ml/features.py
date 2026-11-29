@@ -9,7 +9,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 import math
-from typing import Literal, Mapping
+from typing import Any, Literal, Mapping, Sequence
 
 import numpy as np
 
@@ -642,3 +642,93 @@ def physics_rule_ranker(
 def _finite_float(value: float) -> float:
     val = float(value)
     return val if math.isfinite(val) else 0.0
+
+
+def order_band_summary_to_dict(summary: OrderBandSummary) -> dict[str, Any]:
+    """Serialize an OrderBandSummary dataclass to a JSON-compatible dict."""
+    return {
+        "nominal_f1_hz": float(summary.nominal_f1_hz),
+        "f1_refined_hz": float(summary.f1_refined_hz),
+        "noise_floor_psd": float(summary.noise_floor_psd),
+        "band_energies": {str(k): float(v) for k, v in summary.band_energies.items()},
+        "band_bin_counts": {str(k): int(v) for k, v in summary.band_bin_counts.items()},
+        "prominence_1x_db": float(summary.prominence_1x_db),
+        "prominence_2x_db": (
+            float(summary.prominence_2x_db) if summary.prominence_2x_db is not None else None
+        ),
+        "broadband_energy": float(summary.broadband_energy),
+        "tier": summary.tier,
+        "df_hz": float(summary.df_hz),
+        "f_usable_hz": float(summary.f_usable_hz),
+        "f_min_hz": float(summary.f_min_hz),
+        "broadband_bin_count": int(summary.broadband_bin_count),
+        "spectral_entropy": float(summary.spectral_entropy),
+    }
+
+
+def order_band_summary_from_dict(data: Mapping[str, Any]) -> OrderBandSummary:
+    """Reconstruct an OrderBandSummary dataclass from a serialized dictionary."""
+    prom2_raw = data.get("prominence_2x_db")
+    return OrderBandSummary(
+        nominal_f1_hz=float(data["nominal_f1_hz"]),
+        f1_refined_hz=float(data["f1_refined_hz"]),
+        noise_floor_psd=float(data["noise_floor_psd"]),
+        band_energies={str(k): float(v) for k, v in dict(data.get("band_energies", {})).items()},
+        band_bin_counts={str(k): int(v) for k, v in dict(data.get("band_bin_counts", {})).items()},
+        prominence_1x_db=float(data["prominence_1x_db"]),
+        prominence_2x_db=float(prom2_raw) if prom2_raw is not None else None,
+        broadband_energy=float(data["broadband_energy"]),
+        tier=str(data["tier"]) if data.get("tier") is not None else None,
+        df_hz=float(data["df_hz"]),
+        f_usable_hz=float(data["f_usable_hz"]),
+        f_min_hz=float(data.get("f_min_hz", 2.0)),
+        broadband_bin_count=int(data["broadband_bin_count"]),
+        spectral_entropy=float(data.get("spectral_entropy", 1.0)),
+    )
+
+
+def aggregate_order_band_summaries(
+    summaries: Sequence[OrderBandSummary],
+) -> OrderBandSummary:
+    """Compute element-wise median baseline OrderBandSummary across healthy reference runs."""
+    if not summaries:
+        raise ValueError("Cannot aggregate an empty sequence of OrderBandSummary records.")
+    if len(summaries) == 1:
+        return summaries[0]
+
+    shared_bands: list[str] = []
+    first_keys = list(summaries[0].band_energies.keys())
+    for key in first_keys:
+        if all(key in s.band_energies for s in summaries):
+            shared_bands.append(key)
+
+    band_energies = {
+        key: float(np.median([s.band_energies[key] for s in summaries]))
+        for key in shared_bands
+    }
+    band_bin_counts = {
+        key: int(max(1, round(float(np.median([s.band_bin_counts.get(key, 1) for s in summaries])))))
+        for key in shared_bands
+    }
+    prom2_vals = [s.prominence_2x_db for s in summaries if s.prominence_2x_db is not None]
+    nominal_f1 = float(np.median([s.nominal_f1_hz for s in summaries]))
+    f_usable = float(min(s.f_usable_hz for s in summaries))
+
+    return OrderBandSummary(
+        nominal_f1_hz=nominal_f1,
+        f1_refined_hz=float(np.median([s.f1_refined_hz for s in summaries])),
+        noise_floor_psd=float(np.median([s.noise_floor_psd for s in summaries])),
+        band_energies=band_energies,
+        band_bin_counts=band_bin_counts,
+        prominence_1x_db=float(np.median([s.prominence_1x_db for s in summaries])),
+        prominence_2x_db=float(np.median(prom2_vals)) if prom2_vals else None,
+        broadband_energy=float(np.median([s.broadband_energy for s in summaries])),
+        tier=tier_for_frequency_budget(nominal_f1 * 60.0, f_usable),
+        df_hz=float(np.median([s.df_hz for s in summaries])),
+        f_usable_hz=f_usable,
+        f_min_hz=float(max(s.f_min_hz for s in summaries)),
+        broadband_bin_count=int(
+            max(1, round(float(np.median([s.broadband_bin_count for s in summaries]))))
+        ),
+        spectral_entropy=float(np.median([s.spectral_entropy for s in summaries])),
+    )
