@@ -11,10 +11,12 @@ from __future__ import annotations
 
 import argparse
 from dataclasses import asdict
+import io
 import json
 import math
 from pathlib import Path
 import re
+import shutil
 import sys
 import time
 from typing import Any, Callable
@@ -31,8 +33,9 @@ from scipy import signal
 from sklearn.calibration import CalibratedClassifierCV
 from sklearn.linear_model import LogisticRegression
 from sklearn.metrics import accuracy_score, balanced_accuracy_score, f1_score, log_loss
+from sklearn.neighbors import NearestNeighbors
 from sklearn.pipeline import Pipeline
-from sklearn.preprocessing import LabelEncoder, StandardScaler
+from sklearn.preprocessing import LabelEncoder, RobustScaler, StandardScaler
 from sklearn.svm import SVC
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -76,7 +79,16 @@ TIER_USABLE_MULTIPLIER: dict[str, float] = {
 MAFAULDA_FS_HZ = 50_000.0
 BRITO_FS_HZ = 25_000.0
 BRITO_NOMINAL_RPM = 1238.0
-MENDELEY_V3_API = "https://data.mendeley.com/public-api/datasets/zx8pfhdtnb/files?version=3"
+MENDELEY_V3_DATASET_API = "https://data.mendeley.com/public-api/datasets/zx8pfhdtnb?version=3"
+MENDELEY_V3_FILES_API = "https://data.mendeley.com/public-api/datasets/zx8pfhdtnb/files?folder_id=root&version=3"
+MENDELEY_USER_AGENT = "PhaseSight-Research/1.0"
+
+BRITO_TEST_NUM_TO_MECHANISM: dict[int, str] = {
+    **{t: "normal" for t in (1, 3, 6, 9, 17)},
+    **{t: "misalignment" for t in (2, 10, 11, 13, 16)},
+    **{t: "unbalance" for t in (4, 7, 15, 18, 20)},
+    **{t: "looseness" for t in (5, 8, 12, 14, 19)},
+}
 
 
 # ---------------------------------------------------------------------------
@@ -363,66 +375,126 @@ def ingest_mafaulda_to_summaries(
     return pd.DataFrame(rows)
 
 
+def _fetch_mendeley_json(url: str) -> Any:
+    req = urllib.request.Request(url, headers={"User-Agent": MENDELEY_USER_AGENT})
+    with urllib.request.urlopen(req, timeout=30) as resp:
+        return json.loads(resp.read().decode("utf-8"))
+
+
+def _extract_mendeley_file_entries(brito_dir: Path) -> list[dict[str, Any]]:
+    """Query Mendeley V3 root dataset endpoint, falling back to root folder files API."""
+    payload = _fetch_mendeley_json(MENDELEY_V3_DATASET_API)
+    entries: list[dict[str, Any]] = []
+    if isinstance(payload, dict) and isinstance(payload.get("files"), list) and payload["files"]:
+        entries = list(payload["files"])
+    else:
+        files_payload = _fetch_mendeley_json(MENDELEY_V3_FILES_API)
+        if isinstance(files_payload, list):
+            entries = list(files_payload)
+        elif isinstance(files_payload, dict):
+            entries = list(files_payload.get("files") or files_payload.get("data") or [])
+
+    # Recurse one level if Mendeley exposes nested folders without direct download_url
+    flat_files: list[dict[str, Any]] = []
+    for item in entries:
+        is_folder = bool(item.get("is_folder")) or str(item.get("type", "")).lower() == "folder"
+        if is_folder and item.get("id"):
+            sub_url = (
+                f"https://data.mendeley.com/public-api/datasets/zx8pfhdtnb/files"
+                f"?folder_id={item['id']}&version=3"
+            )
+            sub_payload = _fetch_mendeley_json(sub_url)
+            sub_list = (
+                sub_payload
+                if isinstance(sub_payload, list)
+                else list(sub_payload.get("files") or sub_payload.get("data") or [])
+            )
+            flat_files.extend(sub_list)
+        else:
+            flat_files.append(item)
+    return flat_files
+
+
 def download_brito_v3(brito_dir: Path) -> Path:
-    """Download Brito et al. V3 zip archives via Mendeley public API into brito_dir."""
+    """Download Brito et al. V3 archives via Mendeley V3 API into brito_dir."""
     brito_dir.mkdir(parents=True, exist_ok=True)
-    existing_data = [
+    existing_local = [
         p
         for p in brito_dir.rglob("*")
-        if p.suffix.lower() in (".csv", ".txt", ".mat") and p.is_file()
+        if p.is_file() and p.suffix.lower() in (".zip", ".npy", ".csv", ".txt", ".mat")
     ]
-    if existing_data:
-        return brito_dir
 
-    req = urllib.request.Request(
-        MENDELEY_V3_API,
-        headers={"User-Agent": "PhaseSight-ML-Pipeline/1.0"},
-    )
     try:
-        with urllib.request.urlopen(req, timeout=30) as resp:
-            payload = json.loads(resp.read().decode("utf-8"))
+        entries = _extract_mendeley_file_entries(brito_dir)
     except (urllib.error.URLError, TimeoutError, json.JSONDecodeError) as exc:
+        if existing_local:
+            return brito_dir
         raise RuntimeError(
             "Unable to query Mendeley public API automatically for Brito V3 "
             f"(10.17632/zx8pfhdtnb.3): {exc}.\n"
-            f"Manual fallback: download the 4 condition ZIPs from "
+            "Manual fallback: download the Test 01..Test 20 ZIPs from "
             "https://data.mendeley.com/datasets/zx8pfhdtnb/3 into "
             f"{brito_dir} and re-run this cell."
         ) from exc
 
-    entries = payload if isinstance(payload, list) else payload.get("data", [])
     if not entries:
-        raise RuntimeError(f"Mendeley API returned zero file entries at {MENDELEY_V3_API}.")
+        if existing_local:
+            return brito_dir
+        raise RuntimeError(
+            f"Mendeley API returned zero file entries for {MENDELEY_V3_DATASET_API}."
+        )
 
     for item in entries:
-        fname = str(item.get("filename") or item.get("name") or "archive.zip")
+        fname = str(item.get("filename") or item.get("name") or "").strip()
+        if not fname:
+            continue
         cd = item.get("content_details") or {}
         dl_url = cd.get("download_url") or item.get("download_url")
         if not dl_url:
             file_id = item.get("id")
             if file_id:
-                dl_url = f"https://data.mendeley.com/public-api/datasets/zx8pfhdtnb/files/{file_id}/downloaded?version=3"
+                dl_url = (
+                    f"https://data.mendeley.com/public-api/datasets/zx8pfhdtnb/files/"
+                    f"{file_id}/downloaded?version=3"
+                )
         if not dl_url:
             continue
-        out_file = brito_dir / fname
-        if not out_file.exists():
-            dl_req = urllib.request.Request(
-                str(dl_url), headers={"User-Agent": "PhaseSight-ML-Pipeline/1.0"}
-            )
-            with urllib.request.urlopen(dl_req, timeout=120) as dl_resp:
-                out_file.write_bytes(dl_resp.read())
-        if out_file.suffix.lower() == ".zip":
-            extract_dir = brito_dir / out_file.stem
-            if not extract_dir.exists():
-                with zipfile.ZipFile(out_file, "r") as zf:
-                    zf.extractall(extract_dir)
+
+        expected_size = cd.get("size") if cd.get("size") is not None else item.get("size")
+        out_file = brito_dir / Path(fname).name
+        if out_file.exists() and (
+            expected_size is None or out_file.stat().st_size == int(expected_size)
+        ):
+            continue
+
+        part_file = out_file.with_suffix(out_file.suffix + ".part")
+        dl_req = urllib.request.Request(
+            str(dl_url), headers={"User-Agent": MENDELEY_USER_AGENT}
+        )
+        with urllib.request.urlopen(dl_req, timeout=180) as dl_resp, part_file.open("wb") as fh:
+            shutil.copyfileobj(dl_resp, fh, length=1024 * 1024)
+        part_file.replace(out_file)
 
     return brito_dir
 
 
+def _orient_brito_array(arr: np.ndarray) -> np.ndarray:
+    """Orient 1D/2D Brito recording array to shape (n_samples, n_channels)."""
+    out = np.asarray(arr, dtype=np.float64)
+    if out.ndim == 1:
+        out = out[:, None]
+    elif out.ndim > 2:
+        out = out.reshape(-1, out.shape[-1])
+    if out.shape[0] < out.shape[1]:
+        out = out.T
+    return out
+
+
 def _extract_brito_matrix(path: Path) -> np.ndarray | None:
-    """Inspect .mat/.csv/.txt dynamically and return shape (N, n_channels) floats."""
+    """Inspect .npy/.mat/.csv/.txt dynamically and return shape (N, n_channels) floats."""
     suf = path.suffix.lower()
+    if suf == ".npy":
+        return _orient_brito_array(np.load(path, allow_pickle=False))
     if suf == ".mat":
         mat = scipy_io.loadmat(path)
         arrays = [
@@ -433,16 +505,9 @@ def _extract_brito_matrix(path: Path) -> np.ndarray | None:
         if not arrays:
             return None
         best = max(arrays, key=lambda a: a.size)
-        if best.ndim == 1:
-            best = best[:, None]
-        elif best.shape[0] < best.shape[1]:
-            best = best.T
-        return best
+        return _orient_brito_array(best)
     if suf in (".csv", ".txt", ".tsv"):
-        arr = _read_numeric_csv(path)
-        if arr.shape[0] < arr.shape[1]:
-            arr = arr.T
-        # Drop strictly monotonic time column if column 0 looks like timestamps
+        arr = _orient_brito_array(_read_numeric_csv(path))
         if arr.shape[1] >= 2 and arr.shape[0] > 100:
             d0 = np.diff(arr[:50, 0])
             if np.all(d0 > 0) and np.allclose(d0, float(np.median(d0)), rtol=0.05):
@@ -451,82 +516,202 @@ def _extract_brito_matrix(path: Path) -> np.ndarray | None:
     return None
 
 
-def ingest_brito_to_summaries(brito_root: Path) -> pd.DataFrame:
-    """Ingest Brito V3 25 kHz archives into tier-specific OrderBandSummary rows."""
-    candidates = sorted(
+def _extract_brito_bytes(member_name: str, raw_bytes: bytes) -> np.ndarray | None:
+    """Parse .npy/.npz/.mat/.csv/.txt bytes read directly from a Brito .zip archive."""
+    suf = Path(member_name).suffix.lower()
+    if suf == ".npy":
+        return _orient_brito_array(np.load(io.BytesIO(raw_bytes), allow_pickle=False))
+    if suf == ".mat":
+        mat = scipy_io.loadmat(io.BytesIO(raw_bytes))
+        arrays = [
+            np.asarray(v, dtype=np.float64)
+            for k, v in mat.items()
+            if not k.startswith("__") and isinstance(v, np.ndarray) and np.issubdtype(v.dtype, np.number)
+        ]
+        if not arrays:
+            return None
+        return _orient_brito_array(max(arrays, key=lambda a: a.size))
+    if suf in (".csv", ".txt", ".tsv"):
+        txt = raw_bytes.decode("utf-8", errors="ignore")
+        lines = txt.splitlines()
+        if not lines:
+            return None
+        first_line = lines[0].strip()
+        skip = 1 if (first_line and not re.match(r"^[+-]?\d", first_line)) else 0
+        delim = "," if "," in first_line else (";" if ";" in first_line else None)
+        arr = np.loadtxt(io.StringIO("\n".join(lines[skip:])), delimiter=delim, dtype=np.float64)
+        arr = _orient_brito_array(arr)
+        if arr.shape[1] >= 2 and arr.shape[0] > 100:
+            d0 = np.diff(arr[:50, 0])
+            if np.all(d0 > 0) and np.allclose(d0, float(np.median(d0)), rtol=0.05):
+                arr = arr[:, 1:]
+        return arr
+    return None
+
+
+def _infer_brito_mechanism_and_test(label_text: str) -> tuple[str, int] | None:
+    """Parse (mechanism, raw_test_num) strictly from Test 01..20 identifier & path keywords."""
+    m_test = re.search(r"test[_\s-]*0*(\d+)", label_text, flags=re.IGNORECASE)
+    if not m_test:
+        raise ValueError(
+            f"Could not parse Brito 'Test XX' installation number from '{label_text}'."
+        )
+    raw_test_num = int(m_test.group(1))
+    low = label_text.lower()
+    if "normal" in low:
+        mech = "normal"
+    elif "unbalance" in low or "imbalance" in low:
+        mech = "unbalance"
+    elif "misalignment" in low:
+        mech = "misalignment"
+    elif "looseness" in low:
+        mech = "looseness"
+    elif raw_test_num in BRITO_TEST_NUM_TO_MECHANISM:
+        mech = BRITO_TEST_NUM_TO_MECHANISM[raw_test_num]
+    else:
+        return None
+    return mech, raw_test_num
+
+
+def ingest_brito_to_summaries(
+    brito_root: Path,
+    *,
+    stride: int = 4,
+) -> pd.DataFrame:
+    """Ingest Brito V3 25 kHz (.npy in Test *.zip or extracted files) into OrderBandSummary rows."""
+    data_exts = (".npy", ".csv", ".txt", ".tsv", ".mat")
+
+    # Collect items grouped by (mechanism, raw_test_num), deduplicating extracted vs zip copies
+    grouped_items: dict[tuple[str, int], list[tuple[str, Callable[[], np.ndarray | None]]]] = {}
+    seen_disk_keys: set[tuple[int, str]] = set()
+
+    disk_files = sorted(
         p
         for p in brito_root.rglob("*")
-        if p.is_file() and p.suffix.lower() in (".csv", ".txt", ".tsv", ".mat")
+        if p.is_file()
+        and p.suffix.lower() in data_exts
+        and "__macosx" not in str(p).lower()
+        and not p.name.startswith("._")
     )
-    if not candidates:
-        raise FileNotFoundError(f"No .csv/.txt/.mat files found under Brito root: {brito_root}")
-
-    rows: list[dict[str, Any]] = []
-    f1_nom = BRITO_NOMINAL_RPM / 60.0
-
-    for idx, fpath in enumerate(candidates):
-        rel_str = "/".join(fpath.relative_to(brito_root).parts).lower()
-        if "normal" in rel_str:
-            mechanism = "normal"
-        elif "unbalance" in rel_str or "imbalance" in rel_str:
-            mechanism = "unbalance"
-        elif "misalignment" in rel_str:
-            mechanism = "misalignment"
-        elif "looseness" in rel_str:
-            mechanism = "looseness"
-        else:
+    for fpath in disk_files:
+        rel_str = "/".join(fpath.relative_to(brito_root).parts)
+        parsed = _infer_brito_mechanism_and_test(rel_str)
+        if parsed is None:
             continue
+        mech, raw_test_num = parsed
+        seen_disk_keys.add((raw_test_num, fpath.name))
+        grouped_items.setdefault((mech, raw_test_num), []).append(
+            (rel_str, lambda p=fpath: _extract_brito_matrix(p))
+        )
 
-        m_test = re.search(r"test[_\s-]*0*([1-5])", rel_str, flags=re.IGNORECASE)
-        if m_test:
-            phys_test_id = f"Test {int(m_test.group(1)):02d}"
-        else:
-            m_num = re.search(r"(?:^|[_\s/-])0*([1-5])(?:[_\s/.-]|$)", fpath.stem)
-            phys_test_id = f"Test {int(m_num.group(1)):02d}" if m_num else f"Test {idx % 5 + 1:02d}"
-
-        arr = _extract_brito_matrix(fpath)
-        if arr is None or arr.shape[0] < 2048 or arr.shape[1] < 1:
-            continue
-
-        n_ch = min(4, arr.shape[1])
-        rec_id = f"brito_{mechanism}_{phys_test_id.replace(' ', '')}_{idx:04d}"
-        nperseg = min(16384, arr.shape[0])
-
-        for ch in range(1, n_ch + 1):
-            sig = arr[:, ch - 1] - float(np.mean(arr[:, ch - 1]))
-            freqs, psd_acc = signal.welch(
-                sig,
-                fs=BRITO_FS_HZ,
-                window="hann",
-                nperseg=nperseg,
-                noverlap=nperseg // 2,
-                detrend="constant",
-                scaling="density",
-                average="median",
+    zip_files = sorted(
+        p
+        for p in brito_root.rglob("*.zip")
+        if p.is_file() and "__macosx" not in str(p).lower() and not p.name.startswith("._")
+    )
+    for zpath in zip_files:
+        rel_zip = "/".join(zpath.relative_to(brito_root).parts)
+        with zipfile.ZipFile(zpath, "r") as zf:
+            members = sorted(
+                info.filename
+                for info in zf.infolist()
+                if not info.is_dir()
+                and Path(info.filename).suffix.lower() in data_exts
+                and "__macosx" not in info.filename.lower()
+                and not Path(info.filename).name.startswith("._")
             )
-            psd_vel = acceleration_psd_to_velocity_psd(freqs, psd_acc)
-            for tier in OBSERVABILITY_TIERS:
-                f_usable = min(TIER_USABLE_MULTIPLIER[tier] * f1_nom, 0.45 * BRITO_FS_HZ)
-                summary = extract_order_band_summary(
-                    freqs, psd_vel, nominal_rpm=BRITO_NOMINAL_RPM, f_usable_hz=f_usable, f_min_hz=2.0
-                )
-                rows.append(
-                    summary_to_record(
-                        summary,
-                        dataset="BritoV3",
-                        recording_id=rec_id,
-                        physical_test_id=phys_test_id,
-                        mechanism=mechanism,
-                        raw_label=mechanism,
-                        severity=phys_test_id,
-                        channel=ch,
-                        nominal_rpm=BRITO_NOMINAL_RPM,
-                        requested_tier=tier,
-                        speed_band="1238rpm",
+            for member in members:
+                combined_label = f"{rel_zip}/{member}"
+                parsed = _infer_brito_mechanism_and_test(combined_label)
+                if parsed is None:
+                    continue
+                mech, raw_test_num = parsed
+                if (raw_test_num, Path(member).name) in seen_disk_keys:
+                    continue
+                grouped_items.setdefault((mech, raw_test_num), []).append(
+                    (
+                        combined_label,
+                        lambda zp=zpath, mb=member: _load_zip_member_matrix(zp, mb),
                     )
                 )
 
+    if not grouped_items:
+        raise FileNotFoundError(
+            f"No Brito .npy/.csv/.txt/.mat or Test *.zip recordings found under: {brito_root}"
+        )
+
+    # Map each class's raw_test_num values sorted ascending into canonical fold IDs Test 01..Test 05
+    raw_nums_by_mech: dict[str, list[int]] = {}
+    for mech, raw_num in grouped_items:
+        raw_nums_by_mech.setdefault(mech, []).append(raw_num)
+    fold_map: dict[tuple[str, int], str] = {}
+    for mech, nums in raw_nums_by_mech.items():
+        for rank, raw_num in enumerate(sorted(set(nums))):
+            fold_map[(mech, raw_num)] = f"Test {rank + 1:02d}"
+
+    rows: list[dict[str, Any]] = []
+    f1_nom = BRITO_NOMINAL_RPM / 60.0
+    step = max(int(stride), 1)
+
+    for (mech, raw_test_num), items in sorted(grouped_items.items()):
+        fold_id = fold_map[(mech, raw_test_num)]
+        raw_tag = f"rawTest{raw_test_num:02d}"
+        sampled = sorted(items, key=lambda kv: kv[0])[::step]
+
+        for rec_idx, (_, loader_fn) in enumerate(sampled):
+            arr = loader_fn()
+            if arr is None or arr.shape[0] < 2048 or arr.shape[1] < 1:
+                continue
+
+            n_ch = min(4, arr.shape[1])
+            rec_id = f"brito_{mech}_{raw_tag}_{rec_idx:04d}"
+            nperseg = min(16384, arr.shape[0])
+
+            for ch in range(1, n_ch + 1):
+                sig = arr[:, ch - 1] - float(np.mean(arr[:, ch - 1]))
+                freqs, psd_acc = signal.welch(
+                    sig,
+                    fs=BRITO_FS_HZ,
+                    window="hann",
+                    nperseg=nperseg,
+                    noverlap=nperseg // 2,
+                    detrend="constant",
+                    scaling="density",
+                    average="median",
+                )
+                psd_vel = acceleration_psd_to_velocity_psd(freqs, psd_acc)
+                for tier in OBSERVABILITY_TIERS:
+                    f_usable = min(TIER_USABLE_MULTIPLIER[tier] * f1_nom, 0.45 * BRITO_FS_HZ)
+                    summary = extract_order_band_summary(
+                        freqs,
+                        psd_vel,
+                        nominal_rpm=BRITO_NOMINAL_RPM,
+                        f_usable_hz=f_usable,
+                        f_min_hz=2.0,
+                    )
+                    rows.append(
+                        summary_to_record(
+                            summary,
+                            dataset="BritoV3",
+                            recording_id=rec_id,
+                            physical_test_id=fold_id,
+                            mechanism=mech,
+                            raw_label=mech,
+                            severity=raw_tag,
+                            channel=ch,
+                            nominal_rpm=BRITO_NOMINAL_RPM,
+                            requested_tier=tier,
+                            speed_band="1238rpm",
+                        )
+                    )
+
     return pd.DataFrame(rows)
+
+
+def _load_zip_member_matrix(zip_path: Path, member: str) -> np.ndarray | None:
+    with zipfile.ZipFile(zip_path, "r") as zf:
+        raw = zf.read(member)
+    return _extract_brito_bytes(member, raw)
 
 
 # ---------------------------------------------------------------------------
@@ -1035,11 +1220,13 @@ def _fit_and_predict_proba(
     le.fit(class_names)
     y_idx = le.transform(y_train)
     est = factory()
-    est.fit(X_train.to_numpy(dtype=np.float64), y_idx)
-    raw_proba = est.predict_proba(X_eval.to_numpy(dtype=np.float64))
+    X_train_np = np.asarray(X_train, dtype=np.float64)
+    X_eval_np = np.asarray(X_eval, dtype=np.float64)
+    est.fit(X_train_np, y_idx)
+    raw_proba = est.predict_proba(X_eval_np)
 
     # Align probabilities cleanly onto canonical class_names order
-    aligned = np.zeros((len(X_eval), len(class_names)), dtype=np.float64)
+    aligned = np.zeros((len(X_eval_np), len(class_names)), dtype=np.float64)
     present_classes = list(est.classes_) if hasattr(est, "classes_") else list(range(len(class_names)))
     for col_i, cls_idx in enumerate(present_classes):
         cls_name = le.inverse_transform([int(cls_idx)])[0]
@@ -1096,52 +1283,166 @@ def fit_empirical_feature_support(
     return support
 
 
-def evaluate_abstention_gate(
+_ORDER_CLIP_COLS = (
+    "delta_1x_db",
+    "delta_2x_db",
+    "delta_3x_db",
+    "delta_4x_db",
+    "delta_2x_minus_1x_db",
+    "delta_3x_minus_1x_db",
+)
+
+
+def _apply_ood_feature_clipping(
+    X_df: pd.DataFrame,
+    knn_cols: list[str],
+    clip_bounds: dict[str, tuple[float | None, float | None]],
+) -> np.ndarray:
+    """Clip strong textbook order deltas to training [p01, p99] so severe faults stay in-manifold."""
+    arr = X_df[knn_cols].to_numpy(dtype=np.float64, copy=True)
+    for j, col in enumerate(knn_cols):
+        lo, hi = clip_bounds.get(col, (None, None))
+        if lo is not None:
+            arr[:, j] = np.maximum(arr[:, j], lo)
+        if hi is not None:
+            arr[:, j] = np.minimum(arr[:, j], hi)
+    return arr
+
+
+def fit_abstention_gate(
+    X_train: pd.DataFrame,
+    *,
+    n_neighbors: int = 15,
+    knn_quantile: float = 99.5,
+    min_scale_db: float = 2.0,
+    min_knn_threshold: float = 1.5,
+) -> dict[str, Any]:
+    """Fit physics-aware OOD gate (broadband p99 + clipped RobustScaler NearestNeighbors)."""
+    knn_cols = [c for c in X_train.columns if c != "elevated_harmonic_count"]
+    clip_bounds: dict[str, tuple[float | None, float | None]] = {}
+    for col in knn_cols:
+        vals = X_train[col].to_numpy(dtype=np.float64)
+        if col in _ORDER_CLIP_COLS:
+            clip_bounds[col] = (float(np.percentile(vals, 1)), float(np.percentile(vals, 99)))
+        else:
+            clip_bounds[col] = (None, None)
+
+    X_clipped = _apply_ood_feature_clipping(X_train, knn_cols, clip_bounds)
+    scaler = RobustScaler()
+    scaler.fit(X_clipped)
+    scaler.scale_ = np.maximum(scaler.scale_, float(min_scale_db))
+    X_scaled = scaler.transform(X_clipped)
+
+    k_eff = min(int(n_neighbors), max(len(X_train) - 1, 1))
+    nn = NearestNeighbors(n_neighbors=min(k_eff + 1, len(X_train)), metric="euclidean")
+    nn.fit(X_scaled)
+    if len(X_train) > 1:
+        dists, _ = nn.kneighbors(X_scaled, n_neighbors=k_eff + 1)
+        train_dists = np.mean(dists[:, 1:], axis=1)
+        knn_dist_p995 = float(max(np.percentile(train_dists, knn_quantile), min_knn_threshold))
+    else:
+        knn_dist_p995 = 1e6
+
+    bb_vals = X_train["delta_broadband_db"].to_numpy(dtype=np.float64)
+    bb_p99 = float(np.percentile(bb_vals, 99))
+
+    return {
+        "knn_cols": knn_cols,
+        "clip_bounds": clip_bounds,
+        "scaler": scaler,
+        "nn": nn,
+        "k_neighbors": k_eff,
+        "knn_dist_p995": knn_dist_p995,
+        "bb_p99": bb_p99,
+    }
+
+
+def evaluate_abstention(
     X_df: pd.DataFrame,
     proba: np.ndarray,
-    support: dict[str, dict[str, float]],
+    ood_gate: dict[str, Any],
     *,
-    min_margin: float = 0.25,
-    max_norm_entropy: float = 0.85,
+    min_prob: float = 0.60,
+    min_margin: float = 0.18,
+    bb_dominance_margin_db: float = 3.0,
+    quiet_order_max_db: float = 1.5,
+    broadband_rise_min_db: float = 4.0,
 ) -> list[dict[str, Any]]:
-    """Apply entropy/margin + empirical robust-support gate for OOD abstention."""
-    k = proba.shape[1]
-    max_ent = math.log(max(k, 2))
-    out: list[dict[str, Any]] = []
+    """Two-part physics-aware abstention gate (Uncertainty/Margin + Broadband/kNN Anomaly)."""
+    if len(X_df) == 0:
+        return []
 
+    knn_cols = list(ood_gate["knn_cols"])
+    X_clipped = _apply_ood_feature_clipping(X_df, knn_cols, ood_gate["clip_bounds"])
+    X_scaled = ood_gate["scaler"].transform(X_clipped)
+    dists, _ = ood_gate["nn"].kneighbors(X_scaled, n_neighbors=int(ood_gate["k_neighbors"]))
+    mean_knn_dists = np.mean(dists, axis=1)
+
+    bb_p99 = float(ood_gate["bb_p99"])
+    knn_thresh = float(ood_gate["knn_dist_p995"])
+    order_check_cols = [
+        c
+        for c in ("delta_1x_db", "delta_2x_db", "delta_3x_db", "delta_half_orders_db")
+        if c in X_df.columns
+    ]
+
+    k_cls = proba.shape[1]
+    out: list[dict[str, Any]] = []
     for i in range(len(X_df)):
         p = np.clip(proba[i], 1e-12, 1.0)
         p = p / float(np.sum(p))
         p_sorted = np.sort(p)[::-1]
-        margin = float(p_sorted[0] - p_sorted[1]) if k >= 2 else float(p_sorted[0])
-        norm_ent = float(-np.sum(p * np.log(p)) / max_ent) if max_ent > 0 else 0.0
+        max_prob = float(p_sorted[0])
+        margin = float(p_sorted[0] - p_sorted[1]) if k_cls >= 2 else max_prob
 
         row = X_df.iloc[i]
-        ood_feats: list[str] = []
-        for col, bounds in support.items():
-            if col == "elevated_harmonic_count":
-                continue
-            val = float(row[col])
-            if val < bounds["low_fence"] or val > bounds["high_fence"]:
-                ood_feats.append(f"{col}={val:.2f}")
+        d1 = float(row.get("delta_1x_db", 0.0))
+        d2 = float(row.get("delta_2x_db", 0.0))
+        bb = float(row.get("delta_broadband_db", 0.0))
+        max_order = max(float(row[c]) for c in order_check_cols) if order_check_cols else 0.0
+        knn_d = float(mean_knn_dists[i])
 
-        reasons: list[str] = []
-        if ood_feats:
-            reasons.append(f"out_of_support({', '.join(ood_feats[:2])})")
+        unknown_reasons: list[str] = []
+        if bb > bb_p99 and bb > max(d1, d2) + bb_dominance_margin_db:
+            unknown_reasons.append(f"broadband_dominant({bb:.2f}>{max(d1, d2) + bb_dominance_margin_db:.2f})")
+        if max_order < quiet_order_max_db and bb >= broadband_rise_min_db:
+            unknown_reasons.append(f"non_order_broadband_rise(ord={max_order:.2f},bb={bb:.2f})")
+        if knn_d > knn_thresh:
+            unknown_reasons.append(f"clipped_knn_ood({knn_d:.2f}>{knn_thresh:.2f})")
+
+        uncertain_reasons: list[str] = []
+        if max_prob < min_prob:
+            uncertain_reasons.append(f"low_prob({max_prob:.2f}<{min_prob:.2f})")
         if margin < min_margin:
-            reasons.append(f"low_margin({margin:.2f}<{min_margin:.2f})")
-        if norm_ent > max_norm_entropy:
-            reasons.append(f"high_entropy({norm_ent:.2f}>{max_norm_entropy:.2f})")
+            uncertain_reasons.append(f"low_margin({margin:.2f}<{min_margin:.2f})")
+
+        if unknown_reasons:
+            label = "UNKNOWN_FAULT_PATTERN"
+            abstained = True
+            reason = f"UNKNOWN_FAULT_PATTERN: {'; '.join(unknown_reasons)}"
+        elif uncertain_reasons:
+            label = "MECHANISM_UNCERTAIN"
+            abstained = True
+            reason = f"MECHANISM_UNCERTAIN: {'; '.join(uncertain_reasons)}"
+        else:
+            label = "ACCEPTED"
+            abstained = False
+            reason = "confident_in_distribution"
 
         out.append(
             {
-                "abstained": len(reasons) > 0,
-                "reason": "; ".join(reasons) if reasons else "confident_in_distribution",
+                "abstained": abstained,
+                "label": label,
+                "reason": reason,
+                "max_prob": max_prob,
                 "margin": margin,
-                "norm_entropy": norm_ent,
+                "knn_distance": knn_d,
             }
         )
     return out
+
+
+evaluate_abstention_gate = evaluate_abstention
 
 
 # ---------------------------------------------------------------------------
@@ -1341,9 +1642,9 @@ def run_experiment_2_transfer_and_ood(
                 {"direction": "Brito -> MAFAULDA", "model": m_name, "feature_mode": fmode, **sc_b2m}
             )
 
-            # OOD & Abstention evaluation on BaselineRelative ShallowLightGBM & LogisticRegression
-            if fmode == "baseline_relative" and m_name in ("LogisticRegression", "ShallowLightGBM"):
-                support = fit_empirical_feature_support(X_maf, m_maf["speed_band"], pad_iqr=1.5)
+            # OOD & Abstention evaluation on BaselineRelative LogisticRegression, RBF-SVM & ShallowLightGBM
+            if fmode == "baseline_relative" and m_name in ("LogisticRegression", "RBF-SVM", "ShallowLightGBM"):
+                ood_gate = fit_abstention_gate(X_maf)
                 ood_brg_mask = (m_maf_all["mechanism"] == "bearing_ood").to_numpy()
                 X_brg_ood = X_maf_all.iloc[ood_brg_mask].reset_index(drop=True)
 
@@ -1357,9 +1658,9 @@ def run_experiment_2_transfer_and_ood(
                     m_name, fac, X_maf, m_maf["mechanism"].to_numpy(), X_bri_loo, shared_classes, TIER_2X, fmode
                 )
 
-                gates_id = evaluate_abstention_gate(X_bri_bin, p_id, support)
-                gates_brg = evaluate_abstention_gate(X_brg_ood, p_brg, support)
-                gates_loo = evaluate_abstention_gate(X_bri_loo, p_loo, support)
+                gates_id = evaluate_abstention(X_bri_bin, p_id, ood_gate)
+                gates_brg = evaluate_abstention(X_brg_ood, p_brg, ood_gate)
+                gates_loo = evaluate_abstention(X_bri_loo, p_loo, ood_gate)
 
                 retained_mask = np.array([not g["abstained"] for g in gates_id])
                 retained_acc = (
@@ -1444,10 +1745,11 @@ def train_and_export_artifacts(
         )
         est, le = fitted
         support = fit_empirical_feature_support(X_train, groups, pad_iqr=1.5)
-        gates = evaluate_abstention_gate(eval_df, proba, support)
+        ood_gate = fit_abstention_gate(X_train)
+        gates = evaluate_abstention(eval_df, proba, ood_gate)
 
         # Measure per-sample CPU inference latency
-        one_row = eval_df.iloc[[0]].to_numpy(dtype=np.float64)
+        one_row = np.asarray(eval_df.iloc[[0]], dtype=np.float64)
         t0 = time.perf_counter()
         n_rep = 200
         for _ in range(n_rep):
@@ -1468,6 +1770,7 @@ def train_and_export_artifacts(
                     "predicted": pred_cls,
                     "probabilities": {c: round(float(p), 4) for c, p in zip(classes, p_vec)},
                     "abstained": gates[i]["abstained"],
+                    "abstention_label": gates[i]["label"],
                     "abstention_reason": gates[i]["reason"],
                     "delta_1x_db": round(float(row_feats["delta_1x_db"]), 3),
                     "delta_2x_db": round(float(row_feats["delta_2x_db"]), 3),
@@ -1482,7 +1785,15 @@ def train_and_export_artifacts(
             "estimator": est,
             "label_encoder": le,
             "feature_support": support,
-            "abstention_config": {"min_margin": 0.25, "max_norm_entropy": 0.85, "pad_iqr": 1.5},
+            "ood_gate": ood_gate,
+            "abstention_config": {
+                "min_prob": 0.60,
+                "min_margin": 0.18,
+                "bb_dominance_margin_db": 3.0,
+                "quiet_order_max_db": 1.5,
+                "broadband_rise_min_db": 4.0,
+                "knn_quantile": 99.5,
+            },
         }
 
     artifact_payload = {
@@ -1640,7 +1951,7 @@ def main() -> None:
         else:
             b_dir = args.brito_dir or (args.cache_dir / "brito_raw")
             download_brito_v3(b_dir)
-            brito_df = ingest_brito_to_summaries(b_dir)
+            brito_df = ingest_brito_to_summaries(b_dir, stride=4)
             brito_df.to_parquet(bri_pq, index=False)
 
     exp1 = run_experiment_1_shootout(maf_df, brito_df)
