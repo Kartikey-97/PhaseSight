@@ -334,3 +334,67 @@ def test_explicit_fps_stability_contract(tmp_path):
     assert stab_no_override["dropped_frames_count"] == 0
 
 
+def test_cli_inspect_headless_json_output(tmp_path: Path):
+    """Verify end-to-end execution of headless `phasesight inspect` on data/portable/baseline.mp4."""
+    import json
+    import os
+    import subprocess
+    import sys
+
+    out_json = tmp_path / "inspect_report.json"
+    env = dict(os.environ)
+    env["MPLCONFIGDIR"] = str(tmp_path)
+
+    proc = subprocess.run(
+        [
+            sys.executable,
+            "-m",
+            "phasesight.cli",
+            "inspect",
+            "data/portable/baseline.mp4",
+            "--target",
+            "360,110,160,160",
+            "--anchor",
+            "60,100,160,160",
+            "--fps",
+            "60",
+            "--grid-size",
+            "1",
+            "--mm-per-px",
+            "0.05",
+            "--out",
+            str(out_json),
+        ],
+        capture_output=True,
+        text=True,
+        check=True,
+        env=env,
+    )
+
+    stdout = proc.stdout
+    assert "Frames:" in stdout
+    assert "Measured FPS:" in stdout
+    assert "Nyquist:" in stdout
+    assert "Dominant Hz:" in stdout
+    assert "Peak Prominence:" in stdout
+    assert "VALID" in stdout
+    assert "mm/s" in stdout
+
+    assert out_json.is_file()
+    report = json.loads(out_json.read_text(encoding="utf-8"))
+    assert report["frames_analysed"] == 600
+    assert report["fps_used"] == pytest.approx(60.0)
+    assert report["grid_size"] == 1
+    assert report["valid_patch_ratio"] == pytest.approx(1.0)
+    assert report["scale_calibration"]["mm_per_px"] == pytest.approx(0.05)
+
+    x_ax = report["x_axis"]
+    assert x_ax["signal_quality"] == "VALID"
+    assert 8.0 <= x_ax["dominant_frequency_hz"] <= 9.0
+    assert x_ax["rms_displacement_mm"] == pytest.approx(
+        x_ax["rms_displacement_px"] * 0.05
+    )
+    assert x_ax["estimated_velocity_mm_s"] is not None
+    assert x_ax["estimated_velocity_mm_s"] > 0.0
+
+

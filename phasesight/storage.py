@@ -828,6 +828,7 @@ class StorageManager:
         anchor_roi: dict[str, int] | ROI | None = None,
         expected_fps: float | None = None,
         scale_calibration: dict[str, Any] | None = None,
+        clear_scale_calibration: bool = False,
     ) -> AssetRecord:
         """Update fields of an existing asset."""
         existing = self.get_asset(asset_id)
@@ -865,7 +866,12 @@ class StorageManager:
         else:
             new_anchor_roi = existing.anchor_roi
 
-        new_scale = scale_calibration if scale_calibration is not None else existing.scale_calibration
+        if clear_scale_calibration:
+            new_scale = None
+        elif scale_calibration is not None:
+            new_scale = scale_calibration
+        else:
+            new_scale = existing.scale_calibration
         now = _utc_now_iso()
 
         with self._lock:

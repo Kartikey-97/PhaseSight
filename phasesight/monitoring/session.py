@@ -22,7 +22,7 @@ from phasesight.tracker import MotionSample, PhaseCorrelationTracker, ROI
 @dataclass(frozen=True)
 class MonitoringConfig:
     session_id: str
-    source_type: str  # "browser_webcam" | "video_replay" | "mock_stream"
+    source_type: str  # "browser_webcam" | "video_replay" | "rtsp_stream" | "mock_stream"
     target_roi: ROI
     anchor_roi: ROI
     expected_fps: float = 30.0
@@ -36,6 +36,7 @@ class MonitoringConfig:
     baseline: BaselineRecord | None = None
     baseline_id: str | None = None
     min_texture_std: float = 2.0
+    scale_calibration: dict[str, Any] | None = None
 
 
 class MonitoringSession:
@@ -155,6 +156,13 @@ class MonitoringSession:
         with self._lock:
             self._recalibrate_requested = True
 
+    def mark_error(self, message: str) -> None:
+        """Transition the session into ERROR state cleanly from an adapter."""
+        with self._lock:
+            if self.state not in ("STOPPING", "PERSISTED"):
+                self.state = "ERROR"
+            self.error_message = str(message)
+
     def drain_trace_batch(self) -> list[dict[str, Any]]:
         """Drain accumulated trace points for streaming down WebSockets."""
         with self._lock:
@@ -181,6 +189,7 @@ class MonitoringSession:
                 target_roi=self.config.target_roi,
                 anchor_roi=self.config.anchor_roi,
                 baseline=self.config.baseline,
+                scale_calibration=self.config.scale_calibration,
             )
 
             if analysis.should_reset_buffer:
@@ -219,6 +228,7 @@ class MonitoringSession:
                 "mean_target_response": analysis.mean_target_response,
                 "mean_anchor_response": analysis.mean_anchor_response,
                 "baseline_assessment": analysis.baseline_assessment,
+                "scale_calibration": analysis.scale_calibration or self.config.scale_calibration,
                 "warnings": list(set(self.warnings + analysis.warnings)),
                 "error_message": self.error_message,
             }
@@ -312,6 +322,7 @@ class MonitoringSession:
                 "x_axis": x_axis_summary,
                 "y_axis": y_axis_summary,
                 "baseline_assessment": eval_dict,
+                "scale_calibration": self.config.scale_calibration,
                 "warnings": telemetry.get("warnings", []) if telemetry else [],
             }
 

@@ -16,8 +16,8 @@ from starlette.datastructures import UploadFile
 from backend.deps import get_manager, get_storage
 from backend.manager import MonitoringManager
 from backend.presets import resolve_video_path
-from backend.schemas import sanitize_json
-from phasesight.analysis import analyse_displacement
+from backend.schemas import ScaleCalibration, sanitize_json
+from phasesight.analysis import analyse_displacement, compute_calibrated_axis_metrics
 from phasesight.baseline import evaluate_run_against_baseline
 from phasesight.storage import RunArrays, StorageManager
 from phasesight.tracker import ROI
@@ -142,6 +142,7 @@ async def analyze_video_run(
     raw_anchor_roi: Any = None
     fps_override: float | None = None
     asset_id: str | None = None
+    raw_scale_calibration: Any = None
     nperseg = 256
 
     if "multipart/form-data" in content_type:
@@ -154,6 +155,7 @@ async def analyze_video_run(
         if fps_override_val:
             fps_override = float(fps_override_val)  # type: ignore
         asset_id = form.get("asset_id")  # type: ignore
+        raw_scale_calibration = form.get("scale_calibration")
         nperseg_val = form.get("nperseg")
         if nperseg_val:
             nperseg = int(nperseg_val)  # type: ignore
@@ -170,7 +172,26 @@ async def analyze_video_run(
             float(body["fps_override"]) if body.get("fps_override") is not None else None
         )
         asset_id = body.get("asset_id")
+        raw_scale_calibration = body.get("scale_calibration")
         nperseg = int(body.get("nperseg", 256))
+
+    explicit_scale_calibration: dict[str, Any] | None = None
+    if raw_scale_calibration not in (None, "", "null"):
+        try:
+            parsed_scale = (
+                json.loads(raw_scale_calibration)
+                if isinstance(raw_scale_calibration, str)
+                else raw_scale_calibration
+            )
+            if parsed_scale is not None:
+                explicit_scale_calibration = ScaleCalibration.model_validate(
+                    parsed_scale
+                ).model_dump()
+        except Exception as exc:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=f"Invalid scale_calibration: {exc}",
+            )
 
     if file_obj is not None and file_obj.filename:
         upload_id = f"upl_{uuid.uuid4().hex[:10]}"
@@ -218,8 +239,9 @@ async def analyze_video_run(
         )
 
     effective_asset_id = asset_id or "quick_bench"
-    if not storage.get_asset(effective_asset_id):
-        storage.create_asset(
+    existing_asset = storage.get_asset(effective_asset_id)
+    if not existing_asset:
+        existing_asset = storage.create_asset(
             name="Quick Bench Asset"
             if effective_asset_id == "quick_bench"
             else effective_asset_id,
@@ -229,6 +251,26 @@ async def analyze_video_run(
             description="Auto-generated default asset for batch analysis runs.",
             asset_id=effective_asset_id,
         )
+
+    resolved_scale_calibration = (
+        explicit_scale_calibration
+        if explicit_scale_calibration is not None
+        else existing_asset.scale_calibration
+    )
+    summary["scale_calibration"] = resolved_scale_calibration
+    for axis_key in ("x_axis", "y_axis"):
+        axis_summary = summary.get(axis_key)
+        if isinstance(axis_summary, dict):
+            axis_summary.update(
+                compute_calibrated_axis_metrics(
+                    rms_displacement_px=float(
+                        axis_summary.get("rms_displacement_px", 0.0)
+                    ),
+                    dominant_frequency_hz=axis_summary.get("dominant_frequency_hz"),
+                    signal_quality=str(axis_summary.get("signal_quality", "INVALID")),
+                    scale_calibration=resolved_scale_calibration,
+                )
+            )
 
     # Evaluate against active baseline if available
     baseline_assessment = None
@@ -284,6 +326,7 @@ async def analyze_video_run(
             "frames_analysed": int(summary.get("frames_analysed", 0)),
             "x_metrics": summary.get("x_axis"),
             "y_metrics": summary.get("y_axis"),
+            "scale_calibration": resolved_scale_calibration,
             "temporal_stability": summary.get("temporal_stability"),
             "summary": summary,
             "baseline_assessment": baseline_assessment,
@@ -324,6 +367,7 @@ def _serialize_run_record(run_rec: Any) -> dict[str, Any]:
     d["y_rms_px"] = y_ax.get("rms_displacement_px")
     d["x_signal_quality"] = x_ax.get("signal_quality")
     d["y_signal_quality"] = y_ax.get("signal_quality")
+    d["scale_calibration"] = summ.get("scale_calibration")
     return sanitize_json(d)
 
 

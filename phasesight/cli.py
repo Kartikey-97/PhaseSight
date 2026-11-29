@@ -58,8 +58,25 @@ def _build_parser() -> argparse.ArgumentParser:
     inspect.add_argument("video", type=Path)
     inspect.add_argument("--target", required=True, help="x,y,width,height")
     inspect.add_argument("--anchor", required=True, help="x,y,width,height")
-    inspect.add_argument("--out", type=Path, default=Path("phasesight_output"))
+    inspect.add_argument(
+        "--out",
+        type=Path,
+        default=None,
+        help="Optional output JSON report path or artifact directory",
+    )
     inspect.add_argument("--fps", type=float, default=None, help="Override video FPS metadata")
+    inspect.add_argument(
+        "--grid-size",
+        type=int,
+        default=1,
+        help="Sub-patch grid size per ROI axis (1=single patch, 2/3=NxN spatial median)",
+    )
+    inspect.add_argument(
+        "--mm-per-px",
+        type=float,
+        default=None,
+        help="Optional physical scale factor (mm/px) for calibrated mm and mm/s output",
+    )
     inspect.add_argument("--min-frequency", type=float, default=0.5)
     inspect.add_argument("--max-frequency", type=float, default=None)
     inspect.add_argument("--nperseg", type=int, default=256)
@@ -131,8 +148,68 @@ def _build_parser() -> argparse.ArgumentParser:
     return parser
 
 
+def _print_inspect_summary(summary: dict, saved_json_path: Path | None) -> None:
+    """Print a clean, structured terminal inspection report."""
+    fps = float(summary.get("fps_used", 0.0))
+    nyquist = fps / 2.0
+    stab = summary.get("temporal_stability") or {}
+    measured_fps = float(stab.get("measured_fps") or fps)
+    scale = summary.get("scale_calibration")
+
+    print("\n================ PHASESIGHT HEADLESS INSPECTION ================")
+    print(f"Video:           {summary.get('video')}")
+    print(
+        f"Frames:          {summary.get('frames_analysed')} | "
+        f"Duration: {float(summary.get('duration_s', 0.0)):.2f} s | "
+        f"Grid: {summary.get('grid_size', 1)}x{summary.get('grid_size', 1)} "
+        f"(valid={float(summary.get('valid_patch_ratio', 1.0)) * 100.0:.1f}%)"
+    )
+    print(
+        f"Measured FPS:    {measured_fps:.2f} Hz ({summary.get('timebase_source')}) | "
+        f"Nyquist: {nyquist:.2f} Hz"
+    )
+    print(f"Timing Status:   {stab.get('status', 'UNKNOWN')}")
+    if scale and scale.get("mm_per_px"):
+        print(f"Physical Scale:  {float(scale['mm_per_px']):.4f} mm/px")
+
+    for label, key in (("X-AXIS", "x_axis"), ("Y-AXIS", "y_axis")):
+        ax = summary.get(key) or {}
+        qual = ax.get("signal_quality", "UNKNOWN")
+        dom_hz = ax.get("dominant_frequency_hz")
+        rms_px = ax.get("rms_displacement_px")
+        peak_db = ax.get("peak_to_median_db")
+        rms_mm = ax.get("rms_displacement_mm")
+        vel_mm_s = ax.get("estimated_velocity_mm_s")
+
+        rms_str = f"{float(rms_px):.4f} px" if rms_px is not None else "--"
+        if rms_mm is not None:
+            rms_str += f" ({float(rms_mm):.4f} mm / {float(rms_mm) * 1000.0:.1f} um)"
+        if vel_mm_s is not None:
+            rms_str += f" | Peak Vel: ~{float(vel_mm_s):.2f} mm/s"
+
+        print("----------------------------------------------------------------")
+        print(f"{label}  Quality Status:  {qual}")
+        print(
+            f"        Dominant Hz:     {float(dom_hz):.2f} Hz"
+            if dom_hz is not None
+            else "        Dominant Hz:     --"
+        )
+        print(f"        RMS Motion:      {rms_str}")
+        print(
+            f"        Peak Prominence: {float(peak_db):.1f} dB"
+            if peak_db is not None
+            else "        Peak Prominence: --"
+        )
+
+    print("================================================================")
+    if saved_json_path is not None:
+        print(f"Saved JSON report to: {saved_json_path}")
+    print()
+
+
 def main() -> None:
-    args = _build_parser().parse_args()
+    parser = _build_parser()
+    args = parser.parse_args()
     if args.command == "validate":
         if args.legacy:
             results = run_validation_suite()
@@ -273,17 +350,51 @@ def main() -> None:
         return
 
     if args.command == "inspect":
-        summary = analyse_video(
-            args.video,
-            parse_roi(args.target),
-            parse_roi(args.anchor),
-            args.out,
-            fps_override=args.fps,
-            min_frequency_hz=args.min_frequency,
-            max_frequency_hz=args.max_frequency,
-            nperseg=args.nperseg,
-        )
-        print(json.dumps(summary, indent=2))
+        if args.grid_size < 1:
+            parser.error("--grid-size must be >= 1")
+        if args.mm_per_px is not None and args.mm_per_px <= 0:
+            parser.error("--mm-per-px must be > 0")
+
+        target_roi = parse_roi(args.target)
+        anchor_roi = parse_roi(args.anchor)
+        is_json_file_out = args.out is not None and args.out.suffix.lower() == ".json"
+
+        if args.out is None or is_json_file_out:
+            with tempfile.TemporaryDirectory() as tmp_dir:
+                summary = analyse_video(
+                    args.video,
+                    target_roi,
+                    anchor_roi,
+                    Path(tmp_dir),
+                    fps_override=args.fps,
+                    min_frequency_hz=args.min_frequency,
+                    max_frequency_hz=args.max_frequency,
+                    nperseg=args.nperseg,
+                    grid_size=args.grid_size,
+                    mm_per_px=args.mm_per_px,
+                )
+            saved_path: Path | None = None
+            if is_json_file_out and args.out is not None:
+                args.out.parent.mkdir(parents=True, exist_ok=True)
+                summary["outputs"] = {"summary": str(args.out)}
+                args.out.write_text(json.dumps(summary, indent=2), encoding="utf-8")
+                saved_path = args.out
+        else:
+            summary = analyse_video(
+                args.video,
+                target_roi,
+                anchor_roi,
+                args.out,
+                fps_override=args.fps,
+                min_frequency_hz=args.min_frequency,
+                max_frequency_hz=args.max_frequency,
+                nperseg=args.nperseg,
+                grid_size=args.grid_size,
+                mm_per_px=args.mm_per_px,
+            )
+            saved_path = Path(summary["outputs"]["summary"])
+
+        _print_inspect_summary(summary, saved_path)
         return
 
     if args.command == "ui":

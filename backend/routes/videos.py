@@ -9,6 +9,7 @@ from typing import Any
 import uuid
 
 import cv2
+import numpy as np
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, UploadFile, status
 
 from backend.deps import get_manager
@@ -18,8 +19,10 @@ from backend.schemas import (
     CheckROIsRequest,
     CheckROIsResponse,
     PresetResponse,
+    StreamSnapshotRequest,
     VideoPreviewResponse,
 )
+from phasesight.monitoring.rtsp_adapter import grab_single_stream_frame
 from phasesight.tracker import ROI, check_roi_texture, validate_rois
 
 router = APIRouter(prefix="/videos", tags=["videos"])
@@ -210,4 +213,44 @@ async def check_rois(
         target_texture_std=result["target_texture_std"],
         anchor_texture_std=result["anchor_texture_std"],
         errors=result["errors"],
+    )
+
+
+@router.post("/stream-snapshot", response_model=VideoPreviewResponse)
+async def stream_snapshot(request: StreamSnapshotRequest) -> VideoPreviewResponse:
+    """Grab a single JPEG snapshot from an RTSP/HTTP stream URL for ROI selection."""
+    try:
+        jpeg_bytes = await asyncio.to_thread(
+            grab_single_stream_frame, request.stream_url, request.timeout_s
+        )
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)
+        )
+    except RuntimeError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY, detail=str(exc)
+        )
+
+    decoded = cv2.imdecode(np.frombuffer(jpeg_bytes, dtype=np.uint8), cv2.IMREAD_COLOR)
+    if decoded is None:
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail="Failed to decode grabbed stream snapshot frame.",
+        )
+    height, width = decoded.shape[:2]
+    data_url = f"data:image/jpeg;base64,{base64.b64encode(jpeg_bytes).decode('ascii')}"
+
+    return VideoPreviewResponse(
+        width=int(width),
+        height=int(height),
+        container_fps=30.0,
+        frame_count=1,
+        duration_s=0.0,
+        preview_png_base64=data_url,
+        frame_width=int(width),
+        frame_height=int(height),
+        fps=30.0,
+        total_frames=1,
+        preview_image_base64=data_url,
     )

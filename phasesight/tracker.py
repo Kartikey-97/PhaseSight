@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+import math
 from typing import Sequence
 
 import cv2
@@ -40,6 +41,48 @@ class MotionSample:
     anchor_response: float
     valid: bool = True
     rejection_reason: str | None = None
+    valid_patch_ratio: float = 1.0
+
+
+FrameTrackingResult = MotionSample
+
+
+def _compute_subgrid_boxes(
+    width: int, height: int, grid_size: int
+) -> list[tuple[int, int, int, int]]:
+    """Subdivide an ROI into grid_size x grid_size tiles with ~25% overlap."""
+    if grid_size <= 1:
+        return [(0, height, 0, width)]
+
+    tile_w = max(16, min(width, int(round(width / (1.0 + 0.75 * (grid_size - 1))))))
+    tile_h = max(16, min(height, int(round(height / (1.0 + 0.75 * (grid_size - 1))))))
+
+    xs = [int(round(v)) for v in np.linspace(0, max(0, width - tile_w), grid_size)]
+    ys = [int(round(v)) for v in np.linspace(0, max(0, height - tile_h), grid_size)]
+
+    boxes: list[tuple[int, int, int, int]] = []
+    for y0 in ys:
+        y1 = min(height, y0 + tile_h)
+        for x0 in xs:
+            x1 = min(width, x0 + tile_w)
+            boxes.append((y0, y1, x0, x1))
+    return boxes
+
+
+@dataclass
+class _KeyframeChannelState:
+    ref: np.ndarray
+    ref_norm: np.ndarray
+    offset_x: float = 0.0
+    offset_y: float = 0.0
+    frames_since_keyframe: int = 0
+
+    def reset(self, new_ref: np.ndarray, new_ref_norm: np.ndarray) -> None:
+        self.ref = new_ref
+        self.ref_norm = new_ref_norm
+        self.offset_x = 0.0
+        self.offset_y = 0.0
+        self.frames_since_keyframe = 0
 
 
 class PhaseCorrelationTracker:
@@ -57,6 +100,9 @@ class PhaseCorrelationTracker:
         *,
         min_texture_std: float = 2.0,
         min_response: float = 0.15,
+        adaptive_keyframe: bool = False,
+        keyframe_interval: int = 300,
+        grid_size: int = 1,
     ) -> None:
         gray = to_gray_float(first_frame)
         target_roi.validate(gray.shape, name="target_roi")
@@ -64,12 +110,20 @@ class PhaseCorrelationTracker:
         if _rectangles_overlap(target_roi, anchor_roi):
             raise ValueError("Target ROI and anchor ROI should not overlap")
 
+        grid_val = int(grid_size)
+        if grid_val < 1:
+            raise ValueError("grid_size must be >= 1")
+
         self.target_roi = target_roi
         self.anchor_roi = anchor_roi
         self.min_texture_std = float(min_texture_std)
         if self.min_texture_std <= 0:
             raise ValueError("min_texture_std must be > 0")
         self.min_response = float(min_response)
+        self.adaptive_keyframe = bool(adaptive_keyframe)
+        self.keyframe_interval = max(1, int(keyframe_interval))
+        self.grid_size = grid_val
+        self.keyframe_updates: int = 0
         self._frame_shape: tuple[int, ...] | None = gray.shape
         self._target_ref = np.ascontiguousarray(target_roi.crop(gray))
         self._anchor_ref = np.ascontiguousarray(anchor_roi.crop(gray))
@@ -87,13 +141,7 @@ class PhaseCorrelationTracker:
 
         self._target_ref_norm = _normalise_patch(self._target_ref)
         self._anchor_ref_norm = _normalise_patch(self._anchor_ref)
-
-        self._target_window = cv2.createHanningWindow(
-            (target_roi.width, target_roi.height), cv2.CV_32F
-        )
-        self._anchor_window = cv2.createHanningWindow(
-            (anchor_roi.width, anchor_roi.height), cv2.CV_32F
-        )
+        self._init_channel_grids()
 
     @classmethod
     def from_patches(
@@ -106,10 +154,16 @@ class PhaseCorrelationTracker:
         frame_shape: tuple[int, int] | None = None,
         min_texture_std: float = 2.0,
         min_response: float = 0.15,
+        adaptive_keyframe: bool = False,
+        keyframe_interval: int = 300,
+        grid_size: int = 1,
     ) -> "PhaseCorrelationTracker":
         """Initialize tracker directly from target and anchor image patches."""
         if min_texture_std <= 0:
             raise ValueError("min_texture_std must be > 0")
+        grid_val = int(grid_size)
+        if grid_val < 1:
+            raise ValueError("grid_size must be >= 1")
         if target_roi.width < 32 or target_roi.height < 32:
             raise ValueError("target_roi must be at least 32x32 pixels")
         if anchor_roi.width < 32 or anchor_roi.height < 32:
@@ -157,19 +211,157 @@ class PhaseCorrelationTracker:
         tracker.anchor_roi = anchor_roi
         tracker.min_texture_std = float(min_texture_std)
         tracker.min_response = float(min_response)
+        tracker.adaptive_keyframe = bool(adaptive_keyframe)
+        tracker.keyframe_interval = max(1, int(keyframe_interval))
+        tracker.grid_size = grid_val
+        tracker.keyframe_updates = 0
         tracker._frame_shape = tuple(frame_shape) if frame_shape is not None else None
         tracker._target_ref = np.ascontiguousarray(target_gray)
         tracker._anchor_ref = np.ascontiguousarray(anchor_gray)
         tracker._target_ref_norm = _normalise_patch(tracker._target_ref)
         tracker._anchor_ref_norm = _normalise_patch(tracker._anchor_ref)
-
-        tracker._target_window = cv2.createHanningWindow(
-            (target_roi.width, target_roi.height), cv2.CV_32F
-        )
-        tracker._anchor_window = cv2.createHanningWindow(
-            (anchor_roi.width, anchor_roi.height), cv2.CV_32F
-        )
+        tracker._init_channel_grids()
         return tracker
+
+    def _init_channel_grids(self) -> None:
+        """Initialize single-patch or multi-patch sub-grid states and Hanning windows."""
+        self._target_kf = _KeyframeChannelState(
+            ref=self._target_ref, ref_norm=self._target_ref_norm
+        )
+        self._anchor_kf = _KeyframeChannelState(
+            ref=self._anchor_ref, ref_norm=self._anchor_ref_norm
+        )
+        self._target_window = cv2.createHanningWindow(
+            (self.target_roi.width, self.target_roi.height), cv2.CV_32F
+        )
+        self._anchor_window = cv2.createHanningWindow(
+            (self.anchor_roi.width, self.anchor_roi.height), cv2.CV_32F
+        )
+
+        self._target_effective_grid = (
+            self.grid_size
+            if (
+                self.grid_size > 1
+                and self.target_roi.width >= self.grid_size * 24
+                and self.target_roi.height >= self.grid_size * 24
+            )
+            else 1
+        )
+        self._anchor_effective_grid = (
+            self.grid_size
+            if (
+                self.grid_size > 1
+                and self.anchor_roi.width >= self.grid_size * 24
+                and self.anchor_roi.height >= self.grid_size * 24
+            )
+            else 1
+        )
+
+        self._target_tiles = self._build_tile_states(
+            self._target_ref, self._target_effective_grid, self._target_kf, self._target_window
+        )
+        self._anchor_tiles = self._build_tile_states(
+            self._anchor_ref, self._anchor_effective_grid, self._anchor_kf, self._anchor_window
+        )
+
+    def _build_tile_states(
+        self,
+        ref_gray: np.ndarray,
+        effective_grid: int,
+        root_kf: _KeyframeChannelState,
+        root_window: np.ndarray,
+    ) -> list[tuple[tuple[int, int, int, int], _KeyframeChannelState, np.ndarray]]:
+        h, w = ref_gray.shape[:2]
+        if effective_grid <= 1:
+            return [((0, h, 0, w), root_kf, root_window)]
+        tiles: list[tuple[tuple[int, int, int, int], _KeyframeChannelState, np.ndarray]] = []
+        for y0, y1, x0, x1 in _compute_subgrid_boxes(w, h, effective_grid):
+            sub_ref = np.ascontiguousarray(ref_gray[y0:y1, x0:x1])
+            sub_norm = _normalise_patch(sub_ref)
+            win = cv2.createHanningWindow((x1 - x0, y1 - y0), cv2.CV_32F)
+            tiles.append(((y0, y1, x0, x1), _KeyframeChannelState(sub_ref, sub_norm), win))
+        return tiles
+
+    def _measure_roi(
+        self,
+        crop: np.ndarray,
+        tiles: list[tuple[tuple[int, int, int, int], _KeyframeChannelState, np.ndarray]],
+        effective_grid: int,
+    ) -> tuple[float, float, float, float, bool]:
+        """Measure displacement for an ROI (single patch or spatial median over sub-grid)."""
+        if effective_grid <= 1:
+            _, kf, win = tiles[0]
+            norm_crop = _normalise_patch(crop)
+            dx, dy, resp, promoted = self._measure_channel(kf, crop, norm_crop, win)
+            return dx, dy, resp, (1.0 if resp >= self.min_response else 0.0), promoted
+
+        dx_valid: list[float] = []
+        dy_valid: list[float] = []
+        resp_valid: list[float] = []
+        any_promoted = False
+
+        for (y0, y1, x0, x1), kf, win in tiles:
+            sub_raw = np.ascontiguousarray(crop[y0:y1, x0:x1])
+            if float(np.std(sub_raw)) < self.min_texture_std:
+                continue
+            sub_norm = _normalise_patch(sub_raw)
+            dx_i, dy_i, resp_i, promoted = self._measure_channel(kf, sub_raw, sub_norm, win)
+            if promoted:
+                any_promoted = True
+            if resp_i < self.min_response:
+                continue
+            dx_valid.append(dx_i)
+            dy_valid.append(dy_i)
+            resp_valid.append(resp_i)
+
+        valid_ratio = float(len(dx_valid) / len(tiles)) if tiles else 0.0
+        if valid_ratio < 0.4 or not dx_valid:
+            mean_bad_resp = float(np.median(resp_valid)) if resp_valid else 0.0
+            return float("nan"), float("nan"), mean_bad_resp, valid_ratio, any_promoted
+
+        return (
+            float(np.median(dx_valid)),
+            float(np.median(dy_valid)),
+            float(np.median(resp_valid)),
+            valid_ratio,
+            any_promoted,
+        )
+
+    def _measure_channel(
+        self,
+        channel: _KeyframeChannelState,
+        raw_crop: np.ndarray,
+        norm_crop: np.ndarray,
+        window: np.ndarray,
+    ) -> tuple[float, float, float, bool]:
+        """Measure channel shift and optionally promote keyframe on a clean zero-crossing."""
+        (raw_dx, raw_dy), raw_response = cv2.phaseCorrelate(
+            channel.ref_norm, norm_crop, window
+        )
+        resp = float(np.clip(raw_response, 0.0, 1.0))
+        if not self.adaptive_keyframe:
+            return float(raw_dx), float(raw_dy), resp, False
+
+        total_dx = channel.offset_x + float(raw_dx)
+        total_dy = channel.offset_y + float(raw_dy)
+        channel.frames_since_keyframe += 1
+
+        promoted = False
+        if (
+            channel.frames_since_keyframe >= self.keyframe_interval
+            and resp >= 0.75
+            and math.hypot(float(raw_dx), float(raw_dy)) <= 0.20
+        ):
+            # Promote on near-zero-crossing so illumination drift resets without random-walk accumulation
+            channel.ref = np.ascontiguousarray(raw_crop)
+            channel.ref_norm = norm_crop
+            channel.offset_x += float(raw_dx)
+            channel.offset_y += float(raw_dy)
+            channel.frames_since_keyframe = 0
+            self.keyframe_updates += 1
+            promoted = True
+
+        return total_dx, total_dy, resp, promoted
 
     def recalibrate(self, target_patch: np.ndarray, anchor_patch: np.ndarray) -> None:
         """Replace target and anchor references with newly acquired patches."""
@@ -210,6 +402,7 @@ class PhaseCorrelationTracker:
         self._anchor_ref = new_anchor_ref
         self._target_ref_norm = new_target_ref_norm
         self._anchor_ref_norm = new_anchor_ref_norm
+        self._init_channel_grids()
 
     def process_patches(
         self,
@@ -310,32 +503,60 @@ class PhaseCorrelationTracker:
                 rejection_reason="; ".join(reasons),
             )
 
-        target = _normalise_patch(target_crop)
-        anchor = _normalise_patch(anchor_crop)
-
-        (target_dx, target_dy), target_response = cv2.phaseCorrelate(
-            self._target_ref_norm, target, self._target_window
+        target_dx, target_dy, target_resp, target_patch_ratio, target_promoted = (
+            self._measure_roi(
+                target_crop, self._target_tiles, self._target_effective_grid
+            )
         )
-        (anchor_dx, anchor_dy), anchor_response = cv2.phaseCorrelate(
-            self._anchor_ref_norm, anchor, self._anchor_window
+        anchor_dx, anchor_dy, anchor_resp, anchor_patch_ratio, anchor_promoted = (
+            self._measure_roi(
+                anchor_crop, self._anchor_tiles, self._anchor_effective_grid
+            )
+        )
+        if target_promoted and self._target_effective_grid <= 1:
+            self._target_ref = self._target_kf.ref
+            self._target_ref_norm = self._target_kf.ref_norm
+        if anchor_promoted and self._anchor_effective_grid <= 1:
+            self._anchor_ref = self._anchor_kf.ref
+            self._anchor_ref_norm = self._anchor_kf.ref_norm
+
+        frame_valid_patch_ratio = (
+            float(min(target_patch_ratio, anchor_patch_ratio))
+            if (self._target_effective_grid > 1 or self._anchor_effective_grid > 1)
+            else 1.0
         )
 
-        target_resp = float(np.clip(target_response, 0.0, 1.0))
-        anchor_resp = float(np.clip(anchor_response, 0.0, 1.0))
+        target_grid_ok = (
+            target_patch_ratio >= 0.4
+            if self._target_effective_grid > 1
+            else (target_resp >= self.min_response)
+        )
+        anchor_grid_ok = (
+            anchor_patch_ratio >= 0.4
+            if self._anchor_effective_grid > 1
+            else (anchor_resp >= self.min_response)
+        )
 
-        target_resp_ok = target_resp >= self.min_response
-        anchor_resp_ok = anchor_resp >= self.min_response
-
-        if not (target_resp_ok and anchor_resp_ok):
+        if not (target_grid_ok and anchor_grid_ok):
             reasons = []
-            if not target_resp_ok:
-                reasons.append(
-                    f"target_low_response (response={target_resp:.3f} < {self.min_response:.3f})"
-                )
-            if not anchor_resp_ok:
-                reasons.append(
-                    f"anchor_low_response (response={anchor_resp:.3f} < {self.min_response:.3f})"
-                )
+            if not target_grid_ok:
+                if self._target_effective_grid > 1:
+                    reasons.append(
+                        f"target_multipatch_insufficient (valid_patch_ratio={target_patch_ratio:.2f} < 0.40)"
+                    )
+                else:
+                    reasons.append(
+                        f"target_low_response (response={target_resp:.3f} < {self.min_response:.3f})"
+                    )
+            if not anchor_grid_ok:
+                if self._anchor_effective_grid > 1:
+                    reasons.append(
+                        f"anchor_multipatch_insufficient (valid_patch_ratio={anchor_patch_ratio:.2f} < 0.40)"
+                    )
+                else:
+                    reasons.append(
+                        f"anchor_low_response (response={anchor_resp:.3f} < {self.min_response:.3f})"
+                    )
             return MotionSample(
                 timestamp_s=float(timestamp_s),
                 target_dx_px=float("nan"),
@@ -348,6 +569,7 @@ class PhaseCorrelationTracker:
                 anchor_response=anchor_resp,
                 valid=False,
                 rejection_reason="; ".join(reasons),
+                valid_patch_ratio=frame_valid_patch_ratio,
             )
 
         return MotionSample(
@@ -362,6 +584,7 @@ class PhaseCorrelationTracker:
             anchor_response=anchor_resp,
             valid=True,
             rejection_reason=None,
+            valid_patch_ratio=frame_valid_patch_ratio,
         )
 
     def process(self, frame: np.ndarray, timestamp_s: float) -> MotionSample:

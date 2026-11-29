@@ -109,6 +109,7 @@ function normalizeRollingUpdate(data: any, sessionId: string): RollingUpdate {
     x_metrics: xMetrics,
     y_metrics: yMetrics,
     baseline_assessment: baselineAssessment,
+    scale_calibration: data.scale_calibration ?? null,
     warnings: data.warnings || [],
     timestamp: Date.now(),
   };

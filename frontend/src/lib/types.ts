@@ -5,13 +5,24 @@ export interface ROI {
   height: number;
 }
 
+export interface ScaleCalibration {
+  pixel_distance: number;
+  physical_mm: number;
+  mm_per_px: number;
+  reference_label?: string;
+  point_a?: [number, number] | null;
+  point_b?: [number, number] | null;
+}
+
 export interface Asset {
   asset_id: string;
   name: string;
+  nominal_speed_rpm?: number | null;
   nominal_rpm?: number | null;
   expected_fps?: number | null;
   default_target_roi?: ROI | null;
   default_anchor_roi?: ROI | null;
+  scale_calibration?: ScaleCalibration | null;
   created_at: string;
   baseline_count?: number;
   run_count?: number;
@@ -64,6 +75,9 @@ export interface SpectralMetrics {
   dominant_frequency_hz: number;
   dominant_period_s?: number;
   rms_displacement_px: number;
+  rms_displacement_mm?: number | null;
+  rms_displacement_um?: number | null;
+  estimated_velocity_mm_s?: number | null;
   peak_to_median_db: number;
   second_harmonic_ratio?: number | null;
   signal_quality: "VALID" | "LOW_SIGNAL" | "CONTAMINATED" | string;
@@ -127,6 +141,7 @@ export interface RollingUpdate {
   x_metrics?: SpectralMetrics | null;
   y_metrics?: SpectralMetrics | null;
   baseline_assessment?: BaselineAssessment | null;
+  scale_calibration?: ScaleCalibration | null;
   warnings: string[];
   mean_target_response?: number | null;
   mean_anchor_response?: number | null;
@@ -182,6 +197,7 @@ export interface SessionReport {
   x_metrics?: SpectralMetrics | null;
   y_metrics?: SpectralMetrics | null;
   baseline_assessment?: BaselineAssessment | null;
+  scale_calibration?: ScaleCalibration | null;
   disclosures?: {
     measurement_units: string;
     optical_method: string;

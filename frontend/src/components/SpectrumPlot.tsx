@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState, useMemo } from "react";
+import React, { useState, useMemo, useEffect } from "react";
 import type { SpectralMetrics } from "@/lib/types";
 import { BarChart2, ShieldAlert } from "lucide-react";
 
@@ -10,6 +10,8 @@ interface SpectrumPlotProps {
   baselineFreqHz?: number | null;
   baselineFreqX?: number | null;
   baselineFreqY?: number | null;
+  nominalRpm?: number | null;
+  showHarmonicOrders?: boolean;
   overlayFrequenciesHz?: number[];
   overlayPsd?: number[];
   overlayLabel?: string;
@@ -22,6 +24,8 @@ export const SpectrumPlot: React.FC<SpectrumPlotProps> = ({
   baselineFreqHz,
   baselineFreqX,
   baselineFreqY,
+  nominalRpm = null,
+  showHarmonicOrders,
   overlayFrequenciesHz,
   overlayPsd,
   overlayLabel,
@@ -30,6 +34,12 @@ export const SpectrumPlot: React.FC<SpectrumPlotProps> = ({
   const effectiveBaselineFreqX = baselineFreqHz ?? baselineFreqX ?? null;
   const [useLogScale, setUseLogScale] = useState<boolean>(true);
   const [activeAxis, setActiveAxis] = useState<"both" | "x" | "y">("both");
+  const [ordersEnabled, setOrdersEnabled] = useState<boolean>(
+    showHarmonicOrders ?? (nominalRpm != null && nominalRpm > 0),
+  );
+  const [rpmInput, setRpmInput] = useState<string>(
+    nominalRpm != null && nominalRpm > 0 ? String(nominalRpm) : "",
+  );
   const [hoverCoord, setHoverCoord] = useState<{
     freq: number;
     psdX?: number;
@@ -37,6 +47,26 @@ export const SpectrumPlot: React.FC<SpectrumPlotProps> = ({
     xPx: number;
     yPx: number;
   } | null>(null);
+
+  useEffect(() => {
+    if (showHarmonicOrders !== undefined) {
+      setOrdersEnabled(showHarmonicOrders);
+    }
+  }, [showHarmonicOrders]);
+
+  useEffect(() => {
+    if (nominalRpm != null && nominalRpm > 0) {
+      setRpmInput(String(nominalRpm));
+      if (showHarmonicOrders === undefined) {
+        setOrdersEnabled(true);
+      }
+    } else {
+      setRpmInput("");
+      if (showHarmonicOrders === undefined) {
+        setOrdersEnabled(false);
+      }
+    }
+  }, [nominalRpm, showHarmonicOrders]);
 
   // Extract frequencies and PSD arrays
   const freqs = xMetrics?.frequencies || yMetrics?.frequencies || [];
@@ -143,6 +173,28 @@ export const SpectrumPlot: React.FC<SpectrumPlotProps> = ({
   const usableEdgeX = scaleX(usableMaxHz);
   const nyquistEdgeX = scaleX(nyquistHz);
 
+  const parsedRpm = useMemo(() => {
+    const val = Number(rpmInput);
+    return Number.isFinite(val) && val > 0 ? val : 0;
+  }, [rpmInput]);
+
+  const harmonicOrders = useMemo(() => {
+    if (!ordersEnabled || parsedRpm <= 0) return [];
+    const f1 = parsedRpm / 60.0;
+    return [1, 2, 3, 4]
+      .map((order) => {
+        const freqHz = order * f1;
+        return {
+          order,
+          freqHz,
+          label: `${order}X ${freqHz.toFixed(1)}Hz`,
+          inRollOff: freqHz > usableMaxHz,
+          color: order % 2 === 1 ? "#A78BFA" : "#F59E0B",
+        };
+      })
+      .filter((item) => item.freqHz > 0 && item.freqHz <= nyquistHz);
+  }, [ordersEnabled, parsedRpm, usableMaxHz, nyquistHz]);
+
   // Mouse hover event on SVG
   const handleSvgMouseMove = (e: React.MouseEvent<SVGSVGElement>) => {
     if (freqs.length === 0) return;
@@ -195,7 +247,40 @@ export const SpectrumPlot: React.FC<SpectrumPlotProps> = ({
           )}
         </div>
 
-        <div className="flex items-center gap-2 font-mono text-[11px]">
+        <div className="flex flex-wrap items-center gap-2 font-mono text-[11px]">
+          {/* Kinematic RPM & Harmonic Orders (1X–4X) */}
+          <div className="flex items-center gap-1 bg-[#131B26] border border-white/10 rounded p-0.5">
+            <button
+              type="button"
+              data-testid="toggle-harmonic-orders"
+              onClick={() => setOrdersEnabled((v) => !v)}
+              className={`px-2 py-0.5 rounded transition ${
+                ordersEnabled
+                  ? "bg-violet-500/25 text-violet-200 border border-violet-400/60 font-semibold"
+                  : "text-slate-400 hover:text-white border border-transparent"
+              }`}
+            >
+              Orders (1X–4X)
+            </button>
+            <input
+              type="number"
+              min="1"
+              step="1"
+              data-testid="input-spectrum-rpm"
+              value={rpmInput}
+              onChange={(e) => {
+                const next = e.target.value;
+                setRpmInput(next);
+                if (Number(next) > 0 && !ordersEnabled) {
+                  setOrdersEnabled(true);
+                }
+              }}
+              placeholder="RPM"
+              aria-label="Shaft speed RPM"
+              className="w-16 bg-[#070A0F] border border-white/10 rounded px-1.5 py-0.5 text-right text-slate-200 placeholder:text-slate-600 focus:outline-none focus:border-violet-400/60 tabular-nums"
+            />
+          </div>
+
           {/* Axis visibility toggle */}
           <div className="flex items-center bg-[#131B26] border border-white/10 rounded p-0.5">
             <button
@@ -464,6 +549,64 @@ export const SpectrumPlot: React.FC<SpectrumPlotProps> = ({
                 </text>
               </g>
             )}
+
+          {/* Harmonic order markers (1X–4X shaft orders from RPM) */}
+          {harmonicOrders.map((ord) => {
+            const x = scaleX(ord.freqHz);
+            const pillW = Math.max(48, ord.label.length * 5.2 + 8);
+            const pillH = 13;
+            const pillY = padding.top + (ord.order % 2 === 1 ? 2 : 17);
+            const pillX = Math.max(
+              padding.left + 2,
+              Math.min(padding.left + innerW - pillW - 2, x - pillW / 2),
+            );
+            const lineOpacity = ord.inRollOff ? 0.3 : 0.78;
+            const pillOpacity = ord.inRollOff ? 0.42 : 0.96;
+
+            return (
+              <g
+                key={`order-${ord.order}`}
+                data-testid={`harmonic-order-${ord.order}x`}
+              >
+                <title>
+                  {`${ord.label}${ord.inRollOff ? " (Inside near-Nyquist roll-off margin)" : ""}`}
+                </title>
+                <line
+                  x1={x}
+                  y1={padding.top}
+                  x2={x}
+                  y2={padding.top + innerH}
+                  stroke={ord.color}
+                  strokeWidth="1.25"
+                  strokeDasharray="3 3"
+                  opacity={lineOpacity}
+                />
+                <rect
+                  x={pillX}
+                  y={pillY}
+                  width={pillW}
+                  height={pillH}
+                  rx="2.5"
+                  fill="rgba(7, 10, 15, 0.92)"
+                  stroke={ord.color}
+                  strokeWidth="0.9"
+                  opacity={pillOpacity}
+                />
+                <text
+                  x={pillX + pillW / 2}
+                  y={pillY + 9.5}
+                  textAnchor="middle"
+                  fill={ord.color}
+                  fontSize="7.5"
+                  fontWeight="bold"
+                  fontFamily="var(--font-mono)"
+                  opacity={pillOpacity}
+                >
+                  {ord.label}
+                </text>
+              </g>
+            );
+          })}
 
           {/* Baseline reference marker (if asset baseline provided) */}
           {effectiveBaselineFreqX != null &&

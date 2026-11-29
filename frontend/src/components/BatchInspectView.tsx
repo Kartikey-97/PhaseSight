@@ -1,8 +1,14 @@
 "use client";
 
 import React, { useState, useEffect, useCallback } from "react";
-import type { Asset, Preset, ROI, VideoPreview } from "@/lib/types";
+import type { Asset, Preset, ROI, ScaleCalibration, VideoPreview } from "@/lib/types";
 import { api } from "@/lib/api";
+import {
+  CALIBRATION_DISCLOSURE,
+  formatPeakVelocity,
+  formatPhysicalRms,
+  formatScaleBadge,
+} from "@/lib/calibration";
 import { RoiInteractiveCanvas } from "./RoiInteractiveCanvas";
 import { OscilloscopeCanvas } from "./OscilloscopeCanvas";
 import { SpectrumPlot } from "./SpectrumPlot";
@@ -39,15 +45,48 @@ export const BatchInspectView: React.FC<BatchInspectViewProps> = ({
   const [anchorRoi, setAnchorRoi] = useState<ROI>({ x: 60, y: 100, width: 160, height: 160 });
   const [fpsOverride, setFpsOverride] = useState<number | null>(null);
   const [nperseg, setNperseg] = useState<number>(256);
+  const [scaleCalibration, setScaleCalibration] = useState<ScaleCalibration | null>(
+    activeAsset?.scale_calibration ?? null,
+  );
 
   const [isAnalyzing, setIsAnalyzing] = useState<boolean>(false);
   const [analysisResult, setAnalysisResult] = useState<any | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
-  // Sync activeAsset
+  // Sync activeAsset and persisted scale calibration
   useEffect(() => {
-    if (activeAsset?.asset_id) setSelectedAssetId(activeAsset.asset_id);
+    if (activeAsset?.asset_id) {
+      setSelectedAssetId(activeAsset.asset_id);
+      setScaleCalibration(activeAsset.scale_calibration ?? null);
+    } else if (!selectedAssetId) {
+      setScaleCalibration(null);
+    }
   }, [activeAsset]);
+
+  useEffect(() => {
+    if (!selectedAssetId) {
+      setScaleCalibration(null);
+      return;
+    }
+    const found = assets.find((a) => a.asset_id === selectedAssetId);
+    if (found) {
+      setScaleCalibration(found.scale_calibration ?? null);
+    }
+  }, [selectedAssetId, assets]);
+
+  const handleScaleCalibrationChange = useCallback(
+    async (cal: ScaleCalibration | null) => {
+      setScaleCalibration(cal);
+      if (selectedAssetId) {
+        try {
+          await api.updateAsset(selectedAssetId, { scale_calibration: cal });
+        } catch (err: any) {
+          setErrorMessage(err.message || "Failed to persist asset scale calibration");
+        }
+      }
+    },
+    [selectedAssetId],
+  );
 
   // Load presets on mount
   useEffect(() => {
@@ -147,6 +186,7 @@ export const BatchInspectView: React.FC<BatchInspectViewProps> = ({
         asset_id: selectedAssetId || null,
         fps_override: fpsOverride,
         nperseg,
+        scale_calibration: scaleCalibration,
       });
 
       setAnalysisResult(res);
@@ -362,6 +402,8 @@ export const BatchInspectView: React.FC<BatchInspectViewProps> = ({
             anchorRoi={anchorRoi}
             onTargetRoiChange={setTargetRoi}
             onAnchorRoiChange={setAnchorRoi}
+            scaleCalibration={scaleCalibration}
+            onScaleCalibrationChange={handleScaleCalibrationChange}
             presetId={uploadedFile ? null : (selectedPresetId || null)}
             uploadId={uploadedFile ? (previewData?.upload_id || null) : null}
             isStreaming={isAnalyzing}
@@ -417,6 +459,19 @@ export const BatchInspectView: React.FC<BatchInspectViewProps> = ({
                     Run ID: {analysisResult.run_id}
                   </span>
                 </div>
+                {formatScaleBadge(
+                  analysisResult.scale_calibration ??
+                    analysisResult.summary?.scale_calibration ??
+                    scaleCalibration,
+                ) && (
+                  <div className="px-2 py-0.5 rounded bg-emerald-950/40 border border-emerald-700/60 text-emerald-300 text-[10px] font-mono w-fit">
+                    {formatScaleBadge(
+                      analysisResult.scale_calibration ??
+                        analysisResult.summary?.scale_calibration ??
+                        scaleCalibration,
+                    )}
+                  </div>
+                )}
 
                 <div className="grid grid-cols-3 gap-2 font-mono text-xs">
                   <div className="p-2 bg-[#131B26] rounded">
@@ -472,6 +527,24 @@ export const BatchInspectView: React.FC<BatchInspectViewProps> = ({
                         : "--"}
                     </span>
                   </div>
+                  {(() => {
+                    const activeScale =
+                      analysisResult.scale_calibration ??
+                      analysisResult.summary?.scale_calibration ??
+                      scaleCalibration;
+                    const physRms = formatPhysicalRms(analysisResult.x_metrics, activeScale);
+                    const peakVel = formatPeakVelocity(analysisResult.x_metrics, activeScale);
+                    if (!physRms && !peakVel) return null;
+                    return (
+                      <div className="flex justify-between text-[10px] text-emerald-300">
+                        <span className="text-emerald-400/80">Physical:</span>
+                        <span className="tabular-nums">
+                          {physRms}
+                          {peakVel ? ` · ${peakVel}` : ""}
+                        </span>
+                      </div>
+                    );
+                  })()}
                   <div className="flex justify-between text-[11px]">
                     <span className="text-slate-400">Prominence:</span>
                     <span className="tabular-nums">
@@ -512,6 +585,24 @@ export const BatchInspectView: React.FC<BatchInspectViewProps> = ({
                         : "--"}
                     </span>
                   </div>
+                  {(() => {
+                    const activeScale =
+                      analysisResult.scale_calibration ??
+                      analysisResult.summary?.scale_calibration ??
+                      scaleCalibration;
+                    const physRms = formatPhysicalRms(analysisResult.y_metrics, activeScale);
+                    const peakVel = formatPeakVelocity(analysisResult.y_metrics, activeScale);
+                    if (!physRms && !peakVel) return null;
+                    return (
+                      <div className="flex justify-between text-[10px] text-emerald-300">
+                        <span className="text-emerald-400/80">Physical:</span>
+                        <span className="tabular-nums">
+                          {physRms}
+                          {peakVel ? ` · ${peakVel}` : ""}
+                        </span>
+                      </div>
+                    );
+                  })()}
                   <div className="flex justify-between text-[11px]">
                     <span className="text-slate-400">Prominence:</span>
                     <span className="tabular-nums">
@@ -522,6 +613,14 @@ export const BatchInspectView: React.FC<BatchInspectViewProps> = ({
                   </div>
                 </div>
               </div>
+
+              {(analysisResult.scale_calibration ??
+                analysisResult.summary?.scale_calibration ??
+                scaleCalibration) && (
+                <p className="text-[10px] font-mono text-emerald-300/80 px-1">
+                  * {CALIBRATION_DISCLOSURE}.
+                </p>
+              )}
 
               {/* Baseline Assessment (if available) */}
               {analysisResult.baseline_assessment && (
@@ -603,6 +702,13 @@ export const BatchInspectView: React.FC<BatchInspectViewProps> = ({
           <SpectrumPlot
             xMetrics={plotXMetrics}
             yMetrics={plotYMetrics}
+            nominalRpm={
+              assets.find((a) => a.asset_id === selectedAssetId)?.nominal_speed_rpm ??
+              assets.find((a) => a.asset_id === selectedAssetId)?.nominal_rpm ??
+              activeAsset?.nominal_speed_rpm ??
+              activeAsset?.nominal_rpm ??
+              null
+            }
             height={220}
           />
         </div>

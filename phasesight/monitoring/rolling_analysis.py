@@ -1,11 +1,13 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from typing import Any
 import numpy as np
 
 from phasesight.analysis import (
     analyse_displacement,
     classify_signal_quality,
+    compute_calibrated_axis_metrics,
     is_anchor_contaminated,
 )
 from phasesight.baseline import BaselineRecord, evaluate_run_against_baseline
@@ -28,6 +30,9 @@ class RollingAxisMetrics:
     anchor_dominant_frequency_hz: float | None
     anchor_peak_to_median_db: float | None
     target_dominant_frequency_hz: float | None
+    rms_displacement_mm: float | None = None
+    rms_displacement_um: float | None = None
+    estimated_velocity_mm_s: float | None = None
 
 
 @dataclass(frozen=True)
@@ -57,6 +62,7 @@ class RollingAnalysisResult:
     should_reset_buffer: bool
     mean_target_response: float | None = None
     mean_anchor_response: float | None = None
+    scale_calibration: dict[str, Any] | None = None
 
 
 def select_adaptive_nperseg(
@@ -104,6 +110,7 @@ def analyze_rolling_window(
     target_roi: ROI | None = None,
     anchor_roi: ROI | None = None,
     baseline: BaselineRecord | None = None,
+    scale_calibration: dict[str, Any] | None = None,
 ) -> RollingAnalysisResult:
     """Analyze a rolling window of motion samples into online vibration metrics."""
     warnings: list[str] = []
@@ -496,6 +503,19 @@ def analyze_rolling_window(
     x_sig_qual = "CONTAMINATED" if x_contam else x_qual
     y_sig_qual = "CONTAMINATED" if y_contam else y_qual
 
+    x_cal = compute_calibrated_axis_metrics(
+        float(rel_x_res.rms_px),
+        float(rel_x_res.dominant_frequency_hz),
+        x_sig_qual,
+        scale_calibration,
+    )
+    y_cal = compute_calibrated_axis_metrics(
+        float(rel_y_res.rms_px),
+        float(rel_y_res.dominant_frequency_hz),
+        y_sig_qual,
+        scale_calibration,
+    )
+
     x_metrics = RollingAxisMetrics(
         available=True,
         dominant_frequency_hz=float(rel_x_res.dominant_frequency_hz),
@@ -509,6 +529,9 @@ def analyze_rolling_window(
         anchor_dominant_frequency_hz=float(anc_x_res.dominant_frequency_hz),
         anchor_peak_to_median_db=float(anc_x_res.peak_to_median_db),
         target_dominant_frequency_hz=float(tgt_x_res.dominant_frequency_hz),
+        rms_displacement_mm=x_cal["rms_displacement_mm"],
+        rms_displacement_um=x_cal["rms_displacement_um"],
+        estimated_velocity_mm_s=x_cal["estimated_velocity_mm_s"],
     )
 
     y_metrics = RollingAxisMetrics(
@@ -524,6 +547,9 @@ def analyze_rolling_window(
         anchor_dominant_frequency_hz=float(anc_y_res.dominant_frequency_hz),
         anchor_peak_to_median_db=float(anc_y_res.peak_to_median_db),
         target_dominant_frequency_hz=float(tgt_y_res.dominant_frequency_hz),
+        rms_displacement_mm=y_cal["rms_displacement_mm"],
+        rms_displacement_um=y_cal["rms_displacement_um"],
+        estimated_velocity_mm_s=y_cal["estimated_velocity_mm_s"],
     )
 
     if buffer_filled < 2 * nperseg:
@@ -623,4 +649,5 @@ def analyze_rolling_window(
         should_reset_buffer=False,
         mean_target_response=mean_target_resp,
         mean_anchor_response=mean_anchor_resp,
+        scale_calibration=scale_calibration,
     )

@@ -57,6 +57,23 @@ class HealthResponse(BaseModel):
     run_count: int
 
 
+class ScaleCalibration(BaseModel):
+    pixel_distance: float = Field(..., gt=0)
+    physical_mm: float = Field(..., gt=0)
+    mm_per_px: float | None = Field(default=None, gt=0)
+    reference_label: str = "2-Point Fiducial"
+    point_a: tuple[float, float] | None = None
+    point_b: tuple[float, float] | None = None
+
+    @model_validator(mode="after")
+    def finalize_scale(self) -> "ScaleCalibration":
+        if self.mm_per_px is None:
+            self.mm_per_px = float(self.physical_mm) / float(self.pixel_distance)
+        cleaned_label = (self.reference_label or "").strip()
+        self.reference_label = cleaned_label or "2-Point Fiducial"
+        return self
+
+
 class AssetCreateRequest(BaseModel):
     name: str
     target_roi: ROISchema | None = None
@@ -67,7 +84,7 @@ class AssetCreateRequest(BaseModel):
     description: str = ""
     nominal_speed_rpm: float | None = None
     nominal_rpm: float | None = None
-    scale_calibration: dict[str, Any] | None = None
+    scale_calibration: ScaleCalibration | None = None
     asset_id: str | None = None
 
     @model_validator(mode="after")
@@ -76,6 +93,23 @@ class AssetCreateRequest(BaseModel):
         a = self.anchor_roi or self.default_anchor_roi or ROISchema(x=60, y=100, width=160, height=160)
         self.target_roi = t
         self.anchor_roi = a
+        if self.nominal_speed_rpm is None and self.nominal_rpm is not None:
+            self.nominal_speed_rpm = self.nominal_rpm
+        return self
+
+
+class AssetUpdateRequest(BaseModel):
+    name: str | None = None
+    description: str | None = None
+    nominal_speed_rpm: float | None = None
+    nominal_rpm: float | None = None
+    target_roi: ROISchema | None = None
+    anchor_roi: ROISchema | None = None
+    expected_fps: float | None = None
+    scale_calibration: ScaleCalibration | None = None
+
+    @model_validator(mode="after")
+    def resolve_rpm(self) -> "AssetUpdateRequest":
         if self.nominal_speed_rpm is None and self.nominal_rpm is not None:
             self.nominal_speed_rpm = self.nominal_rpm
         return self
@@ -92,7 +126,7 @@ class AssetResponse(BaseModel):
     anchor_roi: dict[str, int]
     default_anchor_roi: dict[str, int] | None = None
     expected_fps: float = 60.0
-    scale_calibration: dict[str, Any] | None = None
+    scale_calibration: ScaleCalibration | None = None
     created_at: str = ""
     updated_at: str = ""
     active_baseline: dict[str, Any] | None = None
@@ -200,11 +234,17 @@ class BaselineBuildRequest(BaseModel):
     notes: str = ""
 
 
+class StreamSnapshotRequest(BaseModel):
+    stream_url: str
+    timeout_s: float = Field(default=5.0, ge=0.5, le=20.0)
+
+
 class SessionStartRequest(BaseModel):
     session_id: str | None = None
-    source_type: str = "video_replay"  # "video_replay" | "browser_webcam"
+    source_type: str = "video_replay"  # "video_replay" | "browser_webcam" | "rtsp_stream"
     preset_id: str | None = None
     upload_id: str | None = None
+    stream_url: str | None = None
     target_roi: ROISchema
     anchor_roi: ROISchema
     expected_fps: float = 30.0
@@ -215,6 +255,7 @@ class SessionStartRequest(BaseModel):
     nperseg_override: int | None = None
     asset_id: str | None = None
     min_texture_std: float = Field(default=2.0, ge=2.0)
+    scale_calibration: ScaleCalibration | None = None
 
 
 class SessionStopResponse(BaseModel):

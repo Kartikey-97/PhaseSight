@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+import math
+from typing import Any
 
 import numpy as np
 from scipy import signal
@@ -18,6 +20,59 @@ class SpectrumResult:
     sampling_rate_hz: float
     frequency_resolution_hz: float
     sample_count: int
+
+
+def resolve_mm_per_px(scale_calibration: dict[str, Any] | None) -> float | None:
+    """Extract a validated positive mm_per_px scale factor from a calibration payload."""
+    if not isinstance(scale_calibration, dict):
+        return None
+    raw_mm_per_px = scale_calibration.get("mm_per_px")
+    if raw_mm_per_px is None:
+        pix = scale_calibration.get("pixel_distance")
+        phys = scale_calibration.get("physical_mm")
+        if pix is not None and phys is not None and float(pix) > 0 and float(phys) > 0:
+            raw_mm_per_px = float(phys) / float(pix)
+    if raw_mm_per_px is None:
+        return None
+    val = float(raw_mm_per_px)
+    if not math.isfinite(val) or val <= 0.0:
+        return None
+    return val
+
+
+def compute_calibrated_axis_metrics(
+    rms_displacement_px: float | None,
+    dominant_frequency_hz: float | None,
+    signal_quality: str | None,
+    scale_calibration: dict[str, Any] | None,
+) -> dict[str, float | None]:
+    """Convert pixel RMS to physical mm/um and estimate narrowband peak velocity (mm/s) when VALID."""
+    mm_per_px = resolve_mm_per_px(scale_calibration)
+    if mm_per_px is None or rms_displacement_px is None or not math.isfinite(float(rms_displacement_px)):
+        return {
+            "rms_displacement_mm": None,
+            "rms_displacement_um": None,
+            "estimated_velocity_mm_s": None,
+        }
+
+    rms_mm = float(rms_displacement_px) * mm_per_px
+    rms_um = rms_mm * 1000.0
+    est_vel_mm_s: float | None = None
+    if (
+        signal_quality == "VALID"
+        and dominant_frequency_hz is not None
+        and math.isfinite(float(dominant_frequency_hz))
+        and float(dominant_frequency_hz) > 0.0
+    ):
+        est_vel_mm_s = float(
+            2.0 * math.pi * float(dominant_frequency_hz) * (math.sqrt(2.0) * rms_mm)
+        )
+
+    return {
+        "rms_displacement_mm": rms_mm,
+        "rms_displacement_um": rms_um,
+        "estimated_velocity_mm_s": est_vel_mm_s,
+    }
 
 
 def classify_signal_quality(

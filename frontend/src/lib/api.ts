@@ -7,6 +7,7 @@ import type {
   Preset,
   ROI,
   RunItem,
+  ScaleCalibration,
   SessionReport,
   VideoPreview,
 } from "./types";
@@ -60,9 +61,26 @@ export const api = {
     expected_fps?: number | null;
     default_target_roi?: ROI | null;
     default_anchor_roi?: ROI | null;
+    scale_calibration?: ScaleCalibration | null;
   }) =>
     request<Asset>("/api/v1/assets", {
       method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(data),
+    }),
+  updateAsset: (
+    assetId: string,
+    data: {
+      name?: string;
+      nominal_rpm?: number | null;
+      expected_fps?: number | null;
+      target_roi?: ROI | null;
+      anchor_roi?: ROI | null;
+      scale_calibration?: ScaleCalibration | null;
+    },
+  ) =>
+    request<Asset>(`/api/v1/assets/${assetId}`, {
+      method: "PATCH",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(data),
     }),
@@ -102,6 +120,12 @@ export const api = {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(data),
     }),
+  grabStreamSnapshot: (data: { stream_url: string; timeout_s?: number }) =>
+    request<VideoPreview>("/api/v1/videos/stream-snapshot", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(data),
+    }),
 
   // Sessions
   getActiveSession: async () => {
@@ -115,18 +139,20 @@ export const api = {
   getSession: (sessionId: string) =>
     request<any>(`/api/v1/sessions/${sessionId}`),
   startSession: (data: {
-    source_type: "browser_webcam" | "video_replay";
+    source_type: "browser_webcam" | "video_replay" | "rtsp_stream";
     target_roi: ROI;
     anchor_roi: ROI;
     asset_id?: string | null;
     preset_id?: string | null;
     upload_id?: string | null;
+    stream_url?: string | null;
     playback_rate?: number;
     loop?: boolean;
     fps_override?: number | null;
     nperseg?: number;
     min_texture_std?: number;
     min_response?: number;
+    scale_calibration?: ScaleCalibration | null;
   }) =>
     request<any>("/api/v1/sessions", {
       method: "POST",
@@ -160,6 +186,7 @@ export const api = {
     asset_id?: string | null;
     fps_override?: number | null;
     nperseg?: number;
+    scale_calibration?: ScaleCalibration | null;
   }) => {
     if (data.file) {
       const fd = new FormData();
@@ -169,6 +196,9 @@ export const api = {
       if (data.asset_id) fd.append("asset_id", data.asset_id);
       if (data.fps_override) fd.append("fps_override", String(data.fps_override));
       if (data.nperseg) fd.append("nperseg", String(data.nperseg));
+      if (data.scale_calibration) {
+        fd.append("scale_calibration", JSON.stringify(data.scale_calibration));
+      }
       return request<any>("/api/v1/runs/analyze", {
         method: "POST",
         body: fd,
@@ -185,6 +215,7 @@ export const api = {
         asset_id: data.asset_id,
         fps_override: data.fps_override,
         nperseg: data.nperseg,
+        scale_calibration: data.scale_calibration ?? null,
       }),
     });
   },

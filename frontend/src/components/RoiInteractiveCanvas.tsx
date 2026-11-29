@@ -1,10 +1,10 @@
 "use client";
 
 import React, { useEffect, useRef, useState, useCallback } from "react";
-import type { CheckROIsResult, ROI } from "@/lib/types";
+import type { CheckROIsResult, ROI, ScaleCalibration } from "@/lib/types";
 import { api } from "@/lib/api";
 import { API_BASE } from "@/lib/config";
-import { Crosshair, Move, ShieldCheck, AlertTriangle } from "lucide-react";
+import { Crosshair, Move, Ruler, ShieldCheck, AlertTriangle, X } from "lucide-react";
 
 interface RoiInteractiveCanvasProps {
   // Source inputs
@@ -21,6 +21,10 @@ interface RoiInteractiveCanvasProps {
   onTargetRoiChange: (roi: ROI) => void;
   onAnchorRoiChange: (roi: ROI) => void;
 
+  // Optional 2-point co-planar scale calibration
+  scaleCalibration?: ScaleCalibration | null;
+  onScaleCalibrationChange?: (cal: ScaleCalibration | null) => void;
+
   // Video context for server checks
   presetId?: string | null;
   uploadId?: string | null;
@@ -28,8 +32,34 @@ interface RoiInteractiveCanvasProps {
   onTextureChange?: (stats: { targetStd: number | null; anchorStd: number | null }) => void;
 }
 
-type InteractionMode = "target" | "anchor" | "adjust";
+type InteractionMode = "target" | "anchor" | "adjust" | "calibrate";
 type DragHandle = "tl" | "tr" | "bl" | "br" | "move" | null;
+
+function computeGrayscalePatchStd(
+  ctx: CanvasRenderingContext2D,
+  roi: ROI,
+  maxWidth: number,
+  maxHeight: number,
+): number | null {
+  const rx = Math.max(0, Math.min(maxWidth - 1, Math.floor(roi.x)));
+  const ry = Math.max(0, Math.min(maxHeight - 1, Math.floor(roi.y)));
+  const tw = Math.max(1, Math.min(maxWidth - rx, Math.floor(roi.width)));
+  const th = Math.max(1, Math.min(maxHeight - ry, Math.floor(roi.height)));
+  if (tw <= 0 || th <= 0) return null;
+  const imgData = ctx.getImageData(rx, ry, tw, th).data;
+  const n = tw * th;
+  if (n <= 0) return null;
+  let sum = 0;
+  let sumSq = 0;
+  for (let i = 0; i < imgData.length; i += 4) {
+    const g = 0.299 * imgData[i] + 0.587 * imgData[i + 1] + 0.114 * imgData[i + 2];
+    sum += g;
+    sumSq += g * g;
+  }
+  const mean = sum / n;
+  const variance = Math.max(0, sumSq / n - mean * mean);
+  return Math.sqrt(variance);
+}
 
 export const RoiInteractiveCanvas: React.FC<RoiInteractiveCanvasProps> = ({
   videoRef,
@@ -42,6 +72,8 @@ export const RoiInteractiveCanvas: React.FC<RoiInteractiveCanvasProps> = ({
   anchorRoi,
   onTargetRoiChange,
   onAnchorRoiChange,
+  scaleCalibration = null,
+  onScaleCalibrationChange,
   presetId,
   uploadId,
   isStreaming = false,
@@ -62,6 +94,36 @@ export const RoiInteractiveCanvas: React.FC<RoiInteractiveCanvasProps> = ({
   const [anchorStd, setAnchorStd] = useState<number | null>(null);
   const [serverCheckResult, setServerCheckResult] = useState<CheckROIsResult | null>(null);
   const [isMjpegStalled, setIsMjpegStalled] = useState(false);
+
+  // Two-point fiducial scale calibration tool state
+  const [calPointA, setCalPointA] = useState<[number, number] | null>(
+    scaleCalibration?.point_a ?? null,
+  );
+  const [calPointB, setCalPointB] = useState<[number, number] | null>(
+    scaleCalibration?.point_b ?? null,
+  );
+  const [calHoveredPt, setCalHoveredPt] = useState<[number, number] | null>(null);
+  const [calPhysicalMm, setCalPhysicalMm] = useState<string>(
+    scaleCalibration?.physical_mm ? String(scaleCalibration.physical_mm) : "25.0",
+  );
+  const [calLabel, setCalLabel] = useState<string>(
+    scaleCalibration?.reference_label || "2-Point Fiducial",
+  );
+  const [calShowInput, setCalShowInput] = useState<boolean>(false);
+
+  useEffect(() => {
+    if (!scaleCalibration) {
+      if (!calShowInput && mode !== "calibrate") {
+        setCalPointA(null);
+        setCalPointB(null);
+      }
+      return;
+    }
+    if (scaleCalibration.point_a) setCalPointA(scaleCalibration.point_a);
+    if (scaleCalibration.point_b) setCalPointB(scaleCalibration.point_b);
+    setCalPhysicalMm(String(scaleCalibration.physical_mm));
+    setCalLabel(scaleCalibration.reference_label || "2-Point Fiducial");
+  }, [scaleCalibration]);
 
   useEffect(() => {
     onTextureChange?.({ targetStd, anchorStd });
@@ -138,33 +200,49 @@ export const RoiInteractiveCanvas: React.FC<RoiInteractiveCanvasProps> = ({
     const interval = setInterval(() => {
       const video = videoRef?.current;
       if (!video || video.readyState < 2) return;
-      calcCanvas.width = video.videoWidth || nativeWidth || 1280;
-      calcCanvas.height = video.videoHeight || nativeHeight || 720;
-      calcCtx.drawImage(video, 0, 0, calcCanvas.width, calcCanvas.height);
+      const w = video.videoWidth || nativeWidth || 1280;
+      const h = video.videoHeight || nativeHeight || 720;
+      calcCanvas.width = w;
+      calcCanvas.height = h;
+      calcCtx.drawImage(video, 0, 0, w, h);
 
-      const computeStd = (roi: ROI) => {
-        const tw = Math.max(1, Math.floor(roi.width));
-        const th = Math.max(1, Math.floor(roi.height));
-        const imgData = calcCtx.getImageData(Math.floor(roi.x), Math.floor(roi.y), tw, th).data;
-        let sum = 0;
-        let sumSq = 0;
-        const n = tw * th;
-        for (let i = 0; i < imgData.length; i += 4) {
-          const g = 0.299 * imgData[i] + 0.587 * imgData[i + 1] + 0.114 * imgData[i + 2];
-          sum += g;
-          sumSq += g * g;
-        }
-        const mean = sum / n;
-        const variance = Math.max(0, sumSq / n - mean * mean);
-        return Math.sqrt(variance);
-      };
-
-      setTargetStd(Math.round(computeStd(targetRoi) * 10) / 10);
-      setAnchorStd(Math.round(computeStd(anchorRoi) * 10) / 10);
+      const tStd = computeGrayscalePatchStd(calcCtx, targetRoi, w, h);
+      const aStd = computeGrayscalePatchStd(calcCtx, anchorRoi, w, h);
+      setTargetStd(tStd !== null ? Math.round(tStd * 10) / 10 : null);
+      setAnchorStd(aStd !== null ? Math.round(aStd * 10) / 10 : null);
     }, 250);
 
     return () => clearInterval(interval);
   }, [videoRef, isCameraActive, nativeWidth, nativeHeight, targetRoi, anchorRoi, isStreaming]);
+
+  // Client-side texture computation on RTSP/stream snapshot preview images (when no preset/upload ID)
+  useEffect(() => {
+    if (isStreaming || isCameraActive || presetId || uploadId || !previewImageBase64) return;
+    let cancelled = false;
+    const img = new Image();
+    img.onload = () => {
+      if (cancelled) return;
+      const w = img.naturalWidth || nativeWidth || 1280;
+      const h = img.naturalHeight || nativeHeight || 720;
+      const calcCanvas = document.createElement("canvas");
+      calcCanvas.width = w;
+      calcCanvas.height = h;
+      const calcCtx = calcCanvas.getContext("2d", { willReadFrequently: true });
+      if (!calcCtx) return;
+      calcCtx.drawImage(img, 0, 0, w, h);
+      const tStd = computeGrayscalePatchStd(calcCtx, targetRoi, w, h);
+      const aStd = computeGrayscalePatchStd(calcCtx, anchorRoi, w, h);
+      setTargetStd(tStd !== null ? Math.round(tStd * 10) / 10 : null);
+      setAnchorStd(aStd !== null ? Math.round(aStd * 10) / 10 : null);
+    };
+    img.src = previewImageBase64.startsWith("data:")
+      ? previewImageBase64
+      : `data:image/png;base64,${previewImageBase64}`;
+
+    return () => {
+      cancelled = true;
+    };
+  }, [previewImageBase64, isCameraActive, presetId, uploadId, nativeWidth, nativeHeight, targetRoi, anchorRoi, isStreaming]);
 
   // Coordinate transforms
   const getScale = useCallback(() => {
@@ -222,6 +300,22 @@ export const RoiInteractiveCanvas: React.FC<RoiInteractiveCanvasProps> = ({
     if (isStreaming) return;
     const pt = clientToNative(e.clientX, e.clientY);
 
+    if (mode === "calibrate") {
+      if (!calPointA || (calPointA && calPointB)) {
+        setCalPointA([pt.x, pt.y]);
+        setCalPointB(null);
+        setCalHoveredPt([pt.x, pt.y]);
+        setCalShowInput(false);
+      } else {
+        const dist = Math.hypot(pt.x - calPointA[0], pt.y - calPointA[1]);
+        if (dist < 2) return;
+        setCalPointB([pt.x, pt.y]);
+        setCalHoveredPt(null);
+        setCalShowInput(true);
+      }
+      return;
+    }
+
     if (mode === "target" || mode === "anchor") {
       setActiveBox(mode);
       setActiveHandle("br");
@@ -257,7 +351,13 @@ export const RoiInteractiveCanvas: React.FC<RoiInteractiveCanvasProps> = ({
   };
 
   const handleMouseMove = (e: React.MouseEvent) => {
-    if (!activeBox || !activeHandle || !dragStart || !initialRoi || isStreaming) return;
+    if (isStreaming) return;
+    if (mode === "calibrate" && calPointA && !calPointB) {
+      const pt = clientToNative(e.clientX, e.clientY);
+      setCalHoveredPt([pt.x, pt.y]);
+      return;
+    }
+    if (!activeBox || !activeHandle || !dragStart || !initialRoi) return;
     const pt = clientToNative(e.clientX, e.clientY);
     const dx = pt.x - dragStart.x;
     const dy = pt.y - dragStart.y;
@@ -472,6 +572,72 @@ export const RoiInteractiveCanvas: React.FC<RoiInteractiveCanvasProps> = ({
       anchorStd,
       activeBox === "anchor" || mode === "anchor"
     );
+
+    // Draw 2-point fiducial scale ruler if active or in progress
+    const drawPtA =
+      mode === "calibrate" || calShowInput
+        ? calPointA
+        : scaleCalibration?.point_a ?? null;
+    const drawPtB =
+      mode === "calibrate" || calShowInput
+        ? calPointB ?? calHoveredPt
+        : scaleCalibration?.point_b ?? null;
+
+    if (drawPtA && !drawPtB) {
+      const ax = drawPtA[0] * scaleX;
+      const ay = drawPtA[1] * scaleY;
+      ctx.fillStyle = "#34D399";
+      ctx.beginPath();
+      ctx.arc(ax, ay, 5, 0, Math.PI * 2);
+      ctx.fill();
+    } else if (drawPtA && drawPtB) {
+      const ax = drawPtA[0] * scaleX;
+      const ay = drawPtA[1] * scaleY;
+      const bx = drawPtB[0] * scaleX;
+      const by = drawPtB[1] * scaleY;
+      const distPx = Math.hypot(drawPtB[0] - drawPtA[0], drawPtB[1] - drawPtA[1]);
+
+      ctx.strokeStyle = "#34D399";
+      ctx.lineWidth = 2;
+      ctx.setLineDash([4, 3]);
+      ctx.beginPath();
+      ctx.moveTo(ax, ay);
+      ctx.lineTo(bx, by);
+      ctx.stroke();
+      ctx.setLineDash([]);
+
+      for (const [px, py] of [
+        [ax, ay],
+        [bx, by],
+      ]) {
+        ctx.fillStyle = "#070A0F";
+        ctx.strokeStyle = "#34D399";
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.arc(px, py, 4.5, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+      }
+
+      if (distPx >= 2) {
+        const mx = (ax + bx) / 2;
+        const my = (ay + by) / 2;
+        const calText =
+          !calShowInput && mode !== "calibrate" && scaleCalibration
+            ? `${distPx.toFixed(1)} px = ${scaleCalibration.physical_mm} mm`
+            : `${distPx.toFixed(1)} px`;
+        ctx.font = "10px var(--font-mono)";
+        const tw = ctx.measureText(calText).width;
+        ctx.fillStyle = "rgba(7, 10, 15, 0.9)";
+        ctx.fillRect(mx - tw / 2 - 5, my - 19, tw + 10, 15);
+        ctx.strokeStyle = "#34D399";
+        ctx.lineWidth = 1;
+        ctx.strokeRect(mx - tw / 2 - 5, my - 19, tw + 10, 15);
+        ctx.fillStyle = "#34D399";
+        ctx.fillText(calText, mx - tw / 2, my - 8);
+      }
+    }
+
     ctx.restore();
   }, [
     targetRoi,
@@ -482,7 +648,33 @@ export const RoiInteractiveCanvas: React.FC<RoiInteractiveCanvasProps> = ({
     mode,
     getScale,
     isStreaming,
+    calPointA,
+    calPointB,
+    calHoveredPt,
+    calShowInput,
+    scaleCalibration,
   ]);
+
+  const draftPixelDistance =
+    calPointA && calPointB
+      ? Math.hypot(calPointB[0] - calPointA[0], calPointB[1] - calPointA[1])
+      : 0;
+
+  const handleApplyScale = () => {
+    if (!calPointA || !calPointB || draftPixelDistance <= 0) return;
+    const physMm = Number(calPhysicalMm);
+    if (!Number.isFinite(physMm) || physMm <= 0) return;
+    onScaleCalibrationChange?.({
+      pixel_distance: Number(draftPixelDistance.toFixed(2)),
+      physical_mm: physMm,
+      mm_per_px: physMm / draftPixelDistance,
+      reference_label: calLabel.trim() || "2-Point Fiducial",
+      point_a: calPointA,
+      point_b: calPointB,
+    });
+    setCalShowInput(false);
+    setMode("adjust");
+  };
 
   return (
     <div className="flex flex-col gap-2">
@@ -528,10 +720,63 @@ export const RoiInteractiveCanvas: React.FC<RoiInteractiveCanvasProps> = ({
             <Move className="w-3.5 h-3.5" />
             Adjust
           </button>
+          {onScaleCalibrationChange && (
+            <button
+              type="button"
+              data-testid="btn-calibrate-scale"
+              disabled={isStreaming}
+              onClick={() => {
+                if (mode === "calibrate") {
+                  setMode("adjust");
+                  setCalShowInput(false);
+                  setCalHoveredPt(null);
+                } else {
+                  setMode("calibrate");
+                  setCalPointA(null);
+                  setCalPointB(null);
+                  setCalHoveredPt(null);
+                  setCalShowInput(false);
+                }
+              }}
+              className={`flex items-center gap-1.5 px-2.5 py-1 rounded font-medium transition ${
+                mode === "calibrate"
+                  ? "bg-emerald-500/20 text-emerald-300 border border-emerald-400"
+                  : "text-emerald-400/90 hover:bg-emerald-950/40 border border-transparent"
+              } disabled:opacity-40`}
+            >
+              <Ruler className="w-3.5 h-3.5" />
+              Calibrate Scale (mm)
+            </button>
+          )}
         </div>
 
-        {/* Validation badges */}
-        <div className="flex items-center gap-2 font-mono">
+        {/* Validation & Scale badges */}
+        <div className="flex flex-wrap items-center gap-2 font-mono">
+          {scaleCalibration && (
+            <span
+              data-testid="canvas-scale-badge"
+              className="flex items-center gap-1.5 px-2 py-0.5 rounded border text-[11px] bg-emerald-950/40 text-emerald-300 border-emerald-700/70"
+            >
+              <Ruler className="w-3 h-3" />
+              Scale: {scaleCalibration.mm_per_px.toFixed(4)} mm/px
+              {onScaleCalibrationChange && !isStreaming && (
+                <button
+                  type="button"
+                  data-testid="btn-clear-scale"
+                  onClick={() => {
+                    onScaleCalibrationChange(null);
+                    setCalPointA(null);
+                    setCalPointB(null);
+                    setCalShowInput(false);
+                  }}
+                  title="Clear scale calibration"
+                  className="ml-0.5 text-emerald-400/80 hover:text-rose-300 transition"
+                >
+                  <X className="w-3 h-3" />
+                </button>
+              )}
+            </span>
+          )}
           {typeof targetStd === "number" && !isNaN(targetStd) && (
             <span
               className={`flex items-center gap-1 px-2 py-0.5 rounded border text-[11px] ${
@@ -566,6 +811,75 @@ export const RoiInteractiveCanvas: React.FC<RoiInteractiveCanvasProps> = ({
           )}
         </div>
       </div>
+
+      {/* Two-point physical scale inline prompt */}
+      {(mode === "calibrate" || calShowInput) && !isStreaming && (
+        <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 bg-emerald-950/30 border border-emerald-700/60 rounded text-xs font-mono text-emerald-200">
+          {!calPointA ? (
+            <span>
+              2-Point Scale: Click <strong className="text-emerald-300">Point A</strong> on a co-planar feature (bolt head, shaft collar, ruler) on the image.
+            </span>
+          ) : !calPointB ? (
+            <span>
+              Point A ({calPointA[0]}, {calPointA[1]}) locked — click <strong className="text-emerald-300">Point B</strong> across a known physical span.
+            </span>
+          ) : (
+            <div className="flex flex-wrap items-center gap-2 w-full justify-between">
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="text-emerald-300 font-semibold">
+                  Span: {draftPixelDistance.toFixed(1)} px =
+                </span>
+                <input
+                  type="number"
+                  step="0.1"
+                  min="0.01"
+                  data-testid="input-scale-physical-mm"
+                  value={calPhysicalMm}
+                  onChange={(e) => setCalPhysicalMm(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter") handleApplyScale();
+                  }}
+                  className="w-20 bg-[#0D121A] border border-emerald-600/60 rounded px-2 py-0.5 text-white"
+                />
+                <span className="text-slate-300">mm</span>
+                <input
+                  type="text"
+                  data-testid="input-scale-label"
+                  value={calLabel}
+                  onChange={(e) => setCalLabel(e.target.value)}
+                  placeholder="Reference label"
+                  className="w-40 bg-[#0D121A] border border-white/15 rounded px-2 py-0.5 text-slate-200"
+                />
+                {Number(calPhysicalMm) > 0 && draftPixelDistance > 0 && (
+                  <span className="text-[11px] text-emerald-300/90">
+                    ({(Number(calPhysicalMm) / draftPixelDistance).toFixed(4)} mm/px)
+                  </span>
+                )}
+              </div>
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  data-testid="btn-apply-scale"
+                  onClick={handleApplyScale}
+                  className="px-2.5 py-1 bg-emerald-500 hover:bg-emerald-400 text-black font-semibold rounded transition"
+                >
+                  Apply Scale
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setCalShowInput(false);
+                    setMode("adjust");
+                  }}
+                  className="px-2 py-1 text-slate-300 hover:text-white rounded border border-white/10 transition"
+                >
+                  Cancel
+                </button>
+              </div>
+            </div>
+          )}
+        </div>
+      )}
 
       {/* Main viewport canvas stack */}
       <div

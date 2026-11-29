@@ -411,3 +411,138 @@ def test_recalibrate_rejects_flat_patch_without_corrupting_references():
     sample = tracker.process(frames[1], 1 / config.fps)
     assert sample.valid is True
 
+
+def test_adaptive_keyframe_handles_gradual_brightness_drift():
+    """Verify adaptive zero-crossing keyframing absorbs +45% linear brightness drift cleanly."""
+    from phasesight.analysis import analyse_displacement
+
+    fps = 60
+    n_frames = 700
+    config = SyntheticConfig(
+        fps=fps,
+        duration_s=n_frames / fps,
+        vibration_frequency_hz=8.5,
+        vibration_amplitude_px=0.35,
+        camera_amplitude_px=0.0,
+        camera_y_amplitude_px=0.0,
+        lighting_flicker_depth=0.0,
+        noise_sigma=0.25,
+        seed=99,
+    )
+    frames, truth = make_scene(config)
+    assert len(frames) == n_frames
+
+    # Apply a gradual +45% linear brightness/gain ramp across the 700 frames
+    drifted_frames = []
+    for idx, frame in enumerate(frames):
+        gain = 1.0 + 0.45 * (idx / (n_frames - 1))
+        drifted = np.clip(frame.astype(np.float32) * gain, 0, 255).astype(np.uint8)
+        drifted_frames.append(drifted)
+
+    tracker = PhaseCorrelationTracker(
+        drifted_frames[0],
+        DEFAULT_TARGET_ROI,
+        DEFAULT_ANCHOR_ROI,
+        adaptive_keyframe=True,
+        keyframe_interval=300,
+    )
+
+    timestamps = []
+    measured = []
+    for idx, frame in enumerate(drifted_frames[1:], start=1):
+        ts = idx / fps
+        sample = tracker.process(frame, ts)
+        assert sample.valid is True
+        timestamps.append(ts)
+        measured.append(sample.relative_dx_px)
+
+    measured_arr = np.asarray(measured, dtype=np.float64)
+    truth_arr = truth[1:]
+    rmse = float(np.sqrt(np.mean((measured_arr - truth_arr) ** 2)))
+
+    res = analyse_displacement(
+        np.asarray(timestamps, dtype=np.float64),
+        measured_arr,
+        min_frequency_hz=0.5,
+        max_frequency_hz=fps * 0.4,
+        nperseg=256,
+    )
+
+    assert tracker.keyframe_updates >= 1
+    assert abs(res.dominant_frequency_hz - 8.5) <= 0.05
+    assert rmse < 0.08
+
+
+def test_multipatch_grid_rejects_local_glare_occlusion():
+    """Verify grid_size=3 spatial median rejects local corner glare occlusion cleanly."""
+    from phasesight.analysis import analyse_displacement
+    from phasesight.tracker import FrameTrackingResult
+
+    fps = 60
+    n_frames = 180
+    config = SyntheticConfig(
+        fps=fps,
+        duration_s=n_frames / fps,
+        vibration_frequency_hz=8.5,
+        vibration_amplitude_px=0.40,
+        camera_amplitude_px=0.0,
+        camera_y_amplitude_px=0.0,
+        lighting_flicker_depth=0.0,
+        noise_sigma=0.25,
+        seed=17,
+    )
+    frames, truth = make_scene(config)
+    assert len(frames) == n_frames
+
+    target_roi = ROI(370, 120, 128, 128)
+    anchor_roi = ROI(70, 110, 128, 128)
+
+    # Inject a bright white glare block covering ~20% corner of the 128x128 Target ROI in frames 60..140
+    glare_size = int(round(128 * np.sqrt(0.20)))  # ~57x57 px = ~19.8% area
+    occluded_frames = [f.copy() for f in frames]
+    for idx in range(60, 141):
+        occluded_frames[idx][
+            target_roi.y : target_roi.y + glare_size,
+            target_roi.x : target_roi.x + glare_size,
+        ] = 255
+
+    tracker_single = PhaseCorrelationTracker(
+        occluded_frames[0], target_roi, anchor_roi, grid_size=1
+    )
+    tracker_multi = PhaseCorrelationTracker(
+        occluded_frames[0], target_roi, anchor_roi, grid_size=3
+    )
+
+    timestamps = []
+    single_dx = []
+    multi_dx = []
+    multi_ratios = []
+
+    for idx, frame in enumerate(occluded_frames[1:], start=1):
+        ts = idx / fps
+        timestamps.append(ts)
+        s1: FrameTrackingResult = tracker_single.process(frame, ts)
+        s3: FrameTrackingResult = tracker_multi.process(frame, ts)
+        assert s1.valid_patch_ratio == 1.0
+        single_dx.append(s1.relative_dx_px if s1.valid else 0.0)
+        assert s3.valid is True
+        multi_dx.append(s3.relative_dx_px)
+        multi_ratios.append(s3.valid_patch_ratio)
+
+    assert min(multi_ratios) >= 0.65
+
+    truth_arr = truth[1:]
+    single_rmse = float(np.sqrt(np.mean((np.asarray(single_dx) - truth_arr) ** 2)))
+    multi_rmse = float(np.sqrt(np.mean((np.asarray(multi_dx) - truth_arr) ** 2)))
+    assert multi_rmse < 0.08
+    assert multi_rmse < single_rmse
+
+    spec = analyse_displacement(
+        np.asarray(timestamps, dtype=np.float64),
+        np.asarray(multi_dx, dtype=np.float64),
+        min_frequency_hz=0.5,
+        max_frequency_hz=fps * 0.4,
+        nperseg=128,
+    )
+    assert abs(spec.dominant_frequency_hz - 8.5) <= 0.5
+

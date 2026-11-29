@@ -16,6 +16,7 @@ from backend.presets import resolve_video_path
 from backend.schemas import SessionStartRequest
 from phasesight.baseline import BaselineRecord
 from phasesight.monitoring.replay_adapter import PacedVideoReplayAdapter
+from phasesight.monitoring.rtsp_adapter import RtspStreamAdapter, validate_stream_url
 from phasesight.monitoring.session import MonitoringConfig, MonitoringSession
 from phasesight.storage import StorageManager
 from phasesight.tracker import ROI
@@ -27,7 +28,7 @@ class MonitoringManager:
     def __init__(self, uploads_dir: Path | None = None) -> None:
         self._lock = threading.RLock()
         self.active_session: MonitoringSession | None = None
-        self.active_adapter: PacedVideoReplayAdapter | None = None
+        self.active_adapter: PacedVideoReplayAdapter | RtspStreamAdapter | None = None
         self.active_metadata: dict[str, Any] = {}
         self.recent_reports: collections.deque[tuple[str, dict[str, Any]]] = (
             collections.deque(maxlen=20)
@@ -76,16 +77,27 @@ class MonitoringManager:
                 height=request.anchor_roi.height,
             )
 
-            # Check for active baseline if asset_id is provided
+            # Check for active baseline and scale calibration if asset_id is provided
             baseline_rec: BaselineRecord | None = None
             active_baseline_id: str | None = None
+            asset_scale_calibration: dict[str, Any] | None = None
             if request.asset_id:
+                asset_rec = storage.get_asset(request.asset_id)
+                if asset_rec is not None:
+                    asset_scale_calibration = asset_rec.scale_calibration
                 stored_b = storage.get_latest_baseline_for_asset(request.asset_id)
                 if stored_b:
                     baseline_rec = stored_b.baseline_record
                     active_baseline_id = stored_b.baseline_id
 
+            resolved_scale_calibration = (
+                request.scale_calibration.model_dump()
+                if request.scale_calibration is not None
+                else asset_scale_calibration
+            )
+
             video_file_path: Path | None = None
+            validated_stream_url: str | None = None
             if request.source_type == "video_replay":
                 try:
                     video_file_path = resolve_video_path(
@@ -99,15 +111,39 @@ class MonitoringManager:
                         status_code=status.HTTP_400_BAD_REQUEST,
                         detail=f"Failed to resolve replay video: {exc}",
                     )
+            elif request.source_type == "rtsp_stream":
+                if not request.stream_url:
+                    raise HTTPException(
+                        status_code=status.HTTP_400_BAD_REQUEST,
+                        detail="stream_url is required when source_type is 'rtsp_stream'.",
+                    )
+                try:
+                    validated_stream_url = validate_stream_url(request.stream_url)
+                except ValueError as exc:
+                    raise HTTPException(
+                        status_code=status.HTTP_400_BAD_REQUEST,
+                        detail=str(exc),
+                    )
+            elif request.source_type not in ("browser_webcam", "mock_stream"):
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail=f"Unsupported source_type '{request.source_type}'.",
+                )
 
-            effective_fps_override = (
-                None if request.source_type == "browser_webcam" else request.fps_override
-            )
-            timebase_source = (
-                "browser_media_time"
-                if request.source_type == "browser_webcam"
-                else ("explicit_fps_override" if effective_fps_override is not None else "measured")
-            )
+            if request.source_type == "browser_webcam":
+                effective_fps_override = None
+                timebase_source = "browser_media_time"
+            elif request.source_type == "rtsp_stream":
+                effective_fps_override = None
+                timebase_source = "rtsp_arrival_clock"
+            else:
+                effective_fps_override = request.fps_override
+                timebase_source = (
+                    "explicit_fps_override"
+                    if effective_fps_override is not None
+                    else "measured"
+                )
+
             config = MonitoringConfig(
                 session_id=session_id,
                 source_type=request.source_type,
@@ -118,15 +154,18 @@ class MonitoringManager:
                 buffer_capacity=request.buffer_capacity,
                 nperseg_override=request.nperseg_override,
                 asset_id=request.asset_id,
-                video_path=str(video_file_path) if video_file_path else None,
+                video_path=str(video_file_path)
+                if video_file_path
+                else validated_stream_url,
                 baseline=baseline_rec,
                 baseline_id=active_baseline_id,
                 min_texture_std=request.min_texture_std,
+                scale_calibration=resolved_scale_calibration,
             )
 
             session = MonitoringSession(config)
 
-            adapter = None
+            adapter: PacedVideoReplayAdapter | RtspStreamAdapter | None = None
             if request.source_type == "video_replay" and video_file_path:
                 adapter = PacedVideoReplayAdapter(
                     video_path=video_file_path,
@@ -136,6 +175,12 @@ class MonitoringManager:
                     loop=request.loop,
                 )
                 adapter.start()
+            elif request.source_type == "rtsp_stream" and validated_stream_url:
+                adapter = RtspStreamAdapter(
+                    stream_url=validated_stream_url,
+                    session=session,
+                )
+                adapter.start()
 
             self.active_session = session
             self.active_adapter = adapter
@@ -143,6 +188,7 @@ class MonitoringManager:
                 "created_at": datetime.datetime.now(datetime.timezone.utc).isoformat(),
                 "preset_id": request.preset_id,
                 "upload_id": request.upload_id,
+                "stream_url": validated_stream_url,
                 "loop": request.loop,
                 "playback_rate": request.playback_rate,
             }

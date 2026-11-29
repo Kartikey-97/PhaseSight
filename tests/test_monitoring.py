@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import math
 from pathlib import Path
 import time
 import numpy as np
@@ -11,6 +12,11 @@ from phasesight.monitoring.rolling_analysis import (
     RollingAnalysisResult,
     analyze_rolling_window,
     select_adaptive_nperseg,
+)
+from phasesight.monitoring.rtsp_adapter import (
+    RtspStreamAdapter,
+    grab_single_stream_frame,
+    validate_stream_url,
 )
 from phasesight.monitoring.session import MonitoringConfig, MonitoringSession
 from phasesight.storage import StorageManager
@@ -513,5 +519,170 @@ def test_browser_media_time_tolerates_151x_interval_without_degraded():
     assert res.x_axis.available is True
     assert res.x_axis.dominant_frequency_hz is not None
     assert abs(res.x_axis.dominant_frequency_hz - 5.0) < 0.5
+
+
+def test_rolling_scale_calibration_valid_and_low_signal():
+    """Verify 2-point scale converts px to mm/um/mm_s only when signal_quality is VALID for velocity."""
+    buf = RollingMotionBuffer(capacity=512)
+    fps = 30.0
+    dt_nom = 1.0 / fps
+
+    for i in range(192):
+        t_cur = i * dt_nom
+        sig_x = 0.25 * np.sin(2.0 * np.pi * 5.0 * t_cur)
+        sig_y = 0.0  # flat/LOW_SIGNAL on Y axis
+        buf.append(_make_sample(t=t_cur, rel_dx=sig_x, rel_dy=sig_y, response=0.9))
+
+    snap = buf.snapshot()
+    scale = {
+        "pixel_distance": 100.0,
+        "physical_mm": 10.0,
+        "mm_per_px": 0.1,
+        "reference_label": "10mm Reference",
+    }
+
+    res_cal = analyze_rolling_window(snap, expected_fps=fps, scale_calibration=scale)
+    assert res_cal.scale_calibration is not None
+    assert res_cal.scale_calibration["mm_per_px"] == pytest.approx(0.1)
+
+    assert res_cal.x_axis.signal_quality == "VALID"
+    assert res_cal.x_axis.rms_displacement_mm == pytest.approx(
+        res_cal.x_axis.rms_displacement_px * 0.1, rel=1e-6
+    )
+    assert res_cal.x_axis.rms_displacement_um == pytest.approx(
+        res_cal.x_axis.rms_displacement_mm * 1000.0, rel=1e-6
+    )
+    expected_vx = (
+        2.0
+        * math.pi
+        * res_cal.x_axis.dominant_frequency_hz
+        * (math.sqrt(2.0) * res_cal.x_axis.rms_displacement_mm)
+    )
+    assert res_cal.x_axis.estimated_velocity_mm_s == pytest.approx(expected_vx, rel=1e-6)
+
+    # Non-VALID Y axis keeps physical RMS but suppresses velocity estimate (None)
+    assert res_cal.y_axis.signal_quality != "VALID"
+    assert res_cal.y_axis.rms_displacement_mm == pytest.approx(0.0)
+    assert res_cal.y_axis.estimated_velocity_mm_s is None
+
+    # Uncalibrated omits all physical metrics
+    res_uncal = analyze_rolling_window(snap, expected_fps=fps, scale_calibration=None)
+    assert res_uncal.scale_calibration is None
+    assert res_uncal.x_axis.rms_displacement_mm is None
+    assert res_uncal.x_axis.rms_displacement_um is None
+    assert res_uncal.x_axis.estimated_velocity_mm_s is None
+
+
+def test_rtsp_adapter_ingests_frames_and_recovers_with_backoff():
+    """Test RtspStreamAdapter local stream ingest, snapshot grab, and exponential backoff recovery."""
+    video_path = Path("data/portable/baseline.mp4")
+    assert video_path.is_file()
+
+    with pytest.raises(ValueError):
+        validate_stream_url("ftp://example.com/stream")
+
+    snap_bytes = grab_single_stream_frame(str(video_path), timeout_s=3.0)
+    assert snap_bytes.startswith(b"\xff\xd8")
+
+    cfg = MonitoringConfig(
+        session_id="test_rtsp_local",
+        source_type="rtsp_stream",
+        target_roi=ROI(x=360, y=110, width=160, height=160),
+        anchor_roi=ROI(x=60, y=100, width=160, height=160),
+        expected_fps=60.0,
+        timebase_source="rtsp_arrival_clock",
+        nperseg_override=64,
+    )
+    session = MonitoringSession(cfg)
+    adapter = RtspStreamAdapter(str(video_path), session)
+    adapter.start()
+    try:
+        deadline = time.perf_counter() + 4.0
+        while time.perf_counter() < deadline:
+            if adapter.frames_ingested >= 20 and adapter.get_latest_frame_jpeg() is not None:
+                break
+            time.sleep(0.05)
+
+        assert adapter.is_running is True
+        assert adapter.frames_ingested >= 20
+        jpeg = adapter.get_latest_frame_jpeg()
+        assert jpeg is not None and jpeg.startswith(b"\xff\xd8")
+        assert session.config.timebase_source == "rtsp_arrival_clock"
+        assert len(session.archive_buffer) >= 20
+    finally:
+        adapter.stop()
+        assert adapter.is_running is False
+
+    # Synthetic reconnect & backoff test
+    synth_cfg = SyntheticConfig(
+        duration_s=1.0,
+        fps=30.0,
+        vibration_frequency_hz=5.0,
+        vibration_amplitude_px=0.3,
+        seed=7,
+    )
+    synth_frames, _ = make_scene(synth_cfg)
+    open_attempts = {"count": 0}
+
+    class _FakeCap:
+        def __init__(self, attempt: int) -> None:
+            self.attempt = attempt
+            self.idx = 0
+            self.opened = attempt != 2  # Attempt 2 fails at open
+
+        def isOpened(self) -> bool:
+            return self.opened
+
+        def set(self, *_args) -> bool:
+            return True
+
+        def read(self):
+            if not self.opened:
+                return False, None
+            # Attempt 1 drops after 3 frames to trigger reconnect streak
+            if self.attempt == 1 and self.idx >= 3:
+                return False, None
+            frame = synth_frames[self.idx % len(synth_frames)]
+            self.idx += 1
+            return True, frame
+
+        def release(self) -> None:
+            self.opened = False
+
+    def _cap_factory(_url: str):
+        open_attempts["count"] += 1
+        return _FakeCap(open_attempts["count"])
+
+    cfg2 = MonitoringConfig(
+        session_id="test_rtsp_backoff",
+        source_type="rtsp_stream",
+        target_roi=DEFAULT_TARGET_ROI,
+        anchor_roi=DEFAULT_ANCHOR_ROI,
+        expected_fps=30.0,
+        timebase_source="rtsp_arrival_clock",
+        nperseg_override=64,
+    )
+    sess2 = MonitoringSession(cfg2)
+    adapter2 = RtspStreamAdapter(
+        "rtsp://127.0.0.1:8554/live",
+        sess2,
+        max_retries=5,
+        backoff_schedule_s=(0.01, 0.02, 0.04, 0.08, 0.16),
+        capture_factory=_cap_factory,
+    )
+    adapter2.start()
+    try:
+        deadline = time.perf_counter() + 4.0
+        while time.perf_counter() < deadline:
+            if adapter2.reconnect_count >= 2 and adapter2.frames_ingested >= 10:
+                break
+            time.sleep(0.02)
+
+        assert adapter2.reconnect_count >= 2
+        assert adapter2.last_error is not None
+        assert adapter2.frames_ingested >= 10
+        assert sess2.state != "ERROR"
+    finally:
+        adapter2.stop()
 
 
