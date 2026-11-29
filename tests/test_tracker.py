@@ -546,3 +546,98 @@ def test_multipatch_grid_rejects_local_glare_occlusion():
     )
     assert abs(spec.dominant_frequency_hz - 8.5) <= 0.5
 
+
+def test_uint8_subpixel_low_harmonic_distortion():
+    """Verify 8-bit noisy sub-pixel sine tracking keeps spurious 2X/3X harmonics < 5.0%."""
+    from phasesight.analysis import analyse_displacement
+
+    h, w = 128, 128
+    ky = np.fft.fftfreq(h)
+    kx = np.fft.fftfreq(w)
+    ky_grid, kx_grid = np.meshgrid(ky, kx, indexing="ij")
+    radius = np.sqrt(kx_grid**2 + ky_grid**2)
+    mask = (
+        np.exp(-0.5 * ((radius - 0.14) / 0.06) ** 2)
+        * (radius > 0.015)
+        * (radius < 0.36)
+    )
+    mask[h // 2, :] = 0.0
+    mask[:, w // 2] = 0.0
+
+    def _make_speckle(seed: int) -> np.ndarray:
+        rng = np.random.default_rng(seed)
+        z = np.fft.ifft2(np.fft.fft2(rng.standard_normal((h, w))) * mask).real
+        for _ in range(25):
+            z = z - float(np.mean(z))
+            z = z * (45.0 / max(float(np.std(z)), 1e-9))
+            z = np.clip(z, -115.0, 115.0)
+            z = np.fft.ifft2(np.fft.fft2(z) * mask).real
+        z = z - float(np.mean(z))
+        scale = min(45.0 / float(np.std(z)), 122.0 / max(float(np.max(np.abs(z))), 1e-9))
+        return 127.5 + z * scale
+
+    tgt = _make_speckle(42)
+    anc = _make_speckle(99)
+    f_tgt = np.fft.fft2(tgt)
+
+    fs = 60.0
+    n_frames = 600
+    f_tone = 8.5
+    t = np.arange(n_frames, dtype=np.float64) / fs
+    anchor_b = np.broadcast_to(anc[None, :, :], (n_frames, h, w))
+    target_roi = ROI(w + 32, 32, 64, 64)
+    anchor_roi = ROI(32, 32, 64, 64)
+
+    with pytest.raises(ValueError, match="Unsupported subpixel_method"):
+        PhaseCorrelationTracker(
+            np.zeros((h, 2 * w), dtype=np.uint8),
+            target_roi,
+            anchor_roi,
+            subpixel_method="invalid_method",
+        )
+
+    for amp in (0.10, 0.20):
+        dx_true = amp * np.sin(2.0 * np.pi * f_tone * t)
+        phases = np.exp(-2j * np.pi * kx_grid[None, :, :] * dx_true[:, None, None])
+        shifted_tgt = np.fft.ifft2(f_tgt[None, :, :] * phases, axes=(-2, -1)).real
+        frames_f64 = np.concatenate([anchor_b, shifted_tgt], axis=2)
+        rng_noise = np.random.default_rng(1000 + int(round(amp * 100)))
+        frames = np.clip(
+            np.rint(frames_f64 + rng_noise.normal(0.0, 0.5, frames_f64.shape)),
+            0,
+            255,
+        ).astype(np.uint8)
+
+        tracker = PhaseCorrelationTracker(frames[0], target_roi, anchor_roi)
+        assert tracker.subpixel_method == "upsampled_zncc"
+        measured = np.array(
+            [tracker.process(frames[i], float(t[i])).relative_dx_px for i in range(n_frames)],
+            dtype=np.float64,
+        )
+        rmse = float(np.sqrt(np.mean((measured - dx_true) ** 2)))
+        assert rmse < 0.02
+
+        spec = analyse_displacement(
+            t, measured, min_frequency_hz=0.5, max_frequency_hz=28.0, nperseg=256
+        )
+        assert abs(spec.dominant_frequency_hz - f_tone) < 0.05
+        df = float(spec.frequencies_hz[1] - spec.frequencies_hz[0])
+        bw = max(0.08 * f_tone, 1.5 * df)
+        e1 = float(np.sum(spec.psd_px2_per_hz[np.abs(spec.frequencies_hz - f_tone) <= bw]) * df)
+        e2 = float(np.sum(spec.psd_px2_per_hz[np.abs(spec.frequencies_hz - 2.0 * f_tone) <= bw]) * df)
+        e3 = float(np.sum(spec.psd_px2_per_hz[np.abs(spec.frequencies_hz - 3.0 * f_tone) <= bw]) * df)
+
+        amp_2x_pct = 100.0 * np.sqrt(e2 / e1)
+        amp_3x_pct = 100.0 * np.sqrt(e3 / e1)
+        assert amp_2x_pct < 5.0
+        assert amp_3x_pct < 5.0
+
+        # Confirm legacy phase_correlate option remains selectable for reproducible ablations
+        legacy_tracker = PhaseCorrelationTracker(
+            frames[0], target_roi, anchor_roi, subpixel_method="phase_correlate"
+        )
+        assert legacy_tracker.subpixel_method == "phase_correlate"
+        legacy_sample = legacy_tracker.process(frames[10], float(t[10]))
+        assert legacy_sample.valid is True
+
+

@@ -31,6 +31,17 @@ def test_low_signal_is_not_misrepresented_as_a_valid_peak():
     assert classify_signal_quality(result) == "LOW_SIGNAL"
 
 
+def test_sub_hundredth_pixel_codec_ripple_is_rejected_as_low_signal():
+    """Sub-0.015 px RMS narrowband artifacts (>10 dB over clean ZNCC floor) must stay LOW_SIGNAL."""
+    fs = 60.0
+    t = np.arange(300) / fs
+    x = 0.01 * np.sin(2 * np.pi * 20.0 * t)
+    result = analyse_displacement(t, x, min_frequency_hz=1, max_frequency_hz=20)
+    assert result.peak_to_median_db > 10.0
+    assert result.rms_px < 0.015
+    assert classify_signal_quality(result) == "LOW_SIGNAL"
+
+
 def test_harmonic_ratio_increases_when_second_harmonic_is_present():
     fs = 60.0
     t = np.arange(600) / fs

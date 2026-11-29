@@ -1,11 +1,62 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from functools import lru_cache
 import math
 from typing import Sequence
 
 import cv2
 import numpy as np
+
+
+SUPPORTED_SUBPIXEL_METHODS = ("upsampled_zncc", "phase_correlate")
+
+
+@dataclass(frozen=True)
+class _ZnccKernel:
+    """Cached 1D DFT upsampling kernels for two-stage Guizar-Sicairos registration."""
+
+    height: int
+    width: int
+    upsample_factor: int
+    ky: np.ndarray
+    kx: np.ndarray
+    g1: np.ndarray
+    ker_y1: np.ndarray
+    ker_x1: np.ndarray
+    g2: np.ndarray
+    ker_y2: np.ndarray
+    ker_x2: np.ndarray
+
+
+@lru_cache(maxsize=32)
+def _get_zncc_kernel(height: int, width: int, upsample_factor: int) -> _ZnccKernel:
+    """Build or retrieve cached two-stage Guizar-Sicairos DFT upsampling matrices."""
+    ky = np.fft.fftfreq(height).astype(np.float32)
+    kx = np.fft.fftfreq(width).astype(np.float32)
+
+    g1 = np.linspace(-0.7, 0.7, 15, dtype=np.float32)
+    ker_y1 = np.exp(2j * math.pi * g1[:, None] * ky[None, :]).astype(np.complex64)
+    ker_x1 = np.exp(2j * math.pi * kx[:, None] * g1[None, :]).astype(np.complex64)
+
+    n_fine = max(3, int(round(0.20 * upsample_factor)) + 1)
+    g2 = np.linspace(-0.10, 0.10, n_fine, dtype=np.float32)
+    ker_y2 = np.exp(2j * math.pi * g2[:, None] * ky[None, :]).astype(np.complex64)
+    ker_x2 = np.exp(2j * math.pi * kx[:, None] * g2[None, :]).astype(np.complex64)
+
+    return _ZnccKernel(
+        height=height,
+        width=width,
+        upsample_factor=upsample_factor,
+        ky=ky,
+        kx=kx,
+        g1=g1,
+        ker_y1=ker_y1,
+        ker_x1=ker_x1,
+        g2=g2,
+        ker_y2=ker_y2,
+        ker_x2=ker_x2,
+    )
 
 
 @dataclass(frozen=True)
@@ -76,6 +127,8 @@ class _KeyframeChannelState:
     offset_x: float = 0.0
     offset_y: float = 0.0
     frames_since_keyframe: int = 0
+    ref_fft_conj: np.ndarray | None = None
+    ref_win_energy: float = 0.0
 
     def reset(self, new_ref: np.ndarray, new_ref_norm: np.ndarray) -> None:
         self.ref = new_ref
@@ -83,6 +136,61 @@ class _KeyframeChannelState:
         self.offset_x = 0.0
         self.offset_y = 0.0
         self.frames_since_keyframe = 0
+        self.ref_fft_conj = None
+        self.ref_win_energy = 0.0
+
+
+def _prepare_zncc_reference(channel: _KeyframeChannelState, window: np.ndarray) -> None:
+    """Precompute Hann-windowed zero-mean FFT conjugate reference and energy."""
+    rw = channel.ref_norm.astype(np.float32, copy=False) * window
+    rw = rw - float(np.mean(rw))
+    channel.ref_win_energy = float(np.sum(rw * rw))
+    channel.ref_fft_conj = np.conj(np.fft.fft2(rw)).astype(np.complex64)
+
+
+def _estimate_upsampled_zncc(
+    channel: _KeyframeChannelState,
+    norm_crop: np.ndarray,
+    window: np.ndarray,
+    upsample_factor: int,
+) -> tuple[float, float, float]:
+    """Estimate sub-pixel shift via two-stage Guizar-Sicairos DFT upsampled ZNCC."""
+    if channel.ref_fft_conj is None:
+        _prepare_zncc_reference(channel, window)
+
+    cw = norm_crop.astype(np.float32, copy=False) * window
+    cw = cw - float(np.mean(cw))
+    cur_energy = float(np.sum(cw * cw))
+    denom = math.sqrt(channel.ref_win_energy * cur_energy)
+    if denom <= 1e-12 or channel.ref_fft_conj is None:
+        return 0.0, 0.0, 0.0
+
+    h, w = norm_crop.shape[:2]
+    kernel = _get_zncc_kernel(h, w, upsample_factor)
+
+    cc_spec = np.fft.fft2(cw).astype(np.complex64) * channel.ref_fft_conj
+    cc_coarse = np.fft.ifft2(cc_spec).real
+    iy, ix = divmod(int(np.argmax(cc_coarse)), w)
+    ry0 = iy if iy <= h // 2 else iy - h
+    rx0 = ix if ix <= w // 2 else ix - w
+
+    sy1 = np.exp(2j * math.pi * kernel.ky * ry0).astype(np.complex64)[:, None]
+    sx1 = np.exp(2j * math.pi * kernel.kx * rx0).astype(np.complex64)[None, :]
+    cc1 = (kernel.ker_y1 @ (cc_spec * sy1 * sx1) @ kernel.ker_x1).real
+    s1y, s1x = divmod(int(np.argmax(cc1)), len(kernel.g1))
+    ry1 = ry0 + float(kernel.g1[s1y])
+    rx1 = rx0 + float(kernel.g1[s1x])
+
+    sy2 = np.exp(2j * math.pi * kernel.ky * ry1).astype(np.complex64)[:, None]
+    sx2 = np.exp(2j * math.pi * kernel.kx * rx1).astype(np.complex64)[None, :]
+    cc2 = (kernel.ker_y2 @ (cc_spec * sy2 * sx2) @ kernel.ker_x2).real / float(h * w)
+    s2y, s2x = divmod(int(np.argmax(cc2)), len(kernel.g2))
+    peak_val = float(cc2[s2y, s2x])
+
+    dx = float(rx1 + kernel.g2[s2x])
+    dy = float(ry1 + kernel.g2[s2y])
+    resp = float(np.clip(peak_val / denom, 0.0, 1.0))
+    return dx, dy, resp
 
 
 class PhaseCorrelationTracker:
@@ -103,6 +211,8 @@ class PhaseCorrelationTracker:
         adaptive_keyframe: bool = False,
         keyframe_interval: int = 300,
         grid_size: int = 1,
+        subpixel_method: str = "upsampled_zncc",
+        upsample_factor: int = 100,
     ) -> None:
         gray = to_gray_float(first_frame)
         target_roi.validate(gray.shape, name="target_roi")
@@ -113,6 +223,14 @@ class PhaseCorrelationTracker:
         grid_val = int(grid_size)
         if grid_val < 1:
             raise ValueError("grid_size must be >= 1")
+        if subpixel_method not in SUPPORTED_SUBPIXEL_METHODS:
+            raise ValueError(
+                f"Unsupported subpixel_method '{subpixel_method}'. "
+                f"Expected one of {SUPPORTED_SUBPIXEL_METHODS}."
+            )
+        usfac_val = int(upsample_factor)
+        if usfac_val < 10:
+            raise ValueError("upsample_factor must be >= 10")
 
         self.target_roi = target_roi
         self.anchor_roi = anchor_roi
@@ -123,6 +241,8 @@ class PhaseCorrelationTracker:
         self.adaptive_keyframe = bool(adaptive_keyframe)
         self.keyframe_interval = max(1, int(keyframe_interval))
         self.grid_size = grid_val
+        self.subpixel_method = str(subpixel_method)
+        self.upsample_factor = usfac_val
         self.keyframe_updates: int = 0
         self._frame_shape: tuple[int, ...] | None = gray.shape
         self._target_ref = np.ascontiguousarray(target_roi.crop(gray))
@@ -157,6 +277,8 @@ class PhaseCorrelationTracker:
         adaptive_keyframe: bool = False,
         keyframe_interval: int = 300,
         grid_size: int = 1,
+        subpixel_method: str = "upsampled_zncc",
+        upsample_factor: int = 100,
     ) -> "PhaseCorrelationTracker":
         """Initialize tracker directly from target and anchor image patches."""
         if min_texture_std <= 0:
@@ -164,6 +286,14 @@ class PhaseCorrelationTracker:
         grid_val = int(grid_size)
         if grid_val < 1:
             raise ValueError("grid_size must be >= 1")
+        if subpixel_method not in SUPPORTED_SUBPIXEL_METHODS:
+            raise ValueError(
+                f"Unsupported subpixel_method '{subpixel_method}'. "
+                f"Expected one of {SUPPORTED_SUBPIXEL_METHODS}."
+            )
+        usfac_val = int(upsample_factor)
+        if usfac_val < 10:
+            raise ValueError("upsample_factor must be >= 10")
         if target_roi.width < 32 or target_roi.height < 32:
             raise ValueError("target_roi must be at least 32x32 pixels")
         if anchor_roi.width < 32 or anchor_roi.height < 32:
@@ -214,6 +344,8 @@ class PhaseCorrelationTracker:
         tracker.adaptive_keyframe = bool(adaptive_keyframe)
         tracker.keyframe_interval = max(1, int(keyframe_interval))
         tracker.grid_size = grid_val
+        tracker.subpixel_method = str(subpixel_method)
+        tracker.upsample_factor = usfac_val
         tracker.keyframe_updates = 0
         tracker._frame_shape = tuple(frame_shape) if frame_shape is not None else None
         tracker._target_ref = np.ascontiguousarray(target_gray)
@@ -273,13 +405,18 @@ class PhaseCorrelationTracker:
     ) -> list[tuple[tuple[int, int, int, int], _KeyframeChannelState, np.ndarray]]:
         h, w = ref_gray.shape[:2]
         if effective_grid <= 1:
+            if self.subpixel_method == "upsampled_zncc":
+                _prepare_zncc_reference(root_kf, root_window)
             return [((0, h, 0, w), root_kf, root_window)]
         tiles: list[tuple[tuple[int, int, int, int], _KeyframeChannelState, np.ndarray]] = []
         for y0, y1, x0, x1 in _compute_subgrid_boxes(w, h, effective_grid):
             sub_ref = np.ascontiguousarray(ref_gray[y0:y1, x0:x1])
             sub_norm = _normalise_patch(sub_ref)
             win = cv2.createHanningWindow((x1 - x0, y1 - y0), cv2.CV_32F)
-            tiles.append(((y0, y1, x0, x1), _KeyframeChannelState(sub_ref, sub_norm), win))
+            kf_state = _KeyframeChannelState(sub_ref, sub_norm)
+            if self.subpixel_method == "upsampled_zncc":
+                _prepare_zncc_reference(kf_state, win)
+            tiles.append(((y0, y1, x0, x1), kf_state, win))
         return tiles
 
     def _measure_roi(
@@ -335,10 +472,15 @@ class PhaseCorrelationTracker:
         window: np.ndarray,
     ) -> tuple[float, float, float, bool]:
         """Measure channel shift and optionally promote keyframe on a clean zero-crossing."""
-        (raw_dx, raw_dy), raw_response = cv2.phaseCorrelate(
-            channel.ref_norm, norm_crop, window
-        )
-        resp = float(np.clip(raw_response, 0.0, 1.0))
+        if self.subpixel_method == "phase_correlate":
+            (raw_dx, raw_dy), raw_response = cv2.phaseCorrelate(
+                channel.ref_norm, norm_crop, window
+            )
+            resp = float(np.clip(raw_response, 0.0, 1.0))
+        else:
+            raw_dx, raw_dy, resp = _estimate_upsampled_zncc(
+                channel, norm_crop, window, self.upsample_factor
+            )
         if not self.adaptive_keyframe:
             return float(raw_dx), float(raw_dy), resp, False
 
@@ -358,6 +500,11 @@ class PhaseCorrelationTracker:
             channel.offset_x += float(raw_dx)
             channel.offset_y += float(raw_dy)
             channel.frames_since_keyframe = 0
+            if self.subpixel_method == "upsampled_zncc":
+                _prepare_zncc_reference(channel, window)
+            else:
+                channel.ref_fft_conj = None
+                channel.ref_win_energy = 0.0
             self.keyframe_updates += 1
             promoted = True
 

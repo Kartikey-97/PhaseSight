@@ -34,32 +34,32 @@
     },
     "summary": {
       "gate_total": 30,
-      "gate_passed": 17,
-      "gate_failed": 13,
+      "gate_passed": 30,
+      "gate_failed": 0,
       "by_condition": {
         "float32_noise_free": {
           "gate_total": 10,
           "gate_passed": 10,
           "gate_failed": 0,
-          "max_amp_2x_pct": 2.9480786345904355,
-          "max_amp_3x_pct": 2.7486431074288773,
-          "max_thd_pct": 4.030658329323496
+          "max_amp_2x_pct": 1.4143100493773253,
+          "max_amp_3x_pct": 0.34655794951638874,
+          "max_thd_pct": 1.4473964568645512
         },
         "uint8_noise_free": {
           "gate_total": 10,
-          "gate_passed": 4,
-          "gate_failed": 6,
-          "max_amp_2x_pct": 17.25962248386251,
-          "max_amp_3x_pct": 31.142868737611025,
-          "max_thd_pct": 33.187108537958764
+          "gate_passed": 10,
+          "gate_failed": 0,
+          "max_amp_2x_pct": 1.190863471576721,
+          "max_amp_3x_pct": 0.7239337148239459,
+          "max_thd_pct": 1.3906449917163577
         },
         "uint8_sigma_0.5": {
           "gate_total": 10,
-          "gate_passed": 3,
-          "gate_failed": 7,
-          "max_amp_2x_pct": 23.38251322330392,
-          "max_amp_3x_pct": 21.201121060601714,
-          "max_thd_pct": 31.563102807934968
+          "gate_passed": 10,
+          "gate_failed": 0,
+          "max_amp_2x_pct": 1.2607131185940226,
+          "max_amp_3x_pct": 0.6327047540313897,
+          "max_thd_pct": 1.3390339426339175
         }
       }
     },
@@ -70,16 +70,16 @@
         "roi_size": 64,
         "amplitude_px": 0.02,
         "valid_frames": 600,
-        "mean_min_response": 0.9600727632641792,
-        "dominant_freq_hz": 8.503711446261576,
-        "f1_err_hz": 0.0037114462615761568,
-        "rmse_px": 0.003978975064391845,
-        "gain_slope": 1.2813504842771346,
-        "ratio_2x_1x_db": -62.20492947039166,
-        "amp_2x_pct": 0.07758067009974948,
-        "ratio_3x_1x_db": -91.93955548934508,
-        "amp_3x_pct": 0.002529427439568831,
-        "thd_pct": 0.07762189366601542,
+        "mean_min_response": 0.9999983441323104,
+        "dominant_freq_hz": 8.503706299687492,
+        "f1_err_hz": 0.0037062996874919207,
+        "rmse_px": 0.0026382313058414945,
+        "gain_slope": 1.032599314355279,
+        "ratio_2x_1x_db": -30.407951672116308,
+        "amp_2x_pct": 3.017188310049708,
+        "ratio_3x_1x_db": -33.89807742390055,
+        "amp_3x_pct": 2.0188131679335366,
+        "thd_pct": 3.6302936389942975,
         "in_registered_gate": false,
         "gate_pass": null,
         "verdict": "SUB_GATE (A<0.10)"
@@ -90,16 +90,16 @@
         "roi_size": 64,
         "amplitude_px": 0.05,
         "valid_frames": 600,
-        "mean_min_response": 0.959645671901914,
-        "dominant_freq_hz": 8.503712052022138,
-        "f1_err_hz": 0.0037120520221378683,
-        "rmse_px": 0.009941645177675797,
-        "gain_slope": 1.2811607519269972,
-        "ratio_2x_1x_db": -54.53647832346298,
-        "amp_2x_pct": 0.18757548749652223,
-        "ratio_3x_1x_db": -83.7138355566137,
-        "amp_3x_pct": 0.006520910239434134,
-        "thd_pct": 0.18768880035822255,
+        "mean_min_response": 0.9999966432240588,
+        "dominant_freq_hz": 8.50370846644031,
+        "f1_err_hz": 0.0037084664403099765,
+        "rmse_px": 0.0027659242507703245,
+        "gain_slope": 1.0096065300742592,
+        "ratio_2x_1x_db": -40.7779433183509,
+        "amp_2x_pct": 0.9143297146936911,
+        "ratio_3x_1x_db": -42.71667957565239,
+        "amp_3x_pct": 0.7314186352853861,
+        "thd_pct": 1.170885155433522,
         "in_registered_gate": false,
         "gate_pass": null,
         "verdict": "SUB_GATE (A<0.10)"
@@ -110,16 +110,16 @@
         "roi_size": 64,
         "amplitude_px": 0.1,
         "valid_frames": 600,
-        "mean_min_response": 0.9583055210998281,
-        "dominant_freq_hz": 8.503712358891153,
-        "f1_err_hz": 0.0037123588911534,
-        "rmse_px": 0.019826792524557997,
-        "gain_slope": 1.2802891361189128,
-        "ratio_2x_1x_db": -49.48791474270838,
-        "amp_2x_pct": 0.335431823283966,
-        "ratio_3x_1x_db": -69.50313490412721,
-        "amp_3x_pct": 0.0334844565521803,
-        "thd_pct": 0.3370989719684719,
+        "mean_min_response": 0.9999910392557186,
+        "dominant_freq_hz": 8.503710937765726,
+        "f1_err_hz": 0.0037109377657262854,
+        "rmse_px": 0.0028790115788564527,
+        "gain_slope": 0.9995044780733563,
+        "ratio_2x_1x_db": -36.989107454726955,
+        "amp_2x_pct": 1.4143100493773253,
+        "ratio_3x_1x_db": -50.237252949525896,
+        "amp_3x_pct": 0.30770698330451357,
+        "thd_pct": 1.4473964568645512,
         "in_registered_gate": true,
         "gate_pass": true,
         "verdict": "PASS"
@@ -130,16 +130,16 @@
         "roi_size": 64,
         "amplitude_px": 0.2,
         "valid_frames": 600,
-        "mean_min_response": 0.9544156946164245,
-        "dominant_freq_hz": 8.503715219776831,
-        "f1_err_hz": 0.0037152197768310913,
-        "rmse_px": 0.039313375972928596,
-        "gain_slope": 1.2776464405182628,
-        "ratio_2x_1x_db": -44.35003961071915,
-        "amp_2x_pct": 0.6060354367855013,
-        "ratio_3x_1x_db": -61.62383907676484,
-        "amp_3x_pct": 0.08294840627810096,
-        "thd_pct": 0.6116856944083867,
+        "mean_min_response": 0.9999695525187997,
+        "dominant_freq_hz": 8.503713000360682,
+        "f1_err_hz": 0.003713000360681562,
+        "rmse_px": 0.002437835575738582,
+        "gain_slope": 0.996518098084724,
+        "ratio_2x_1x_db": -49.4871357570492,
+        "amp_2x_pct": 0.33546190751347793,
+        "ratio_3x_1x_db": -56.34558654632122,
+        "amp_3x_pct": 0.15230728364612975,
+        "thd_pct": 0.3684185120813609,
         "in_registered_gate": true,
         "gate_pass": true,
         "verdict": "PASS"
@@ -150,16 +150,16 @@
         "roi_size": 64,
         "amplitude_px": 0.35,
         "valid_frames": 600,
-        "mean_min_response": 0.9471134618700793,
-        "dominant_freq_hz": 8.50371584857724,
-        "f1_err_hz": 0.003715848577240166,
-        "rmse_px": 0.06760910165790446,
-        "gain_slope": 1.2721846852848098,
-        "ratio_2x_1x_db": -39.627039430941295,
-        "amp_2x_pct": 1.0438738745344585,
-        "ratio_3x_1x_db": -54.06474960766194,
-        "amp_3x_pct": 0.19804437857894897,
-        "thd_pct": 1.0624943490778218,
+        "mean_min_response": 0.9999088010402926,
+        "dominant_freq_hz": 8.503711545229029,
+        "f1_err_hz": 0.0037115452290290563,
+        "rmse_px": 0.003193164540757343,
+        "gain_slope": 0.9934814255080835,
+        "ratio_2x_1x_db": -53.7550086379494,
+        "amp_2x_pct": 0.20523412215855563,
+        "ratio_3x_1x_db": -51.03836632515272,
+        "amp_3x_pct": 0.2805961344104753,
+        "thd_pct": 0.3476423960685671,
         "in_registered_gate": true,
         "gate_pass": true,
         "verdict": "PASS"
@@ -170,16 +170,16 @@
         "roi_size": 64,
         "amplitude_px": 0.5,
         "valid_frames": 600,
-        "mean_min_response": 0.936549879204055,
-        "dominant_freq_hz": 8.503677686966189,
-        "f1_err_hz": 0.0036776869661885314,
-        "rmse_px": 0.09461937011428204,
-        "gain_slope": 1.2664691722386905,
-        "ratio_2x_1x_db": -40.45252998407185,
-        "amp_2x_pct": 0.9492344704894804,
-        "ratio_3x_1x_db": -47.35178757580995,
-        "amp_3x_pct": 0.42895390046747095,
-        "thd_pct": 1.041656147052232,
+        "mean_min_response": 0.9998157436698967,
+        "dominant_freq_hz": 8.503711514899019,
+        "f1_err_hz": 0.003711514899018553,
+        "rmse_px": 0.003745463134311281,
+        "gain_slope": 0.9927572303574059,
+        "ratio_2x_1x_db": -55.44303704858603,
+        "amp_2x_pct": 0.16898499669858003,
+        "ratio_3x_1x_db": -70.26796993234913,
+        "amp_3x_pct": 0.030662072301784016,
+        "thd_pct": 0.17174426274859644,
         "in_registered_gate": true,
         "gate_pass": true,
         "verdict": "PASS"
@@ -190,16 +190,16 @@
         "roi_size": 64,
         "amplitude_px": 1.0,
         "valid_frames": 600,
-        "mean_min_response": 0.8609194498586779,
-        "dominant_freq_hz": 8.50366587257059,
-        "f1_err_hz": 0.003665872570589812,
-        "rmse_px": 0.23616705469950955,
-        "gain_slope": 1.3282474860342917,
-        "ratio_2x_1x_db": -30.609218732994748,
-        "amp_2x_pct": 2.9480786345904355,
-        "ratio_3x_1x_db": -31.217632933479507,
-        "amp_3x_pct": 2.7486431074288773,
-        "thd_pct": 4.030658329323496,
+        "mean_min_response": 0.9992720873030301,
+        "dominant_freq_hz": 8.503711734764039,
+        "f1_err_hz": 0.0037117347640389653,
+        "rmse_px": 0.005870138673990961,
+        "gain_slope": 0.9929438723357618,
+        "ratio_2x_1x_db": -61.6289661852736,
+        "amp_2x_pct": 0.08289945792586172,
+        "ratio_3x_1x_db": -68.20793185521806,
+        "amp_3x_pct": 0.03886900355766712,
+        "thd_pct": 0.09155937724759632,
         "in_registered_gate": true,
         "gate_pass": true,
         "verdict": "PASS"
@@ -210,16 +210,16 @@
         "roi_size": 128,
         "amplitude_px": 0.02,
         "valid_frames": 600,
-        "mean_min_response": 0.9633815889246762,
-        "dominant_freq_hz": 8.503711864105814,
-        "f1_err_hz": 0.0037118641058135893,
-        "rmse_px": 0.005784269313919824,
-        "gain_slope": 1.4090065328515367,
-        "ratio_2x_1x_db": -63.936784098511446,
-        "amp_2x_pct": 0.06355662030854149,
-        "ratio_3x_1x_db": -98.62477937238174,
-        "amp_3x_pct": 0.0011715505476497061,
-        "thd_pct": 0.06356741709185461,
+        "mean_min_response": 0.999998000360891,
+        "dominant_freq_hz": 8.503706299687492,
+        "f1_err_hz": 0.0037062996874919207,
+        "rmse_px": 0.0026382313058414945,
+        "gain_slope": 1.032599314355279,
+        "ratio_2x_1x_db": -30.407951672116308,
+        "amp_2x_pct": 3.017188310049708,
+        "ratio_3x_1x_db": -33.89807742390055,
+        "amp_3x_pct": 2.0188131679335366,
+        "thd_pct": 3.6302936389942975,
         "in_registered_gate": false,
         "gate_pass": null,
         "verdict": "SUB_GATE (A<0.10)"
@@ -230,16 +230,16 @@
         "roi_size": 128,
         "amplitude_px": 0.05,
         "valid_frames": 600,
-        "mean_min_response": 0.9633815889246762,
-        "dominant_freq_hz": 8.503711916921812,
-        "f1_err_hz": 0.003711916921812275,
-        "rmse_px": 0.014452385812583755,
-        "gain_slope": 1.408758150137571,
-        "ratio_2x_1x_db": -56.429692847508775,
-        "amp_2x_pct": 0.1508395949853014,
-        "ratio_3x_1x_db": -82.58423103838197,
-        "amp_3x_pct": 0.007426572893052321,
-        "thd_pct": 0.15102230762462077,
+        "mean_min_response": 0.9999975734153467,
+        "dominant_freq_hz": 8.50370846644031,
+        "f1_err_hz": 0.0037084664403099765,
+        "rmse_px": 0.0027659242507703245,
+        "gain_slope": 1.0096065300742592,
+        "ratio_2x_1x_db": -40.7779433183509,
+        "amp_2x_pct": 0.9143297146936911,
+        "ratio_3x_1x_db": -42.71667957565239,
+        "amp_3x_pct": 0.7314186352853861,
+        "thd_pct": 1.170885155433522,
         "in_registered_gate": false,
         "gate_pass": null,
         "verdict": "SUB_GATE (A<0.10)"
@@ -250,16 +250,16 @@
         "roi_size": 128,
         "amplitude_px": 0.1,
         "valid_frames": 600,
-        "mean_min_response": 0.9633815889246762,
-        "dominant_freq_hz": 8.503710355348872,
-        "f1_err_hz": 0.0037103553488719854,
-        "rmse_px": 0.028915414537594684,
-        "gain_slope": 1.4088779602632717,
-        "ratio_2x_1x_db": -52.33197883621938,
-        "amp_2x_pct": 0.24176924717962395,
-        "ratio_3x_1x_db": -72.16677487154325,
-        "amp_3x_pct": 0.02464116611242093,
-        "thd_pct": 0.2430217190894304,
+        "mean_min_response": 0.9999963796162358,
+        "dominant_freq_hz": 8.503598982787988,
+        "f1_err_hz": 0.003598982787988092,
+        "rmse_px": 0.002872889018583371,
+        "gain_slope": 1.002674665799654,
+        "ratio_2x_1x_db": -37.73323710712171,
+        "amp_2x_pct": 1.2981896569020135,
+        "ratio_3x_1x_db": -49.20448269285171,
+        "amp_3x_pct": 0.34655794951638874,
+        "thd_pct": 1.3436512931785431,
         "in_registered_gate": true,
         "gate_pass": true,
         "verdict": "PASS"
@@ -270,16 +270,16 @@
         "roi_size": 128,
         "amplitude_px": 0.2,
         "valid_frames": 600,
-        "mean_min_response": 0.9615999503138786,
-        "dominant_freq_hz": 8.503723190124608,
-        "f1_err_hz": 0.003723190124608422,
-        "rmse_px": 0.05800988581808547,
-        "gain_slope": 1.4101270808818547,
-        "ratio_2x_1x_db": -51.96642943533848,
-        "amp_2x_pct": 0.25216135425510217,
-        "ratio_3x_1x_db": -69.86566263740895,
-        "amp_3x_pct": 0.03211566122922288,
-        "thd_pct": 0.2541982774842453,
+        "mean_min_response": 0.9999926837460013,
+        "dominant_freq_hz": 8.503711503315978,
+        "f1_err_hz": 0.0037115033159782485,
+        "rmse_px": 0.002288500610308379,
+        "gain_slope": 1.0023690759039436,
+        "ratio_2x_1x_db": -51.835984775732726,
+        "amp_2x_pct": 0.2559768917251908,
+        "ratio_3x_1x_db": -51.35024594983712,
+        "amp_3x_pct": 0.2706996551463758,
+        "thd_pct": 0.3725620383153077,
         "in_registered_gate": true,
         "gate_pass": true,
         "verdict": "PASS"
@@ -290,16 +290,16 @@
         "roi_size": 128,
         "amplitude_px": 0.35,
         "valid_frames": 600,
-        "mean_min_response": 0.9528144271927885,
-        "dominant_freq_hz": 8.503733973172357,
-        "f1_err_hz": 0.003733973172357352,
-        "rmse_px": 0.10086456485887271,
-        "gain_slope": 1.407362307975802,
-        "ratio_2x_1x_db": -45.9324479530915,
-        "amp_2x_pct": 0.5051002719562954,
-        "ratio_3x_1x_db": -57.89451546783319,
-        "amp_3x_pct": 0.12743074631238643,
-        "thd_pct": 0.5209269428970394,
+        "mean_min_response": 0.9999803982025807,
+        "dominant_freq_hz": 8.50371156423389,
+        "f1_err_hz": 0.0037115642338907406,
+        "rmse_px": 0.002792465827392742,
+        "gain_slope": 0.9989431837057072,
+        "ratio_2x_1x_db": -50.82183731252775,
+        "amp_2x_pct": 0.28767898275589,
+        "ratio_3x_1x_db": -54.789992112943615,
+        "amp_3x_pct": 0.18217987273406994,
+        "thd_pct": 0.3405124126208405,
         "in_registered_gate": true,
         "gate_pass": true,
         "verdict": "PASS"
@@ -310,16 +310,16 @@
         "roi_size": 128,
         "amplitude_px": 0.5,
         "valid_frames": 600,
-        "mean_min_response": 0.9395659776113462,
-        "dominant_freq_hz": 8.50371518005807,
-        "f1_err_hz": 0.0037151800580694783,
-        "rmse_px": 0.1425414677407504,
-        "gain_slope": 1.40249981581948,
-        "ratio_2x_1x_db": -39.837056610650144,
-        "amp_2x_pct": 1.01893661683448,
-        "ratio_3x_1x_db": -52.95197397533777,
-        "amp_3x_pct": 0.22511337607496695,
-        "thd_pct": 1.0435074801907103,
+        "mean_min_response": 0.9999618750253224,
+        "dominant_freq_hz": 8.503711871396021,
+        "f1_err_hz": 0.003711871396021138,
+        "rmse_px": 0.0031852637995557235,
+        "gain_slope": 0.9965460940801781,
+        "ratio_2x_1x_db": -60.64676633837532,
+        "amp_2x_pct": 0.0928243000515753,
+        "ratio_3x_1x_db": -51.7051395960962,
+        "amp_3x_pct": 0.2598621457399941,
+        "thd_pct": 0.27594326494527605,
         "in_registered_gate": true,
         "gate_pass": true,
         "verdict": "PASS"
@@ -330,16 +330,16 @@
         "roi_size": 128,
         "amplitude_px": 1.0,
         "valid_frames": 600,
-        "mean_min_response": 0.8686836424130888,
-        "dominant_freq_hz": 8.503659365537942,
-        "f1_err_hz": 0.0036593655379419943,
-        "rmse_px": 0.3119067156543115,
-        "gain_slope": 1.4401752637560998,
-        "ratio_2x_1x_db": -45.37678970796668,
-        "amp_2x_pct": 0.5384687630052967,
-        "ratio_3x_1x_db": -35.406707548741856,
-        "amp_3x_pct": 1.6969327153676976,
-        "thd_pct": 1.780317176577714,
+        "mean_min_response": 0.999855221774561,
+        "dominant_freq_hz": 8.503711477927824,
+        "f1_err_hz": 0.003711477927824447,
+        "rmse_px": 0.0029521841685375082,
+        "gain_slope": 0.9990846156703361,
+        "ratio_2x_1x_db": -57.27027077347955,
+        "amp_2x_pct": 0.13692617024315518,
+        "ratio_3x_1x_db": -62.362319257802284,
+        "amp_3x_pct": 0.07618755511033842,
+        "thd_pct": 0.15669498923433503,
         "in_registered_gate": true,
         "gate_pass": true,
         "verdict": "PASS"
@@ -350,16 +350,16 @@
         "roi_size": 64,
         "amplitude_px": 0.02,
         "valid_frames": 600,
-        "mean_min_response": 0.9539684122860005,
-        "dominant_freq_hz": 9.012120413423558,
-        "f1_err_hz": 0.512120413423558,
-        "rmse_px": 0.05801404143281301,
-        "gain_slope": 0.12456051729412786,
-        "ratio_2x_1x_db": -1.7854240961567829,
-        "amp_2x_pct": 81.41956827070794,
-        "ratio_3x_1x_db": -4.068970271804221,
-        "amp_3x_pct": 62.59670690703876,
-        "thd_pct": 102.70099226879059,
+        "mean_min_response": 0.9999548313001937,
+        "dominant_freq_hz": 8.504212903682093,
+        "f1_err_hz": 0.004212903682093483,
+        "rmse_px": 0.0026579614639383846,
+        "gain_slope": 1.0406714105144348,
+        "ratio_2x_1x_db": -28.238249592455098,
+        "amp_2x_pct": 3.873356941530061,
+        "ratio_3x_1x_db": -30.30536062318292,
+        "amp_3x_pct": 3.0530363058747496,
+        "thd_pct": 4.931929103453176,
         "in_registered_gate": false,
         "gate_pass": null,
         "verdict": "SUB_GATE (A<0.10)"
@@ -370,16 +370,16 @@
         "roi_size": 64,
         "amplitude_px": 0.05,
         "valid_frames": 600,
-        "mean_min_response": 0.9585037014832778,
-        "dominant_freq_hz": 16.997814907609982,
-        "f1_err_hz": 8.497814907609982,
-        "rmse_px": 0.0533118930383781,
-        "gain_slope": 0.3821352435296414,
-        "ratio_2x_1x_db": 4.456667392233457,
-        "amp_2x_pct": 167.04495721662013,
-        "ratio_3x_1x_db": 2.987326393314956,
-        "amp_3x_pct": 141.0478009909143,
-        "thd_pct": 218.62868040555665,
+        "mean_min_response": 0.9999472706085573,
+        "dominant_freq_hz": 8.503903738308452,
+        "f1_err_hz": 0.0039037383084519206,
+        "rmse_px": 0.002840777270139944,
+        "gain_slope": 1.001438657775106,
+        "ratio_2x_1x_db": -35.75363419138532,
+        "amp_2x_pct": 1.6304905663921632,
+        "ratio_3x_1x_db": -37.8652072491152,
+        "amp_3x_pct": 1.2786145363459793,
+        "thd_pct": 2.0720411722861782,
         "in_registered_gate": false,
         "gate_pass": null,
         "verdict": "SUB_GATE (A<0.10)"
@@ -390,19 +390,19 @@
         "roi_size": 64,
         "amplitude_px": 0.1,
         "valid_frames": 600,
-        "mean_min_response": 0.9581989160593366,
-        "dominant_freq_hz": 8.50015886746511,
-        "f1_err_hz": 0.0001588674651102906,
-        "rmse_px": 0.043678474802303496,
-        "gain_slope": 1.0617544293512609,
-        "ratio_2x_1x_db": -18.810547624785244,
-        "amp_2x_pct": 11.467602186254341,
-        "ratio_3x_1x_db": -10.132827694362136,
-        "amp_3x_pct": 31.142868737611025,
-        "thd_pct": 33.187108537958764,
+        "mean_min_response": 0.999940048985549,
+        "dominant_freq_hz": 8.503616860846606,
+        "f1_err_hz": 0.0036168608466056185,
+        "rmse_px": 0.0029093595964285856,
+        "gain_slope": 1.0009869107022287,
+        "ratio_2x_1x_db": -39.102214893728814,
+        "amp_2x_pct": 1.1088920127812725,
+        "ratio_3x_1x_db": -42.80602394136287,
+        "amp_3x_pct": 0.7239337148239459,
+        "thd_pct": 1.3242815106573451,
         "in_registered_gate": true,
-        "gate_pass": false,
-        "verdict": "FAIL"
+        "gate_pass": true,
+        "verdict": "PASS"
       },
       {
         "condition": "uint8_noise_free",
@@ -410,19 +410,19 @@
         "roi_size": 64,
         "amplitude_px": 0.2,
         "valid_frames": 600,
-        "mean_min_response": 0.9553842685510365,
-        "dominant_freq_hz": 8.50271366682562,
-        "f1_err_hz": 0.0027136668256204644,
-        "rmse_px": 0.08642922314239107,
-        "gain_slope": 1.4476504544033666,
-        "ratio_2x_1x_db": -19.66409376030446,
-        "amp_2x_pct": 10.394301549033388,
-        "ratio_3x_1x_db": -16.635387701413137,
-        "amp_3x_pct": 14.73094523440931,
-        "thd_pct": 18.02892820417798,
+        "mean_min_response": 0.9999179636445211,
+        "dominant_freq_hz": 8.503750240352963,
+        "f1_err_hz": 0.003750240352962564,
+        "rmse_px": 0.0025397227323184506,
+        "gain_slope": 0.9968387547825861,
+        "ratio_2x_1x_db": -50.574182050356676,
+        "amp_2x_pct": 0.2959994454949138,
+        "ratio_3x_1x_db": -47.5338328384025,
+        "amp_3x_pct": 0.4200571273976906,
+        "thd_pct": 0.5138712504226093,
         "in_registered_gate": true,
-        "gate_pass": false,
-        "verdict": "FAIL"
+        "gate_pass": true,
+        "verdict": "PASS"
       },
       {
         "condition": "uint8_noise_free",
@@ -430,16 +430,16 @@
         "roi_size": 64,
         "amplitude_px": 0.35,
         "valid_frames": 600,
-        "mean_min_response": 0.9448030777503542,
-        "dominant_freq_hz": 8.505067496900281,
-        "f1_err_hz": 0.005067496900281299,
-        "rmse_px": 0.12462135242868667,
-        "gain_slope": 1.4396841836904557,
-        "ratio_2x_1x_db": -34.12955922682292,
-        "amp_2x_pct": 1.9657217303428849,
-        "ratio_3x_1x_db": -29.799618511110673,
-        "amp_3x_pct": 3.236078696471386,
-        "thd_pct": 3.78632635293079,
+        "mean_min_response": 0.9998567373989901,
+        "dominant_freq_hz": 8.503643137738788,
+        "f1_err_hz": 0.0036431377387877717,
+        "rmse_px": 0.0031707053590178066,
+        "gain_slope": 0.9938227279916826,
+        "ratio_2x_1x_db": -52.64817919303616,
+        "amp_2x_pct": 0.23312617621509008,
+        "ratio_3x_1x_db": -53.99907421114325,
+        "amp_3x_pct": 0.1995474992096931,
+        "thd_pct": 0.30686645055709777,
         "in_registered_gate": true,
         "gate_pass": true,
         "verdict": "PASS"
@@ -450,16 +450,16 @@
         "roi_size": 64,
         "amplitude_px": 0.5,
         "valid_frames": 600,
-        "mean_min_response": 0.9313341006537181,
-        "dominant_freq_hz": 8.50182887274907,
-        "f1_err_hz": 0.001828872749069177,
-        "rmse_px": 0.16043018223794203,
-        "gain_slope": 1.4157899264676184,
-        "ratio_2x_1x_db": -30.87246976486672,
-        "amp_2x_pct": 2.8600690067173096,
-        "ratio_3x_1x_db": -32.96465297414666,
-        "amp_3x_pct": 2.2478501246702027,
-        "thd_pct": 3.6376949990570657,
+        "mean_min_response": 0.9997642489557759,
+        "dominant_freq_hz": 8.50366187867497,
+        "f1_err_hz": 0.0036618786749702537,
+        "rmse_px": 0.003833220218104147,
+        "gain_slope": 0.9924545698618865,
+        "ratio_2x_1x_db": -53.229825595401515,
+        "amp_2x_pct": 0.21802621743863787,
+        "ratio_3x_1x_db": -60.280031320898075,
+        "amp_3x_pct": 0.09682743647044106,
+        "thd_pct": 0.23856023127092563,
         "in_registered_gate": true,
         "gate_pass": true,
         "verdict": "PASS"
@@ -470,19 +470,19 @@
         "roi_size": 64,
         "amplitude_px": 1.0,
         "valid_frames": 600,
-        "mean_min_response": 0.8752363382325712,
-        "dominant_freq_hz": 8.502873903999632,
-        "f1_err_hz": 0.0028739039996317217,
-        "rmse_px": 0.3170805394646975,
-        "gain_slope": 1.3608120929996754,
-        "ratio_2x_1x_db": -19.80834182621251,
-        "amp_2x_pct": 10.223107054945999,
-        "ratio_3x_1x_db": -21.9548140867927,
-        "amp_3x_pct": 7.9847127251168075,
-        "thd_pct": 12.971798455092069,
+        "mean_min_response": 0.9992236832573811,
+        "dominant_freq_hz": 8.503714930773738,
+        "f1_err_hz": 0.0037149307737376347,
+        "rmse_px": 0.005874105492915301,
+        "gain_slope": 0.9929771603692654,
+        "ratio_2x_1x_db": -59.73858792231362,
+        "amp_2x_pct": 0.10305536454258837,
+        "ratio_3x_1x_db": -60.1840585718698,
+        "amp_3x_pct": 0.097903241548154,
+        "thd_pct": 0.14214588585900742,
         "in_registered_gate": true,
-        "gate_pass": false,
-        "verdict": "FAIL"
+        "gate_pass": true,
+        "verdict": "PASS"
       },
       {
         "condition": "uint8_noise_free",
@@ -490,16 +490,16 @@
         "roi_size": 128,
         "amplitude_px": 0.02,
         "valid_frames": 600,
-        "mean_min_response": 1.0,
-        "dominant_freq_hz": 25.95190470936568,
-        "f1_err_hz": 17.45190470936568,
-        "rmse_px": 0.02393736900853444,
-        "gain_slope": 0.5016999543288817,
-        "ratio_2x_1x_db": -4.346061273023357,
-        "amp_2x_pct": 60.63130785651993,
-        "ratio_3x_1x_db": -1.1174065014212222,
-        "amp_3x_pct": 87.92850212062041,
-        "thd_pct": 106.80625907486902,
+        "mean_min_response": 0.9999576537728592,
+        "dominant_freq_hz": 8.504212903682093,
+        "f1_err_hz": 0.004212903682093483,
+        "rmse_px": 0.0026579614639383846,
+        "gain_slope": 1.0406714105144348,
+        "ratio_2x_1x_db": -28.238249592455098,
+        "amp_2x_pct": 3.873356941530061,
+        "ratio_3x_1x_db": -30.30536062318292,
+        "amp_3x_pct": 3.0530363058747496,
+        "thd_pct": 4.931929103453176,
         "in_registered_gate": false,
         "gate_pass": null,
         "verdict": "SUB_GATE (A<0.10)"
@@ -510,16 +510,16 @@
         "roi_size": 128,
         "amplitude_px": 0.05,
         "valid_frames": 600,
-        "mean_min_response": 1.0,
-        "dominant_freq_hz": 8.511645278015223,
-        "f1_err_hz": 0.01164527801522297,
-        "rmse_px": 0.029127305268464427,
-        "gain_slope": 1.030487647458329,
-        "ratio_2x_1x_db": -16.381216089785692,
-        "amp_2x_pct": 15.168379838819076,
-        "ratio_3x_1x_db": -7.0959418668221454,
-        "amp_3x_pct": 44.17768016165358,
-        "thd_pct": 46.70917652239282,
+        "mean_min_response": 0.9999512635661544,
+        "dominant_freq_hz": 8.504080160156109,
+        "f1_err_hz": 0.004080160156108903,
+        "rmse_px": 0.0028007602198915943,
+        "gain_slope": 1.0075289618243353,
+        "ratio_2x_1x_db": -34.98052884675008,
+        "amp_2x_pct": 1.7822702493154818,
+        "ratio_3x_1x_db": -38.91201665840224,
+        "amp_3x_pct": 1.1334416491758565,
+        "thd_pct": 2.1121499032222015,
         "in_registered_gate": false,
         "gate_pass": null,
         "verdict": "SUB_GATE (A<0.10)"
@@ -530,19 +530,19 @@
         "roi_size": 128,
         "amplitude_px": 0.1,
         "valid_frames": 600,
-        "mean_min_response": 1.0,
-        "dominant_freq_hz": 8.507943631441945,
-        "f1_err_hz": 0.007943631441944987,
-        "rmse_px": 0.031986694648446015,
-        "gain_slope": 1.0995803138825986,
-        "ratio_2x_1x_db": -15.259374154998323,
-        "amp_2x_pct": 17.25962248386251,
-        "ratio_3x_1x_db": -16.01845586478695,
-        "amp_3x_pct": 15.815291708442237,
-        "thd_pct": 23.409784708719002,
+        "mean_min_response": 0.9999483595640761,
+        "dominant_freq_hz": 8.503862862054447,
+        "f1_err_hz": 0.0038628620544471914,
+        "rmse_px": 0.002886408937885927,
+        "gain_slope": 1.002500212616077,
+        "ratio_2x_1x_db": -38.48276052079993,
+        "amp_2x_pct": 1.190863471576721,
+        "ratio_3x_1x_db": -42.875711334540284,
+        "amp_3x_pct": 0.7181487903283198,
+        "thd_pct": 1.3906449917163577,
         "in_registered_gate": true,
-        "gate_pass": false,
-        "verdict": "FAIL"
+        "gate_pass": true,
+        "verdict": "PASS"
       },
       {
         "condition": "uint8_noise_free",
@@ -550,19 +550,19 @@
         "roi_size": 128,
         "amplitude_px": 0.2,
         "valid_frames": 600,
-        "mean_min_response": 1.0,
-        "dominant_freq_hz": 8.504460974673542,
-        "f1_err_hz": 0.004460974673541784,
-        "rmse_px": 0.047334449249158125,
-        "gain_slope": 1.2530018672222452,
-        "ratio_2x_1x_db": -25.06307703082758,
-        "amp_2x_pct": 5.582723882103005,
-        "ratio_3x_1x_db": -23.936571906427503,
-        "amp_3x_pct": 6.355817298500939,
-        "thd_pct": 8.45950468264703,
+        "mean_min_response": 0.9999439474087342,
+        "dominant_freq_hz": 8.503802975400859,
+        "f1_err_hz": 0.0038029754008590544,
+        "rmse_px": 0.002319547069303178,
+        "gain_slope": 1.001073833870089,
+        "ratio_2x_1x_db": -51.06856446026781,
+        "amp_2x_pct": 0.2796222828464719,
+        "ratio_3x_1x_db": -47.777476438409295,
+        "amp_3x_pct": 0.408438034952964,
+        "thd_pct": 0.49498510024091735,
         "in_registered_gate": true,
-        "gate_pass": false,
-        "verdict": "FAIL"
+        "gate_pass": true,
+        "verdict": "PASS"
       },
       {
         "condition": "uint8_noise_free",
@@ -570,16 +570,16 @@
         "roi_size": 128,
         "amplitude_px": 0.35,
         "valid_frames": 600,
-        "mean_min_response": 1.0,
-        "dominant_freq_hz": 8.504605197727802,
-        "f1_err_hz": 0.00460519772780188,
-        "rmse_px": 0.06741751205352539,
-        "gain_slope": 1.2528718020195013,
-        "ratio_2x_1x_db": -37.946176003843846,
-        "amp_2x_pct": 1.2667508366699654,
-        "ratio_3x_1x_db": -33.524100715084934,
-        "amp_3x_pct": 2.107632875667267,
-        "thd_pct": 2.459018914282184,
+        "mean_min_response": 0.9999314248625133,
+        "dominant_freq_hz": 8.503587891351087,
+        "f1_err_hz": 0.003587891351086725,
+        "rmse_px": 0.002817941482344768,
+        "gain_slope": 0.9990780719537472,
+        "ratio_2x_1x_db": -50.14066157938931,
+        "amp_2x_pct": 0.31114793355919373,
+        "ratio_3x_1x_db": -54.97392991389003,
+        "amp_3x_pct": 0.17836248083716266,
+        "thd_pct": 0.3586449652909457,
         "in_registered_gate": true,
         "gate_pass": true,
         "verdict": "PASS"
@@ -590,16 +590,16 @@
         "roi_size": 128,
         "amplitude_px": 0.5,
         "valid_frames": 600,
-        "mean_min_response": 1.0,
-        "dominant_freq_hz": 8.503505140451773,
-        "f1_err_hz": 0.003505140451773414,
-        "rmse_px": 0.10929924366728298,
-        "gain_slope": 1.2943343127251938,
-        "ratio_2x_1x_db": -32.85003363708931,
-        "amp_2x_pct": 2.2777094211530806,
-        "ratio_3x_1x_db": -30.535548515088724,
-        "amp_3x_pct": 2.973189389432548,
-        "thd_pct": 3.7453725252161223,
+        "mean_min_response": 0.9999127525736696,
+        "dominant_freq_hz": 8.503680254311057,
+        "f1_err_hz": 0.0036802543110567854,
+        "rmse_px": 0.003130825101501503,
+        "gain_slope": 0.997774136706286,
+        "ratio_2x_1x_db": -56.4856933601354,
+        "amp_2x_pct": 0.1498702155715591,
+        "ratio_3x_1x_db": -49.733358827066056,
+        "amp_3x_pct": 0.3260859288240118,
+        "thd_pct": 0.3588775759120149,
         "in_registered_gate": true,
         "gate_pass": true,
         "verdict": "PASS"
@@ -610,19 +610,19 @@
         "roi_size": 128,
         "amplitude_px": 1.0,
         "valid_frames": 600,
-        "mean_min_response": 0.9961065135517856,
-        "dominant_freq_hz": 8.505489693812462,
-        "f1_err_hz": 0.005489693812462448,
-        "rmse_px": 0.1679693655394826,
-        "gain_slope": 1.014881157549744,
-        "ratio_2x_1x_db": -27.869595733552714,
-        "amp_2x_pct": 4.041291834178281,
-        "ratio_3x_1x_db": -16.779942880183746,
-        "amp_3x_pct": 14.487813809343114,
-        "thd_pct": 15.040903851271342,
+        "mean_min_response": 0.9998091635451017,
+        "dominant_freq_hz": 8.503711477927824,
+        "f1_err_hz": 0.003711477927824447,
+        "rmse_px": 0.0029521841685375082,
+        "gain_slope": 0.9990846156703361,
+        "ratio_2x_1x_db": -57.27027077347955,
+        "amp_2x_pct": 0.13692617024315518,
+        "ratio_3x_1x_db": -62.362319257802284,
+        "amp_3x_pct": 0.07618755511033842,
+        "thd_pct": 0.15669498923433503,
         "in_registered_gate": true,
-        "gate_pass": false,
-        "verdict": "FAIL"
+        "gate_pass": true,
+        "verdict": "PASS"
       },
       {
         "condition": "uint8_sigma_0.5",
@@ -630,16 +630,16 @@
         "roi_size": 64,
         "amplitude_px": 0.02,
         "valid_frames": 600,
-        "mean_min_response": 0.9989824054479444,
-        "dominant_freq_hz": 8.436682923446522,
-        "f1_err_hz": 0.06331707655347785,
-        "rmse_px": 0.08321140374519892,
-        "gain_slope": 1.2530650417762408,
-        "ratio_2x_1x_db": -4.296664840730111,
-        "amp_2x_pct": 60.97709887447979,
-        "ratio_3x_1x_db": -0.8454966290209142,
-        "amp_3x_pct": 90.72462223830257,
-        "thd_pct": 109.31223018231213,
+        "mean_min_response": 0.9997702522372504,
+        "dominant_freq_hz": 8.503398043681536,
+        "f1_err_hz": 0.003398043681535512,
+        "rmse_px": 0.0027550398838852783,
+        "gain_slope": 1.037691029877231,
+        "ratio_2x_1x_db": -27.442967129718916,
+        "amp_2x_pct": 4.244745372177796,
+        "ratio_3x_1x_db": -27.95313229997769,
+        "amp_3x_pct": 4.002611003986079,
+        "thd_pct": 5.8342744299403035,
         "in_registered_gate": false,
         "gate_pass": null,
         "verdict": "SUB_GATE (A<0.10)"
@@ -650,16 +650,16 @@
         "roi_size": 64,
         "amplitude_px": 0.05,
         "valid_frames": 600,
-        "mean_min_response": 0.999567513030294,
-        "dominant_freq_hz": 8.525007959675719,
-        "f1_err_hz": 0.025007959675718894,
-        "rmse_px": 0.08489039664187284,
-        "gain_slope": 1.2823476276715853,
-        "ratio_2x_1x_db": -7.509982620900358,
-        "amp_2x_pct": 42.12121295324753,
-        "ratio_3x_1x_db": -11.714727065860426,
-        "amp_3x_pct": 25.957546860478875,
-        "thd_pct": 49.47717473408101,
+        "mean_min_response": 0.999774692631572,
+        "dominant_freq_hz": 8.504213178584802,
+        "f1_err_hz": 0.00421317858480208,
+        "rmse_px": 0.0029531945985272964,
+        "gain_slope": 1.004178121374939,
+        "ratio_2x_1x_db": -38.81309128637247,
+        "amp_2x_pct": 1.14642443922183,
+        "ratio_3x_1x_db": -37.88869406111893,
+        "amp_3x_pct": 1.2751618083664211,
+        "thd_pct": 1.7147380652336988,
         "in_registered_gate": false,
         "gate_pass": null,
         "verdict": "SUB_GATE (A<0.10)"
@@ -670,19 +670,19 @@
         "roi_size": 64,
         "amplitude_px": 0.1,
         "valid_frames": 600,
-        "mean_min_response": 0.9992077744855365,
-        "dominant_freq_hz": 8.512574471644108,
-        "f1_err_hz": 0.012574471644107632,
-        "rmse_px": 0.10853765754153817,
-        "gain_slope": 1.1830769864775164,
-        "ratio_2x_1x_db": -12.622176227595768,
-        "amp_2x_pct": 23.38251322330392,
-        "ratio_3x_1x_db": -13.472823481839358,
-        "amp_3x_pct": 21.201121060601714,
-        "thd_pct": 31.563102807934968,
+        "mean_min_response": 0.9997724554491666,
+        "dominant_freq_hz": 8.503305168089232,
+        "f1_err_hz": 0.0033051680892324242,
+        "rmse_px": 0.0029918955499333233,
+        "gain_slope": 0.9986382040715794,
+        "ratio_2x_1x_db": -38.565409593222434,
+        "amp_2x_pct": 1.1795857579505546,
+        "ratio_3x_1x_db": -43.975978046336465,
+        "amp_3x_pct": 0.6327047540313897,
+        "thd_pct": 1.3385581295310658,
         "in_registered_gate": true,
-        "gate_pass": false,
-        "verdict": "FAIL"
+        "gate_pass": true,
+        "verdict": "PASS"
       },
       {
         "condition": "uint8_sigma_0.5",
@@ -690,19 +690,19 @@
         "roi_size": 64,
         "amplitude_px": 0.2,
         "valid_frames": 600,
-        "mean_min_response": 0.9999544484482491,
-        "dominant_freq_hz": 8.504817483802436,
-        "f1_err_hz": 0.004817483802435518,
-        "rmse_px": 0.09078792657363823,
-        "gain_slope": 1.2709612592307569,
-        "ratio_2x_1x_db": -21.450496893818762,
-        "amp_2x_pct": 8.462041586085913,
-        "ratio_3x_1x_db": -22.46515794198348,
-        "amp_3x_pct": 7.529083313903255,
-        "thd_pct": 11.326660732640658,
+        "mean_min_response": 0.9997534048175328,
+        "dominant_freq_hz": 8.50379413340388,
+        "f1_err_hz": 0.0037941334038791297,
+        "rmse_px": 0.002669586891433352,
+        "gain_slope": 0.9955176748467416,
+        "ratio_2x_1x_db": -49.58893918734499,
+        "amp_2x_pct": 0.3315530601035547,
+        "ratio_3x_1x_db": -48.113901677723725,
+        "amp_3x_pct": 0.39292070636005705,
+        "thd_pct": 0.5141148832221428,
         "in_registered_gate": true,
-        "gate_pass": false,
-        "verdict": "FAIL"
+        "gate_pass": true,
+        "verdict": "PASS"
       },
       {
         "condition": "uint8_sigma_0.5",
@@ -710,16 +710,16 @@
         "roi_size": 64,
         "amplitude_px": 0.35,
         "valid_frames": 600,
-        "mean_min_response": 0.9983483994335256,
-        "dominant_freq_hz": 8.501807729414033,
-        "f1_err_hz": 0.0018077294140326217,
-        "rmse_px": 0.10810808060273897,
-        "gain_slope": 1.2974473557667439,
-        "ratio_2x_1x_db": -26.118984869667955,
-        "amp_2x_pct": 4.943684610452513,
-        "ratio_3x_1x_db": -26.16806729905822,
-        "amp_3x_pct": 4.915827503145121,
-        "thd_pct": 6.971755701995229,
+        "mean_min_response": 0.9997005554627633,
+        "dominant_freq_hz": 8.503591656867888,
+        "f1_err_hz": 0.0035916568678882044,
+        "rmse_px": 0.003246736254630566,
+        "gain_slope": 0.9937112615481424,
+        "ratio_2x_1x_db": -51.55827445445504,
+        "amp_2x_pct": 0.2642933752433058,
+        "ratio_3x_1x_db": -51.478403812685855,
+        "amp_3x_pct": 0.26673487924533734,
+        "thd_pct": 0.37549764846603706,
         "in_registered_gate": true,
         "gate_pass": true,
         "verdict": "PASS"
@@ -730,16 +730,16 @@
         "roi_size": 64,
         "amplitude_px": 0.5,
         "valid_frames": 600,
-        "mean_min_response": 0.9952954398529983,
-        "dominant_freq_hz": 8.502777192795113,
-        "f1_err_hz": 0.002777192795113237,
-        "rmse_px": 0.14027945304874034,
-        "gain_slope": 1.2736433124350641,
-        "ratio_2x_1x_db": -30.388857001904643,
-        "amp_2x_pct": 3.0238284575343832,
-        "ratio_3x_1x_db": -30.075942687519927,
-        "amp_3x_pct": 3.1347496720996753,
-        "thd_pct": 4.355478624367681,
+        "mean_min_response": 0.9996039637998384,
+        "dominant_freq_hz": 8.503721386588378,
+        "f1_err_hz": 0.0037213865883778396,
+        "rmse_px": 0.003832129179959423,
+        "gain_slope": 0.992453936379038,
+        "ratio_2x_1x_db": -54.49564829962846,
+        "amp_2x_pct": 0.18845930492368976,
+        "ratio_3x_1x_db": -62.65627458071033,
+        "amp_3x_pct": 0.07365229279386942,
+        "thd_pct": 0.20234023289033287,
         "in_registered_gate": true,
         "gate_pass": true,
         "verdict": "PASS"
@@ -750,19 +750,19 @@
         "roi_size": 64,
         "amplitude_px": 1.0,
         "valid_frames": 600,
-        "mean_min_response": 0.9591163896413734,
-        "dominant_freq_hz": 8.503116948460864,
-        "f1_err_hz": 0.0031169484608639664,
-        "rmse_px": 0.24738352083230306,
-        "gain_slope": 1.2035334364563248,
-        "ratio_2x_1x_db": -26.021380467212882,
-        "amp_2x_pct": 4.999550697225756,
-        "ratio_3x_1x_db": -23.647694607806315,
-        "amp_3x_pct": 6.570754930529174,
-        "thd_pct": 8.256532415681779,
+        "mean_min_response": 0.999057476611147,
+        "dominant_freq_hz": 8.503705251092734,
+        "f1_err_hz": 0.0037052510927342297,
+        "rmse_px": 0.005962558962575506,
+        "gain_slope": 0.9928519466135884,
+        "ratio_2x_1x_db": -58.32071972596138,
+        "amp_2x_pct": 0.12132883113938485,
+        "ratio_3x_1x_db": -64.8794425853561,
+        "amp_3x_pct": 0.05702008635944987,
+        "thd_pct": 0.1340595968742577,
         "in_registered_gate": true,
-        "gate_pass": false,
-        "verdict": "FAIL"
+        "gate_pass": true,
+        "verdict": "PASS"
       },
       {
         "condition": "uint8_sigma_0.5",
@@ -770,16 +770,16 @@
         "roi_size": 128,
         "amplitude_px": 0.02,
         "valid_frames": 600,
-        "mean_min_response": 1.0,
-        "dominant_freq_hz": 8.46217276007428,
-        "f1_err_hz": 0.037827239925720235,
-        "rmse_px": 0.053081638923305995,
-        "gain_slope": 1.2684270800201447,
-        "ratio_2x_1x_db": -8.778860901863712,
-        "amp_2x_pct": 36.396276435536414,
-        "ratio_3x_1x_db": -3.6131099692142787,
-        "amp_3x_pct": 65.96969884963383,
-        "thd_pct": 75.34381265029904,
+        "mean_min_response": 0.9997870965342102,
+        "dominant_freq_hz": 8.503651172476422,
+        "f1_err_hz": 0.0036511724764221043,
+        "rmse_px": 0.0026543948050110613,
+        "gain_slope": 1.0436354454579957,
+        "ratio_2x_1x_db": -30.33515338682261,
+        "amp_2x_pct": 3.0425822733526413,
+        "ratio_3x_1x_db": -34.18819892258598,
+        "amp_3x_pct": 1.9524955551062193,
+        "thd_pct": 3.615182676273672,
         "in_registered_gate": false,
         "gate_pass": null,
         "verdict": "SUB_GATE (A<0.10)"
@@ -790,16 +790,16 @@
         "roi_size": 128,
         "amplitude_px": 0.05,
         "valid_frames": 600,
-        "mean_min_response": 1.0,
-        "dominant_freq_hz": 8.50276107598955,
-        "f1_err_hz": 0.0027610759895502213,
-        "rmse_px": 0.050861581256836666,
-        "gain_slope": 1.2157336858228482,
-        "ratio_2x_1x_db": -11.746514566290303,
-        "amp_2x_pct": 25.862724388356845,
-        "ratio_3x_1x_db": -12.425438093024614,
-        "amp_3x_pct": 23.918178096376035,
-        "thd_pct": 35.22725871023844,
+        "mean_min_response": 0.9997855910843989,
+        "dominant_freq_hz": 8.503310435092674,
+        "f1_err_hz": 0.0033104350926738135,
+        "rmse_px": 0.0027879822910464665,
+        "gain_slope": 1.0106908601634292,
+        "ratio_2x_1x_db": -37.49500546497767,
+        "amp_2x_pct": 1.3342884502857546,
+        "ratio_3x_1x_db": -39.48170329832348,
+        "amp_3x_pct": 1.0614873796788655,
+        "thd_pct": 1.7050164590945933,
         "in_registered_gate": false,
         "gate_pass": null,
         "verdict": "SUB_GATE (A<0.10)"
@@ -810,19 +810,19 @@
         "roi_size": 128,
         "amplitude_px": 0.1,
         "valid_frames": 600,
-        "mean_min_response": 0.999999801218631,
-        "dominant_freq_hz": 8.512435864622653,
-        "f1_err_hz": 0.01243586462265256,
-        "rmse_px": 0.051621607012938164,
-        "gain_slope": 1.1364301881821257,
-        "ratio_2x_1x_db": -19.512901880862238,
-        "amp_2x_pct": 10.576814946910556,
-        "ratio_3x_1x_db": -16.89586798580013,
-        "amp_3x_pct": 14.295738675311629,
-        "thd_pct": 17.783058192954076,
+        "mean_min_response": 0.9997854636109882,
+        "dominant_freq_hz": 8.503722583989072,
+        "f1_err_hz": 0.0037225839890719925,
+        "rmse_px": 0.0028887166248274232,
+        "gain_slope": 1.0024488798815008,
+        "ratio_2x_1x_db": -37.98767456015054,
+        "amp_2x_pct": 1.2607131185940226,
+        "ratio_3x_1x_db": -46.9119165587263,
+        "amp_3x_pct": 0.45123644814073616,
+        "thd_pct": 1.3390339426339175,
         "in_registered_gate": true,
-        "gate_pass": false,
-        "verdict": "FAIL"
+        "gate_pass": true,
+        "verdict": "PASS"
       },
       {
         "condition": "uint8_sigma_0.5",
@@ -830,19 +830,19 @@
         "roi_size": 128,
         "amplitude_px": 0.2,
         "valid_frames": 600,
-        "mean_min_response": 0.9999996240262348,
-        "dominant_freq_hz": 8.505660844606952,
-        "f1_err_hz": 0.005660844606952153,
-        "rmse_px": 0.06177055174366508,
-        "gain_slope": 1.1749678999147206,
-        "ratio_2x_1x_db": -22.611355106292894,
-        "amp_2x_pct": 7.403417559630339,
-        "ratio_3x_1x_db": -22.559161010532183,
-        "amp_3x_pct": 7.44803912703965,
-        "thd_pct": 10.501613133236074,
+        "mean_min_response": 0.9997838121773699,
+        "dominant_freq_hz": 8.503742732747735,
+        "f1_err_hz": 0.003742732747735289,
+        "rmse_px": 0.0023465703720249816,
+        "gain_slope": 1.0002498475195931,
+        "ratio_2x_1x_db": -50.63106155389448,
+        "amp_2x_pct": 0.29406742746058945,
+        "ratio_3x_1x_db": -50.18899466471599,
+        "amp_3x_pct": 0.3094213429824604,
+        "thd_pct": 0.4268690892842424,
         "in_registered_gate": true,
-        "gate_pass": false,
-        "verdict": "FAIL"
+        "gate_pass": true,
+        "verdict": "PASS"
       },
       {
         "condition": "uint8_sigma_0.5",
@@ -850,19 +850,19 @@
         "roi_size": 128,
         "amplitude_px": 0.35,
         "valid_frames": 600,
-        "mean_min_response": 0.9999891889600319,
-        "dominant_freq_hz": 8.503799359082555,
-        "f1_err_hz": 0.0037993590825546875,
-        "rmse_px": 0.07010973798305549,
-        "gain_slope": 1.132449550652129,
-        "ratio_2x_1x_db": -25.43874031348686,
-        "amp_2x_pct": 5.346418911609793,
-        "ratio_3x_1x_db": -27.246448418131372,
-        "amp_3x_pct": 4.341877628103251,
-        "thd_pct": 6.887386769729312,
+        "mean_min_response": 0.9997763212005691,
+        "dominant_freq_hz": 8.503822583252385,
+        "f1_err_hz": 0.0038225832523846037,
+        "rmse_px": 0.0028858022442203963,
+        "gain_slope": 0.9979511009524954,
+        "ratio_2x_1x_db": -50.79245098409554,
+        "amp_2x_pct": 0.2886539140722832,
+        "ratio_3x_1x_db": -57.361698038465185,
+        "amp_3x_pct": 0.1354924506978232,
+        "thd_pct": 0.318871896386858,
         "in_registered_gate": true,
-        "gate_pass": false,
-        "verdict": "FAIL"
+        "gate_pass": true,
+        "verdict": "PASS"
       },
       {
         "condition": "uint8_sigma_0.5",
@@ -870,16 +870,16 @@
         "roi_size": 128,
         "amplitude_px": 0.5,
         "valid_frames": 600,
-        "mean_min_response": 0.9998955490711705,
-        "dominant_freq_hz": 8.504317285499674,
-        "f1_err_hz": 0.004317285499674028,
-        "rmse_px": 0.09137883493439761,
-        "gain_slope": 1.107287485074261,
-        "ratio_2x_1x_db": -26.844256309834506,
-        "amp_2x_pct": 4.547651588896691,
-        "ratio_3x_1x_db": -27.9077724706238,
-        "amp_3x_pct": 4.023568287049876,
-        "thd_pct": 6.072086687008682,
+        "mean_min_response": 0.9997569773620111,
+        "dominant_freq_hz": 8.503698568333448,
+        "f1_err_hz": 0.003698568333447838,
+        "rmse_px": 0.0031472555843404305,
+        "gain_slope": 0.9974057239184536,
+        "ratio_2x_1x_db": -57.55893823695479,
+        "amp_2x_pct": 0.1324503432583014,
+        "ratio_3x_1x_db": -50.01438514347895,
+        "amp_3x_pct": 0.3157044785754573,
+        "thd_pct": 0.3423629816756526,
         "in_registered_gate": true,
         "gate_pass": true,
         "verdict": "PASS"
@@ -890,19 +890,19 @@
         "roi_size": 128,
         "amplitude_px": 1.0,
         "valid_frames": 600,
-        "mean_min_response": 0.9978417260124146,
-        "dominant_freq_hz": 8.506019474121784,
-        "f1_err_hz": 0.00601947412178383,
-        "rmse_px": 0.1211062370241957,
-        "gain_slope": 0.9802089743451368,
-        "ratio_2x_1x_db": -30.376544306826553,
-        "amp_2x_pct": 3.0281179293742286,
-        "ratio_3x_1x_db": -23.54823614496635,
-        "amp_3x_pct": 6.646426290573642,
-        "thd_pct": 7.303730596772184,
+        "mean_min_response": 0.9996509858321176,
+        "dominant_freq_hz": 8.503717656440172,
+        "f1_err_hz": 0.003717656440171524,
+        "rmse_px": 0.0029060735785133487,
+        "gain_slope": 0.9993188869650368,
+        "ratio_2x_1x_db": -57.397347397878036,
+        "amp_2x_pct": 0.13493749081176523,
+        "ratio_3x_1x_db": -61.665532218546026,
+        "amp_3x_pct": 0.0825511996835716,
+        "thd_pct": 0.1581860518369813,
         "in_registered_gate": true,
-        "gate_pass": false,
-        "verdict": "FAIL"
+        "gate_pass": true,
+        "verdict": "PASS"
       }
     ]
   },
@@ -1004,34 +1004,34 @@
               "target": 1.0,
               "anchor": 1.0
             },
-            "mean_min_phase_response": 0.9007000349801947
+            "mean_min_phase_response": 0.9935151863728328
           },
-          "cam_rms_px": 0.1319010752340239,
+          "cam_rms_px": 0.04529895492330965,
           "sensor_rms_mm": 0.02997939798345952,
-          "cam_f1_hz": 16.441494608104758,
+          "cam_f1_hz": 16.58409001518386,
           "sensor_f1_hz": 16.654448795527497,
-          "f1_diff_hz": 0.21295418742273853,
-          "cam_2x_1x_db": 2.4102001893175933,
+          "f1_diff_hz": 0.07035878034363563,
+          "cam_2x_1x_db": 4.711369495883517,
           "sensor_2x_1x_db": 2.8363388829127962,
-          "cam_3x_1x_db": -10.805169748612322,
+          "cam_3x_1x_db": -14.700620767085692,
           "sensor_3x_1x_db": -28.987805846339523,
-          "vel_psd_cos_sim_raw": 0.9328036933981663,
-          "vel_psd_pearson_r_raw": 0.9258103733273826,
-          "vel_psd_cos_sim_excess": 0.956201969316034,
-          "vel_psd_pearson_r_excess": 0.9415197484054562,
+          "vel_psd_cos_sim_raw": 0.9910109225524998,
+          "vel_psd_pearson_r_raw": 0.9895813126495134,
+          "vel_psd_cos_sim_excess": 0.9923294291522827,
+          "vel_psd_pearson_r_excess": 0.9900353579718908,
           "cam_disp_orders": {
             "nominal_f1_hz": 16.666666666666668,
-            "refined_f1_hz": 16.441494608104758,
+            "refined_f1_hz": 16.58409001518386,
             "df_hz": 1.9531249999999982,
             "bw_hz": 2.9296874999999973,
             "used_widened_bracket": true,
-            "noise_floor_psd": 1.3735201112865707e-05,
+            "noise_floor_psd": 4.407146316564005e-07,
             "order_energy": {
-              "0.5": 0.0002450103761525621,
-              "1.0": 0.0030150454402365395,
-              "2.0": 0.005251868952255211,
-              "3.0": 0.00025048221033936225,
-              "4.0": 0.000509920262619479
+              "0.5": 4.4226420628197725e-05,
+              "1.0": 0.00045023767638282256,
+              "2.0": 0.0013322286958613167,
+              "3.0": 1.5253860056241333e-05,
+              "4.0": 4.206949989438996e-05
             },
             "order_bandwidth_hz": {
               "0.5": 5.859374999999995,
@@ -1048,21 +1048,21 @@
               "4.0": 3
             },
             "order_snr": {
-              "0.5": 3.044375095282437,
-              "1.0": 37.46343070664686,
-              "2.0": 65.25706908011551,
-              "3.0": 3.112365341187111,
-              "4.0": 6.336011447662063
+              "0.5": 17.126673917867866,
+              "1.0": 174.35446412841108,
+              "2.0": 515.9053374420216,
+              "3.0": 5.907054730209603,
+              "4.0": 16.291406728031998
             },
             "order_excess_energy": {
-              "0.5": 0.0001645306821318647,
-              "1.0": 0.0029345657462158422,
-              "2.0": 0.005171389258234514,
-              "3.0": 0.00017000251631866484,
-              "4.0": 0.00042944056859878157
+              "0.5": 4.1644108333336005e-05,
+              "1.0": 0.0004476553640879608,
+              "2.0": 0.001329646383566455,
+              "3.0": 1.2671547761379614e-05,
+              "4.0": 3.948718759952824e-05
             },
-            "ratio_2x_1x_db": 2.4102001893175933,
-            "ratio_3x_1x_db": -10.805169748612322
+            "ratio_2x_1x_db": 4.711369495883517,
+            "ratio_3x_1x_db": -14.700620767085692
           },
           "sensor_disp_orders": {
             "nominal_f1_hz": 16.666666666666668,
@@ -1111,17 +1111,17 @@
           },
           "cam_vel_orders": {
             "nominal_f1_hz": 16.666666666666668,
-            "refined_f1_hz": 16.614541741183928,
+            "refined_f1_hz": 16.754063348801054,
             "df_hz": 1.9531249999999982,
             "bw_hz": 2.9296874999999973,
             "used_widened_bracket": true,
-            "noise_floor_psd": 5.964626747390647,
+            "noise_floor_psd": 0.20301388250540947,
             "order_energy": {
-              "0.5": 0.5536837733801332,
-              "1.0": 32.199384973685966,
-              "2.0": 233.08595577836167,
-              "3.0": 17.689345186804314,
-              "4.0": 89.40778939161306
+              "0.5": 0.09529425252482222,
+              "1.0": 4.9726188697273646,
+              "2.0": 58.65374042774748,
+              "3.0": 1.7336387807155027,
+              "4.0": 7.321641091499477
             },
             "order_bandwidth_hz": {
               "0.5": 5.859374999999995,
@@ -1138,21 +1138,21 @@
               "4.0": 3
             },
             "order_snr": {
-              "0.5": 0.015842628213332627,
-              "1.0": 0.9213253292973957,
-              "2.0": 6.66931977544273,
-              "3.0": 0.5061476109747616,
-              "4.0": 2.558237092736326
+              "0.5": 0.08011054332931962,
+              "1.0": 4.180306669803847,
+              "2.0": 49.30814702324039,
+              "3.0": 1.4574094552420354,
+              "4.0": 6.155047448947815
             },
             "order_excess_energy": {
               "0.5": 0.0,
-              "1.0": 0.0,
-              "2.0": 198.1369709303696,
-              "3.0": 0.0,
-              "4.0": 54.45880454362102
+              "1.0": 3.783084401922232,
+              "2.0": 57.46420595994235,
+              "3.0": 0.5441043129103702,
+              "4.0": 6.1321066236943444
             },
-            "ratio_2x_1x_db": 8.596685300823314,
-            "ratio_3x_1x_db": -2.6013581974302684
+            "ratio_2x_1x_db": 10.717105392099803,
+            "ratio_3x_1x_db": -4.576265602751053
           },
           "sensor_vel_orders": {
             "nominal_f1_hz": 16.666666666666668,
@@ -1225,34 +1225,34 @@
               "target": 1.0,
               "anchor": 1.0
             },
-            "mean_min_phase_response": 0.9726987251912044
+            "mean_min_phase_response": 0.991974720058411
           },
-          "cam_rms_px": 0.07676096436257289,
+          "cam_rms_px": 0.047372199155879424,
           "sensor_rms_mm": 0.021117862730314907,
-          "cam_f1_hz": 16.043984142260204,
+          "cam_f1_hz": 16.605744564348747,
           "sensor_f1_hz": 16.655950941599176,
-          "f1_diff_hz": 0.6119667993389726,
-          "cam_2x_1x_db": 4.934823243180135,
+          "f1_diff_hz": 0.05020637725042931,
+          "cam_2x_1x_db": 1.268342003800117,
           "sensor_2x_1x_db": 1.8801768827849745,
-          "cam_3x_1x_db": -6.003124679218475,
+          "cam_3x_1x_db": -22.56748064382535,
           "sensor_3x_1x_db": -26.57853413065624,
-          "vel_psd_cos_sim_raw": 0.7540157130142664,
-          "vel_psd_pearson_r_raw": 0.6422454031074208,
-          "vel_psd_cos_sim_excess": 0.7959572069129738,
-          "vel_psd_pearson_r_excess": 0.7081427573583546,
+          "vel_psd_cos_sim_raw": 0.9995207790964686,
+          "vel_psd_pearson_r_raw": 0.9997359070738158,
+          "vel_psd_cos_sim_excess": 0.9999701524093982,
+          "vel_psd_pearson_r_excess": 0.9999619952791576,
           "cam_disp_orders": {
             "nominal_f1_hz": 16.666666666666668,
-            "refined_f1_hz": 16.043984142260204,
+            "refined_f1_hz": 16.605744564348747,
             "df_hz": 1.9531249999999982,
             "bw_hz": 2.9296874999999973,
             "used_widened_bracket": true,
-            "noise_floor_psd": 8.523654552980637e-06,
+            "noise_floor_psd": 4.452044920077045e-07,
             "order_energy": {
-              "0.5": 0.0003140401187580631,
-              "1.0": 0.00039005724734507674,
-              "2.0": 0.0012150962370013044,
-              "3.0": 9.790748249940112e-05,
-              "4.0": 0.00029120893257893676
+              "0.5": 3.429325222346852e-05,
+              "1.0": 0.0008982402288325346,
+              "2.0": 0.0012028921811836576,
+              "3.0": 4.9732974763864936e-06,
+              "4.0": 7.017977428200685e-06
             },
             "order_bandwidth_hz": {
               "0.5": 5.859374999999995,
@@ -1269,21 +1269,21 @@
               "4.0": 3
             },
             "order_snr": {
-              "0.5": 6.287934351973564,
-              "1.0": 7.810003303134926,
-              "2.0": 24.329520061990937,
-              "3.0": 1.9603731681095224,
-              "4.0": 5.830792123013219
+              "0.5": 13.146127568805728,
+              "1.0": 344.3353974921255,
+              "2.0": 461.1220295559335,
+              "3.0": 1.9064859359548882,
+              "4.0": 2.69030262702783
             },
             "order_excess_energy": {
-              "0.5": 0.00026409683036169223,
-              "1.0": 0.0003401139589487059,
-              "2.0": 0.0011651529486049336,
-              "3.0": 4.796419410303025e-05,
-              "4.0": 0.00024126564418256588
+              "0.5": 3.168463215311088e-05,
+              "1.0": 0.000895631608762177,
+              "2.0": 0.0012002835611133,
+              "3.0": 2.3646774060288525e-06,
+              "4.0": 4.409357357843044e-06
             },
-            "ratio_2x_1x_db": 4.934823243180135,
-            "ratio_3x_1x_db": -6.003124679218475
+            "ratio_2x_1x_db": 1.268342003800117,
+            "ratio_3x_1x_db": -22.56748064382535
           },
           "sensor_disp_orders": {
             "nominal_f1_hz": 16.666666666666668,
@@ -1332,17 +1332,17 @@
           },
           "cam_vel_orders": {
             "nominal_f1_hz": 16.666666666666668,
-            "refined_f1_hz": 16.221705799312716,
+            "refined_f1_hz": 16.76230023699622,
             "df_hz": 1.9531249999999982,
             "bw_hz": 2.9296874999999973,
             "used_widened_bracket": true,
-            "noise_floor_psd": 4.451951730590805,
+            "noise_floor_psd": 0.1817244143856232,
             "order_energy": {
-              "0.5": 0.8367030180257963,
-              "1.0": 3.9669478142414816,
-              "2.0": 57.97835638044544,
-              "3.0": 9.385680024384747,
-              "4.0": 49.603697329957186
+              "0.5": 0.07652174127105892,
+              "1.0": 9.910029864053124,
+              "2.0": 52.95635581325544,
+              "3.0": 0.5032301888913834,
+              "4.0": 1.2375547064949162
             },
             "order_bandwidth_hz": {
               "0.5": 5.859374999999995,
@@ -1359,21 +1359,21 @@
               "4.0": 3
             },
             "order_snr": {
-              "0.5": 0.03207521638098544,
-              "1.0": 0.15207392201607886,
-              "2.0": 2.2226145791903194,
-              "3.0": 0.3598023566057604,
-              "4.0": 1.9015699607602385
+              "0.5": 0.07186547032996755,
+              "1.0": 9.307014520768064,
+              "2.0": 49.734014859905834,
+              "3.0": 0.47260913837301166,
+              "4.0": 1.1622507481407627
             },
             "order_excess_energy": {
               "0.5": 0.0,
-              "1.0": 0.0,
-              "2.0": 31.892701709014965,
+              "1.0": 8.845238373512364,
+              "2.0": 51.89156432271468,
               "3.0": 0.0,
-              "4.0": 23.51804265852671
+              "4.0": 0.1727632159541561
             },
-            "ratio_2x_1x_db": 11.648094121391557,
-            "ratio_3x_1x_db": 3.740092569005877
+            "ratio_2x_1x_db": 7.278431282836752,
+            "ratio_3x_1x_db": -12.943082765998252
           },
           "sensor_vel_orders": {
             "nominal_f1_hz": 16.666666666666668,
@@ -1446,34 +1446,34 @@
               "target": 0.9000718593597412,
               "anchor": 0.9189332723617554
             },
-            "mean_min_phase_response": 0.89350028890549
+            "mean_min_phase_response": 0.9945924103859637
           },
-          "cam_rms_px": 0.11143364721955897,
+          "cam_rms_px": 0.06320599504636394,
           "sensor_rms_mm": 0.032961268557843384,
-          "cam_f1_hz": 16.574504854860955,
+          "cam_f1_hz": 16.62485902235427,
           "sensor_f1_hz": 16.654854780964612,
-          "f1_diff_hz": 0.08034992610365776,
-          "cam_2x_1x_db": 6.146862825656455,
+          "f1_diff_hz": 0.02999575861034387,
+          "cam_2x_1x_db": 3.7616105229067665,
           "sensor_2x_1x_db": 3.4602726730645728,
-          "cam_3x_1x_db": -6.400457468918393,
+          "cam_3x_1x_db": -14.00613870403948,
           "sensor_3x_1x_db": -30.42615845713584,
-          "vel_psd_cos_sim_raw": 0.9871414315679046,
-          "vel_psd_pearson_r_raw": 0.9863686043511312,
-          "vel_psd_cos_sim_excess": 0.9936206031924741,
-          "vel_psd_pearson_r_excess": 0.9936909161212385,
+          "vel_psd_cos_sim_raw": 0.9840575125057909,
+          "vel_psd_pearson_r_raw": 0.9843390558043231,
+          "vel_psd_cos_sim_excess": 0.9860653070178778,
+          "vel_psd_pearson_r_excess": 0.9851601878819006,
           "cam_disp_orders": {
             "nominal_f1_hz": 16.666666666666668,
-            "refined_f1_hz": 16.574504854860955,
+            "refined_f1_hz": 16.62485902235427,
             "df_hz": 1.9531249999999982,
             "bw_hz": 2.9296874999999973,
             "used_widened_bracket": true,
-            "noise_floor_psd": 1.2085918970898077e-05,
+            "noise_floor_psd": 4.22282258762414e-07,
             "order_energy": {
-              "0.5": 0.000504047779486804,
-              "1.0": 0.0012267573143302335,
-              "2.0": 0.0050517859257811016,
-              "3.0": 0.00028100426346417225,
-              "4.0": 9.336599361696499e-05
+              "0.5": 1.110402965194558e-05,
+              "1.0": 0.0009442162905252683,
+              "2.0": 0.0022450837234783668,
+              "3.0": 3.753683217170192e-05,
+              "4.0": 0.00010004920492470415
             },
             "order_bandwidth_hz": {
               "0.5": 5.859374999999995,
@@ -1490,21 +1490,21 @@
               "4.0": 3
             },
             "order_snr": {
-              "0.5": 7.117717285122233,
-              "1.0": 17.32318263508396,
-              "2.0": 71.33685628231348,
-              "3.0": 3.968093868578076,
-              "4.0": 1.3184320488162806
+              "0.5": 4.487727551754907,
+              "1.0": 381.607902232467,
+              "2.0": 907.3574546952896,
+              "3.0": 15.170625549710328,
+              "4.0": 40.43519222709367
             },
             "order_excess_energy": {
-              "0.5": 0.0004332318480166981,
-              "1.0": 0.0011559413828601277,
-              "2.0": 0.0049809699943109955,
-              "3.0": 0.0002101883319940664,
-              "4.0": 2.255006214685913e-05
+              "0.5": 8.629719542009561e-06,
+              "1.0": 0.0009417419804153323,
+              "2.0": 0.0022426094133684306,
+              "3.0": 3.50625220617659e-05,
+              "4.0": 9.757489481476814e-05
             },
-            "ratio_2x_1x_db": 6.146862825656455,
-            "ratio_3x_1x_db": -6.400457468918393
+            "ratio_2x_1x_db": 3.7616105229067665,
+            "ratio_3x_1x_db": -14.00613870403948
           },
           "sensor_disp_orders": {
             "nominal_f1_hz": 16.666666666666668,
@@ -1553,17 +1553,17 @@
           },
           "cam_vel_orders": {
             "nominal_f1_hz": 16.666666666666668,
-            "refined_f1_hz": 16.799101228817477,
+            "refined_f1_hz": 16.757299142367735,
             "df_hz": 1.9531249999999982,
             "bw_hz": 2.9296874999999973,
             "used_widened_bracket": true,
-            "noise_floor_psd": 5.759637446752653,
+            "noise_floor_psd": 0.2305077681639092,
             "order_energy": {
-              "0.5": 0.9860686403929757,
-              "1.0": 13.358953810167263,
-              "2.0": 222.37822876416794,
-              "3.0": 30.05097781047675,
-              "4.0": 16.359042907913402
+              "0.5": 0.026077702669159476,
+              "1.0": 10.398959545314414,
+              "2.0": 98.44668132953596,
+              "3.0": 3.707819340748433,
+              "4.0": 17.52559161561778
             },
             "order_bandwidth_hz": {
               "0.5": 5.859374999999995,
@@ -1580,21 +1580,21 @@
               "4.0": 3
             },
             "order_snr": {
-              "0.5": 0.029218687724048422,
-              "1.0": 0.39584576946256633,
-              "2.0": 6.5893993143294285,
-              "3.0": 0.8904553907086035,
-              "4.0": 0.4847428937605587
+              "0.5": 0.019307785695556967,
+              "1.0": 7.699331682125076,
+              "2.0": 72.88937410109428,
+              "3.0": 2.745248771996966,
+              "4.0": 12.975850342153802
             },
             "order_excess_energy": {
               "0.5": 0.0,
-              "1.0": 0.0,
-              "2.0": 188.63035309960165,
-              "3.0": 0.0,
-              "4.0": 0.0
+              "1.0": 9.04832809122901,
+              "2.0": 97.09604987545056,
+              "3.0": 2.3571878866630285,
+              "4.0": 16.174960161532375
             },
-            "ratio_2x_1x_db": 12.213198185264233,
-            "ratio_3x_1x_db": 3.520861595728098
+            "ratio_2x_1x_db": 9.762111918192334,
+            "ratio_3x_1x_db": -4.478713232031878
           },
           "sensor_vel_orders": {
             "nominal_f1_hz": 16.666666666666668,
@@ -1667,34 +1667,34 @@
               "target": 0.9437881708145142,
               "anchor": 0.9189332723617554
             },
-            "mean_min_phase_response": 0.9259758091718099
+            "mean_min_phase_response": 0.9944203633419325
           },
-          "cam_rms_px": 0.10729402460053863,
+          "cam_rms_px": 0.05855737149398119,
           "sensor_rms_mm": 0.02291418398905768,
-          "cam_f1_hz": 15.944453852151977,
+          "cam_f1_hz": 16.643870359374308,
           "sensor_f1_hz": 16.656440485604453,
-          "f1_diff_hz": 0.7119866334524758,
-          "cam_2x_1x_db": 14.875911531466325,
+          "f1_diff_hz": 0.012570126230144751,
+          "cam_2x_1x_db": 0.419456461789329,
           "sensor_2x_1x_db": 1.392259613508873,
-          "cam_3x_1x_db": 1.7319991176330718,
+          "cam_3x_1x_db": -15.992121477111231,
           "sensor_3x_1x_db": -25.36947963794317,
-          "vel_psd_cos_sim_raw": 0.9660495322172673,
-          "vel_psd_pearson_r_raw": 0.953435117040391,
-          "vel_psd_cos_sim_excess": 0.9833905943941728,
-          "vel_psd_pearson_r_excess": 0.981565585139741,
+          "vel_psd_cos_sim_raw": 0.9896251911903371,
+          "vel_psd_pearson_r_raw": 0.9930790485290226,
+          "vel_psd_cos_sim_excess": 0.9924013744802725,
+          "vel_psd_pearson_r_excess": 0.9943527667541983,
           "cam_disp_orders": {
             "nominal_f1_hz": 16.666666666666668,
-            "refined_f1_hz": 15.944453852151977,
+            "refined_f1_hz": 16.643870359374308,
             "df_hz": 1.9531249999999982,
             "bw_hz": 2.9296874999999973,
             "used_widened_bracket": true,
-            "noise_floor_psd": 1.2726878739869562e-05,
+            "noise_floor_psd": 3.265006433189964e-07,
             "order_energy": {
-              "0.5": 0.0003182869486157368,
-              "1.0": 0.00014535531169962036,
-              "2.0": 0.004467062819377308,
-              "3.0": 0.00021658621837656634,
-              "4.0": 0.0002347080134886273
+              "0.5": 6.758462289748787e-06,
+              "1.0": 0.0014798878573140408,
+              "2.0": 0.0016299506404500513,
+              "3.0": 3.7240599104760724e-05,
+              "4.0": 5.619400811295125e-05
             },
             "order_bandwidth_hz": {
               "0.5": 5.859374999999995,
@@ -1711,21 +1711,21 @@
               "4.0": 3
             },
             "order_snr": {
-              "0.5": 4.268208543040553,
-              "1.0": 1.9492058529916356,
-              "2.0": 59.903039602744066,
-              "3.0": 2.904407961432828,
-              "4.0": 3.1474201271811313
+              "0.5": 3.5327471917317497,
+              "1.0": 773.5590505452716,
+              "2.0": 851.9990644092679,
+              "3.0": 19.466206403977957,
+              "4.0": 29.37343079568454
             },
             "order_excess_energy": {
-              "0.5": 0.00024371539349931363,
-              "1.0": 7.07837565831972e-05,
-              "2.0": 0.004392491264260885,
-              "3.0": 0.0001420146632601432,
-              "4.0": 0.00016013645837220414
+              "0.5": 4.845372582801544e-06,
+              "1.0": 0.0014779747676070935,
+              "2.0": 0.001628037550743104,
+              "3.0": 3.5327509397813484e-05,
+              "4.0": 5.4280918406004006e-05
             },
-            "ratio_2x_1x_db": 14.875911531466325,
-            "ratio_3x_1x_db": 1.7319991176330718
+            "ratio_2x_1x_db": 0.419456461789329,
+            "ratio_3x_1x_db": -15.992121477111231
           },
           "sensor_disp_orders": {
             "nominal_f1_hz": 16.666666666666668,
@@ -1774,17 +1774,17 @@
           },
           "cam_vel_orders": {
             "nominal_f1_hz": 16.666666666666668,
-            "refined_f1_hz": 16.20987565338966,
+            "refined_f1_hz": 16.79173474924775,
             "df_hz": 1.9531249999999982,
             "bw_hz": 2.9296874999999973,
             "used_widened_bracket": true,
-            "noise_floor_psd": 5.775656788485781,
+            "noise_floor_psd": 0.21552311401265453,
             "order_energy": {
-              "0.5": 0.5917976862463871,
-              "1.0": 1.4568275134401576,
-              "2.0": 244.25386659656104,
-              "3.0": 29.619987142581564,
-              "4.0": 40.05380678848772
+              "0.5": 0.018104926013606592,
+              "1.0": 16.37134359358926,
+              "2.0": 71.54657831751854,
+              "3.0": 3.6934987108463933,
+              "4.0": 9.888126156235291
             },
             "order_bandwidth_hz": {
               "0.5": 5.859374999999995,
@@ -1801,21 +1801,21 @@
               "4.0": 3
             },
             "order_snr": {
-              "0.5": 0.017487212649835496,
-              "1.0": 0.04304824623976746,
-              "2.0": 7.217532959296342,
-              "3.0": 0.8752501503226,
-              "4.0": 1.1835623102691466
+              "0.5": 0.014336779547494084,
+              "1.0": 12.964004593068918,
+              "2.0": 56.65571457982719,
+              "3.0": 2.9247773084829007,
+              "4.0": 7.830127818982197
             },
             "order_excess_energy": {
               "0.5": 0.0,
-              "1.0": 0.0,
-              "2.0": 210.4121276015272,
-              "3.0": 0.0,
-              "4.0": 6.212067793453876
+              "1.0": 15.108512847421363,
+              "2.0": 70.28374757135064,
+              "3.0": 2.4306679646784968,
+              "4.0": 8.625295410067395
             },
-            "ratio_2x_1x_db": 22.244333125407323,
-            "ratio_3x_1x_db": 13.081767307780483
+            "ratio_2x_1x_db": 6.405045453025748,
+            "ratio_3x_1x_db": -6.466463715804631
           },
           "sensor_vel_orders": {
             "nominal_f1_hz": 16.666666666666668,
@@ -1888,34 +1888,34 @@
               "target": 1.0,
               "anchor": 1.0
             },
-            "mean_min_phase_response": 0.9148057635929198
+            "mean_min_phase_response": 0.9942794823980187
           },
-          "cam_rms_px": 0.1594366344360387,
+          "cam_rms_px": 0.06693184520435763,
           "sensor_rms_mm": 0.030706286453144983,
-          "cam_f1_hz": 16.688425405794653,
+          "cam_f1_hz": 16.645203947272737,
           "sensor_f1_hz": 16.652420256062804,
-          "f1_diff_hz": 0.03600514973184943,
-          "cam_2x_1x_db": 3.4995145999040393,
+          "f1_diff_hz": 0.007216308790066961,
+          "cam_2x_1x_db": 2.8359373442955755,
           "sensor_2x_1x_db": 2.636723421173267,
-          "cam_3x_1x_db": -9.514507688233822,
+          "cam_3x_1x_db": -23.643137209055748,
           "sensor_3x_1x_db": -28.890262527197244,
-          "vel_psd_cos_sim_raw": 0.991108593911821,
-          "vel_psd_pearson_r_raw": 0.992150823659894,
-          "vel_psd_cos_sim_excess": 0.9951259233432778,
-          "vel_psd_pearson_r_excess": 0.9935610354923126,
+          "vel_psd_cos_sim_raw": 0.995856020688064,
+          "vel_psd_pearson_r_raw": 0.9956602093876038,
+          "vel_psd_cos_sim_excess": 0.9966872458952476,
+          "vel_psd_pearson_r_excess": 0.9961479122082266,
           "cam_disp_orders": {
             "nominal_f1_hz": 16.666666666666668,
-            "refined_f1_hz": 16.688425405794653,
+            "refined_f1_hz": 16.645203947272737,
             "df_hz": 1.9531249999999982,
             "bw_hz": 2.9296874999999973,
             "used_widened_bracket": true,
-            "noise_floor_psd": 1.4387088600783116e-05,
+            "noise_floor_psd": 6.360093918945861e-07,
             "order_energy": {
-              "0.5": 0.0009978029098969192,
-              "1.0": 0.006227565094840741,
-              "2.0": 0.0139402234685951,
-              "3.0": 0.0006964140221425226,
-              "4.0": 0.00020327056458212475
+              "0.5": 3.152566568342328e-05,
+              "1.0": 0.0014111813144687044,
+              "2.0": 0.002711293617603586,
+              "3.0": 6.09914693918947e-06,
+              "4.0": 6.271685177460511e-05
             },
             "order_bandwidth_hz": {
               "0.5": 5.859374999999995,
@@ -1932,21 +1932,21 @@
               "4.0": 3
             },
             "order_snr": {
-              "0.5": 11.836425099456077,
-              "1.0": 73.87441654653477,
-              "2.0": 165.3657343740877,
-              "3.0": 8.261203018692827,
-              "4.0": 2.41129464419885
+              "0.5": 8.459592492195991,
+              "1.0": 378.676186345652,
+              "2.0": 727.5481305277739,
+              "3.0": 1.6366441925030497,
+              "4.0": 16.829430779810462
             },
             "order_excess_energy": {
-              "0.5": 0.0009135035626267057,
-              "1.0": 0.006143265747570527,
-              "2.0": 0.013855924121324886,
-              "3.0": 0.0006121146748723092,
-              "4.0": 0.00011897121731191126
+              "0.5": 2.7799048152790944e-05,
+              "1.0": 0.001407454696938072,
+              "2.0": 0.0027075670000729535,
+              "3.0": 2.372529408557133e-06,
+              "4.0": 5.899023424397277e-05
             },
-            "ratio_2x_1x_db": 3.4995145999040393,
-            "ratio_3x_1x_db": -9.514507688233822
+            "ratio_2x_1x_db": 2.8359373442955755,
+            "ratio_3x_1x_db": -23.643137209055748
           },
           "sensor_disp_orders": {
             "nominal_f1_hz": 16.666666666666668,
@@ -1995,17 +1995,17 @@
           },
           "cam_vel_orders": {
             "nominal_f1_hz": 16.666666666666668,
-            "refined_f1_hz": 16.870054904488583,
+            "refined_f1_hz": 16.797818580722108,
             "df_hz": 1.9531249999999982,
             "bw_hz": 2.9296874999999973,
             "used_widened_bracket": true,
-            "noise_floor_psd": 6.7097672084100655,
+            "noise_floor_psd": 0.25640993929232614,
             "order_energy": {
-              "0.5": 2.1551562348197653,
-              "1.0": 69.61134121027224,
-              "2.0": 608.6962035478788,
-              "3.0": 70.50709725997223,
-              "4.0": 42.03530114620524
+              "0.5": 0.0836472382873486,
+              "1.0": 15.625375905989634,
+              "2.0": 119.02700927102212,
+              "3.0": 0.6126281127190281,
+              "4.0": 11.01347547475952
             },
             "order_bandwidth_hz": {
               "0.5": 5.859374999999995,
@@ -2022,21 +2022,21 @@
               "4.0": 3
             },
             "order_snr": {
-              "0.5": 0.05481759937685379,
-              "1.0": 1.7706032411470627,
-              "2.0": 15.482527015536744,
-              "3.0": 1.7933872952580878,
-              "4.0": 1.069191300699732
+              "0.5": 0.05567567066149773,
+              "1.0": 10.400263065655311,
+              "2.0": 79.22447535244883,
+              "3.0": 0.40776577613415743,
+              "4.0": 7.330578342165487
             },
             "order_excess_energy": {
               "0.5": 0.0,
-              "1.0": 30.29629897349455,
-              "2.0": 569.3811613111011,
-              "3.0": 31.192055023194534,
-              "4.0": 2.7202589094275496
+              "1.0": 14.122973917948661,
+              "2.0": 117.52460728298115,
+              "3.0": 0.0,
+              "4.0": 9.511073486718548
             },
-            "ratio_2x_1x_db": 9.41720591610261,
-            "ratio_3x_1x_db": 0.05552833923596723
+            "ratio_2x_1x_db": 8.818150473064527,
+            "ratio_3x_1x_db": -14.066335519947717
           },
           "sensor_vel_orders": {
             "nominal_f1_hz": 16.666666666666668,
@@ -2109,34 +2109,34 @@
               "target": 1.0,
               "anchor": 1.0
             },
-            "mean_min_phase_response": 0.9018822292609346
+            "mean_min_phase_response": 0.9918205643086501
           },
-          "cam_rms_px": 0.11910067324868617,
+          "cam_rms_px": 0.04985216961693843,
           "sensor_rms_mm": 0.02160148594091016,
-          "cam_f1_hz": 16.46904521096362,
+          "cam_f1_hz": 16.652430795367735,
           "sensor_f1_hz": 16.657917247568797,
-          "f1_diff_hz": 0.1888720366051757,
-          "cam_2x_1x_db": 2.42787977096971,
+          "f1_diff_hz": 0.005486452201061809,
+          "cam_2x_1x_db": 0.8811073367265061,
           "sensor_2x_1x_db": 1.6573041562411022,
-          "cam_3x_1x_db": -3.542198292651997,
+          "cam_3x_1x_db": -16.30243997629684,
           "sensor_3x_1x_db": -27.915745072647727,
-          "vel_psd_cos_sim_raw": 0.8411267619306423,
-          "vel_psd_pearson_r_raw": 0.7958072895394646,
-          "vel_psd_cos_sim_excess": 0.8761715899874813,
-          "vel_psd_pearson_r_excess": 0.8276434453436977,
+          "vel_psd_cos_sim_raw": 0.9985657901724495,
+          "vel_psd_pearson_r_raw": 0.999284557284721,
+          "vel_psd_cos_sim_excess": 0.9997380391310053,
+          "vel_psd_pearson_r_excess": 0.9997698465076768,
           "cam_disp_orders": {
             "nominal_f1_hz": 16.666666666666668,
-            "refined_f1_hz": 16.46904521096362,
+            "refined_f1_hz": 16.652430795367735,
             "df_hz": 1.9531249999999982,
             "bw_hz": 2.9296874999999973,
             "used_widened_bracket": true,
-            "noise_floor_psd": 1.2548004737055096e-05,
+            "noise_floor_psd": 5.161449033452015e-07,
             "order_energy": {
-              "0.5": 0.000729376031898288,
-              "1.0": 0.0026162145808945876,
-              "2.0": 0.004575739995913995,
-              "3.0": 0.0011573201975910894,
-              "4.0": 0.0002816923840582821
+              "0.5": 2.1626524561391245e-05,
+              "1.0": 0.0010140457773473138,
+              "2.0": 0.0012421335567564837,
+              "3.0": 2.3758201603939308e-05,
+              "4.0": 6.211942546038049e-06
             },
             "order_bandwidth_hz": {
               "0.5": 5.859374999999995,
@@ -2153,21 +2153,21 @@
               "4.0": 3
             },
             "order_snr": {
-              "0.5": 9.920316314755842,
-              "1.0": 35.58339601892752,
-              "2.0": 62.23509705330774,
-              "3.0": 15.740827687576619,
-              "4.0": 3.8313262721875896
+              "0.5": 7.1509508949058125,
+              "1.0": 335.30082646486716,
+              "2.0": 410.7195330468256,
+              "3.0": 7.855803762586306,
+              "4.0": 2.0540191736585083
             },
             "order_excess_energy": {
-              "0.5": 0.0006558525666421059,
-              "1.0": 0.0025426911156384057,
-              "2.0": 0.004502216530657813,
-              "3.0": 0.0010837967323349073,
-              "4.0": 0.00020816891880209994
+              "0.5": 1.8602238018352958e-05,
+              "1.0": 0.0010110214908042754,
+              "2.0": 0.0012391092702134453,
+              "3.0": 2.073391506090102e-05,
+              "4.0": 3.187656002999762e-06
             },
-            "ratio_2x_1x_db": 2.42787977096971,
-            "ratio_3x_1x_db": -3.542198292651997
+            "ratio_2x_1x_db": 0.8811073367265061,
+            "ratio_3x_1x_db": -16.30243997629684
           },
           "sensor_disp_orders": {
             "nominal_f1_hz": 16.666666666666668,
@@ -2216,17 +2216,17 @@
           },
           "cam_vel_orders": {
             "nominal_f1_hz": 16.666666666666668,
-            "refined_f1_hz": 16.73069964773655,
+            "refined_f1_hz": 16.800830039517813,
             "df_hz": 1.9531249999999982,
             "bw_hz": 2.9296874999999973,
             "used_widened_bracket": true,
-            "noise_floor_psd": 6.322867701755043,
+            "noise_floor_psd": 0.2189858797361098,
             "order_energy": {
-              "0.5": 1.4503609056693418,
-              "1.0": 26.907391640920352,
-              "2.0": 199.37898686616188,
-              "3.0": 120.18928183808073,
-              "4.0": 49.70508813620135
+              "0.5": 0.05621816705828549,
+              "1.0": 11.229532074997707,
+              "2.0": 54.57982112788708,
+              "3.0": 2.3357019159212746,
+              "4.0": 1.0800149729833741
             },
             "order_bandwidth_hz": {
               "0.5": 5.859374999999995,
@@ -2243,21 +2243,21 @@
               "4.0": 3
             },
             "order_snr": {
-              "0.5": 0.039148100657796135,
-              "1.0": 0.7262835562375838,
-              "2.0": 5.381631989924444,
-              "3.0": 3.2441457053849443,
-              "4.0": 1.3416383370197256
+              "0.5": 0.043813633963565995,
+              "1.0": 8.75173691461648,
+              "2.0": 42.536788903396165,
+              "3.0": 1.8203295152984218,
+              "4.0": 0.8417097742159524
             },
             "order_excess_energy": {
               "0.5": 0.0,
-              "1.0": 0.0,
-              "2.0": 162.33093392619097,
-              "3.0": 83.1412288981098,
-              "4.0": 12.657035196230424
+              "1.0": 9.946411685918939,
+              "2.0": 53.29670073880831,
+              "3.0": 1.0525815268425074,
+              "4.0": 0.0
             },
-            "ratio_2x_1x_db": 8.698077848247408,
-            "ratio_3x_1x_db": 6.4999414016287735
+            "ratio_2x_1x_db": 6.866704480828147,
+            "ratio_3x_1x_db": -6.8194424297842495
           },
           "sensor_vel_orders": {
             "nominal_f1_hz": 16.666666666666668,
@@ -2330,34 +2330,34 @@
               "target": 1.0,
               "anchor": 1.0
             },
-            "mean_min_phase_response": 0.9742060326007597
+            "mean_min_phase_response": 0.9917971716496692
           },
-          "cam_rms_px": 0.49623264168120373,
+          "cam_rms_px": 0.39198471055406586,
           "sensor_rms_mm": 0.19993222177342296,
-          "cam_f1_hz": 33.33625977533055,
+          "cam_f1_hz": 33.34229278317868,
           "sensor_f1_hz": 33.344582667647046,
-          "f1_diff_hz": 0.00832289231649952,
-          "cam_2x_1x_db": -24.86260026557133,
+          "f1_diff_hz": 0.0022898844683680863,
+          "cam_2x_1x_db": -25.05193445733675,
           "sensor_2x_1x_db": -30.4330672929547,
-          "cam_3x_1x_db": -17.59830116589874,
+          "cam_3x_1x_db": -26.519784023370082,
           "sensor_3x_1x_db": -47.29828752694414,
-          "vel_psd_cos_sim_raw": 0.9870275760269519,
-          "vel_psd_pearson_r_raw": 0.9894382596366625,
-          "vel_psd_cos_sim_excess": 0.9884359353465195,
-          "vel_psd_pearson_r_excess": 0.9899321865003294,
+          "vel_psd_cos_sim_raw": 0.999763209327484,
+          "vel_psd_pearson_r_raw": 0.9998184434089911,
+          "vel_psd_cos_sim_excess": 0.9997737699456292,
+          "vel_psd_pearson_r_excess": 0.9998214119388132,
           "cam_disp_orders": {
             "nominal_f1_hz": 33.333333333333336,
-            "refined_f1_hz": 33.33625977533055,
+            "refined_f1_hz": 33.34229278317868,
             "df_hz": 1.9531249999999982,
             "bw_hz": 2.9296874999999973,
             "used_widened_bracket": false,
-            "noise_floor_psd": 3.0430983094418702e-05,
+            "noise_floor_psd": 1.0176297855515264e-06,
             "order_energy": {
-              "0.5": 0.00034252064737136736,
-              "1.0": 0.23316751554819964,
-              "2.0": 0.000761040937389898,
-              "3.0": 0.0040535723474631365,
-              "4.0": 0.0006877262195879121
+              "0.5": 2.8255923511815963e-05,
+              "1.0": 0.15240879398204,
+              "2.0": 0.0004762298141955393,
+              "3.0": 0.000339650004097356,
+              "4.0": 1.3505295099452683e-05
             },
             "order_bandwidth_hz": {
               "0.5": 5.859374999999995,
@@ -2374,21 +2374,21 @@
               "4.0": 3
             },
             "order_snr": {
-              "0.5": 1.9209651219615562,
-              "1.0": 1307.677853524817,
-              "2.0": 4.268160498732992,
-              "3.0": 22.733727611994006,
-              "4.0": 3.856988159474352
+              "0.5": 4.738800247219921,
+              "1.0": 25560.475144213902,
+              "2.0": 79.86849059453306,
+              "3.0": 56.962693953773226,
+              "4.0": 2.2649727137497924
             },
             "order_excess_energy": {
-              "0.5": 0.00016421410580250793,
-              "1.0": 0.23298920900663078,
-              "2.0": 0.0005827343958210385,
-              "3.0": 0.0038752658058942772,
-              "4.0": 0.0005094196780190527
+              "0.5": 2.2293248987099992e-05,
+              "1.0": 0.15240283130751528,
+              "2.0": 0.0004702671396708233,
+              "3.0": 0.00033368732957264006,
+              "4.0": 7.5426205747367136e-06
             },
-            "ratio_2x_1x_db": -24.86260026557133,
-            "ratio_3x_1x_db": -17.59830116589874
+            "ratio_2x_1x_db": -25.05193445733675,
+            "ratio_3x_1x_db": -26.519784023370082
           },
           "sensor_disp_orders": {
             "nominal_f1_hz": 33.333333333333336,
@@ -2437,17 +2437,17 @@
           },
           "cam_vel_orders": {
             "nominal_f1_hz": 33.333333333333336,
-            "refined_f1_hz": 33.418888319388785,
+            "refined_f1_hz": 33.42439137197963,
             "df_hz": 1.9531249999999982,
             "bw_hz": 2.9296874999999973,
             "used_widened_bracket": false,
-            "noise_floor_psd": 14.680909635723168,
+            "noise_floor_psd": 0.46218426934921947,
             "order_energy": {
-              "0.5": 4.077042117229874,
-              "1.0": 10235.18916031231,
-              "2.0": 135.90457184574183,
-              "3.0": 1600.387740523195,
-              "4.0": 483.3254634173293
+              "0.5": 0.33795144446699543,
+              "1.0": 6692.399014881431,
+              "2.0": 83.53122550749326,
+              "3.0": 133.86746213730743,
+              "4.0": 9.426365903541177
             },
             "order_bandwidth_hz": {
               "0.5": 5.859374999999995,
@@ -2464,21 +2464,21 @@
               "4.0": 3
             },
             "order_snr": {
-              "0.5": 0.04739591791465702,
-              "1.0": 118.98483541120554,
-              "2.0": 1.579900758004411,
-              "3.0": 18.604626540624977,
-              "4.0": 5.618694468075741
+              "0.5": 0.12479231844818016,
+              "1.0": 2471.2425489541974,
+              "2.0": 30.84483130509557,
+              "3.0": 49.4320448644215,
+              "4.0": 3.4807901398351917
             },
             "order_excess_energy": {
               "0.5": 0.0,
-              "1.0": 10149.168205415494,
-              "2.0": 49.88361694892647,
-              "3.0": 1514.3667856263796,
-              "4.0": 397.30450852051393
+              "1.0": 6689.690903928213,
+              "2.0": 80.82311455427518,
+              "3.0": 131.15935118408936,
+              "4.0": 6.718254950323097
             },
-            "ratio_2x_1x_db": -18.76861806733906,
-            "ratio_3x_1x_db": -8.05870657543002
+            "ratio_2x_1x_db": -19.037329735156877,
+            "ratio_3x_1x_db": -16.98906796510517
           },
           "sensor_vel_orders": {
             "nominal_f1_hz": 33.333333333333336,
@@ -2551,34 +2551,34 @@
               "target": 1.0,
               "anchor": 1.0
             },
-            "mean_min_phase_response": 0.9373150281913724
+            "mean_min_phase_response": 0.990168682946658
           },
-          "cam_rms_px": 0.26522555742482684,
+          "cam_rms_px": 0.30482625282239423,
           "sensor_rms_mm": 0.12947250094424903,
-          "cam_f1_hz": 33.38133709181259,
+          "cam_f1_hz": 33.34150324826004,
           "sensor_f1_hz": 33.344990532357535,
-          "f1_diff_hz": 0.03634655945505472,
-          "cam_2x_1x_db": -19.780889618818623,
+          "f1_diff_hz": 0.0034872840974955466,
+          "cam_2x_1x_db": -27.801456079576855,
           "sensor_2x_1x_db": -35.60982497388753,
-          "cam_3x_1x_db": -21.677553174593417,
+          "cam_3x_1x_db": -32.746670827159555,
           "sensor_3x_1x_db": -39.945528109966666,
-          "vel_psd_cos_sim_raw": 0.9953627419848894,
-          "vel_psd_pearson_r_raw": 0.9983329332344598,
-          "vel_psd_cos_sim_excess": 0.9975764130361569,
-          "vel_psd_pearson_r_excess": 0.999033112631656,
+          "vel_psd_cos_sim_raw": 0.9999772855194684,
+          "vel_psd_pearson_r_raw": 0.9999871270517415,
+          "vel_psd_cos_sim_excess": 0.9999826095234909,
+          "vel_psd_pearson_r_excess": 0.9999884747746303,
           "cam_disp_orders": {
             "nominal_f1_hz": 33.333333333333336,
-            "refined_f1_hz": 33.38133709181259,
+            "refined_f1_hz": 33.34150324826004,
             "df_hz": 1.9531249999999982,
             "bw_hz": 2.9296874999999973,
             "used_widened_bracket": false,
-            "noise_floor_psd": 1.630141029118861e-05,
+            "noise_floor_psd": 8.756670074429302e-07,
             "order_energy": {
-              "0.5": 0.0003117301313308541,
-              "1.0": 0.061569441690497655,
-              "2.0": 0.0006475543923900488,
-              "3.0": 0.0004184175555916682,
-              "4.0": 0.0002105606197510548
+              "0.5": 3.750949424770942e-05,
+              "1.0": 0.09218384198718166,
+              "2.0": 0.00015293581313174495,
+              "3.0": 4.897649726598245e-05,
+              "4.0": 3.207102150894703e-05
             },
             "order_bandwidth_hz": {
               "0.5": 5.859374999999995,
@@ -2595,21 +2595,21 @@
               "4.0": 3
             },
             "order_snr": {
-              "0.5": 3.2636404742573935,
-              "1.0": 644.5976878162955,
-              "2.0": 6.779533037967,
-              "3.0": 4.38059825573766,
-              "4.0": 2.2044521585720926
+              "0.5": 7.310564743443635,
+              "1.0": 17966.543102292642,
+              "2.0": 29.80704448072088,
+              "3.0": 9.545472722334015,
+              "4.0": 6.250611580662625
             },
             "order_excess_energy": {
-              "0.5": 0.00021621405540592093,
-              "1.0": 0.061473925614572725,
-              "2.0": 0.0005520383164651156,
-              "3.0": 0.00032290147966673505,
-              "4.0": 0.00011504454382612163
+              "0.5": 3.2378632875973505e-05,
+              "1.0": 0.09217871112580993,
+              "2.0": 0.00014780495176000904,
+              "3.0": 4.384563589424654e-05,
+              "4.0": 2.694016013721111e-05
             },
-            "ratio_2x_1x_db": -19.780889618818623,
-            "ratio_3x_1x_db": -21.677553174593417
+            "ratio_2x_1x_db": -27.801456079576855,
+            "ratio_3x_1x_db": -32.746670827159555
           },
           "sensor_disp_orders": {
             "nominal_f1_hz": 33.333333333333336,
@@ -2658,17 +2658,17 @@
           },
           "cam_vel_orders": {
             "nominal_f1_hz": 33.333333333333336,
-            "refined_f1_hz": 33.459880009469266,
+            "refined_f1_hz": 33.42352694524759,
             "df_hz": 1.9531249999999982,
             "bw_hz": 2.9296874999999973,
             "used_widened_bracket": false,
-            "noise_floor_psd": 7.690220253075465,
+            "noise_floor_psd": 0.41687557188683555,
             "order_energy": {
-              "0.5": 4.084026373469069,
-              "1.0": 2709.3566825958987,
-              "2.0": 114.15017143186581,
-              "3.0": 164.31651873534068,
-              "4.0": 186.90659388977465
+              "0.5": 0.4491773209292548,
+              "1.0": 4047.6916344738124,
+              "2.0": 26.743230104936618,
+              "3.0": 19.256395619374832,
+              "4.0": 22.421042222150348
             },
             "order_bandwidth_hz": {
               "0.5": 5.859374999999995,
@@ -2685,21 +2685,21 @@
               "4.0": 3
             },
             "order_snr": {
-              "0.5": 0.09063552730625307,
-              "1.0": 60.127910334529005,
-              "2.0": 2.533299257575106,
-              "3.0": 3.646625403169231,
-              "4.0": 4.147959916288657
+              "0.5": 0.18389083284081095,
+              "1.0": 1657.1036672250086,
+              "2.0": 10.94853775492552,
+              "3.0": 7.883467091867487,
+              "4.0": 9.179056767292996
             },
             "order_excess_energy": {
               "0.5": 0.0,
-              "1.0": 2664.2967983005346,
-              "2.0": 69.09028713650181,
-              "3.0": 119.25663443997666,
-              "4.0": 141.84670959441064
+              "1.0": 4045.249004169788,
+              "2.0": 24.30059980091219,
+              "3.0": 16.813765315350405,
+              "4.0": 19.97841191812592
             },
-            "ratio_2x_1x_db": -13.753896149359024,
-            "ratio_3x_1x_db": -12.171849577477385
+            "ratio_2x_1x_db": -21.799935580932814,
+            "ratio_3x_1x_db": -23.226324193453657
           },
           "sensor_vel_orders": {
             "nominal_f1_hz": 33.333333333333336,
@@ -2772,34 +2772,34 @@
               "target": 0.8869525194168091,
               "anchor": 0.9171948432922363
             },
-            "mean_min_phase_response": 0.8798590917294221
+            "mean_min_phase_response": 0.9925049943726553
           },
-          "cam_rms_px": 0.6361882105935551,
+          "cam_rms_px": 0.5321312825646703,
           "sensor_rms_mm": 0.2867339109110225,
-          "cam_f1_hz": 33.34097966742885,
+          "cam_f1_hz": 33.34323840407547,
           "sensor_f1_hz": 33.345401136454704,
-          "f1_diff_hz": 0.00442146902585705,
-          "cam_2x_1x_db": -22.27431758530006,
+          "f1_diff_hz": 0.0021627323792330344,
+          "cam_2x_1x_db": -31.083906320226333,
           "sensor_2x_1x_db": -34.7828462411758,
-          "cam_3x_1x_db": -27.5636783554509,
+          "cam_3x_1x_db": -31.562325660762312,
           "sensor_3x_1x_db": -42.15432363845527,
-          "vel_psd_cos_sim_raw": 0.9898462564994733,
-          "vel_psd_pearson_r_raw": 0.9914494791179304,
-          "vel_psd_cos_sim_excess": 0.9904285400735309,
-          "vel_psd_pearson_r_excess": 0.9916556577947245,
+          "vel_psd_cos_sim_raw": 0.9999807191695884,
+          "vel_psd_pearson_r_raw": 0.9999888206358916,
+          "vel_psd_cos_sim_excess": 0.9999817644141372,
+          "vel_psd_pearson_r_excess": 0.9999891420981163,
           "cam_disp_orders": {
             "nominal_f1_hz": 33.333333333333336,
-            "refined_f1_hz": 33.34097966742885,
+            "refined_f1_hz": 33.34323840407547,
             "df_hz": 1.9531249999999982,
             "bw_hz": 2.9296874999999973,
             "used_widened_bracket": false,
-            "noise_floor_psd": 2.394586500539422e-05,
+            "noise_floor_psd": 6.720308410281722e-07,
             "order_energy": {
-              "0.5": 7.852637279470976e-05,
-              "1.0": 0.386342454401681,
-              "2.0": 0.002288446037237334,
-              "3.0": 0.000677024833391681,
-              "4.0": 0.003416879295820988
+              "0.5": 3.297637196102787e-06,
+              "1.0": 0.28256526011149413,
+              "2.0": 0.00022015478774985677,
+              "3.0": 0.00019719059640624988,
+              "4.0": 3.264494667190322e-05
             },
             "order_bandwidth_hz": {
               "0.5": 5.859374999999995,
@@ -2816,21 +2816,21 @@
               "4.0": 3
             },
             "order_snr": {
-              "0.5": 0.55967217251405,
-              "1.0": 2753.535062095291,
-              "2.0": 16.310183697012324,
-              "3.0": 4.825282842757405,
-              "4.0": 24.352738967197546
+              "0.5": 0.8374567263517645,
+              "1.0": 71759.31239293638,
+              "2.0": 55.909761103360566,
+              "3.0": 50.07785317587214,
+              "4.0": 8.290399624339955
             },
             "order_excess_energy": {
               "0.5": 0.0,
-              "1.0": 0.38620214659891505,
-              "2.0": 0.002148138234471352,
-              "3.0": 0.0005367170306256994,
-              "4.0": 0.0032765714930550064
+              "1.0": 0.28256132243078497,
+              "2.0": 0.00021621710704070732,
+              "3.0": 0.00019325291569710043,
+              "4.0": 2.8707265962753782e-05
             },
-            "ratio_2x_1x_db": -22.27431758530006,
-            "ratio_3x_1x_db": -27.5636783554509
+            "ratio_2x_1x_db": -31.083906320226333,
+            "ratio_3x_1x_db": -31.562325660762312
           },
           "sensor_disp_orders": {
             "nominal_f1_hz": 33.333333333333336,
@@ -2879,17 +2879,17 @@
           },
           "cam_vel_orders": {
             "nominal_f1_hz": 33.333333333333336,
-            "refined_f1_hz": 33.42356453041338,
+            "refined_f1_hz": 33.42552440677123,
             "df_hz": 1.9531249999999982,
             "bw_hz": 2.9296874999999973,
             "used_widened_bracket": false,
-            "noise_floor_psd": 11.332192601916715,
+            "noise_floor_psd": 0.25280654287334264,
             "order_energy": {
-              "0.5": 0.9488733058332903,
-              "1.0": 16963.431779565486,
-              "2.0": 403.81580157903335,
-              "3.0": 267.37615928732606,
-              "4.0": 2396.4194106942714
+              "0.5": 0.043045477589606716,
+              "1.0": 12408.341958751673,
+              "2.0": 38.70381605071819,
+              "3.0": 77.86786279209433,
+              "4.0": 22.86450935775318
             },
             "order_bandwidth_hz": {
               "0.5": 5.859374999999995,
@@ -2906,21 +2906,21 @@
               "4.0": 3
             },
             "order_snr": {
-              "0.5": 0.014290354028059655,
-              "1.0": 255.4750398926482,
-              "2.0": 6.081603024569583,
-              "3.0": 4.026775704816869,
-              "4.0": 36.09088965619181
+              "0.5": 0.029059485928627584,
+              "1.0": 8376.722915835533,
+              "2.0": 26.128482267823564,
+              "3.0": 52.56766075806112,
+              "4.0": 15.435556187371201
             },
             "order_excess_energy": {
               "0.5": 0.0,
-              "1.0": 16897.03221353863,
-              "2.0": 337.4162355521777,
-              "3.0": 200.97659326047037,
-              "4.0": 2330.019844667416
+              "1.0": 12406.860670414524,
+              "2.0": 37.2225277135697,
+              "3.0": 76.38657445494584,
+              "4.0": 21.38322102060469
             },
-            "ratio_2x_1x_db": -16.233304073921865,
-            "ratio_3x_1x_db": -18.02391035968172
+            "ratio_2x_1x_db": -25.059599666632938,
+            "ratio_3x_1x_db": -22.02355498642258
           },
           "sensor_vel_orders": {
             "nominal_f1_hz": 33.333333333333336,
@@ -2993,34 +2993,34 @@
               "target": 0.9501311779022217,
               "anchor": 0.9171948432922363
             },
-            "mean_min_phase_response": 0.9194459498857376
+            "mean_min_phase_response": 0.9927506181568272
           },
-          "cam_rms_px": 0.49366774808116676,
+          "cam_rms_px": 0.41569941767608315,
           "sensor_rms_mm": 0.1678163804942026,
-          "cam_f1_hz": 33.348391485090055,
+          "cam_f1_hz": 33.34234788152284,
           "sensor_f1_hz": 33.34509778523422,
-          "f1_diff_hz": 0.003293699855831278,
-          "cam_2x_1x_db": -20.013400218044307,
+          "f1_diff_hz": 0.0027499037113827285,
+          "cam_2x_1x_db": -31.474765220120098,
           "sensor_2x_1x_db": -41.617464243385896,
-          "cam_3x_1x_db": -31.99552649487519,
+          "cam_3x_1x_db": -33.84021993069835,
           "sensor_3x_1x_db": -38.668425294986584,
-          "vel_psd_cos_sim_raw": 0.9991781123689766,
-          "vel_psd_pearson_r_raw": 0.9993761945787373,
-          "vel_psd_cos_sim_excess": 0.9993667684254032,
-          "vel_psd_pearson_r_excess": 0.9994337058266964,
+          "vel_psd_cos_sim_raw": 0.9999887262722859,
+          "vel_psd_pearson_r_raw": 0.9999963578368058,
+          "vel_psd_cos_sim_excess": 0.9999899349225232,
+          "vel_psd_pearson_r_excess": 0.9999967231267898,
           "cam_disp_orders": {
             "nominal_f1_hz": 33.333333333333336,
-            "refined_f1_hz": 33.348391485090055,
+            "refined_f1_hz": 33.34234788152284,
             "df_hz": 1.9531249999999982,
             "bw_hz": 2.9296874999999973,
             "used_widened_bracket": false,
-            "noise_floor_psd": 1.6561052423841682e-05,
+            "noise_floor_psd": 6.044360857952028e-07,
             "order_energy": {
-              "0.5": 0.00021923892495137774,
-              "1.0": 0.24092490341603934,
-              "2.0": 0.002401826718697672,
-              "3.0": 0.00015217000120819026,
-              "4.0": 0.00013819608360194933
+              "0.5": 4.175635527345902e-06,
+              "1.0": 0.17172072702024324,
+              "2.0": 0.00012227740022367208,
+              "3.0": 7.092522552640077e-05,
+              "4.0": 4.913011083817882e-05
             },
             "order_bandwidth_hz": {
               "0.5": 5.859374999999995,
@@ -3037,21 +3037,21 @@
               "4.0": 3
             },
             "order_snr": {
-              "0.5": 2.2593235965589415,
-              "1.0": 2482.8041799934076,
-              "2.0": 24.75155258858737,
-              "3.0": 1.5681580015698138,
-              "4.0": 1.424152543637777
+              "0.5": 1.17901927666922,
+              "1.0": 48486.522838167286,
+              "2.0": 34.52586103853312,
+              "3.0": 20.026222966564777,
+              "4.0": 13.872223129571472
             },
             "order_excess_energy": {
-              "0.5": 0.00012220150840543047,
-              "1.0": 0.24082786599949338,
-              "2.0": 0.0023047893021517244,
-              "3.0": 5.513258466224299e-05,
-              "4.0": 4.115866705600206e-05
+              "0.5": 6.340178371396389e-07,
+              "1.0": 0.17171718540255304,
+              "2.0": 0.00011873578253346582,
+              "3.0": 6.73836078361945e-05,
+              "4.0": 4.5588493147972556e-05
             },
-            "ratio_2x_1x_db": -20.013400218044307,
-            "ratio_3x_1x_db": -31.99552649487519
+            "ratio_2x_1x_db": -31.474765220120098,
+            "ratio_3x_1x_db": -33.84021993069835
           },
           "sensor_disp_orders": {
             "nominal_f1_hz": 33.333333333333336,
@@ -3100,17 +3100,17 @@
           },
           "cam_vel_orders": {
             "nominal_f1_hz": 33.333333333333336,
-            "refined_f1_hz": 33.433480495966165,
+            "refined_f1_hz": 33.424752185091215,
             "df_hz": 1.9531249999999982,
             "bw_hz": 2.9296874999999973,
             "used_widened_bracket": false,
-            "noise_floor_psd": 7.781713808972562,
+            "noise_floor_psd": 0.20509539835074433,
             "order_energy": {
-              "0.5": 2.440185503505052,
-              "1.0": 10582.87453744063,
-              "2.0": 421.88824039011314,
-              "3.0": 59.679217864427606,
-              "4.0": 96.72777013927477
+              "0.5": 0.05179731991433797,
+              "1.0": 7540.437352461613,
+              "2.0": 21.46931513459389,
+              "3.0": 28.002925869960325,
+              "4.0": 34.525015741704706
             },
             "order_bandwidth_hz": {
               "0.5": 5.859374999999995,
@@ -3127,21 +3127,21 @@
               "4.0": 3
             },
             "order_snr": {
-              "0.5": 0.05351755874796368,
-              "1.0": 232.1010468123352,
-              "2.0": 9.252750931321216,
-              "3.0": 1.3088701836415182,
-              "4.0": 2.121410078681523
+              "0.5": 0.043102263644790056,
+              "1.0": 6274.647400682549,
+              "2.0": 17.865327448113675,
+              "3.0": 23.302161109274618,
+              "4.0": 28.72940787864126
             },
             "order_excess_energy": {
               "0.5": 0.0,
-              "1.0": 10537.27855809118,
-              "2.0": 376.2922610406646,
-              "3.0": 14.083238514979044,
-              "4.0": 51.131790789826205
+              "1.0": 7539.2356216119015,
+              "2.0": 20.2675842848825,
+              "3.0": 26.801195020248933,
+              "4.0": 33.32328489199332
             },
-            "ratio_2x_1x_db": -13.99406227357893,
-            "ratio_3x_1x_db": -22.487805247042047
+            "ratio_2x_1x_db": -25.455783453094227,
+            "ratio_3x_1x_db": -24.301931253612395
           },
           "sensor_vel_orders": {
             "nominal_f1_hz": 33.333333333333336,
@@ -3214,34 +3214,34 @@
               "target": 1.0,
               "anchor": 1.0
             },
-            "mean_min_phase_response": 0.9444413447331726
+            "mean_min_phase_response": 0.9932005880371662
           },
-          "cam_rms_px": 0.510858112619085,
+          "cam_rms_px": 0.5104015961245795,
           "sensor_rms_mm": 0.2502067922361494,
-          "cam_f1_hz": 33.33369700982822,
+          "cam_f1_hz": 33.343057284209664,
           "sensor_f1_hz": 33.34507698811865,
-          "f1_diff_hz": 0.011379978290428028,
-          "cam_2x_1x_db": -23.929311167944476,
+          "f1_diff_hz": 0.0020197039089850932,
+          "cam_2x_1x_db": -39.508832087763004,
           "sensor_2x_1x_db": -29.814298407938054,
-          "cam_3x_1x_db": -16.367839115035636,
+          "cam_3x_1x_db": -21.25039217497262,
           "sensor_3x_1x_db": -46.70923632419644,
-          "vel_psd_cos_sim_raw": 0.9778913032752439,
-          "vel_psd_pearson_r_raw": 0.9808225001937256,
-          "vel_psd_cos_sim_excess": 0.9786465560985889,
-          "vel_psd_pearson_r_excess": 0.9810998905082159,
+          "vel_psd_cos_sim_raw": 0.9977375239772798,
+          "vel_psd_pearson_r_raw": 0.9977789720736099,
+          "vel_psd_cos_sim_excess": 0.9977490701041649,
+          "vel_psd_pearson_r_excess": 0.9977823793919446,
           "cam_disp_orders": {
             "nominal_f1_hz": 33.333333333333336,
-            "refined_f1_hz": 33.33369700982822,
+            "refined_f1_hz": 33.343057284209664,
             "df_hz": 1.9531249999999982,
             "bw_hz": 2.9296874999999973,
             "used_widened_bracket": false,
-            "noise_floor_psd": 1.8914265212445178e-05,
+            "noise_floor_psd": 8.030419030497389e-07,
             "order_energy": {
-              "0.5": 0.00018424632407394408,
-              "1.0": 0.25222432769867265,
-              "2.0": 0.0010206006869335877,
-              "3.0": 0.005821073213728103,
-              "4.0": 0.0008578781361384279
+              "0.5": 1.9278924956998314e-05,
+              "1.0": 0.25690629318171315,
+              "2.0": 2.8766798686063384e-05,
+              "3.0": 0.0019263514554600468,
+              "4.0": 8.640785427497085e-05
             },
             "order_bandwidth_hz": {
               "0.5": 5.859374999999995,
@@ -3258,21 +3258,21 @@
               "4.0": 3
             },
             "order_snr": {
-              "0.5": 1.6624862569124044,
-              "1.0": 2275.863470088702,
-              "2.0": 9.209055455247475,
-              "3.0": 52.52454434000005,
-              "4.0": 7.7407819048991175
+              "0.5": 4.097257997163222,
+              "1.0": 54599.06953360655,
+              "2.0": 6.113670561618752,
+              "3.0": 409.3982897820032,
+              "4.0": 18.363849267296548
             },
             "order_excess_energy": {
-              "0.5": 7.342055134477322e-05,
-              "1.0": 0.25211350192594345,
-              "2.0": 0.0009097749142044168,
-              "3.0": 0.005710247440998933,
-              "4.0": 0.000747052363409257
+              "0.5": 1.4573601306316253e-05,
+              "1.0": 0.2569015878580625,
+              "2.0": 2.4061475035381323e-05,
+              "3.0": 0.0019216461318093648,
+              "4.0": 8.170253062428878e-05
             },
-            "ratio_2x_1x_db": -23.929311167944476,
-            "ratio_3x_1x_db": -16.367839115035636
+            "ratio_2x_1x_db": -39.508832087763004,
+            "ratio_3x_1x_db": -21.25039217497262
           },
           "sensor_disp_orders": {
             "nominal_f1_hz": 33.333333333333336,
@@ -3321,17 +3321,17 @@
           },
           "cam_vel_orders": {
             "nominal_f1_hz": 33.333333333333336,
-            "refined_f1_hz": 33.41608998339566,
+            "refined_f1_hz": 33.42476366665154,
             "df_hz": 1.9531249999999982,
             "bw_hz": 2.9296874999999973,
             "used_widened_bracket": false,
-            "noise_floor_psd": 6.906649489727199,
+            "noise_floor_psd": 0.368137391855464,
             "order_energy": {
-              "0.5": 2.3984137980234945,
-              "1.0": 11070.12667602471,
-              "2.0": 178.5291221693387,
-              "3.0": 2295.5663096284807,
-              "4.0": 601.4461688848118
+              "0.5": 0.24075063906327807,
+              "1.0": 11281.425134225483,
+              "2.0": 5.072054897803969,
+              "3.0": 760.4948976623036,
+              "4.0": 60.61794507159321
             },
             "order_bandwidth_hz": {
               "0.5": 5.859374999999995,
@@ -3348,21 +3348,21 @@
               "4.0": 3
             },
             "order_snr": {
-              "0.5": 0.0592659709754835,
-              "1.0": 273.54821207953177,
-              "2.0": 4.411541403525118,
-              "3.0": 56.7245595363301,
-              "4.0": 14.86202723559124
+              "0.5": 0.11161080068424908,
+              "1.0": 5230.01266783501,
+              "2.0": 2.351379462422018,
+              "3.0": 352.5616578823135,
+              "4.0": 28.102178301990293
             },
             "order_excess_energy": {
               "0.5": 0.0,
-              "1.0": 11029.65802667084,
-              "2.0": 138.06047281546844,
-              "3.0": 2255.0976602746105,
-              "4.0": 560.9775195309414
+              "1.0": 11279.26807919508,
+              "2.0": 2.9149998674008613,
+              "3.0": 758.3378426319006,
+              "4.0": 58.460890041190105
             },
-            "ratio_2x_1x_db": -17.924435210045647,
-            "ratio_3x_1x_db": -6.832627482663579
+            "ratio_2x_1x_db": -33.471800201575995,
+            "ratio_3x_1x_db": -11.71267661063023
           },
           "sensor_vel_orders": {
             "nominal_f1_hz": 33.333333333333336,
@@ -3435,34 +3435,34 @@
               "target": 1.0,
               "anchor": 1.0
             },
-            "mean_min_phase_response": 0.9380722846987495
+            "mean_min_phase_response": 0.9891731433462042
           },
-          "cam_rms_px": 0.529560940924095,
+          "cam_rms_px": 0.39007893252319126,
           "sensor_rms_mm": 0.15735167702200198,
-          "cam_f1_hz": 33.33612674369614,
+          "cam_f1_hz": 33.34388408798106,
           "sensor_f1_hz": 33.34299987268451,
-          "f1_diff_hz": 0.0068731289883672275,
-          "cam_2x_1x_db": -16.045414167156334,
+          "f1_diff_hz": 0.0008842152965513606,
+          "cam_2x_1x_db": -28.75726230151415,
           "sensor_2x_1x_db": -41.17352897915022,
-          "cam_3x_1x_db": -17.915270354120246,
+          "cam_3x_1x_db": -41.01003586655034,
           "sensor_3x_1x_db": -39.38964842755985,
-          "vel_psd_cos_sim_raw": 0.9367107769860564,
-          "vel_psd_pearson_r_raw": 0.95418717790894,
-          "vel_psd_cos_sim_excess": 0.9388492303177309,
-          "vel_psd_pearson_r_excess": 0.9551415454761589,
+          "vel_psd_cos_sim_raw": 0.9999846946253715,
+          "vel_psd_pearson_r_raw": 0.9999817541811952,
+          "vel_psd_cos_sim_excess": 0.9999851809833372,
+          "vel_psd_pearson_r_excess": 0.9999818808340334,
           "cam_disp_orders": {
             "nominal_f1_hz": 33.333333333333336,
-            "refined_f1_hz": 33.33612674369614,
+            "refined_f1_hz": 33.34388408798106,
             "df_hz": 1.9531249999999982,
             "bw_hz": 2.9296874999999973,
             "used_widened_bracket": false,
-            "noise_floor_psd": 2.271318633532237e-05,
+            "noise_floor_psd": 5.91821787374599e-07,
             "order_energy": {
-              "0.5": 0.0007871830890067605,
-              "1.0": 0.25995219276026077,
-              "2.0": 0.006461778521888428,
-              "3.0": 0.004201133184258363,
-              "4.0": 0.005439742280267131
+              "0.5": 1.8398262723257072e-05,
+              "1.0": 0.15033793621061675,
+              "2.0": 0.00020014389804786774,
+              "3.0": 1.1914203052073734e-05,
+              "4.0": 1.0593884064700683e-05
             },
             "order_bandwidth_hz": {
               "0.5": 5.859374999999995,
@@ -3479,21 +3479,21 @@
               "4.0": 3
             },
             "order_snr": {
-              "0.5": 5.914886263589803,
-              "1.0": 1953.2783104979915,
-              "2.0": 48.55374251713535,
-              "3.0": 31.567274894630863,
-              "4.0": 40.874171892613404
+              "0.5": 5.305600838666664,
+              "1.0": 43353.71727430455,
+              "2.0": 57.716516461875784,
+              "3.0": 3.4357594875097432,
+              "4.0": 3.0550123684973096
             },
             "order_excess_energy": {
-              "0.5": 0.0006540980128232311,
-              "1.0": 0.25981910768407723,
-              "2.0": 0.006328693445704898,
-              "3.0": 0.004068048108074833,
-              "4.0": 0.005306657204083601
+              "0.5": 1.4930556937859035e-05,
+              "1.0": 0.15033446850483134,
+              "2.0": 0.0001966761922624697,
+              "3.0": 8.446497266675696e-06,
+              "4.0": 7.126178279302645e-06
             },
-            "ratio_2x_1x_db": -16.045414167156334,
-            "ratio_3x_1x_db": -17.915270354120246
+            "ratio_2x_1x_db": -28.75726230151415,
+            "ratio_3x_1x_db": -41.01003586655034
           },
           "sensor_disp_orders": {
             "nominal_f1_hz": 33.333333333333336,
@@ -3542,17 +3542,17 @@
           },
           "cam_vel_orders": {
             "nominal_f1_hz": 33.333333333333336,
-            "refined_f1_hz": 33.41793371265272,
+            "refined_f1_hz": 33.425395635054706,
             "df_hz": 1.9531249999999982,
             "bw_hz": 2.9296874999999973,
             "used_widened_bracket": false,
-            "noise_floor_psd": 11.829373885434764,
+            "noise_floor_psd": 0.27587935093623495,
             "order_energy": {
-              "0.5": 10.245805177822769,
-              "1.0": 11410.799715097584,
-              "2.0": 1129.802072326218,
-              "3.0": 1659.6706106448237,
-              "4.0": 3814.1891495873892
+              "0.5": 0.2355649934885755,
+              "1.0": 6602.025422409403,
+              "2.0": 35.22936106608566,
+              "3.0": 4.642069911948999,
+              "4.0": 7.45120827832864
             },
             "order_bandwidth_hz": {
               "0.5": 5.859374999999995,
@@ -3569,21 +3569,21 @@
               "4.0": 3
             },
             "order_snr": {
-              "0.5": 0.14781994668104284,
-              "1.0": 164.627745325938,
-              "2.0": 16.300064191429634,
-              "3.0": 23.944669737097687,
-              "4.0": 55.02868997975913
+              "0.5": 0.14572707991959338,
+              "1.0": 4084.1971980412372,
+              "2.0": 21.79386605608978,
+              "3.0": 2.8717140141781696,
+              "4.0": 4.60952541459092
             },
             "order_excess_energy": {
               "0.5": 0.0,
-              "1.0": 11341.486977487615,
-              "2.0": 1060.4893347162488,
-              "3.0": 1590.3578730348545,
-              "4.0": 3744.87641197742
+              "1.0": 6600.4089418375115,
+              "2.0": 33.61288049419366,
+              "3.0": 3.025589340056999,
+              "4.0": 5.83472770643664
             },
-            "ratio_2x_1x_db": -10.043137156019368,
-            "ratio_3x_1x_db": -8.372941790046193
+            "ratio_2x_1x_db": -22.727724256220036,
+            "ratio_3x_1x_db": -31.52965515468272
           },
           "sensor_vel_orders": {
             "nominal_f1_hz": 33.333333333333336,
@@ -3656,34 +3656,34 @@
               "target": 1.0,
               "anchor": 1.0
             },
-            "mean_min_phase_response": 0.8572731706532971
+            "mean_min_phase_response": 0.9938339997882188
           },
-          "cam_rms_px": 0.12699166371371157,
+          "cam_rms_px": 0.05083120767841673,
           "sensor_rms_mm": 0.027464056092396192,
-          "cam_f1_hz": 50.07851216331641,
+          "cam_f1_hz": 49.99347503083105,
           "sensor_f1_hz": 49.9766367153349,
-          "f1_diff_hz": 0.10187544798151293,
-          "cam_2x_1x_db": -19.065239025691845,
+          "f1_diff_hz": 0.01683831549615178,
+          "cam_2x_1x_db": -22.154099869016225,
           "sensor_2x_1x_db": -27.198625060741165,
-          "cam_3x_1x_db": -15.736327766229742,
+          "cam_3x_1x_db": -30.45304725134745,
           "sensor_3x_1x_db": -56.54664687114905,
-          "vel_psd_cos_sim_raw": 0.9416471143059439,
-          "vel_psd_pearson_r_raw": 0.9591976579554136,
-          "vel_psd_cos_sim_excess": 0.9524800840065638,
-          "vel_psd_pearson_r_excess": 0.9636776634394314,
+          "vel_psd_cos_sim_raw": 0.9981217389155068,
+          "vel_psd_pearson_r_raw": 0.9987060185513823,
+          "vel_psd_cos_sim_excess": 0.9986224340033821,
+          "vel_psd_pearson_r_excess": 0.9988360558526742,
           "cam_disp_orders": {
             "nominal_f1_hz": 50.0,
-            "refined_f1_hz": 50.07851216331641,
+            "refined_f1_hz": 49.99347503083105,
             "df_hz": 1.9531249999999982,
-            "bw_hz": 4.006280973065313,
+            "bw_hz": 3.999478002466484,
             "used_widened_bracket": false,
-            "noise_floor_psd": 9.594795233382075e-06,
+            "noise_floor_psd": 5.249050686804726e-07,
             "order_energy": {
-              "0.5": 0.0004078948978922277,
-              "1.0": 0.010117022735908454,
-              "2.0": 0.00012546680053529,
-              "3.0": 0.0002700349324845428,
-              "4.0": 0.00016198925150085456
+              "0.5": 1.466481747256952e-05,
+              "1.0": 0.0022107920039364736,
+              "2.0": 1.3462877627629779e-05,
+              "3.0": 1.991788222319324e-06,
+              "4.0": 8.213440329423879e-06
             },
             "order_bandwidth_hz": {
               "0.5": 7.812499999999993,
@@ -3700,21 +3700,21 @@
               "4.0": 4
             },
             "order_snr": {
-              "0.5": 5.441548846040508,
-              "1.0": 134.96681051522717,
-              "2.0": 1.6737981455448137,
-              "3.0": 3.602418865362056,
-              "4.0": 2.1610283166825486
+              "0.5": 3.576068795082549,
+              "1.0": 539.1096283662088,
+              "2.0": 3.282971415514398,
+              "3.0": 0.4857047639066898,
+              "4.0": 2.002877138925537
             },
             "order_excess_energy": {
-              "0.5": 0.0003329355601314303,
-              "1.0": 0.010042063398147656,
-              "2.0": 5.0507462774492605e-05,
-              "3.0": 0.00019507559472374541,
-              "4.0": 8.702991374005718e-05
+              "0.5": 1.056399662350333e-05,
+              "1.0": 0.0022066911830874074,
+              "2.0": 9.36205677856359e-06,
+              "3.0": 0.0,
+              "4.0": 4.112619480357691e-06
             },
-            "ratio_2x_1x_db": -19.065239025691845,
-            "ratio_3x_1x_db": -15.736327766229742
+            "ratio_2x_1x_db": -22.154099869016225,
+            "ratio_3x_1x_db": -30.45304725134745
           },
           "sensor_disp_orders": {
             "nominal_f1_hz": 50.0,
@@ -3763,48 +3763,48 @@
           },
           "cam_vel_orders": {
             "nominal_f1_hz": 50.0,
-            "refined_f1_hz": 50.13909989146532,
+            "refined_f1_hz": 50.041836389553524,
             "df_hz": 1.9531249999999982,
-            "bw_hz": 4.011127991317226,
+            "bw_hz": 4.003346911164282,
             "used_widened_bracket": false,
-            "noise_floor_psd": 3.6018364134654046,
+            "noise_floor_psd": 0.20445734627595286,
             "order_energy": {
-              "0.5": 8.4003378501975,
-              "1.0": 1003.8217339231645,
-              "2.0": 50.56532809817349,
-              "3.0": 250.33159944922096,
-              "4.0": 254.55356123536149
+              "0.5": 0.30991071967336636,
+              "1.0": 218.50654328367,
+              "2.0": 5.376649305225147,
+              "3.0": 1.7059137601365428,
+              "4.0": 12.969940343001435
             },
             "order_bandwidth_hz": {
               "0.5": 7.812499999999993,
               "1.0": 7.812499999999993,
               "2.0": 7.812499999999993,
-              "3.0": 9.765624999999991,
+              "3.0": 7.812499999999993,
               "4.0": 7.812499999999993
             },
             "order_bin_counts": {
               "0.5": 4,
               "1.0": 4,
               "2.0": 4,
-              "3.0": 5,
+              "3.0": 4,
               "4.0": 4
             },
             "order_snr": {
-              "0.5": 0.29852639636978023,
-              "1.0": 35.673241977845116,
-              "2.0": 1.7969616755412312,
-              "3.0": 7.116912830290721,
-              "4.0": 9.046178698265097
+              "0.5": 0.1940188153701794,
+              "1.0": 136.795463942688,
+              "2.0": 3.3660375799847846,
+              "3.0": 1.0679829572020598,
+              "4.0": 8.119798061271439
             },
             "order_excess_energy": {
               "0.5": 0.0,
-              "1.0": 975.6823869429661,
-              "2.0": 22.42598111797504,
-              "3.0": 215.15741572397292,
-              "4.0": 226.41421425516305
+              "1.0": 216.90922026588913,
+              "2.0": 3.779326287444267,
+              "3.0": 0.10859074235566268,
+              "4.0": 11.372617325220554
             },
-            "ratio_2x_1x_db": -12.978037648861708,
-            "ratio_3x_1x_db": -6.03140920215399
+            "ratio_2x_1x_db": -16.089527363433596,
+            "ratio_3x_1x_db": -21.07507374366061
           },
           "sensor_vel_orders": {
             "nominal_f1_hz": 50.0,
@@ -3877,34 +3877,34 @@
               "target": 1.0,
               "anchor": 1.0
             },
-            "mean_min_phase_response": 0.9777166611447446
+            "mean_min_phase_response": 0.9927968169305644
           },
-          "cam_rms_px": 0.11162562177926683,
+          "cam_rms_px": 0.03181205393853736,
           "sensor_rms_mm": 0.03462856449488764,
-          "cam_f1_hz": 50.039734012096496,
+          "cam_f1_hz": 49.99420408015987,
           "sensor_f1_hz": 49.977078353979536,
-          "f1_diff_hz": 0.0626556581169595,
-          "cam_2x_1x_db": -5.7230573230081525,
+          "f1_diff_hz": 0.017125726180331924,
+          "cam_2x_1x_db": -17.328143511500112,
           "sensor_2x_1x_db": -29.076400413019215,
-          "cam_3x_1x_db": -12.439126535276252,
+          "cam_3x_1x_db": -18.273154439086447,
           "sensor_3x_1x_db": -35.888720543365245,
-          "vel_psd_cos_sim_raw": 0.5871253777224534,
-          "vel_psd_pearson_r_raw": 0.44223190512676713,
-          "vel_psd_cos_sim_excess": 0.5978446237584205,
-          "vel_psd_pearson_r_excess": 0.45800609293371514,
+          "vel_psd_cos_sim_raw": 0.9812222811342027,
+          "vel_psd_pearson_r_raw": 0.9919458637375291,
+          "vel_psd_cos_sim_excess": 0.9883532739608252,
+          "vel_psd_pearson_r_excess": 0.9944219755534797,
           "cam_disp_orders": {
             "nominal_f1_hz": 50.0,
-            "refined_f1_hz": 50.039734012096496,
+            "refined_f1_hz": 49.99420408015987,
             "df_hz": 1.9531249999999982,
-            "bw_hz": 4.003178720967719,
+            "bw_hz": 3.9995363264127897,
             "used_widened_bracket": false,
-            "noise_floor_psd": 1.3878671016955028e-05,
+            "noise_floor_psd": 4.843415257929132e-07,
             "order_energy": {
-              "0.5": 0.0004032896822243334,
-              "1.0": 0.0050203063970044965,
-              "2.0": 0.001344078057981896,
-              "3.0": 0.0002862975094812956,
-              "4.0": 0.0002234042070486494
+              "0.5": 1.1324078057764413e-05,
+              "1.0": 0.0006838565767269472,
+              "2.0": 1.2651752189735589e-05,
+              "3.0": 1.0177698562431698e-05,
+              "4.0": 5.625146886596437e-06
             },
             "order_bandwidth_hz": {
               "0.5": 7.812499999999993,
@@ -3921,21 +3921,21 @@
               "4.0": 4
             },
             "order_snr": {
-              "0.5": 3.71945406456074,
-              "1.0": 46.30120694060244,
-              "2.0": 12.39614306092463,
-              "3.0": 2.6404603991864057,
-              "4.0": 2.0604089878125116
+              "0.5": 2.9926857686235064,
+              "1.0": 180.7271050685741,
+              "2.0": 3.343558613181071,
+              "3.0": 2.6897248049473776,
+              "4.0": 1.486593164411425
             },
             "order_excess_energy": {
-              "0.5": 0.0002948625649043723,
-              "1.0": 0.004911879279684535,
-              "2.0": 0.001235650940661935,
-              "3.0": 0.00017787039216133455,
-              "4.0": 0.00011497708972868834
+              "0.5": 7.540159887507282e-06,
+              "1.0": 0.0006800726585566901,
+              "2.0": 8.867834019478457e-06,
+              "3.0": 6.393780392174567e-06,
+              "4.0": 1.8412287163393064e-06
             },
-            "ratio_2x_1x_db": -5.7230573230081525,
-            "ratio_3x_1x_db": -12.439126535276252
+            "ratio_2x_1x_db": -17.328143511500112,
+            "ratio_3x_1x_db": -18.273154439086447
           },
           "sensor_disp_orders": {
             "nominal_f1_hz": 50.0,
@@ -3984,48 +3984,48 @@
           },
           "cam_vel_orders": {
             "nominal_f1_hz": 50.0,
-            "refined_f1_hz": 50.10504496647676,
+            "refined_f1_hz": 50.04219649069127,
             "df_hz": 1.9531249999999982,
-            "bw_hz": 4.008403597318141,
+            "bw_hz": 4.003375719255302,
             "used_widened_bracket": false,
-            "noise_floor_psd": 6.328077102487808,
+            "noise_floor_psd": 0.24650146453531643,
             "order_energy": {
-              "0.5": 9.017609023510342,
-              "1.0": 497.1284786398124,
-              "2.0": 531.9293973008395,
-              "3.0": 271.2033298865434,
-              "4.0": 353.8006286392559
+              "0.5": 0.2543145270803574,
+              "1.0": 67.59224265374891,
+              "2.0": 5.0555292630243835,
+              "3.0": 8.986237015592268,
+              "4.0": 8.918854159379434
             },
             "order_bandwidth_hz": {
               "0.5": 7.812499999999993,
               "1.0": 7.812499999999993,
               "2.0": 7.812499999999993,
-              "3.0": 9.765624999999991,
+              "3.0": 7.812499999999993,
               "4.0": 7.812499999999993
             },
             "order_bin_counts": {
               "0.5": 4,
               "1.0": 4,
               "2.0": 4,
-              "3.0": 5,
+              "3.0": 4,
               "4.0": 4
             },
             "order_snr": {
-              "0.5": 0.18240200558800773,
-              "1.0": 10.055573634031688,
-              "2.0": 10.759502729152896,
-              "3.0": 4.388571841114917,
-              "4.0": 7.1564362652947064
+              "0.5": 0.13205706314017454,
+              "1.0": 35.09840023056057,
+              "2.0": 2.6251679554399163,
+              "3.0": 4.666253566339424,
+              "4.0": 4.631263893513333
             },
             "order_excess_energy": {
               "0.5": 0.0,
-              "1.0": 447.6903762766264,
-              "2.0": 482.4912949376535,
-              "3.0": 209.40570193256093,
-              "4.0": 304.3625262760699
+              "1.0": 65.66644996206675,
+              "2.0": 3.1297365713422254,
+              "3.0": 7.06044432391011,
+              "4.0": 6.9930614676972755
             },
-            "ratio_2x_1x_db": 0.29385349484491935,
-            "ratio_3x_1x_db": -2.6317362538692652
+            "ratio_2x_1x_db": -11.261302276403832,
+            "ratio_3x_1x_db": -8.76318987109525
           },
           "sensor_vel_orders": {
             "nominal_f1_hz": 50.0,
@@ -4098,34 +4098,34 @@
               "target": 0.8906825184822083,
               "anchor": 0.9183343648910522
             },
-            "mean_min_phase_response": 0.9111157780731767
+            "mean_min_phase_response": 0.9944908912710727
           },
-          "cam_rms_px": 0.1088431225375732,
+          "cam_rms_px": 0.05496105177188012,
           "sensor_rms_mm": 0.033353706125199716,
-          "cam_f1_hz": 49.908908105632015,
+          "cam_f1_hz": 49.950317803411366,
           "sensor_f1_hz": 49.97657248471643,
-          "f1_diff_hz": 0.06766437908441247,
-          "cam_2x_1x_db": -7.261194616239402,
+          "f1_diff_hz": 0.026254681305061922,
+          "cam_2x_1x_db": -25.983199732355033,
           "sensor_2x_1x_db": -29.834529745637475,
-          "cam_3x_1x_db": -12.14956442883469,
+          "cam_3x_1x_db": -18.50134753800407,
           "sensor_3x_1x_db": -39.789565441154835,
-          "vel_psd_cos_sim_raw": 0.7278696661696488,
-          "vel_psd_pearson_r_raw": 0.691100673479654,
-          "vel_psd_cos_sim_excess": 0.7504408444170153,
-          "vel_psd_pearson_r_excess": 0.7083242655887193,
+          "vel_psd_cos_sim_raw": 0.36949169291377426,
+          "vel_psd_pearson_r_raw": 0.13805607377687154,
+          "vel_psd_cos_sim_excess": 0.36813093538123165,
+          "vel_psd_pearson_r_excess": 0.13751192940187332,
           "cam_disp_orders": {
             "nominal_f1_hz": 50.0,
-            "refined_f1_hz": 49.908908105632015,
+            "refined_f1_hz": 49.950317803411366,
             "df_hz": 1.9531249999999982,
-            "bw_hz": 3.9927126484505613,
+            "bw_hz": 3.996025424272909,
             "used_widened_bracket": false,
-            "noise_floor_psd": 1.6481350502809875e-05,
+            "noise_floor_psd": 3.468213939956885e-07,
             "order_energy": {
-              "0.5": 0.0004210293021274363,
-              "1.0": 0.005624443002180201,
-              "2.0": 0.0010567203192893167,
-              "3.0": 0.00034286493918592024,
-              "4.0": 5.498919119901881e-05
+              "0.5": 4.762497638583211e-06,
+              "1.0": 0.002234115060007676,
+              "2.0": 5.633594229593987e-06,
+              "3.0": 3.154792373810769e-05,
+              "4.0": 0.0003508616081719027
             },
             "order_bandwidth_hz": {
               "0.5": 7.812499999999993,
@@ -4142,21 +4142,21 @@
               "4.0": 4
             },
             "order_snr": {
-              "0.5": 3.2698625433106345,
-              "1.0": 43.68141458773825,
-              "2.0": 8.206863924529268,
-              "3.0": 2.6628104419183165,
-              "4.0": 0.4270655170081125
+              "0.5": 1.7576761650010255,
+              "1.0": 824.5360079618899,
+              "2.0": 2.079168338147546,
+              "3.0": 11.643267423485378,
+              "4.0": 129.49110586459923
             },
             "order_excess_energy": {
-              "0.5": 0.0002922687513242343,
-              "1.0": 0.005495682451376999,
-              "2.0": 0.0009279597684861147,
-              "3.0": 0.00021410438838271822,
-              "4.0": 0.0
+              "0.5": 2.0529554979918967e-06,
+              "1.0": 0.002231405517867085,
+              "2.0": 2.9240520890026726e-06,
+              "3.0": 2.8838381597516373e-05,
+              "4.0": 0.0003481520660313114
             },
-            "ratio_2x_1x_db": -7.261194616239402,
-            "ratio_3x_1x_db": -12.14956442883469
+            "ratio_2x_1x_db": -25.983199732355033,
+            "ratio_3x_1x_db": -18.50134753800407
           },
           "sensor_disp_orders": {
             "nominal_f1_hz": 50.0,
@@ -4205,17 +4205,17 @@
           },
           "cam_vel_orders": {
             "nominal_f1_hz": 50.0,
-            "refined_f1_hz": 49.954326932291636,
+            "refined_f1_hz": 49.9973347285652,
             "df_hz": 1.9531249999999982,
-            "bw_hz": 3.996346154583331,
+            "bw_hz": 3.999786778285216,
             "used_widened_bracket": false,
-            "noise_floor_psd": 7.047157937661085,
+            "noise_floor_psd": 0.1952307858931045,
             "order_energy": {
-              "0.5": 10.121873706622036,
-              "1.0": 552.3791114935432,
-              "2.0": 417.58734594815417,
-              "3.0": 304.833189990244,
-              "4.0": 87.65214352312896
+              "0.5": 0.1100533192158199,
+              "1.0": 220.32607494781914,
+              "2.0": 2.2460575584346714,
+              "3.0": 28.021344397495888,
+              "4.0": 554.0855438181858
             },
             "order_bandwidth_hz": {
               "0.5": 7.812499999999993,
@@ -4232,21 +4232,21 @@
               "4.0": 4
             },
             "order_snr": {
-              "0.5": 0.18384714035196217,
-              "1.0": 10.033055438323276,
-              "2.0": 7.58478534952545,
-              "3.0": 5.536792088939808,
-              "4.0": 1.5920566092327713
+              "0.5": 0.0721547311054619,
+              "1.0": 144.45333231799972,
+              "2.0": 1.47259237913969,
+              "3.0": 18.37175456970877,
+              "4.0": 363.2774886618577
             },
             "order_excess_energy": {
               "0.5": 0.0,
-              "1.0": 497.323190105566,
-              "2.0": 362.531424560177,
-              "3.0": 249.77726860226684,
-              "4.0": 32.59622213515178
+              "1.0": 218.80083443302925,
+              "2.0": 0.7208170436447938,
+              "3.0": 26.49610388270601,
+              "4.0": 552.5603033033959
             },
-            "ratio_2x_1x_db": -1.214899172736783,
-            "ratio_3x_1x_db": -2.58174996270428
+            "ratio_2x_1x_db": -19.91645016191795,
+            "ratio_3x_1x_db": -8.955769298100565
           },
           "sensor_vel_orders": {
             "nominal_f1_hz": 50.0,
@@ -4319,34 +4319,34 @@
               "target": 0.9408809542655945,
               "anchor": 0.9183343648910522
             },
-            "mean_min_phase_response": 0.9252782933648329
+            "mean_min_phase_response": 0.9946635106582733
           },
-          "cam_rms_px": 0.11070566785371702,
+          "cam_rms_px": 0.03770175322213088,
           "sensor_rms_mm": 0.017860386626784647,
-          "cam_f1_hz": 49.90504608430444,
+          "cam_f1_hz": 49.950197014911964,
           "sensor_f1_hz": 49.97660385826841,
-          "f1_diff_hz": 0.07155777396397411,
-          "cam_2x_1x_db": -7.219000573458616,
+          "f1_diff_hz": 0.026406843356447496,
+          "cam_2x_1x_db": -14.07198559030725,
           "sensor_2x_1x_db": -25.322056682485076,
-          "cam_3x_1x_db": -17.04125390192783,
+          "cam_3x_1x_db": -19.483846773744414,
           "sensor_3x_1x_db": -24.37137958439377,
-          "vel_psd_cos_sim_raw": 0.4022450121781081,
-          "vel_psd_pearson_r_raw": 0.09636148310164752,
-          "vel_psd_cos_sim_excess": 0.3866007796273455,
-          "vel_psd_pearson_r_excess": 0.08869011599986605,
+          "vel_psd_cos_sim_raw": 0.8117331485124735,
+          "vel_psd_pearson_r_raw": 0.767881318554079,
+          "vel_psd_cos_sim_excess": 0.8134382903403885,
+          "vel_psd_pearson_r_excess": 0.7688875053685678,
           "cam_disp_orders": {
             "nominal_f1_hz": 50.0,
-            "refined_f1_hz": 49.90504608430444,
+            "refined_f1_hz": 49.950197014911964,
             "df_hz": 1.9531249999999982,
-            "bw_hz": 3.992403686744355,
+            "bw_hz": 3.9960157611929574,
             "used_widened_bracket": false,
-            "noise_floor_psd": 1.4599880906819193e-05,
+            "noise_floor_psd": 3.4659361171161345e-07,
             "order_energy": {
-              "0.5": 0.0005495064564200037,
-              "1.0": 0.004625308064768022,
-              "2.0": 0.0008774868290964097,
-              "3.0": 9.141453904063438e-05,
-              "4.0": 0.0006485094286217046
+              "0.5": 5.171461982094626e-06,
+              "1.0": 0.0011419423875596755,
+              "2.0": 4.471421747273017e-05,
+              "3.0": 1.2860549234957984e-05,
+              "4.0": 5.15426099230745e-05
             },
             "order_bandwidth_hz": {
               "0.5": 7.812499999999993,
@@ -4363,21 +4363,21 @@
               "4.0": 4
             },
             "order_snr": {
-              "0.5": 4.81763014853828,
-              "1.0": 40.55097682432344,
-              "2.0": 7.693097967112857,
-              "3.0": 0.8014490715287942,
-              "4.0": 5.685608491834135
+              "0.5": 1.9098653620277695,
+              "1.0": 421.72913945470987,
+              "2.0": 16.51334486012308,
+              "3.0": 4.749511377158096,
+              "4.0": 19.035128886458004
             },
             "order_excess_energy": {
-              "0.5": 0.0004354448868354789,
-              "1.0": 0.0045112464951834975,
-              "2.0": 0.0007634252595118848,
-              "3.0": 0.0,
-              "4.0": 0.0005344478590371797
+              "0.5": 2.4636993905976486e-06,
+              "1.0": 0.0011392346249681786,
+              "2.0": 4.2006454881233196e-05,
+              "3.0": 1.0152786643461007e-05,
+              "4.0": 4.883484733157752e-05
             },
-            "ratio_2x_1x_db": -7.219000573458616,
-            "ratio_3x_1x_db": -17.04125390192783
+            "ratio_2x_1x_db": -14.07198559030725,
+            "ratio_3x_1x_db": -19.483846773744414
           },
           "sensor_disp_orders": {
             "nominal_f1_hz": 50.0,
@@ -4426,17 +4426,17 @@
           },
           "cam_vel_orders": {
             "nominal_f1_hz": 50.0,
-            "refined_f1_hz": 49.9524268272326,
+            "refined_f1_hz": 49.99812686523454,
             "df_hz": 1.9531249999999982,
-            "bw_hz": 3.996194146178608,
+            "bw_hz": 3.999850149218763,
             "used_widened_bracket": false,
-            "noise_floor_psd": 5.2923837346833285,
+            "noise_floor_psd": 0.14435265363167926,
             "order_energy": {
-              "0.5": 10.775154523385151,
-              "1.0": 454.5348393021997,
-              "2.0": 346.5376795538222,
-              "3.0": 80.39991147419208,
-              "4.0": 1022.9632888008448
+              "0.5": 0.11952169142793011,
+              "1.0": 112.63236386918359,
+              "2.0": 17.711509717682127,
+              "3.0": 11.387313878107816,
+              "4.0": 81.32392977371376
             },
             "order_bandwidth_hz": {
               "0.5": 7.812499999999993,
@@ -4453,21 +4453,21 @@
               "4.0": 4
             },
             "order_snr": {
-              "0.5": 0.2606046439820046,
-              "1.0": 10.993242808415301,
-              "2.0": 8.381256009876878,
-              "3.0": 1.944528058548342,
-              "4.0": 24.741082191074916
+              "0.5": 0.10598195542570642,
+              "1.0": 99.87306926854865,
+              "2.0": 15.705102655388862,
+              "3.0": 10.097328588893541,
+              "4.0": 72.11133809562983
             },
             "order_excess_energy": {
               "0.5": 0.0,
-              "1.0": 413.18809137498624,
-              "2.0": 305.19093162660874,
-              "3.0": 39.05316354697862,
-              "4.0": 981.6165408736314
+              "1.0": 111.5046087626861,
+              "2.0": 16.583754611184634,
+              "3.0": 10.259558771610322,
+              "4.0": 80.19617466721627
             },
-            "ratio_2x_1x_db": -1.1781671375208622,
-            "ratio_3x_1x_db": -7.523116061871578
+            "ratio_2x_1x_db": -8.034076172046765,
+            "ratio_3x_1x_db": -9.952419073156326
           },
           "sensor_vel_orders": {
             "nominal_f1_hz": 50.0,
@@ -4540,34 +4540,34 @@
               "target": 1.0,
               "anchor": 1.0
             },
-            "mean_min_phase_response": 0.9232263271910915
+            "mean_min_phase_response": 0.9936357776932824
           },
-          "cam_rms_px": 0.18167930412656758,
+          "cam_rms_px": 0.09387427874677895,
           "sensor_rms_mm": 0.03966559102079719,
-          "cam_f1_hz": 49.9635927360071,
+          "cam_f1_hz": 49.970250414310954,
           "sensor_f1_hz": 49.97669963619668,
-          "f1_diff_hz": 0.01310690018957672,
-          "cam_2x_1x_db": -16.63116927571448,
+          "f1_diff_hz": 0.006449221885723944,
+          "cam_2x_1x_db": -23.04901934167419,
           "sensor_2x_1x_db": -30.367539647518047,
-          "cam_3x_1x_db": -22.4300380398904,
+          "cam_3x_1x_db": -26.218166098317685,
           "sensor_3x_1x_db": -57.58616821676986,
-          "vel_psd_cos_sim_raw": 0.8215350520663264,
-          "vel_psd_pearson_r_raw": 0.7853296225942531,
-          "vel_psd_cos_sim_excess": 0.8245326454222094,
-          "vel_psd_pearson_r_excess": 0.7866887574478476,
+          "vel_psd_cos_sim_raw": 0.9933816067074979,
+          "vel_psd_pearson_r_raw": 0.994828980089253,
+          "vel_psd_cos_sim_excess": 0.993621161246197,
+          "vel_psd_pearson_r_excess": 0.9948967647961813,
           "cam_disp_orders": {
             "nominal_f1_hz": 50.0,
-            "refined_f1_hz": 49.9635927360071,
+            "refined_f1_hz": 49.970250414310954,
             "df_hz": 1.9531249999999982,
-            "bw_hz": 3.997087418880568,
+            "bw_hz": 3.9976200331448766,
             "used_widened_bracket": false,
-            "noise_floor_psd": 1.2004084334111608e-05,
+            "noise_floor_psd": 4.4859347145762116e-07,
             "order_energy": {
-              "0.5": 0.0002785047963544288,
-              "1.0": 0.02628888288673717,
-              "2.0": 0.0005710251073574224,
-              "3.0": 0.00015023403361045541,
-              "4.0": 0.0011287207879398524
+              "0.5": 1.2194340873004686e-05,
+              "1.0": 0.008575954861461807,
+              "2.0": 4.249918016521271e-05,
+              "3.0": 2.0486410780456573e-05,
+              "4.0": 6.0485341390105544e-05
             },
             "order_bandwidth_hz": {
               "0.5": 7.812499999999993,
@@ -4584,21 +4584,21 @@
               "4.0": 4
             },
             "order_snr": {
-              "0.5": 2.969707054795128,
-              "1.0": 280.31934097132404,
-              "2.0": 6.088862066226015,
-              "3.0": 1.6019511165456564,
-              "4.0": 12.035591956460008
+              "0.5": 3.4794880689476506,
+              "1.0": 2447.031203330418,
+              "2.0": 12.126558693489907,
+              "3.0": 5.845516590729453,
+              "4.0": 17.258663334481717
             },
             "order_excess_energy": {
-              "0.5": 0.00018472288749418194,
-              "1.0": 0.026195100977876924,
-              "2.0": 0.00047724319849717554,
-              "3.0": 5.645212475020857e-05,
-              "4.0": 0.0010349388790796056
+              "0.5": 8.689704377242024e-06,
+              "1.0": 0.008572450224966045,
+              "2.0": 3.899454366945005e-05,
+              "3.0": 1.698177428469391e-05,
+              "4.0": 5.698070489434288e-05
             },
-            "ratio_2x_1x_db": -16.63116927571448,
-            "ratio_3x_1x_db": -22.4300380398904
+            "ratio_2x_1x_db": -23.04901934167419,
+            "ratio_3x_1x_db": -26.218166098317685
           },
           "sensor_disp_orders": {
             "nominal_f1_hz": 50.0,
@@ -4647,17 +4647,17 @@
           },
           "cam_vel_orders": {
             "nominal_f1_hz": 50.0,
-            "refined_f1_hz": 50.014936732503216,
+            "refined_f1_hz": 50.0219024500114,
             "df_hz": 1.9531249999999982,
-            "bw_hz": 4.001194938600257,
+            "bw_hz": 4.001752196000912,
             "used_widened_bracket": false,
-            "noise_floor_psd": 5.5160539292049195,
+            "noise_floor_psd": 0.20226446281742733,
             "order_energy": {
-              "0.5": 6.459975735095345,
-              "1.0": 2594.217635446662,
-              "2.0": 224.881923900254,
-              "3.0": 132.53498496157806,
-              "4.0": 1784.6674906539681
+              "0.5": 0.30148578627681777,
+              "1.0": 846.7400585163656,
+              "2.0": 16.84144577416505,
+              "3.0": 18.215835309475747,
+              "4.0": 95.56002372554163
             },
             "order_bandwidth_hz": {
               "0.5": 7.812499999999993,
@@ -4674,21 +4674,21 @@
               "4.0": 4
             },
             "order_snr": {
-              "0.5": 0.14990370012778145,
-              "1.0": 60.198805450228065,
-              "2.0": 5.21838376286172,
-              "3.0": 3.0754735709277696,
-              "4.0": 41.413198952649644
+              "0.5": 0.19079071086385493,
+              "1.0": 535.8466137866534,
+              "2.0": 10.657853728061767,
+              "3.0": 11.527615316772305,
+              "4.0": 60.473712813852956
             },
             "order_excess_energy": {
               "0.5": 0.0,
-              "1.0": 2551.1234641247484,
-              "2.0": 181.78775257834062,
-              "3.0": 89.44081363966467,
-              "4.0": 1741.5733193320548
+              "1.0": 845.1598674006044,
+              "2.0": 15.2612546584039,
+              "3.0": 16.635644193714597,
+              "4.0": 93.97983260978047
             },
-            "ratio_2x_1x_db": -10.620518592606292,
-            "ratio_3x_1x_db": -12.916758741908934
+            "ratio_2x_1x_db": -17.013707350459036,
+            "ratio_3x_1x_db": -16.673010152011294
           },
           "sensor_vel_orders": {
             "nominal_f1_hz": 50.0,
@@ -4761,34 +4761,34 @@
               "target": 1.0,
               "anchor": 1.0
             },
-            "mean_min_phase_response": 0.9273439706144537
+            "mean_min_phase_response": 0.9895309527126803
           },
-          "cam_rms_px": 0.09875834293254072,
+          "cam_rms_px": 0.04460408085018136,
           "sensor_rms_mm": 0.039321189040183224,
-          "cam_f1_hz": 49.89860881248475,
+          "cam_f1_hz": 49.96158957790279,
           "sensor_f1_hz": 49.975344643095326,
-          "f1_diff_hz": 0.07673583061057343,
-          "cam_2x_1x_db": -4.070950320924409,
+          "f1_diff_hz": 0.013755065192533777,
+          "cam_2x_1x_db": -23.61633494633238,
           "sensor_2x_1x_db": -29.300452055216894,
-          "cam_3x_1x_db": -10.995327254634471,
+          "cam_3x_1x_db": -27.439146316160752,
           "sensor_3x_1x_db": -37.25425192107684,
-          "vel_psd_cos_sim_raw": 0.3416372341316949,
-          "vel_psd_pearson_r_raw": -0.0669607003590171,
-          "vel_psd_cos_sim_excess": 0.3133828911215402,
-          "vel_psd_pearson_r_excess": -0.09450078559122618,
+          "vel_psd_cos_sim_raw": 0.9981301861816905,
+          "vel_psd_pearson_r_raw": 0.9987995680548579,
+          "vel_psd_cos_sim_excess": 0.9987498805371705,
+          "vel_psd_pearson_r_excess": 0.9989502369303531,
           "cam_disp_orders": {
             "nominal_f1_hz": 50.0,
-            "refined_f1_hz": 49.89860881248475,
+            "refined_f1_hz": 49.96158957790279,
             "df_hz": 1.9531249999999982,
-            "bw_hz": 3.99188870499878,
+            "bw_hz": 3.9969271662322234,
             "used_widened_bracket": false,
-            "noise_floor_psd": 1.3415592490654572e-05,
+            "noise_floor_psd": 5.181395385192719e-07,
             "order_energy": {
-              "0.5": 0.00035248356566699426,
-              "1.0": 0.0024777997471227622,
-              "2.0": 0.0009704455484102476,
-              "3.0": 0.00019703050879227928,
-              "4.0": 0.00033579434735527897
+              "0.5": 1.4947874025613372e-05,
+              "1.0": 0.0018084620373817434,
+              "2.0": 7.864586654661137e-06,
+              "3.0": 3.2613301471080126e-06,
+              "4.0": 6.686565053640797e-06
             },
             "order_bandwidth_hz": {
               "0.5": 7.812499999999993,
@@ -4805,21 +4805,21 @@
               "4.0": 4
             },
             "order_snr": {
-              "0.5": 3.363093835535393,
-              "1.0": 23.641025758098223,
-              "2.0": 9.259153502392275,
-              "3.0": 1.8798949910695477,
-              "4.0": 3.203859724527052
+              "0.5": 3.6926884227873846,
+              "1.0": 446.7583026888682,
+              "2.0": 1.942849400517587,
+              "3.0": 0.8056714992698809,
+              "4.0": 1.651833653366696
             },
             "order_excess_energy": {
-              "0.5": 0.0002476742493337555,
-              "1.0": 0.0023729904307895236,
-              "2.0": 0.0008656362320770088,
-              "3.0": 9.222119245904052e-05,
-              "4.0": 0.0002309850310220402
+              "0.5": 1.0899908880931564e-05,
+              "1.0": 0.0018044140722370617,
+              "2.0": 3.816621509979329e-06,
+              "3.0": 0.0,
+              "4.0": 2.6385999089589892e-06
             },
-            "ratio_2x_1x_db": -4.070950320924409,
-            "ratio_3x_1x_db": -10.995327254634471
+            "ratio_2x_1x_db": -23.61633494633238,
+            "ratio_3x_1x_db": -27.439146316160752
           },
           "sensor_disp_orders": {
             "nominal_f1_hz": 50.0,
@@ -4868,17 +4868,17 @@
           },
           "cam_vel_orders": {
             "nominal_f1_hz": 50.0,
-            "refined_f1_hz": 49.96467908680845,
+            "refined_f1_hz": 50.01433011183568,
             "df_hz": 1.9531249999999982,
-            "bw_hz": 3.9971743269446764,
+            "bw_hz": 4.0011464089468545,
             "used_widened_bracket": false,
-            "noise_floor_psd": 5.987157146115415,
+            "noise_floor_psd": 0.20552531918088268,
             "order_energy": {
-              "0.5": 8.220206185405061,
-              "1.0": 243.67506695418558,
-              "2.0": 383.6763200449315,
-              "3.0": 173.71212179605064,
-              "4.0": 531.7549076583264
+              "0.5": 0.375131440874413,
+              "1.0": 178.50177331432917,
+              "2.0": 3.1235291352707377,
+              "3.0": 2.909499887857227,
+              "4.0": 10.527291697869295
             },
             "order_bandwidth_hz": {
               "0.5": 7.812499999999993,
@@ -4895,21 +4895,21 @@
               "4.0": 4
             },
             "order_snr": {
-              "0.5": 0.17574056702595955,
-              "1.0": 5.209552348291498,
-              "2.0": 8.20265240534319,
-              "3.0": 3.713807913714292,
-              "4.0": 11.36843856260354
+              "0.5": 0.23362972807095042,
+              "1.0": 111.16988931239877,
+              "2.0": 1.9453161824932177,
+              "3.0": 1.812019984350261,
+              "4.0": 6.556337402601686
             },
             "order_excess_energy": {
               "0.5": 0.0,
-              "1.0": 196.90040175015895,
-              "2.0": 336.9016548409049,
-              "3.0": 126.937456592024,
-              "4.0": 484.98024245429974
+              "1.0": 176.8961067582285,
+              "2.0": 1.5178625791700933,
+              "3.0": 1.3038333317565827,
+              "4.0": 8.92162514176865
             },
-            "ratio_2x_1x_db": 1.9715390192257733,
-            "ratio_3x_1x_db": -1.4698096908309852
+            "ratio_2x_1x_db": -17.569969736805373,
+            "ratio_3x_1x_db": -17.878241901499706
           },
           "sensor_vel_orders": {
             "nominal_f1_hz": 50.0,
@@ -5377,29 +5377,29 @@
           "severe_condition": "1000rpm-Unb3",
           "deltas": {
             "1X": {
-              "cam_delta_db": 3.1502441393244625,
+              "cam_delta_db": 4.961409828841324,
               "sensor_delta_db": 0.3468647288580492,
-              "diff_db": 2.8033794104664134,
-              "cam_snr_unb1": 37.46343070664686,
-              "cam_snr_unb3": 73.87441654653477,
+              "diff_db": 4.614545099983275,
+              "cam_snr_unb1": 174.35446412841108,
+              "cam_snr_unb3": 378.676186345652,
               "sensor_snr_unb1": 172543.65670934244,
               "sensor_snr_unb3": 179404.78877800054
             },
             "2X": {
-              "cam_delta_db": 4.239558549910909,
+              "cam_delta_db": 3.085977677253382,
               "sensor_delta_db": 0.14724926711852016,
-              "diff_db": 4.092309282792389,
-              "cam_snr_unb1": 65.25706908011551,
-              "cam_snr_unb3": 165.3657343740877,
+              "diff_db": 2.938728410134862,
+              "cam_snr_unb1": 515.9053374420216,
+              "cam_snr_unb3": 727.5481305277739,
               "sensor_snr_unb1": 331537.6738821412,
               "sensor_snr_unb3": 329235.28494099254
             },
             "3X": {
-              "cam_delta_db": 4.440906199702964,
+              "cam_delta_db": -3.9811066131287314,
               "sensor_delta_db": 0.44440804800032574,
-              "diff_db": 3.996498151702639,
-              "cam_snr_unb1": 3.112365341187111,
-              "cam_snr_unb3": 8.261203018692827,
+              "diff_db": -4.425514661129057,
+              "cam_snr_unb1": 5.907054730209603,
+              "cam_snr_unb3": 1.6366441925030497,
               "sensor_snr_unb1": 217.83036197007638,
               "sensor_snr_unb3": 231.63691837737161
             }
@@ -5413,29 +5413,29 @@
           "severe_condition": "1000rpm-Unb3",
           "deltas": {
             "1X": {
-              "cam_delta_db": 8.265450101818272,
+              "cam_delta_db": 0.5266505932135298,
               "sensor_delta_db": 0.34469740690836087,
-              "diff_db": 7.920752694909911,
-              "cam_snr_unb1": 7.810003303134926,
-              "cam_snr_unb3": 35.58339601892752,
+              "diff_db": 0.18195318630516893,
+              "cam_snr_unb1": 344.3353974921255,
+              "cam_snr_unb3": 335.30082646486716,
               "sensor_snr_unb1": 69872.36453736473,
               "sensor_snr_unb3": 76355.85908467566
             },
             "2X": {
-              "cam_delta_db": 5.758506629607849,
+              "cam_delta_db": 0.1394159261399194,
               "sensor_delta_db": 0.12182468036448894,
-              "diff_db": 5.63668194924336,
-              "cam_snr_unb1": 24.329520061990937,
-              "cam_snr_unb3": 62.23509705330774,
+              "diff_db": 0.01759124577543046,
+              "cam_snr_unb1": 461.1220295559335,
+              "cam_snr_unb3": 410.7195330468256,
               "sensor_snr_unb1": 107726.64353986153,
               "sensor_snr_unb3": 111833.72310234932
             },
             "3X": {
-              "cam_delta_db": 10.72637648838475,
+              "cam_delta_db": 6.79169126074204,
               "sensor_delta_db": -0.9925135350831249,
-              "diff_db": 11.718890023467875,
-              "cam_snr_unb1": 1.9603731681095224,
-              "cam_snr_unb3": 15.740827687576619,
+              "diff_db": 7.784204795825165,
+              "cam_snr_unb1": 1.9064859359548882,
+              "cam_snr_unb3": 7.855803762586306,
               "sensor_snr_unb1": 153.62150918099076,
               "sensor_snr_unb3": 123.38656119259545
             }
@@ -5449,29 +5449,29 @@
           "severe_condition": "2000rpm-Unb3",
           "deltas": {
             "1X": {
-              "cam_delta_db": 0.3411892787477212,
+              "cam_delta_db": 2.2676471638014166,
               "sensor_delta_db": 1.9458255740517036,
-              "diff_db": -1.6046362953039823,
-              "cam_snr_unb1": 1307.677853524817,
-              "cam_snr_unb3": 2275.863470088702,
+              "diff_db": 0.321821589749713,
+              "cam_snr_unb1": 25560.475144213902,
+              "cam_snr_unb3": 54599.06953360655,
               "sensor_snr_unb1": 16448355.605182808,
               "sensor_snr_unb3": 23567281.556619637
             },
             "2X": {
-              "cam_delta_db": 1.2744783763745737,
+              "cam_delta_db": -12.189250466624838,
               "sensor_delta_db": 2.5645944590683474,
-              "diff_db": -1.2901160826937736,
-              "cam_snr_unb1": 4.268160498732992,
-              "cam_snr_unb3": 9.209055455247475,
+              "diff_db": -14.753844925693185,
+              "cam_snr_unb1": 79.86849059453306,
+              "cam_snr_unb3": 6.113670561618752,
               "sensor_snr_unb1": 14887.293735420968,
               "sensor_snr_unb3": 24596.858884612724
             },
             "3X": {
-              "cam_delta_db": 1.571651329610826,
+              "cam_delta_db": 7.537039012198878,
               "sensor_delta_db": 2.5348767767994094,
-              "diff_db": -0.9632254471885833,
-              "cam_snr_unb1": 22.733727611994006,
-              "cam_snr_unb3": 52.52454434000005,
+              "diff_db": 5.002162235399469,
+              "cam_snr_unb1": 56.962693953773226,
+              "cam_snr_unb3": 409.3982897820032,
               "sensor_snr_unb1": 306.40350852468293,
               "sensor_snr_unb3": 502.7891045077142
             }
@@ -5485,29 +5485,29 @@
           "severe_condition": "2000rpm-Unb3",
           "deltas": {
             "1X": {
-              "cam_delta_db": 6.255282697226587,
+              "cam_delta_db": 2.124137796493081,
               "sensor_delta_db": 1.7101650889599544,
-              "diff_db": 4.545117608266633,
-              "cam_snr_unb1": 644.5976878162955,
-              "cam_snr_unb3": 1953.2783104979915,
+              "diff_db": 0.41397270753312654,
+              "cam_snr_unb1": 17966.543102292642,
+              "cam_snr_unb3": 43353.71727430455,
               "sensor_snr_unb1": 4844683.794490621,
               "sensor_snr_unb3": 6569418.576395612
             },
             "2X": {
-              "cam_delta_db": 9.990758148888878,
+              "cam_delta_db": 1.1683315745557863,
               "sensor_delta_db": -3.8535389163027416,
-              "diff_db": 13.844297065191618,
-              "cam_snr_unb1": 6.779533037967,
-              "cam_snr_unb3": 48.55374251713535,
+              "diff_db": 5.021870490858528,
+              "cam_snr_unb1": 29.80704448072088,
+              "cam_snr_unb3": 57.716516461875784,
               "sensor_snr_unb1": 1331.3214800920514,
               "sensor_snr_unb3": 501.38811633013347
             },
             "3X": {
-              "cam_delta_db": 10.017565517699754,
+              "cam_delta_db": -6.139227242897711,
               "sensor_delta_db": 2.2660447713667717,
-              "diff_db": 7.751520746332982,
-              "cam_snr_unb1": 4.38059825573766,
-              "cam_snr_unb3": 31.567274894630863,
+              "diff_db": -8.405272014264483,
+              "cam_snr_unb1": 9.545472722334015,
+              "cam_snr_unb3": 3.4357594875097432,
               "sensor_snr_unb1": 490.58314782591816,
               "sensor_snr_unb3": 756.0701486116416
             }
@@ -5521,29 +5521,29 @@
           "severe_condition": "3000rpm-Unb3",
           "deltas": {
             "1X": {
-              "cam_delta_db": 4.147194057147764,
+              "cam_delta_db": 5.887346013540098,
               "sensor_delta_db": 3.2263433590701474,
-              "diff_db": 0.9208506980776163,
-              "cam_snr_unb1": 134.96681051522717,
-              "cam_snr_unb3": 280.31934097132404,
+              "diff_db": 2.6610026544699505,
+              "cam_snr_unb1": 539.1096283662088,
+              "cam_snr_unb3": 2447.031203330418,
               "sensor_snr_unb1": 296248.67399576673,
               "sensor_snr_unb3": 568224.3393529459
             },
             "2X": {
-              "cam_delta_db": 6.581263807125128,
+              "cam_delta_db": 4.992426540882133,
               "sensor_delta_db": 0.05742877229326752,
-              "diff_db": 6.523835034831861,
-              "cam_snr_unb1": 1.6737981455448137,
-              "cam_snr_unb3": 6.088862066226015,
+              "diff_db": 4.9349977685888655,
+              "cam_snr_unb1": 3.282971415514398,
+              "cam_snr_unb3": 12.126558693489907,
               "sensor_snr_unb1": 564.6689521224849,
               "sensor_snr_unb3": 522.1146360416063
             },
             "3X": {
-              "cam_delta_db": -2.546516216512891,
+              "cam_delta_db": 6.98595079813451,
               "sensor_delta_db": 0.3567392935752098,
-              "diff_db": -2.903255510088101,
-              "cam_snr_unb1": 3.602418865362056,
-              "cam_snr_unb3": 1.6019511165456564,
+              "diff_db": 6.629211504559301,
+              "cam_snr_unb1": 0.4857047639066898,
+              "cam_snr_unb3": 5.845516590729453,
               "sensor_snr_unb1": 0.6561327688526272,
               "sensor_snr_unb3": 0.9906106909546973
             }
@@ -5557,29 +5557,29 @@
           "severe_condition": "3000rpm-Unb3",
           "deltas": {
             "1X": {
-              "cam_delta_db": -3.0666401932639213,
+              "cam_delta_db": 4.223443686942355,
               "sensor_delta_db": 1.0018370516490835,
-              "diff_db": -4.068477244913005,
-              "cam_snr_unb1": 46.30120694060244,
-              "cam_snr_unb3": 23.641025758098223,
+              "diff_db": 3.2216066352932717,
+              "cam_snr_unb1": 180.7271050685741,
+              "cam_snr_unb3": 446.7583026888682,
               "sensor_snr_unb1": 347912.1495952065,
               "sensor_snr_unb3": 440565.56187439716
             },
             "2X": {
-              "cam_delta_db": -1.414533191180177,
+              "cam_delta_db": -2.064747747889913,
               "sensor_delta_db": 0.7777854094514078,
-              "diff_db": -2.1923186006315847,
-              "cam_snr_unb1": 12.39614306092463,
-              "cam_snr_unb3": 9.259153502392275,
+              "diff_db": -2.842533157341321,
+              "cam_snr_unb1": 3.343558613181071,
+              "cam_snr_unb3": 1.942849400517587,
               "sensor_snr_unb1": 430.35767630985924,
               "sensor_snr_unb3": 517.5655254648705
             },
             "3X": {
-              "cam_delta_db": -1.622840912622141,
+              "cam_delta_db": -4.297078481040345,
               "sensor_delta_db": -0.3636943260625167,
-              "diff_db": -1.2591465865596243,
-              "cam_snr_unb1": 2.6404603991864057,
-              "cam_snr_unb3": 1.8798949910695477,
+              "diff_db": -3.9333841549778286,
+              "cam_snr_unb1": 2.6897248049473776,
+              "cam_snr_unb3": 0.8056714992698809,
               "sensor_snr_unb1": 89.65975356892423,
               "sensor_snr_unb3": 82.90588394177841
             }

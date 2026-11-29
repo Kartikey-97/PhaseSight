@@ -81,13 +81,18 @@ def classify_signal_quality(
     min_peak_to_median_db: float = 10.0,
     mean_phase_response: float | None = None,
     min_phase_response: float = 0.15,
+    min_rms_px: float = 0.015,
 ) -> str:
-    """Return VALID or LOW_SIGNAL using a provisional spectral prominence gate.
+    """Return VALID or LOW_SIGNAL using prominence, tracking response, and pixel RMS gates.
 
-    The 10 dB gate is a starting point for bench testing, not a universal
-    calibrated threshold. It must be reviewed against real-camera null clips.
+    The 10 dB spectral prominence gate is paired with a sub-pixel RMS floor
+    (0.015 px, ~0.021 px peak sine) so that sub-hundredth-pixel H.264/mp4v
+    quantization and aliased lighting-flicker residuals (~0.007-0.009 px RMS)
+    are not promoted to VALID when broadband tracker noise drops below ~0.01 px.
     """
     if result.peak_to_median_db < min_peak_to_median_db:
+        return "LOW_SIGNAL"
+    if result.rms_px < min_rms_px:
         return "LOW_SIGNAL"
     if mean_phase_response is not None and mean_phase_response < min_phase_response:
         return "LOW_SIGNAL"
