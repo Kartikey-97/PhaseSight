@@ -41,7 +41,7 @@ jobs:
         env:
           MPLCONFIGDIR: /tmp
           MPLBACKEND: Agg
-        run: pytest tests/ -q
+        run: python -m pytest tests/ -q
 
   frontend-build:
     name: Frontend Production Build (Node 20)

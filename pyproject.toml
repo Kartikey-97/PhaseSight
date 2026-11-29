@@ -43,8 +43,9 @@ ml = [
 phasesight = "phasesight.cli:main"
 
 [tool.setuptools.packages.find]
-include = ["phasesight*"]
+include = ["phasesight*", "backend*"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+pythonpath = ["."]
 addopts = "-q"
