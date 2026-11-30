@@ -488,3 +488,77 @@ def test_order_band_summary_serialization_and_model_card():
     assert info["artifact_loaded"] is True
     assert info["model_source"] == "trained_rbf_svm"
 
+
+def test_exp3a_guardrails_negative_deltas_and_moderate_pure_1x():
+    """Exp 3A regression tests: reject non-elevated forced runs and avoid false misalignment on moderate 1X."""
+    freqs = np.linspace(0.5, 225.0, 513)
+
+    # Case 1a: All order + broadband deltas negative even with force_evaluate=True
+    base_1k = _make_psd(freqs, 16.67, a1=2.0, a2=0.2, a3=0.1, a4=0.05, ah=0.01, bb=2e-4)
+    neg_cur = _make_psd(freqs, 16.67, a1=1.2, a2=0.1, a3=0.04, a4=0.02, ah=0.006, bb=1e-4)
+    r_neg = diagnose_spectrum_pair(
+        freqs=freqs,
+        psd=neg_cur,
+        baseline_freqs=freqs,
+        baseline_psd=base_1k,
+        nominal_rpm=1000.0,
+        f_usable_hz=225.0,
+        baseline_status="Normal",
+        force_evaluate=True,
+    )
+    assert r_neg.status == STATUS_MECHANISM_UNCERTAIN
+    assert r_neg.model_evidence["candidate_mechanisms"] == []
+    assert "no_positive_order_elevation" in r_neg.model_evidence["abstention_reason"]
+    assert "reference baseline" in r_neg.recommended_inspection.lower()
+
+    # Normal baseline with force_evaluate=False must still return WITHIN_BASELINE
+    r_neg_normal = diagnose_spectrum_pair(
+        freqs=freqs,
+        psd=neg_cur,
+        baseline_freqs=freqs,
+        baseline_psd=base_1k,
+        nominal_rpm=1000.0,
+        f_usable_hz=225.0,
+        baseline_status="Normal",
+        force_evaluate=False,
+    )
+    assert r_neg_normal.status == STATUS_WITHIN_BASELINE
+    assert r_neg_normal.model_evidence["candidate_mechanisms"] == []
+
+    # Case 1b: Synchronous harmonics all strictly below baseline (-3..-8 dB), mild +3.8 dB half-order noise
+    neg_sync_cur = _make_psd(freqs, 16.67, a1=1.0, a2=0.06, a3=0.015, a4=0.01, ah=0.025, bb=4e-5)
+    r_neg_sync = diagnose_spectrum_pair(
+        freqs=freqs,
+        psd=neg_sync_cur,
+        baseline_freqs=freqs,
+        baseline_psd=base_1k,
+        nominal_rpm=1000.0,
+        f_usable_hz=225.0,
+        force_evaluate=True,
+    )
+    assert r_neg_sync.status == STATUS_MECHANISM_UNCERTAIN
+    assert r_neg_sync.model_evidence["candidate_mechanisms"] == []
+    assert "no_positive_order_elevation" in r_neg_sync.model_evidence["abstention_reason"]
+
+    # Case 2: Moderate pure-1X shift (+4.2 dB 1X, -0.7 dB 2X, -0.1 dB 3X) must route to TIER_2X
+    # and must never emit false misalignment when 2X is non-elevated.
+    base_3k = _make_psd(freqs, 50.0, a1=2.0, a2=0.2, a3=0.1, a4=0.05, ah=0.01, bb=1e-4)
+    mod_1x_cur = _make_psd(freqs, 50.0, a1=5.3, a2=0.17, a3=0.095, a4=0.05, ah=0.015, bb=1e-4)
+    r_mod = diagnose_spectrum_pair(
+        freqs=freqs,
+        psd=mod_1x_cur,
+        baseline_freqs=freqs,
+        baseline_psd=base_3k,
+        nominal_rpm=3000.0,
+        f_usable_hz=225.0,
+        force_evaluate=True,
+    )
+    assert r_mod.physical_evidence["observability_tier"] == "TIER_4X"
+    assert "TIER_2X" in r_mod.model_evidence["scope_disclosure"]
+    assert r_mod.status in (STATUS_CANDIDATE_MECHANISMS, STATUS_MECHANISM_UNCERTAIN)
+    if r_mod.status == STATUS_CANDIDATE_MECHANISMS:
+        assert r_mod.model_evidence["candidate_mechanisms"][0]["mechanism"] == "unbalance"
+    else:
+        assert r_mod.model_evidence["candidate_mechanisms"] == []
+
+

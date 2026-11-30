@@ -319,7 +319,7 @@ export const SessionReportModal: React.FC<SessionReportModalProps> = ({
           <button
             type="button"
             data-testid="btn-printable-report"
-            onClick={() => openPrintableInspectionReport(report)}
+            onClick={() => openPrintableInspectionReport(report, diagnosticResult)}
             className="flex items-center gap-1.5 px-4 py-2 bg-[#22D3EE]/10 hover:bg-[#22D3EE]/20 border border-[#22D3EE]/40 text-[#22D3EE] rounded font-mono text-xs font-semibold transition"
           >
             <Printer className="w-3.5 h-3.5" />

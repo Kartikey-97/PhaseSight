@@ -31,12 +31,14 @@ import pandas as pd
 from scipy import io as scipy_io
 from scipy import signal
 from sklearn.calibration import CalibratedClassifierCV
+from sklearn.ensemble import VotingClassifier
 from sklearn.linear_model import LogisticRegression
 from sklearn.metrics import accuracy_score, balanced_accuracy_score, f1_score, log_loss
 from sklearn.neighbors import NearestNeighbors
 from sklearn.pipeline import Pipeline
 from sklearn.preprocessing import LabelEncoder, RobustScaler, StandardScaler
 from sklearn.svm import SVC
+from sklearn.utils import Bunch
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 if str(REPO_ROOT) not in sys.path:
@@ -79,6 +81,9 @@ TIER_USABLE_MULTIPLIER: dict[str, float] = {
 MAFAULDA_FS_HZ = 50_000.0
 BRITO_FS_HZ = 25_000.0
 BRITO_NOMINAL_RPM = 1238.0
+QASIM_FS_HZ = 25_600.0
+MENDELEY_BRITO_DATASET_ID = "zx8pfhdtnb"
+MENDELEY_QASIM_DATASET_ID = "y8mv28hjwb"
 MENDELEY_V3_DATASET_API = "https://data.mendeley.com/public-api/datasets/zx8pfhdtnb?version=3"
 MENDELEY_V3_FILES_API = "https://data.mendeley.com/public-api/datasets/zx8pfhdtnb/files?folder_id=root&version=3"
 MENDELEY_USER_AGENT = "PhaseSight-Research/1.0"
@@ -381,27 +386,36 @@ def _fetch_mendeley_json(url: str) -> Any:
         return json.loads(resp.read().decode("utf-8"))
 
 
-def _extract_mendeley_file_entries(brito_dir: Path) -> list[dict[str, Any]]:
-    """Query Mendeley V3 root dataset endpoint, falling back to root folder files API."""
-    payload = _fetch_mendeley_json(MENDELEY_V3_DATASET_API)
+def _extract_mendeley_file_entries(
+    dataset_id: str = MENDELEY_BRITO_DATASET_ID,
+    version: int = 3,
+) -> list[dict[str, Any]]:
+    """Query Mendeley root dataset endpoint, falling back to root folder files API + recursion."""
+    root_url = f"https://data.mendeley.com/public-api/datasets/{dataset_id}?version={version}"
+    files_url = f"https://data.mendeley.com/public-api/datasets/{dataset_id}/files?folder_id=root&version={version}"
+    payload = _fetch_mendeley_json(root_url)
     entries: list[dict[str, Any]] = []
     if isinstance(payload, dict) and isinstance(payload.get("files"), list) and payload["files"]:
         entries = list(payload["files"])
     else:
-        files_payload = _fetch_mendeley_json(MENDELEY_V3_FILES_API)
+        files_payload = _fetch_mendeley_json(files_url)
         if isinstance(files_payload, list):
             entries = list(files_payload)
         elif isinstance(files_payload, dict):
             entries = list(files_payload.get("files") or files_payload.get("data") or [])
 
-    # Recurse one level if Mendeley exposes nested folders without direct download_url
     flat_files: list[dict[str, Any]] = []
-    for item in entries:
+    pending = list(entries)
+    seen_folders: set[str] = set()
+    while pending:
+        item = pending.pop(0)
         is_folder = bool(item.get("is_folder")) or str(item.get("type", "")).lower() == "folder"
-        if is_folder and item.get("id"):
+        fid = str(item.get("id") or "")
+        if is_folder and fid and fid not in seen_folders:
+            seen_folders.add(fid)
             sub_url = (
-                f"https://data.mendeley.com/public-api/datasets/zx8pfhdtnb/files"
-                f"?folder_id={item['id']}&version=3"
+                f"https://data.mendeley.com/public-api/datasets/{dataset_id}/files"
+                f"?folder_id={fid}&version={version}"
             )
             sub_payload = _fetch_mendeley_json(sub_url)
             sub_list = (
@@ -409,40 +423,43 @@ def _extract_mendeley_file_entries(brito_dir: Path) -> list[dict[str, Any]]:
                 if isinstance(sub_payload, list)
                 else list(sub_payload.get("files") or sub_payload.get("data") or [])
             )
-            flat_files.extend(sub_list)
+            pending.extend(sub_list)
         else:
             flat_files.append(item)
     return flat_files
 
 
-def download_brito_v3(brito_dir: Path) -> Path:
-    """Download Brito et al. V3 archives via Mendeley V3 API into brito_dir."""
-    brito_dir.mkdir(parents=True, exist_ok=True)
+def download_mendeley_dataset(
+    target_dir: Path,
+    *,
+    dataset_id: str,
+    version: int,
+    label: str,
+) -> Path:
+    """Download public Mendeley dataset files into target_dir with size-verified caching."""
+    target_dir.mkdir(parents=True, exist_ok=True)
     existing_local = [
         p
-        for p in brito_dir.rglob("*")
+        for p in target_dir.rglob("*")
         if p.is_file() and p.suffix.lower() in (".zip", ".npy", ".csv", ".txt", ".mat")
     ]
 
     try:
-        entries = _extract_mendeley_file_entries(brito_dir)
+        entries = _extract_mendeley_file_entries(dataset_id=dataset_id, version=version)
     except (urllib.error.URLError, TimeoutError, json.JSONDecodeError) as exc:
         if existing_local:
-            return brito_dir
+            return target_dir
         raise RuntimeError(
-            "Unable to query Mendeley public API automatically for Brito V3 "
-            f"(10.17632/zx8pfhdtnb.3): {exc}.\n"
-            "Manual fallback: download the Test 01..Test 20 ZIPs from "
-            "https://data.mendeley.com/datasets/zx8pfhdtnb/3 into "
-            f"{brito_dir} and re-run this cell."
+            f"Unable to query Mendeley public API automatically for {label} "
+            f"(10.17632/{dataset_id}.{version}): {exc}.\n"
+            f"Manual fallback: download from https://data.mendeley.com/datasets/{dataset_id}/{version} "
+            f"into {target_dir}."
         ) from exc
 
     if not entries:
         if existing_local:
-            return brito_dir
-        raise RuntimeError(
-            f"Mendeley API returned zero file entries for {MENDELEY_V3_DATASET_API}."
-        )
+            return target_dir
+        raise RuntimeError(f"Mendeley API returned zero file entries for {dataset_id} v{version}.")
 
     for item in entries:
         fname = str(item.get("filename") or item.get("name") or "").strip()
@@ -454,14 +471,14 @@ def download_brito_v3(brito_dir: Path) -> Path:
             file_id = item.get("id")
             if file_id:
                 dl_url = (
-                    f"https://data.mendeley.com/public-api/datasets/zx8pfhdtnb/files/"
-                    f"{file_id}/downloaded?version=3"
+                    f"https://data.mendeley.com/public-api/datasets/{dataset_id}/files/"
+                    f"{file_id}/downloaded?version={version}"
                 )
         if not dl_url:
             continue
 
         expected_size = cd.get("size") if cd.get("size") is not None else item.get("size")
-        out_file = brito_dir / Path(fname).name
+        out_file = target_dir / Path(fname).name
         if out_file.exists() and (
             expected_size is None or out_file.stat().st_size == int(expected_size)
         ):
@@ -475,7 +492,27 @@ def download_brito_v3(brito_dir: Path) -> Path:
             shutil.copyfileobj(dl_resp, fh, length=1024 * 1024)
         part_file.replace(out_file)
 
-    return brito_dir
+    return target_dir
+
+
+def download_brito_v3(brito_dir: Path) -> Path:
+    """Download Brito et al. V3 archives via Mendeley V3 API into brito_dir."""
+    return download_mendeley_dataset(
+        brito_dir,
+        dataset_id=MENDELEY_BRITO_DATASET_ID,
+        version=3,
+        label="Brito V3",
+    )
+
+
+def download_qasim_2026(qasim_dir: Path) -> Path:
+    """Download Qasim & Almubarak (2026) cross-speed dataset via Mendeley V1 API."""
+    return download_mendeley_dataset(
+        qasim_dir,
+        dataset_id=MENDELEY_QASIM_DATASET_ID,
+        version=1,
+        label="Qasim & Almubarak (2026) Cross-Speed",
+    )
 
 
 def _orient_brito_array(arr: np.ndarray) -> np.ndarray:
@@ -1151,8 +1188,46 @@ def predict_physics_rule(
     return np.asarray(rows, dtype=np.float64)
 
 
-def make_ml_estimators() -> dict[str, Callable[[], Any]]:
-    """Construct the 3 learned comparator estimators matching Colab spec."""
+def _make_svm_pipeline(class_weight: str | None = "balanced") -> Pipeline:
+    return Pipeline(
+        [
+            ("scaler", StandardScaler()),
+            (
+                "clf",
+                CalibratedClassifierCV(
+                    SVC(
+                        kernel="rbf",
+                        C=1.0,
+                        gamma="scale",
+                        class_weight=class_weight,
+                        random_state=42,
+                    ),
+                    cv=3,
+                    method="sigmoid",
+                ),
+            ),
+        ]
+    )
+
+
+def _make_lgbm_clf(class_weight: str | None = "balanced") -> lgb.LGBMClassifier:
+    return lgb.LGBMClassifier(
+        max_depth=3,
+        num_leaves=7,
+        n_estimators=80,
+        min_child_samples=30,
+        learning_rate=0.05,
+        subsample=0.8,
+        colsample_bytree=0.8,
+        class_weight=class_weight,
+        random_state=42,
+        n_jobs=1,
+        verbose=-1,
+    )
+
+
+def make_ml_estimators(class_weight: str | None = "balanced") -> dict[str, Callable[[], Any]]:
+    """Construct the 4 learned comparator estimators matching Colab spec."""
     return {
         "LogisticRegression": lambda: Pipeline(
             [
@@ -1162,45 +1237,86 @@ def make_ml_estimators() -> dict[str, Callable[[], Any]]:
                     LogisticRegression(
                         C=1.0,
                         max_iter=2000,
-                        class_weight="balanced",
+                        class_weight=class_weight,
                         random_state=42,
                     ),
                 ),
             ]
         ),
-        "RBF-SVM": lambda: Pipeline(
-            [
-                ("scaler", StandardScaler()),
-                (
-                    "clf",
-                    CalibratedClassifierCV(
-                        SVC(
-                            kernel="rbf",
-                            C=1.0,
-                            gamma="scale",
-                            class_weight="balanced",
-                            random_state=42,
-                        ),
-                        cv=3,
-                        method="sigmoid",
-                    ),
-                ),
-            ]
-        ),
-        "ShallowLightGBM": lambda: lgb.LGBMClassifier(
-            max_depth=3,
-            num_leaves=7,
-            n_estimators=80,
-            min_child_samples=30,
-            learning_rate=0.05,
-            subsample=0.8,
-            colsample_bytree=0.8,
-            class_weight="balanced",
-            random_state=42,
-            n_jobs=1,
-            verbose=-1,
+        "RBF-SVM": lambda: _make_svm_pipeline(class_weight=class_weight),
+        "ShallowLightGBM": lambda: _make_lgbm_clf(class_weight=class_weight),
+        "SoftVotingEnsemble": lambda: VotingClassifier(
+            estimators=[
+                ("svm", _make_svm_pipeline(class_weight=class_weight)),
+                ("lgbm", _make_lgbm_clf(class_weight=class_weight)),
+            ],
+            voting="soft",
         ),
     }
+
+
+def compute_joint_sample_weights(
+    y_train: np.ndarray,
+    dataset_tags: np.ndarray,
+    class_names: list[str],
+) -> np.ndarray:
+    """Balance both class budget (1/C each) and dataset budget within shared classes."""
+    y_arr = np.asarray(y_train, dtype=str)
+    ds_arr = np.asarray(dataset_tags, dtype=str)
+    weights = np.ones(len(y_arr), dtype=np.float64)
+    present_classes = [c for c in class_names if np.any(y_arr == c)]
+    if not present_classes:
+        return weights
+
+    class_budget = 1.0 / float(len(present_classes))
+    for cls in present_classes:
+        cls_mask = y_arr == cls
+        ds_for_cls = sorted(set(ds_arr[cls_mask].tolist()))
+        ds_budget = class_budget / float(max(len(ds_for_cls), 1))
+        for ds in ds_for_cls:
+            pair_mask = cls_mask & (ds_arr == ds)
+            cnt = int(np.sum(pair_mask))
+            if cnt > 0:
+                weights[pair_mask] = ds_budget / float(cnt)
+
+    mean_w = float(np.mean(weights))
+    if mean_w > 0.0:
+        weights /= mean_w
+    return weights
+
+
+def _fit_single_estimator(
+    est: Any,
+    X_np: np.ndarray,
+    y_idx: np.ndarray,
+    sample_weight: np.ndarray | None = None,
+) -> Any:
+    """Fit sklearn/LightGBM/VotingClassifier cleanly on pure float64 arrays with optional weights."""
+    if sample_weight is None:
+        est.fit(X_np, y_idx)
+        return est
+
+    sw = np.asarray(sample_weight, dtype=np.float64)
+    if isinstance(est, VotingClassifier):
+        le_sub = LabelEncoder().fit(y_idx)
+        fitted_subs: list[Any] = []
+        named = Bunch()
+        for name, sub_est in est.estimators:
+            _fit_single_estimator(sub_est, X_np, y_idx, sw)
+            fitted_subs.append(sub_est)
+            named[name] = sub_est
+        est.le_ = le_sub
+        est.classes_ = le_sub.classes_
+        est.estimators_ = fitted_subs
+        est.named_estimators_ = named
+        return est
+
+    if isinstance(est, Pipeline):
+        est.fit(X_np, y_idx, clf__sample_weight=sw)
+        return est
+
+    est.fit(X_np, y_idx, sample_weight=sw)
+    return est
 
 
 def _fit_and_predict_proba(
@@ -1212,6 +1328,8 @@ def _fit_and_predict_proba(
     class_names: list[str],
     tier: str,
     feature_mode: str,
+    *,
+    sample_weight: np.ndarray | None = None,
 ) -> tuple[Any, np.ndarray]:
     if model_name == "PhysicsRule":
         return None, predict_physics_rule(X_eval, class_names, tier, feature_mode)
@@ -1222,7 +1340,7 @@ def _fit_and_predict_proba(
     est = factory()
     X_train_np = np.asarray(X_train, dtype=np.float64)
     X_eval_np = np.asarray(X_eval, dtype=np.float64)
-    est.fit(X_train_np, y_idx)
+    _fit_single_estimator(est, X_train_np, y_idx, sample_weight=sample_weight)
     raw_proba = est.predict_proba(X_eval_np)
 
     # Align probabilities cleanly onto canonical class_names order
@@ -1584,27 +1702,122 @@ def run_experiment_1_shootout(
     return results
 
 
+def _build_joint_tier_training_data(
+    maf_df: pd.DataFrame,
+    brito_df: pd.DataFrame,
+    tier: str,
+    *,
+    maf_mask: np.ndarray | None = None,
+    brito_tests: list[str] | None = None,
+) -> tuple[pd.DataFrame, np.ndarray, np.ndarray, np.ndarray, pd.DataFrame, dict[str, Any]]:
+    """Build combined MAFAULDA + Brito BaselineRelative table & balanced dataset/class weights."""
+    classes = list(TIER_MECHANISMS[tier])
+    maf_src = maf_df.iloc[maf_mask].copy() if maf_mask is not None else maf_df
+    X_maf, m_maf = build_mafaulda_feature_table(maf_src, tier, feature_mode="baseline_relative")
+    b_tests = brito_tests if brito_tests is not None else sorted(brito_df["physical_test_id"].unique())
+    X_bri, m_bri, _, _ = build_brito_fold_feature_tables(
+        brito_df,
+        tier,
+        train_tests=b_tests,
+        eval_tests=b_tests,
+        feature_mode="baseline_relative",
+        allowed_mechanisms=tuple(classes),
+    )
+    X_joint = pd.concat([X_maf, X_bri], ignore_index=True)
+    y_joint = np.concatenate([m_maf["mechanism"].to_numpy(), m_bri["mechanism"].to_numpy()])
+    ds_tags = np.concatenate(
+        [np.full(len(m_maf), "MAFAULDA", dtype=object), np.full(len(m_bri), "BritoV3", dtype=object)]
+    )
+    groups = np.concatenate([m_maf["speed_band"].to_numpy(), m_bri["physical_test_id"].to_numpy()])
+    meta_joint = pd.concat(
+        [
+            m_maf.assign(dataset="MAFAULDA"),
+            m_bri.assign(dataset="BritoV3"),
+        ],
+        ignore_index=True,
+    )
+    sample_weights = compute_joint_sample_weights(y_joint, ds_tags, classes)
+    comp = {
+        "n_total": int(len(X_joint)),
+        "mafaulda_counts": {str(k): int(v) for k, v in m_maf["mechanism"].value_counts().to_dict().items()},
+        "brito_counts": {str(k): int(v) for k, v in m_bri["mechanism"].value_counts().to_dict().items()},
+        "weighting": "balanced_class_and_dataset_equal",
+    }
+    return X_joint, y_joint, sample_weights, groups, meta_joint, comp
+
+
+def _audit_single_tier_ood(
+    m_name: str,
+    fac: Callable[[], Any],
+    X_tr: pd.DataFrame,
+    y_tr: np.ndarray,
+    X_id_eval: pd.DataFrame,
+    y_id_eval: np.ndarray,
+    X_brg_ood: pd.DataFrame,
+    classes: list[str],
+    tier: str,
+    *,
+    X_extra_ood: pd.DataFrame | None = None,
+    sample_weight: np.ndarray | None = None,
+) -> dict[str, Any]:
+    ood_gate = fit_abstention_gate(X_tr)
+    _, p_id = _fit_and_predict_proba(
+        m_name, fac, X_tr, y_tr, X_id_eval, classes, tier, "baseline_relative", sample_weight=sample_weight
+    )
+    _, p_brg = _fit_and_predict_proba(
+        m_name, fac, X_tr, y_tr, X_brg_ood, classes, tier, "baseline_relative", sample_weight=sample_weight
+    )
+    gates_id = evaluate_abstention(X_id_eval, p_id, ood_gate)
+    gates_brg = evaluate_abstention(X_brg_ood, p_brg, ood_gate)
+
+    retained_mask = np.array([not g["abstained"] for g in gates_id])
+    retained_acc = (
+        float(_score_predictions(y_id_eval[retained_mask], p_id[retained_mask], classes)["accuracy"])
+        if np.any(retained_mask)
+        else 0.0
+    )
+    res: dict[str, Any] = {
+        "in_dist_retention_rate": float(np.mean(retained_mask)) if len(retained_mask) else 0.0,
+        "retained_in_dist_accuracy": retained_acc,
+        "bearing_ood_rejection_rate": (
+            float(np.mean([g["abstained"] for g in gates_brg])) if gates_brg else 0.0
+        ),
+        "n_id_eval": int(len(X_id_eval)),
+        "n_bearing_ood": int(len(X_brg_ood)),
+    }
+    if X_extra_ood is not None and not X_extra_ood.empty:
+        _, p_ext = _fit_and_predict_proba(
+            m_name, fac, X_tr, y_tr, X_extra_ood, classes, tier, "baseline_relative", sample_weight=sample_weight
+        )
+        gates_ext = evaluate_abstention(X_extra_ood, p_ext, ood_gate)
+        res["unseen_looseness_rejection_rate"] = (
+            float(np.mean([g["abstained"] for g in gates_ext])) if gates_ext else 0.0
+        )
+    return res
+
+
 def run_experiment_2_transfer_and_ood(
     maf_df: pd.DataFrame,
     brito_df: pd.DataFrame,
 ) -> dict[str, Any]:
-    """Experiment 2: Shared-class zero-shot transfer (MAFAULDA <-> Brito) + OOD abstention."""
+    """Experiment 2: Shared-class zero-shot transfer (MAFAULDA <-> Brito) + all-tier OOD abstention."""
     shared_classes = ["unbalance", "misalignment"]
-    model_factories: dict[str, Any] = {"PhysicsRule": None, **make_ml_estimators()}
+    ml_balanced = make_ml_estimators(class_weight="balanced")
+    ml_weighted = make_ml_estimators(class_weight=None)
+    model_factories: dict[str, Any] = {"PhysicsRule": None, **ml_balanced}
     brito_tests = sorted(brito_df["physical_test_id"].unique())
     mid_split = max(len(brito_tests) // 2, 1)
-    # Normal baselines come cleanly from training normal subset when evaluating reverse/forward
     brito_norm_tests = brito_tests
 
     transfer_rows: list[dict[str, Any]] = []
-    ood_audit: dict[str, Any] = {}
+    ood_by_tier: dict[str, dict[str, Any]] = {t: {} for t in OBSERVABILITY_TIERS}
+    audit_models = ("LogisticRegression", "RBF-SVM", "ShallowLightGBM", "SoftVotingEnsemble")
 
     for fmode in ("baseline_relative", "standalone"):
         X_maf, m_maf = build_mafaulda_feature_table(maf_df, TIER_2X, feature_mode=fmode)
         X_maf_all, m_maf_all = build_mafaulda_feature_table(
             maf_df, TIER_2X, feature_mode=fmode, include_ood=True
         )
-        # Brito binary (unbalance vs misalignment), using independent Normal pool
         X_bri_bin, m_bri_bin, _, _ = build_brito_fold_feature_tables(
             brito_df,
             TIER_2X,
@@ -1613,8 +1826,7 @@ def run_experiment_2_transfer_and_ood(
             feature_mode=fmode,
             allowed_mechanisms=("unbalance", "misalignment"),
         )
-        # Also prepare unseen Brito Looseness in TIER_2X feature space for OOD gate audit
-        X_bri_loo, m_bri_loo, _, _ = build_brito_fold_feature_tables(
+        X_bri_loo, _, _, _ = build_brito_fold_feature_tables(
             brito_df,
             TIER_2X,
             train_tests=brito_norm_tests[:mid_split] if mid_split >= 1 else brito_norm_tests,
@@ -1642,46 +1854,91 @@ def run_experiment_2_transfer_and_ood(
                 {"direction": "Brito -> MAFAULDA", "model": m_name, "feature_mode": fmode, **sc_b2m}
             )
 
-            # OOD & Abstention evaluation on BaselineRelative LogisticRegression, RBF-SVM & ShallowLightGBM
-            if fmode == "baseline_relative" and m_name in ("LogisticRegression", "RBF-SVM", "ShallowLightGBM"):
-                ood_gate = fit_abstention_gate(X_maf)
+            # OOD & Abstention evaluation on TIER_2X across all learned comparators
+            if fmode == "baseline_relative" and m_name in audit_models:
                 ood_brg_mask = (m_maf_all["mechanism"] == "bearing_ood").to_numpy()
                 X_brg_ood = X_maf_all.iloc[ood_brg_mask].reset_index(drop=True)
-
-                _, p_id = _fit_and_predict_proba(
-                    m_name, fac, X_maf, m_maf["mechanism"].to_numpy(), X_bri_bin, shared_classes, TIER_2X, fmode
+                ood_by_tier[TIER_2X][m_name] = _audit_single_tier_ood(
+                    m_name,
+                    fac,
+                    X_maf,
+                    m_maf["mechanism"].to_numpy(),
+                    X_bri_bin,
+                    m_bri_bin["mechanism"].to_numpy(),
+                    X_brg_ood,
+                    shared_classes,
+                    TIER_2X,
+                    X_extra_ood=X_bri_loo,
                 )
-                _, p_brg = _fit_and_predict_proba(
-                    m_name, fac, X_maf, m_maf["mechanism"].to_numpy(), X_brg_ood, shared_classes, TIER_2X, fmode
-                )
-                _, p_loo = _fit_and_predict_proba(
-                    m_name, fac, X_maf, m_maf["mechanism"].to_numpy(), X_bri_loo, shared_classes, TIER_2X, fmode
-                )
 
-                gates_id = evaluate_abstention(X_bri_bin, p_id, ood_gate)
-                gates_brg = evaluate_abstention(X_brg_ood, p_brg, ood_gate)
-                gates_loo = evaluate_abstention(X_bri_loo, p_loo, ood_gate)
+    # All-tier OOD audit for TIER_3X & TIER_4X (joint MAFAULDA + Brito with holdout ID split)
+    speed_bands = sorted(maf_df["speed_band"].dropna().unique().tolist())
+    hold_sb = speed_bands[-1] if len(speed_bands) >= 2 else None
+    hold_brito = brito_tests[-1] if len(brito_tests) >= 2 else None
+    tr_brito_tests = [t for t in brito_tests if t != hold_brito] if hold_brito else brito_tests
+    ev_brito_tests = [hold_brito] if hold_brito else brito_tests
 
-                retained_mask = np.array([not g["abstained"] for g in gates_id])
-                retained_acc = (
-                    float(
-                        _score_predictions(
-                            m_bri_bin["mechanism"].to_numpy()[retained_mask],
-                            p_id[retained_mask],
-                            shared_classes,
-                        )["accuracy"]
-                    )
-                    if np.any(retained_mask)
-                    else 0.0
-                )
-                ood_audit[m_name] = {
-                    "in_dist_retention_rate": float(np.mean(retained_mask)),
-                    "retained_in_dist_accuracy": retained_acc,
-                    "bearing_ood_rejection_rate": float(np.mean([g["abstained"] for g in gates_brg])) if gates_brg else 0.0,
-                    "unseen_looseness_rejection_rate": float(np.mean([g["abstained"] for g in gates_loo])) if gates_loo else 0.0,
-                }
+    for tier in (TIER_3X, TIER_4X):
+        tier_classes = list(TIER_MECHANISMS[tier])
+        sub_tier = maf_df[maf_df["requested_tier"] == tier]
+        if hold_sb is not None:
+            maf_tr_df = maf_df[
+                (maf_df["speed_band"] != hold_sb) | (maf_df["mechanism"] == "normal")
+            ]
+            maf_ev_df = maf_df[
+                (maf_df["speed_band"] == hold_sb) | (maf_df["mechanism"] == "normal")
+            ]
+            X_maf_ev, m_maf_ev = build_mafaulda_feature_table(
+                maf_ev_df[maf_ev_df["mechanism"].isin(("normal", "unbalance", "misalignment"))],
+                tier,
+                feature_mode="baseline_relative",
+            )
+            ev_sb_mask = (m_maf_ev["speed_band"] == hold_sb).to_numpy()
+            X_maf_ev = X_maf_ev.iloc[ev_sb_mask].reset_index(drop=True)
+            m_maf_ev = m_maf_ev.iloc[ev_sb_mask].reset_index(drop=True)
+        else:
+            maf_tr_df = maf_df
+            X_maf_ev, m_maf_ev = build_mafaulda_feature_table(maf_df, tier, feature_mode="baseline_relative")
 
-    return {"cross_dataset_transfer": transfer_rows, "ood_abstention": ood_audit}
+        X_tr_joint, y_tr_joint, sw_joint, _, _, _ = _build_joint_tier_training_data(
+            maf_tr_df, brito_df, tier, brito_tests=tr_brito_tests
+        )
+        _, _, X_bri_ev, m_bri_ev = build_brito_fold_feature_tables(
+            brito_df,
+            tier,
+            train_tests=tr_brito_tests,
+            eval_tests=ev_brito_tests,
+            feature_mode="baseline_relative",
+            allowed_mechanisms=tuple(tier_classes),
+        )
+        X_id_eval = pd.concat([X_maf_ev, X_bri_ev], ignore_index=True)
+        y_id_eval = np.concatenate([m_maf_ev["mechanism"].to_numpy(), m_bri_ev["mechanism"].to_numpy()])
+
+        X_maf_all_t, m_maf_all_t = build_mafaulda_feature_table(
+            sub_tier, tier, feature_mode="baseline_relative", include_ood=True
+        )
+        ood_mask_t = (m_maf_all_t["mechanism"] == "bearing_ood").to_numpy()
+        X_brg_ood_t = X_maf_all_t.iloc[ood_mask_t].reset_index(drop=True)
+
+        for m_name in audit_models:
+            ood_by_tier[tier][m_name] = _audit_single_tier_ood(
+                m_name,
+                ml_weighted[m_name],
+                X_tr_joint,
+                y_tr_joint,
+                X_id_eval,
+                y_id_eval,
+                X_brg_ood_t,
+                tier_classes,
+                tier,
+                sample_weight=sw_joint,
+            )
+
+    return {
+        "cross_dataset_transfer": transfer_rows,
+        "ood_abstention": ood_by_tier[TIER_2X],
+        "ood_abstention_by_tier": ood_by_tier,
+    }
 
 
 def train_and_export_artifacts(
@@ -1691,82 +1948,77 @@ def train_and_export_artifacts(
     exp2: dict[str, Any],
     output_dir: Path,
 ) -> dict[str, Any]:
-    """Fit per-tier BaselineRelative fault rankers and export .joblib + model_card.json."""
+    """Fit joint MAFAULDA+Brito BaselineRelative fault rankers for all 3 tiers & export artifacts."""
     output_dir.mkdir(parents=True, exist_ok=True)
-    factories = make_ml_estimators()
+    factories_weighted = make_ml_estimators(class_weight=None)
 
-    # Select top learned model on BaselineRelative LOOCV (Brito TIER_3X macro-F1 / MAFAULDA)
+    # Select top learned model on BaselineRelative LOOCV (tie-break: lower log_loss, then RBF-SVM)
     brito_rel = [r for r in exp1["brito_loocv"] if r["feature_mode"] == "baseline_relative" and r["model"] != "PhysicsRule"]
     winner_name = (
-        max(brito_rel, key=lambda r: (r["macro_f1"], r["accuracy"]))["model"]
+        max(
+            brito_rel,
+            key=lambda r: (
+                round(float(r["macro_f1"]), 4),
+                round(float(r["accuracy"]), 4),
+                -round(float(r["log_loss"]), 4),
+                1 if r["model"] == "RBF-SVM" else 0,
+            ),
+        )["model"]
         if brito_rel
-        else "LogisticRegression"
+        else "RBF-SVM"
     )
-    winner_factory = factories[winner_name]
+    winner_factory = factories_weighted[winner_name]
 
-    brito_tests = sorted(brito_df["physical_test_id"].unique())
     tier_bundles: dict[str, Any] = {}
     audit_predictions: list[dict[str, Any]] = []
     latencies_ms: dict[str, float] = {}
+    tier_training_summary: dict[str, Any] = {}
 
     for tier in OBSERVABILITY_TIERS:
         classes = list(TIER_MECHANISMS[tier])
-        if tier == TIER_2X:
-            X_maf, m_maf = build_mafaulda_feature_table(maf_df, tier, feature_mode="baseline_relative")
-            X_bri, m_bri, _, _ = build_brito_fold_feature_tables(
-                brito_df,
-                tier,
-                train_tests=brito_tests,
-                eval_tests=brito_tests,
-                feature_mode="baseline_relative",
-                allowed_mechanisms=("unbalance", "misalignment"),
-            )
-            X_train = pd.concat([X_maf, X_bri], ignore_index=True)
-            y_train = np.concatenate([m_maf["mechanism"].to_numpy(), m_bri["mechanism"].to_numpy()])
-            groups = np.concatenate([m_maf["speed_band"].to_numpy(), m_bri["physical_test_id"].to_numpy()])
-            eval_df = X_bri
-            eval_meta = m_bri
-        else:
-            X_train, m_train, _, _ = build_brito_fold_feature_tables(
-                brito_df,
-                tier,
-                train_tests=brito_tests,
-                eval_tests=brito_tests,
-                feature_mode="baseline_relative",
-                allowed_mechanisms=("unbalance", "misalignment", "looseness"),
-            )
-            y_train = m_train["mechanism"].to_numpy()
-            groups = m_train["physical_test_id"].to_numpy()
-            eval_df = X_train
-            eval_meta = m_train
+        X_train, y_train, sw_train, groups, meta_train, comp = _build_joint_tier_training_data(
+            maf_df, brito_df, tier
+        )
+        tier_training_summary[tier] = comp
 
         fitted, proba = _fit_and_predict_proba(
-            winner_name, winner_factory, X_train, y_train, eval_df, classes, tier, "baseline_relative"
+            winner_name,
+            winner_factory,
+            X_train,
+            y_train,
+            X_train,
+            classes,
+            tier,
+            "baseline_relative",
+            sample_weight=sw_train,
         )
         est, le = fitted
         support = fit_empirical_feature_support(X_train, groups, pad_iqr=1.5)
         ood_gate = fit_abstention_gate(X_train)
-        gates = evaluate_abstention(eval_df, proba, ood_gate)
+        gates = evaluate_abstention(X_train, proba, ood_gate)
 
-        # Measure per-sample CPU inference latency
-        one_row = np.asarray(eval_df.iloc[[0]], dtype=np.float64)
+        # Measure per-sample CPU inference latency using pure NumPy float64 array
+        one_row = np.asarray(X_train.iloc[[0]], dtype=np.float64)
         t0 = time.perf_counter()
         n_rep = 200
         for _ in range(n_rep):
             _ = est.predict_proba(one_row)
         latencies_ms[tier] = ((time.perf_counter() - t0) * 1000.0) / n_rep
 
-        # Record predicted vs actual audit rows (sample first 15 per tier for compact readability)
-        for i in range(min(len(eval_df), 15)):
-            row_feats = eval_df.iloc[i].to_dict()
+        # Record compact sample across MAFAULDA & Brito rows
+        maf_indices = [idx for idx, ds in enumerate(meta_train["dataset"].tolist()) if ds == "MAFAULDA"][:8]
+        bri_indices = [idx for idx, ds in enumerate(meta_train["dataset"].tolist()) if ds == "BritoV3"][:8]
+        for i in maf_indices + bri_indices:
+            row_feats = X_train.iloc[i].to_dict()
             p_vec = proba[i]
             pred_cls = classes[int(np.argmax(p_vec))]
             audit_predictions.append(
                 {
                     "tier": tier,
-                    "physical_test_id": str(eval_meta.iloc[i]["physical_test_id"]),
-                    "channel": int(eval_meta.iloc[i]["channel"]),
-                    "actual": str(eval_meta.iloc[i]["mechanism"]),
+                    "dataset": str(meta_train.iloc[i]["dataset"]),
+                    "physical_test_id": str(meta_train.iloc[i]["physical_test_id"]),
+                    "channel": int(meta_train.iloc[i]["channel"]),
+                    "actual": str(meta_train.iloc[i]["mechanism"]),
                     "predicted": pred_cls,
                     "probabilities": {c: round(float(p), 4) for c, p in zip(classes, p_vec)},
                     "abstained": gates[i]["abstained"],
@@ -1786,6 +2038,7 @@ def train_and_export_artifacts(
             "label_encoder": le,
             "feature_support": support,
             "ood_gate": ood_gate,
+            "training_composition": comp,
             "abstention_config": {
                 "min_prob": 0.60,
                 "min_margin": 0.18,
@@ -1812,13 +2065,15 @@ def train_and_export_artifacts(
         "artifact_path": str(joblib_path),
         "artifact_size_kb": round(size_kb, 2),
         "cpu_latency_ms_per_sample": {k: round(v, 4) for k, v in latencies_ms.items()},
+        "training_composition_by_tier": tier_training_summary,
         "feature_names_by_tier": {k: list(v) for k, v in FEATURE_NAMES_BY_TIER.items()},
         "mechanisms_by_tier": TIER_MECHANISMS,
         "experiment_1_shootout": exp1,
         "experiment_2_transfer_and_ood": exp2,
         "predicted_vs_actual_audit": audit_predictions,
         "limitations": [
-            "Brito et al. V3 contains n=5 physical test installations per fault class.",
+            "Brito et al. V3 contains n=5 physical test installations per fault class (sole source of structural looseness).",
+            "Joint TIER_2X/TIER_3X/TIER_4X training pairs MAFAULDA (unbalance/misalignment across 49 speeds) with Brito V3 under balanced class & dataset weighting.",
             "Training PSDs originate from accelerometers converted to Velocity PSD; cross-domain transfer to optical cameras relies on baseline-relative dimensionless deltas.",
             "Bearing faults are excluded from trained mechanisms and guarded via OOD entropy/margin + empirical support gates.",
         ],
@@ -1829,12 +2084,211 @@ def train_and_export_artifacts(
 
 
 # ---------------------------------------------------------------------------
+# Experiment 2C: Cold 3rd-Machine Validation (Qasim & Almubarak Sep 2026)
+# ---------------------------------------------------------------------------
+
+
+def _infer_qasim_label_and_rpm(label_text: str) -> tuple[str, float] | None:
+    low = label_text.lower()
+    if "normal" in low or "health" in low:
+        mech = "normal"
+    elif "imbalance" in low or "unbalance" in low:
+        mech = "unbalance"
+    elif "misalign" in low:
+        mech = "misalignment"
+    else:
+        return None
+
+    m_rpm = re.search(r"(?<!\d)(600|900|1200|1500|1800|2400|3000)\s*(?:rpm)?(?!\d)", low)
+    if m_rpm:
+        rpm = float(m_rpm.group(1))
+    else:
+        m_hz = re.search(r"(\d+(?:\.\d+)?)\s*hz", low)
+        if m_hz:
+            rpm = float(m_hz.group(1)) * 60.0
+        else:
+            rpm = 900.0
+    return mech, rpm
+
+
+def ingest_qasim_to_summaries(
+    qasim_root: Path,
+    *,
+    fs_hz: float = QASIM_FS_HZ,
+) -> pd.DataFrame:
+    """Ingest Qasim & Almubarak (2026) 25.6 kHz cross-speed dataset into OrderBandSummary rows."""
+    data_exts = (".npy", ".csv", ".txt", ".tsv", ".mat")
+    items: list[tuple[str, Callable[[], np.ndarray | None]]] = []
+
+    for fpath in sorted(qasim_root.rglob("*")):
+        if not fpath.is_file():
+            continue
+        if "__macosx" in str(fpath).lower() or fpath.name.startswith("._"):
+            continue
+        if fpath.suffix.lower() in data_exts:
+            rel_str = "/".join(fpath.relative_to(qasim_root).parts)
+            items.append((rel_str, lambda p=fpath: _extract_brito_matrix(p)))
+
+    for zpath in sorted(qasim_root.rglob("*.zip")):
+        if not zpath.is_file() or "__macosx" in str(zpath).lower():
+            continue
+        rel_zip = "/".join(zpath.relative_to(qasim_root).parts)
+        with zipfile.ZipFile(zpath, "r") as zf:
+            for info in sorted(zf.infolist(), key=lambda x: x.filename):
+                if info.is_dir():
+                    continue
+                if Path(info.filename).suffix.lower() in data_exts and "__macosx" not in info.filename.lower():
+                    combined = f"{rel_zip}/{info.filename}"
+                    items.append((combined, lambda zp=zpath, mb=info.filename: _load_zip_member_matrix(zp, mb)))
+
+    rows: list[dict[str, Any]] = []
+    for idx, (label, loader_fn) in enumerate(items):
+        parsed = _infer_qasim_label_and_rpm(label)
+        if parsed is None:
+            continue
+        mech, rpm = parsed
+        arr = loader_fn()
+        if arr is None or arr.shape[0] < 2048 or arr.shape[1] < 1:
+            continue
+
+        # Drop leading monotonic time/index column if present
+        start_col = 0
+        if arr.shape[1] >= 2:
+            diffs = np.diff(arr[: min(200, len(arr)), 0])
+            if np.all(diffs > 0) and float(np.std(diffs)) < 0.05 * max(float(np.mean(diffs)), 1e-12):
+                start_col = 1
+
+        f1_nom = rpm / 60.0
+        rec_id = f"qasim_{idx:05d}"
+        nperseg = min(16384, arr.shape[0])
+        for ch_idx in range(start_col, min(arr.shape[1], start_col + 4)):
+            sig = arr[:, ch_idx] - float(np.mean(arr[:, ch_idx]))
+            freqs, psd_acc = signal.welch(
+                sig,
+                fs=fs_hz,
+                window="hann",
+                nperseg=nperseg,
+                noverlap=nperseg // 2,
+                detrend="constant",
+                scaling="density",
+                average="median",
+            )
+            psd_vel = acceleration_psd_to_velocity_psd(freqs, psd_acc)
+            for tier in OBSERVABILITY_TIERS:
+                f_usable = min(TIER_USABLE_MULTIPLIER[tier] * f1_nom, 0.45 * fs_hz)
+                summary = extract_order_band_summary(
+                    freqs, psd_vel, nominal_rpm=rpm, f_usable_hz=f_usable, f_min_hz=2.0
+                )
+                rows.append(
+                    summary_to_record(
+                        summary,
+                        dataset="Qasim2026",
+                        recording_id=rec_id,
+                        physical_test_id=f"{int(rpm)}rpm",
+                        mechanism=mech,
+                        raw_label=label,
+                        severity=f"{int(rpm)}rpm",
+                        channel=ch_idx - start_col + 1,
+                        nominal_rpm=rpm,
+                        requested_tier=tier,
+                        speed_band=f"{int(rpm)}rpm",
+                    )
+                )
+    if not rows:
+        raise ValueError(f"Could not parse Qasim 2026 normal/imbalance/misalignment files under {qasim_root}")
+    return pd.DataFrame(rows)
+
+
+def run_experiment_2c_qasim_validation(
+    maf_df: pd.DataFrame,
+    brito_df: pd.DataFrame,
+    qasim_df: pd.DataFrame,
+) -> dict[str, Any]:
+    """Evaluate cold zero-shot transfer of joint (MAFAULDA + Brito) ranker to 3rd machine (Qasim 2026)."""
+    shared_classes = ["unbalance", "misalignment"]
+    factories_weighted = make_ml_estimators(class_weight=None)
+
+    X_tr, y_tr, sw_tr, _, _, _ = _build_joint_tier_training_data(maf_df, brito_df, TIER_2X)
+    sub_q = qasim_df[qasim_df["requested_tier"] == TIER_2X].copy()
+    normals_q = sub_q[sub_q["mechanism"] == "normal"]
+    faults_q = sub_q[sub_q["mechanism"].isin(shared_classes)]
+
+    norm_by_key: dict[tuple[int, int], OrderBandSummary] = {}
+    for (rpm_val, ch_val), grp in normals_q.groupby(["nominal_rpm", "channel"]):
+        norm_by_key[(int(round(rpm_val)), int(ch_val))] = aggregate_baseline_summaries(
+            [record_to_summary(r) for _, r in grp.iterrows()]
+        )
+    if not norm_by_key:
+        raise ValueError("Qasim 2026 summary table has no Normal reference baselines.")
+
+    feat_cols = list(FEATURE_NAMES_BY_TIER[TIER_2X])
+    f_rows, m_rows = [], []
+    for _, row in faults_q.iterrows():
+        key = (int(round(float(row["nominal_rpm"]))), int(row["channel"]))
+        if key not in norm_by_key:
+            # Fallback to same-RPM any-channel Normal if single channel differs
+            same_rpm = [v for (r_k, _), v in norm_by_key.items() if r_k == key[0]]
+            if not same_rpm:
+                continue
+            base_sum = same_rpm[0]
+        else:
+            base_sum = norm_by_key[key]
+        cur_sum = record_to_summary(row)
+        f_rows.append(extract_baseline_relative_features(cur_sum, base_sum, TIER_2X))
+        m_rows.append(
+            {
+                "mechanism": row["mechanism"],
+                "nominal_rpm": float(row["nominal_rpm"]),
+                "channel": int(row["channel"]),
+            }
+        )
+
+    X_q = pd.DataFrame(f_rows)[feat_cols]
+    meta_q = pd.DataFrame(m_rows)
+    y_q = meta_q["mechanism"].to_numpy()
+    ood_gate = fit_abstention_gate(X_tr)
+
+    model_rows: list[dict[str, Any]] = []
+    for m_name in ("RBF-SVM", "SoftVotingEnsemble", "ShallowLightGBM", "LogisticRegression"):
+        _, proba = _fit_and_predict_proba(
+            m_name,
+            factories_weighted[m_name],
+            X_tr,
+            y_tr,
+            X_q,
+            shared_classes,
+            TIER_2X,
+            "baseline_relative",
+            sample_weight=sw_tr,
+        )
+        sc = _score_predictions(y_q, proba, shared_classes)
+        gates = evaluate_abstention(X_q, proba, ood_gate)
+        retained = np.array([not g["abstained"] for g in gates])
+        ret_acc = (
+            float(_score_predictions(y_q[retained], proba[retained], shared_classes)["accuracy"])
+            if np.any(retained)
+            else 0.0
+        )
+        model_rows.append(
+            {
+                "model": m_name,
+                **sc,
+                "retention_rate": float(np.mean(retained)) if len(retained) else 0.0,
+                "retained_accuracy": ret_acc,
+                "n_eval": int(len(X_q)),
+            }
+        )
+
+    return {"dataset": "Qasim & Almubarak (Sep 2026, y8mv28hjwb v1)", "tier": TIER_2X, "models": model_rows}
+
+
+# ---------------------------------------------------------------------------
 # Reporting & CLI Entrypoint
 # ---------------------------------------------------------------------------
 
 
 def print_ablation_summary(exp1: dict[str, Any], exp2: dict[str, Any], card: dict[str, Any]) -> None:
-    """Print concise tables comparing 4 Models x 2 Feature Sets and export metrics."""
+    """Print concise tables comparing Models x Feature Sets and export metrics."""
     print("\n=== Experiment 1A: MAFAULDA Speed-Band Holdout (TIER_2X: Unbalance vs Misalignment) ===")
     print(f"{'Model':20s} {'FeatureSet':18s} {'Acc':>7s} {'MacroF1':>8s} {'LogLoss':>8s}")
     for r in exp1["mafaulda_speed_cv"]:
@@ -1870,14 +2324,20 @@ def print_ablation_summary(exp1: dict[str, Any], exp2: dict[str, Any], card: dic
     for r in exp2["cross_dataset_transfer"]:
         print(f"{r['direction']:20s} {r['model']:20s} {r['feature_mode']:18s} {r['accuracy']:7.3f} {r['macro_f1']:8.3f}")
 
-    print("\n=== Experiment 2B: OOD & Unknown-Fault Abstention Gate ===")
-    for m_name, metrics in exp2["ood_abstention"].items():
-        print(
-            f"  {m_name:20s}: ID_retained={metrics['in_dist_retention_rate']:.3f} "
-            f"(acc={metrics['retained_in_dist_accuracy']:.3f}), "
-            f"BearingOOD_rejected={metrics['bearing_ood_rejection_rate']:.3f}, "
-            f"UnseenLooseness_rejected={metrics['unseen_looseness_rejection_rate']:.3f}"
-        )
+    print("\n=== Experiment 2B: OOD & Unknown-Fault Abstention Gate (All Tiers) ===")
+    for tier, tier_map in exp2.get("ood_abstention_by_tier", {TIER_2X: exp2["ood_abstention"]}).items():
+        print(f"  [{tier}]")
+        for m_name, metrics in tier_map.items():
+            loo_str = (
+                f", UnseenLooseness_rejected={metrics['unseen_looseness_rejection_rate']:.3f}"
+                if "unseen_looseness_rejection_rate" in metrics
+                else ""
+            )
+            print(
+                f"    {m_name:20s}: ID_retained={metrics['in_dist_retention_rate']:.3f} "
+                f"(acc={metrics['retained_in_dist_accuracy']:.3f}), "
+                f"BearingOOD_rejected={metrics['bearing_ood_rejection_rate']:.3f}{loo_str}"
+            )
 
     print(
         f"\n=== Exported Model Artifact ===\n"
@@ -1897,6 +2357,8 @@ def main() -> None:
     )
     parser.add_argument(
         "--output-dir",
+        "--out-dir",
+        dest="output_dir",
         type=Path,
         default=Path("/tmp/phasesight_ml_artifacts"),
         help="Directory for exported .joblib and model_card.json.",

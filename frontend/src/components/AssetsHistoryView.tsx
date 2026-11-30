@@ -748,7 +748,7 @@ export const AssetsHistoryView: React.FC<AssetsHistoryViewProps> = ({
               <button
                 type="button"
                 data-testid="btn-printable-inspector-report"
-                onClick={() => openPrintableInspectionReport(inspectedRun)}
+                onClick={() => openPrintableInspectionReport(inspectedRun, diagnosticResult)}
                 className="flex items-center gap-1.5 px-3 py-1.5 bg-[#22D3EE]/10 hover:bg-[#22D3EE]/20 border border-[#22D3EE]/40 text-[#22D3EE] rounded font-mono text-xs font-semibold transition"
               >
                 <Printer className="w-3.5 h-3.5" />
@@ -781,6 +781,10 @@ export const AssetsHistoryView: React.FC<AssetsHistoryViewProps> = ({
                     baseline_assessment:
                       inspectedRun.baseline_assessment ??
                       inspectedRun.summary?.baseline_assessment ??
+                      null,
+                    diagnostic_result:
+                      diagnosticResult ??
+                      inspectedRun.diagnostic_result ??
                       null,
                     summary: inspectedRun.summary ?? null,
                   };

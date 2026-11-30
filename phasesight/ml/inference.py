@@ -241,6 +241,8 @@ def _evaluate_abstention_single(
     features: Mapping[str, float],
     proba: np.ndarray,
     bundle: Mapping[str, Any],
+    *,
+    top_class: str | None = None,
 ) -> dict[str, Any]:
     """Run two-part physics-aware abstention + OOD gate on one sample."""
     gate = bundle["ood_gate"]
@@ -299,6 +301,15 @@ def _evaluate_abstention_single(
         uncertain_reasons.append(f"low_prob({max_prob:.2f}<{min_prob:.2f})")
     if margin < min_margin:
         uncertain_reasons.append(f"low_margin({margin:.2f}<{min_margin:.2f})")
+    if (
+        top_class == "misalignment"
+        and d1 >= 2.5
+        and d2 <= 1.0
+        and (d1 - d2) >= 2.0
+    ):
+        uncertain_reasons.append(
+            f"unconfirmed_2x_misalignment(d2x={d2:+.2f}<=1.0,d1x={d1:+.2f})"
+        )
 
     if unknown_reasons:
         return {
@@ -334,7 +345,8 @@ def _should_route_quiescent_3x_to_2x(features: Mapping[str, float], tier: str) -
     Because Brito V3 only contains n=5 rigs per class and its unbalance fixtures carried
     secondary 2X/3X nonlinearity, Brito-only TIER_3X/4X RBF-SVMs lack support for clean
     single-tone 1X growth without higher harmonics. Routing quiescent >=3X pure-1X shifts
-    through the MAFAULDA+Brito TIER_2X manifold preserves textbook rotordynamic consistency.
+    (both strong >=6 dB and moderate >=2.5 dB when 2X/3X/half-orders are silent) through the
+    MAFAULDA+Brito TIER_2X manifold preserves textbook rotordynamic consistency.
     """
     if tier not in (TIER_3X, TIER_4X):
         return False
@@ -345,7 +357,7 @@ def _should_route_quiescent_3x_to_2x(features: Mapping[str, float], tier: str) -
     d_half = float(features.get("delta_half_orders_db", 0.0))
     d_sub = float(features.get("delta_sub_db", 0.0))
     elev = float(features.get("elevated_harmonic_count", 0.0))
-    return (
+    strong_pure_1x = (
         d1 >= 6.0
         and elev < 1.0
         and d3 < 4.0
@@ -354,6 +366,16 @@ def _should_route_quiescent_3x_to_2x(features: Mapping[str, float], tier: str) -
         and d_sub < 3.0
         and (d2 < 5.0 or (d1 - d2) >= 6.0)
     )
+    moderate_pure_1x = (
+        d1 >= 2.5
+        and d2 <= 1.0
+        and d3 <= 1.5
+        and d4 <= 2.5
+        and d_half <= 2.5
+        and d_sub <= 2.5
+        and elev < 1.0
+    )
+    return strong_pure_1x or moderate_pure_1x
 
 
 def _predict_with_artifact(
@@ -385,7 +407,8 @@ def _predict_with_artifact(
         for mech in supported_mechanisms_for_tier(tier):
             prob_map.setdefault(mech, 0.0)
 
-    gate_res = _evaluate_abstention_single(features, raw_proba, bundle)
+    top_class = classes[int(np.argmax(raw_proba))] if classes else None
+    gate_res = _evaluate_abstention_single(features, raw_proba, bundle, top_class=top_class)
     return prob_map, gate_res, routing_note
 
 
@@ -474,6 +497,12 @@ def _build_recommended_inspection(
             "trained 1X–4X shaft fault manifold. Inspect bearings, lubrication, or rub clearances using a contact accelerometer or ultrasonic probe."
         )
     if status == STATUS_MECHANISM_UNCERTAIN:
+        if rejection_reason:
+            return (
+                f"No fault mechanism ranked: {rejection_reason}. "
+                "Vibration amplitudes across observable shaft harmonics and broadband floor sit at or below the reference baseline; "
+                "verify sensor/plane placement, operating load, or speed parity before diagnosing a fault."
+            )
         d1_s = f"{d1:+.1f} dB" if isinstance(d1, (int, float)) else "--"
         d2_s = f"{d2:+.1f} dB" if isinstance(d2, (int, float)) else "--"
         return (
@@ -987,6 +1016,71 @@ def diagnose_spectrum_pair(
             recommended_inspection=_build_recommended_inspection(
                 status=STATUS_WITHIN_BASELINE,
                 physical_evidence=phys_evidence,
+            ),
+            run_id=run_id,
+            reference_source=reference_source,
+            reference_id=reference_id,
+            baseline_status=baseline_status,
+            forced_evaluation=force_evaluate,
+            baseline_z_scores=z_clean,
+        )
+
+    # 3b. Positive Order-Elevation Guardrail (prevents negative/sub-noise extrapolation)
+    sync_keys = ["delta_1x_db", "delta_2x_db"]
+    elevation_keys = [
+        "delta_1x_db",
+        "delta_2x_db",
+        "delta_half_orders_db",
+        "delta_broadband_db",
+    ]
+    if "delta_3x_db" in features:
+        sync_keys.append("delta_3x_db")
+        elevation_keys.append("delta_3x_db")
+    if "delta_4x_db" in features:
+        sync_keys.append("delta_4x_db")
+        elevation_keys.append("delta_4x_db")
+    max_sync_db = max(float(features[k]) for k in sync_keys)
+    max_elevation_db = max(float(features[k]) for k in elevation_keys)
+    d_half_val = float(features.get("delta_half_orders_db", 0.0))
+    d_bb_val = float(features.get("delta_broadband_db", 0.0))
+    no_positive_elevation = (max_elevation_db < 1.5) or (
+        max_sync_db < 0.0 and d_bb_val < 4.0 and d_half_val < 6.0
+    )
+    if no_positive_elevation:
+        elapsed_ms = round((time.perf_counter() - t_start) * 1000.0, 2)
+        if max_elevation_db < 1.5:
+            no_elev_reason = (
+                "no_positive_order_elevation: maximum observable order/half-order/broadband elevation is "
+                f"{max_elevation_db:+.2f} dB (< +1.50 dB above reference baseline)"
+            )
+            insp_reason = (
+                f"no shaft harmonic rose above reference baseline (max Δ={max_elevation_db:+.2f} dB < +1.50 dB)"
+            )
+        else:
+            no_elev_reason = (
+                "no_positive_order_elevation: all observable synchronous harmonics sit below baseline "
+                f"(max sync Δ={max_sync_db:+.2f} dB < 0.00 dB, ΔBB={d_bb_val:+.2f} dB)"
+            )
+            insp_reason = (
+                f"no synchronous shaft harmonic rose above reference baseline (max sync Δ={max_sync_db:+.2f} dB < 0.00 dB)"
+            )
+        return DiagnosticResult(
+            status=STATUS_MECHANISM_UNCERTAIN,
+            physical_evidence=phys_evidence,
+            model_evidence={
+                "model_architecture": model_arch,
+                "model_source": model_source,
+                "candidate_mechanisms": [],
+                "abstention_label": STATUS_MECHANISM_UNCERTAIN,
+                "abstention_reason": no_elev_reason,
+                "inference_ms": elapsed_ms,
+                "knn_distance": None,
+                "scope_disclosure": _build_scope_disclosure(tier, model_source),
+            },
+            recommended_inspection=_build_recommended_inspection(
+                status=STATUS_MECHANISM_UNCERTAIN,
+                physical_evidence=phys_evidence,
+                rejection_reason=insp_reason,
             ),
             run_id=run_id,
             reference_source=reference_source,
