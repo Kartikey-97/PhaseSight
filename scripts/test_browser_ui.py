@@ -726,6 +726,63 @@ async def run_browser_verification():
             overlay_chip = await page.inner_text('[data-testid="spectrum-overlay-chip"]')
             print(f"  Verified History Spectrum Overlay comparison: '{overlay_chip.strip()}'")
 
+            # Also verify DiagnosticPanel inside Assets & History Run Inspector
+            await page.wait_for_selector('[data-testid="diagnostic-panel"]', timeout=8000)
+            await page.locator('[data-testid="btn-run-diagnostics"]').click()
+            await page.wait_for_selector('[data-testid="diagnostic-status-badge"]:has-text("CANDIDATE MECHANISMS")', timeout=10000)
+            print("  Verified Run Inspector Run AI Mechanism Screening -> CANDIDATE MECHANISMS")
+
+            # ==============================================================
+            # TEST G: Phase 3 DiagnosticPanel & Model Card Modal (Batch Inspect)
+            # ==============================================================
+            print("\n=== [9/9] Testing Batch Inspect DiagnosticPanel & Model Card <dialog> ===")
+            await page.click('button:has-text("Batch Inspect")')
+            await page.wait_for_selector('h2:has-text("OFFLINE VIDEO BATCH & BENCHMARK INSPECTOR")', timeout=5000)
+            await page.select_option('[data-testid="batch-select-asset"]', 'demo_bench')
+            await page.select_option('[data-testid="batch-select-preset"]', 'portable_changed')
+            await page.wait_for_selector('img[alt="Preview Frame 0"]', timeout=8000)
+            await asyncio.sleep(0.5)
+
+            await page.click('button:has-text("Run Offline Inspection Analysis")')
+            await page.wait_for_selector('[data-testid="diagnostic-panel"]', timeout=20000)
+            await page.wait_for_selector('[data-testid="diagnostic-status-badge"]:has-text("CANDIDATE MECHANISMS")', timeout=15000)
+            await asyncio.sleep(0.4)
+
+            diag_text = await page.inner_text('[data-testid="diagnostic-panel"]')
+            assert "LOCAL AI DIAGNOSTICS" in diag_text, "Missing LOCAL AI DIAGNOSTICS header pill"
+            assert "Δ1X (Shaft)" in diag_text and "Δ2X (Alignment)" in diag_text, "Missing ΔOrder bars"
+            assert "Shaft Misalignment" in diag_text, f"Expected Shaft Misalignment candidate, got: {diag_text}"
+            assert "SECTION C · RECOMMENDED PHYSICAL INSPECTION" in diag_text, "Missing recommended inspection"
+            print("  Verified Batch DiagnosticPanel (CANDIDATE MECHANISMS -> Shaft Misalignment)")
+
+            await page.locator('[data-testid="diagnostic-panel"]').scroll_into_view_if_needed()
+            await asyncio.sleep(0.3)
+            shot8 = str(screenshots_dir / "08_diagnostic_panel_batch.png")
+            await page.screenshot(path=shot8, full_page=False)
+            print(f"  Saved screenshot: {shot8}")
+
+            # Open native <dialog> Model Card & Benchmarks modal
+            await page.locator('[data-testid="btn-open-model-card"]').click()
+            await page.wait_for_selector('dialog[open]', timeout=5000)
+            await page.wait_for_selector('dialog[open]:has-text("0.999")', timeout=5000)
+            await asyncio.sleep(0.3)
+
+            shot9 = str(screenshots_dir / "09_model_card_modal.png")
+            await page.screenshot(path=shot9, full_page=False)
+            print(f"  Saved screenshot: {shot9}")
+
+            # Close via Escape key
+            await page.keyboard.press("Escape")
+            await page.wait_for_function("() => !document.querySelector('dialog[open]')", timeout=5000)
+            print("  Verified native <dialog> closes cleanly via Escape key")
+
+            # Reopen and close via backdrop click
+            await page.locator('[data-testid="btn-open-model-card"]').click()
+            await page.wait_for_selector('dialog[open]', timeout=5000)
+            await page.mouse.click(8, 8)
+            await page.wait_for_function("() => !document.querySelector('dialog[open]')", timeout=5000)
+            print("  Verified native <dialog> closes cleanly via backdrop click")
+
             await browser.close()
 
         # ==============================================================
@@ -741,12 +798,18 @@ async def run_browser_verification():
             for e in page_errors:
                 print("  -", e)
 
+        if console_errors:
+            print("CONSOLE ERRORS:")
+            for e in console_errors:
+                print("  -", e)
+
         if http_500_errors:
             print("HTTP 500 ERRORS:")
             for e in http_500_errors:
                 print("  -", e)
 
         assert len(page_errors) == 0, f"Expected 0 page errors, got {len(page_errors)}"
+        assert len(console_errors) == 0, f"Expected 0 console errors, got {len(console_errors)}"
         assert len(http_500_errors) == 0, f"Expected 0 HTTP 500 errors, got {len(http_500_errors)}"
         print("\nALL BROWSER UI WORKFLOWS AND USERMEDIA STREAMING VERIFIED CLEANLY!")
 

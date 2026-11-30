@@ -482,7 +482,7 @@ export const DiagnosticPanel: React.FC<DiagnosticPanelProps> = ({
               />
             </div>
 
-            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 pt-2 border-t border-white/5 text-[10px] font-mono">
+            <div className="grid grid-cols-2 sm:grid-cols-[0.8fr_0.9fr_0.6fr_2.1fr] gap-2 pt-2 border-t border-white/5 text-[10px] font-mono">
               <div>
                 <span className="text-slate-400 block">REFINED 1X</span>
                 <span className="text-slate-100 font-semibold tabular-nums">
@@ -508,7 +508,7 @@ export const DiagnosticPanel: React.FC<DiagnosticPanelProps> = ({
               </div>
               <div>
                 <span className="text-slate-400 block">ANCHOR GATE</span>
-                <span className="text-slate-200 font-semibold truncate block" title={phys?.anchor_status || ""}>
+                <span className="text-slate-200 font-semibold block" title={phys?.anchor_status || ""}>
                   {phys?.anchor_status || "--"}
                 </span>
               </div>

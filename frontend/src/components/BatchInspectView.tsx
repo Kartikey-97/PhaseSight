@@ -343,6 +343,7 @@ export const BatchInspectView: React.FC<BatchInspectViewProps> = ({
               BENCHMARK DATASET PRESET
             </label>
             <select
+              data-testid="batch-select-preset"
               disabled={isAnalyzing || uploadedFile !== null}
               value={selectedPresetId}
               onChange={(e) => setSelectedPresetId(e.target.value)}
@@ -395,6 +396,7 @@ export const BatchInspectView: React.FC<BatchInspectViewProps> = ({
               LINK TO MACHINE ASSET
             </label>
             <select
+              data-testid="batch-select-asset"
               value={selectedAssetId}
               onChange={(e) => setSelectedAssetId(e.target.value)}
               className="w-full bg-[#131B26] border border-white/10 rounded px-2.5 py-1.5 text-slate-200"

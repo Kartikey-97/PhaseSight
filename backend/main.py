@@ -18,14 +18,16 @@ from backend.routes.runs import router as runs_router
 from backend.routes.sessions import router as sessions_router
 from backend.routes.videos import router as videos_router
 from backend.ws import router as ws_router
+from phasesight.ml import load_fault_ranker
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
     """Manage application lifespan resources."""
-    # Startup: initialize storage and session manager
+    # Startup: initialize storage, session manager, and warm local ML artifact cache
     storage = get_storage()
     manager = get_manager()
+    load_fault_ranker()
     yield
     # Shutdown: clean up background threads and database handles
     manager.shutdown()
