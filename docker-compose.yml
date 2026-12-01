@@ -1,0 +1,49 @@
+services:
+  backend:
+    build:
+      context: .
+      dockerfile: Dockerfile.backend
+    container_name: phasesight-backend
+    ports:
+      - "8000:8000"
+    environment:
+      PHASESIGHT_STORAGE_ROOT: /app/data/db
+      PHASESIGHT_CORS_ORIGINS: http://localhost:3000,http://127.0.0.1:3000
+      MPLCONFIGDIR: /tmp
+      MPLBACKEND: Agg
+    volumes:
+      - phasesight_data:/app/data/db
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "python",
+          "-c",
+          "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/v1/health', timeout=3)"
+        ]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 15s
+
+  frontend:
+    build:
+      context: .
+      dockerfile: Dockerfile.frontend
+      args:
+        NEXT_PUBLIC_API_BASE_URL: http://localhost:8000
+        NEXT_PUBLIC_API_BASE: http://localhost:8000
+        NEXT_PUBLIC_WS_BASE: ws://localhost:8000
+    container_name: phasesight-frontend
+    ports:
+      - "3000:3000"
+    environment:
+      NEXT_PUBLIC_API_BASE_URL: http://localhost:8000
+      NEXT_PUBLIC_API_BASE: http://localhost:8000
+      NEXT_PUBLIC_WS_BASE: ws://localhost:8000
+    depends_on:
+      backend:
+        condition: service_healthy
+
+volumes:
+  phasesight_data:
