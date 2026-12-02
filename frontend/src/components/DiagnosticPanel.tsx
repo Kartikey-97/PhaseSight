@@ -446,6 +446,104 @@ export const DiagnosticPanel: React.FC<DiagnosticPanelProps> = ({
         </div>
       )}
 
+      {result && (() => {
+        const cands = modelEv?.candidate_mechanisms || [];
+        const top = cands[0];
+        const tierLabel = phys?.observability_tier || "UNOBSERVABLE";
+
+        let toneBorder = "border-amber-600/60 bg-amber-950/20";
+        let toneText = "text-amber-300";
+        let toneBadge = "bg-amber-950/70 text-amber-200 border-amber-600/60";
+        let kicker = `SCREENING STATUS · ${result.status}`;
+        let headline = statusVis.label;
+        let summaryText =
+          modelEv?.abstention_reason ||
+          "Review harmonic deltas and reference alignment before acting.";
+
+        if (result.status === "MEASUREMENT_REJECTED") {
+          toneBorder = "border-rose-500/75 bg-gradient-to-r from-rose-950/45 via-[#131B26] to-rose-950/20";
+          toneText = "text-rose-300";
+          toneBadge = "bg-rose-950/80 text-rose-200 border-rose-500/70";
+          kicker = "PHYSICS SAFETY GATE INTERVENTION · ZERO HALLUCINATION";
+          headline = "MEASUREMENT REJECTED — CAMERA SHAKE / ANCHOR CONTAMINATED";
+          summaryText =
+            modelEv?.abstention_reason ||
+            "Anchor reference motion coupled into target measurements; PhaseSight refused to predict a machine fault.";
+        } else if (result.status === "CANDIDATE_MECHANISMS" && top) {
+          toneBorder =
+            "border-[#22D3EE]/55 bg-gradient-to-r from-[#22D3EE]/12 via-[#131B26] to-[#F59E0B]/10";
+          toneText = "text-[#22D3EE]";
+          toneBadge = "bg-[#22D3EE]/15 text-[#22D3EE] border-[#22D3EE]/50";
+          kicker = `TOP CANDIDATE MECHANISM · ${tierLabel} · ${(phys?.axis_used || "x").toUpperCase()}-AXIS`;
+          headline = `${top.label.toUpperCase()} — ${(top.probability * 100).toFixed(1)}% PROBABILITY`;
+          if (typeof phys?.delta_2x_db === "number" && typeof phys?.delta_1x_db === "number") {
+            summaryText = `2X harmonic shifted ${phys.delta_2x_db >= 0 ? "+" : ""}${phys.delta_2x_db.toFixed(1)} dB over healthy baseline vs ${phys.delta_1x_db >= 0 ? "+" : ""}${phys.delta_1x_db.toFixed(1)} dB at 1X shaft speed (f₁ ≈ ${(phys.refined_1x_hz ?? (phys.nominal_rpm ? phys.nominal_rpm / 60 : 0)).toFixed(2)} Hz).`;
+          } else {
+            summaryText = `Significant baseline-relative harmonic shift observed in ${tierLabel} bandwidth.`;
+          }
+        } else if (result.status === "WITHIN_BASELINE") {
+          toneBorder = "border-emerald-600/60 bg-gradient-to-r from-emerald-950/35 via-[#131B26] to-emerald-950/15";
+          toneText = "text-emerald-300";
+          toneBadge = "bg-emerald-950/70 text-emerald-200 border-emerald-600/60";
+          kicker = "BASELINE SCREENING NORMAL";
+          headline = "WITHIN HEALTHY OPERATING ENVELOPE";
+          summaryText =
+            "All measured displacements and harmonics remain consistent with the healthy asset median ± MAD baseline.";
+        } else if (
+          result.status === "UNKNOWN_FAULT_PATTERN" ||
+          result.status === "MECHANISM_UNCERTAIN"
+        ) {
+          toneBorder = "border-amber-600/60 bg-gradient-to-r from-amber-950/30 via-[#131B26] to-[#131B26]";
+          toneText = "text-amber-300";
+          toneBadge = "bg-amber-950/70 text-amber-200 border-amber-600/60";
+          kicker =
+            result.status === "UNKNOWN_FAULT_PATTERN"
+              ? `CALIBRATED OOD ABSTENTION · ${tierLabel}`
+              : `LOW-MARGIN ABSTENTION · ${tierLabel}`;
+          headline =
+            result.status === "UNKNOWN_FAULT_PATTERN"
+              ? "OUTSIDE LEARNED FAULT ENVELOPE — ABSTAINING"
+              : "MECHANISM UNCERTAIN — NO FORCED GUESS";
+          summaryText =
+            modelEv?.abstention_reason ||
+            "Signal did not meet confident in-distribution criteria relative to baseline.";
+        }
+
+        return (
+          <div
+            data-testid="executive-verdict-card"
+            className={`p-3.5 rounded-lg border flex flex-col gap-2 ${toneBorder}`}
+          >
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className={`text-[10px] font-mono font-bold tracking-widest uppercase ${toneText}`}>
+                {kicker}
+              </span>
+              <span className={`px-2 py-0.5 rounded text-[10px] font-mono font-semibold border ${toneBadge}`}>
+                NEXT CHECK READY
+              </span>
+            </div>
+            <div className="flex items-start gap-2.5">
+              <div className="mt-0.5">{statusVis.icon}</div>
+              <div className="flex flex-col gap-1 min-w-0">
+                <h3 className="text-sm sm:text-base font-display font-bold text-white tracking-wide leading-snug">
+                  {headline}
+                </h3>
+                <p className="text-xs font-sans text-slate-200 leading-relaxed">
+                  {summaryText}
+                </p>
+              </div>
+            </div>
+            <div className="pt-1.5 border-t border-white/10 text-[11px] font-mono text-slate-300 flex items-start gap-1.5">
+              <Wrench className={`w-3.5 h-3.5 shrink-0 mt-0.5 ${toneText}`} />
+              <span>
+                <strong className={toneText}>Next Check:</strong>{" "}
+                {result.recommended_inspection}
+              </span>
+            </div>
+          </div>
+        );
+      })()}
+
       {result && (
         <div className={`grid grid-cols-1 ${compact ? "gap-3" : "lg:grid-cols-2 gap-4"}`}>
           {/* SECTION A: MEASURED PHYSICAL EVIDENCE */}

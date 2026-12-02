@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import math
+from pathlib import Path
 import threading
 from typing import Any, Mapping
 
@@ -12,12 +13,16 @@ import numpy as np
 
 from backend.deps import get_manager, get_storage
 from backend.manager import MonitoringManager
+from backend.presets import get_preset
 from backend.schemas import (
     DiagnosticsCopilotRequest,
     DiagnosticsEvaluateLiveRequest,
     DiagnosticsEvaluateRequest,
+    DiagnosticsMagnifyPresetRequest,
+    DiagnosticsMagnifyRequest,
     sanitize_json,
 )
+from phasesight.magnifier import QUARANTINE_DISCLOSURE, magnify_video_roi
 from phasesight.ml import (
     OrderBandSummary,
     STATUS_OUTSIDE_ENVELOPE,
@@ -29,6 +34,7 @@ from phasesight.ml import (
     order_band_summary_from_dict,
 )
 from phasesight.storage import InspectionRunRecord, StorageManager, StoredBaseline
+from phasesight.tracker import ROI
 
 router = APIRouter(prefix="/diagnostics", tags=["diagnostics"])
 
@@ -469,3 +475,245 @@ async def query_ollama_copilot(request: DiagnosticsCopilotRequest) -> dict[str, 
         model=request.model,
     )
     return sanitize_json(payload)
+
+
+def _resolve_f1_hz_for_magnify(
+    nominal_rpm_override: float | None,
+    asset_nominal_rpm: float | None,
+    summ: Mapping[str, Any],
+) -> float | None:
+    for rpm_cand in (nominal_rpm_override, asset_nominal_rpm):
+        if isinstance(rpm_cand, (int, float)) and math.isfinite(float(rpm_cand)) and float(rpm_cand) > 0:
+            return float(rpm_cand) / 60.0
+    obs = summ.get("order_band_summary")
+    if isinstance(obs, Mapping):
+        for axis_k in ("x", "y"):
+            sub = obs.get(axis_k)
+            if isinstance(sub, Mapping):
+                f1 = sub.get("nominal_f1_hz")
+                if isinstance(f1, (int, float)) and math.isfinite(float(f1)) and float(f1) > 0:
+                    return float(f1)
+    for axis_k in ("x_axis", "y_axis"):
+        sub = summ.get(axis_k)
+        if isinstance(sub, Mapping) and str(sub.get("signal_quality") or "").upper() == "VALID":
+            f_dom = sub.get("dominant_frequency_hz")
+            if isinstance(f_dom, (int, float)) and math.isfinite(float(f_dom)) and float(f_dom) > 0:
+                return float(f_dom)
+    return None
+
+
+def _coerce_roi_from_sources(
+    primary: Any,
+    fallback: Any = None,
+) -> ROI | None:
+    for cand in (primary, fallback):
+        if isinstance(cand, Mapping):
+            try:
+                return ROI(
+                    x=int(cand["x"]),
+                    y=int(cand["y"]),
+                    width=int(cand["width"]),
+                    height=int(cand["height"]),
+                )
+            except Exception:
+                continue
+    return None
+
+
+@router.post("/magnify")
+async def magnify_saved_run(
+    request: DiagnosticsMagnifyRequest,
+    storage: StorageManager = Depends(get_storage),
+) -> dict[str, Any]:
+    """Generate a quarantined anchor-stabilized animated WebP showing 1X..4X motion magnification."""
+    run = storage.get_inspection_run(request.run_id)
+    if not run:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Inspection run '{request.run_id}' not found.",
+        )
+
+    v_path = Path(run.video_path)
+    if not v_path.is_file():
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Source video file for this run is unavailable on disk (e.g., live stream or ephemeral upload).",
+        )
+
+    asset = storage.get_asset(run.asset_id)
+    summ = run.summary or {}
+    target_roi = _coerce_roi_from_sources(
+        summ.get("target_roi_xywh"),
+        asset.target_roi if asset else None,
+    )
+    anchor_roi = _coerce_roi_from_sources(
+        summ.get("anchor_roi_xywh"),
+        asset.anchor_roi if asset else None,
+    )
+    if target_roi is None:
+        raise HTTPException(
+            status_code=422,
+            detail="Target ROI coordinates missing for this inspection run.",
+        )
+
+    fps = float(run.measured_fps or summ.get("fps_used") or 0.0)
+    if not math.isfinite(fps) or fps <= 0:
+        raise HTTPException(
+            status_code=422,
+            detail="Measured FPS unavailable for Nyquist verification.",
+        )
+
+    f1_hz = _resolve_f1_hz_for_magnify(
+        request.nominal_rpm_override,
+        asset.nominal_speed_rpm if asset else None,
+        summ,
+    )
+    if f1_hz is None or f1_hz <= 0:
+        raise HTTPException(
+            status_code=422,
+            detail="Nominal RPM or valid shaft fundamental frequency (1X) is required before magnifying harmonics.",
+        )
+
+    target_freq_hz = float(f1_hz) * int(request.harmonic_order)
+    if target_freq_hz > 0.43 * fps:
+        raise HTTPException(
+            status_code=422,
+            detail=(
+                f"Cannot magnify {request.harmonic_order}X ({target_freq_hz:.2f} Hz): "
+                f"exceeds safe Nyquist limit 0.43 × FPS ({0.43 * fps:.2f} Hz)."
+            ),
+        )
+
+    precomputed_shifts: list[tuple[float, float]] | None = None
+    if run.npz_rel_path and anchor_roi is not None:
+        try:
+            arrs = storage.load_run_arrays(run.npz_rel_path)
+            if (
+                arrs.anchor_dx_px is not None
+                and arrs.anchor_dy_px is not None
+                and len(arrs.anchor_dx_px) >= 7
+                and np.all(np.isfinite(arrs.anchor_dx_px))
+                and np.all(np.isfinite(arrs.anchor_dy_px))
+            ):
+                precomputed_shifts = [(0.0, 0.0)] + [
+                    (float(dx), float(dy))
+                    for dx, dy in zip(arrs.anchor_dx_px, arrs.anchor_dy_px)
+                ]
+        except Exception:
+            precomputed_shifts = None
+
+    try:
+        res = await asyncio.to_thread(
+            magnify_video_roi,
+            v_path,
+            target_roi,
+            anchor_roi,
+            target_freq_hz=target_freq_hz,
+            harmonic_order=int(request.harmonic_order),
+            fps_override=fps,
+            gain=float(request.gain),
+            max_frames=120,
+            anchor_shifts=precomputed_shifts,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc))
+    except Exception as exc:
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail=f"Motion magnification failed: {exc}",
+        )
+
+    return sanitize_json(
+        {
+            "run_id": run.run_id,
+            "media_data_url": res.media_data_url,
+            "mime_type": res.mime_type,
+            "target_freq_hz": res.target_freq_hz,
+            "harmonic_order": res.harmonic_order,
+            "gain": res.gain,
+            "frames_rendered": res.frames_rendered,
+            "render_ms": res.render_ms,
+            "stabilized": res.stabilized,
+            "fps_used": fps,
+            "quarantine_note": res.quarantine_note or QUARANTINE_DISCLOSURE,
+        }
+    )
+
+
+@router.post("/magnify-preset")
+async def magnify_curated_preset(request: DiagnosticsMagnifyPresetRequest) -> dict[str, Any]:
+    """Magnify a curated preset video directly for quick harmonic visualization checks."""
+    preset = get_preset(request.preset_id)
+    if not preset:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Unknown preset_id '{request.preset_id}'.",
+        )
+    v_path = Path(preset["rel_path"])
+    if not v_path.is_file():
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Preset video file missing locally: {preset['rel_path']}",
+        )
+
+    target_roi = _coerce_roi_from_sources(preset.get("default_target_roi"))
+    anchor_roi = _coerce_roi_from_sources(preset.get("default_anchor_roi"))
+    if target_roi is None:
+        raise HTTPException(
+            status_code=422,
+            detail="Preset missing default_target_roi.",
+        )
+
+    inferred_rpm: float | None = request.nominal_rpm_override
+    if inferred_rpm is None:
+        if "1000rpm" in request.preset_id:
+            inferred_rpm = 1000.0
+        elif "2000rpm" in request.preset_id:
+            inferred_rpm = 2000.0
+        elif "3000rpm" in request.preset_id:
+            inferred_rpm = 3000.0
+        elif request.preset_id.startswith("portable_"):
+            inferred_rpm = 510.0
+
+    if inferred_rpm is None or inferred_rpm <= 0:
+        raise HTTPException(
+            status_code=422,
+            detail="Supply nominal_rpm_override for this preset.",
+        )
+
+    target_freq_hz = (float(inferred_rpm) / 60.0) * int(request.harmonic_order)
+    fps_override = preset.get("recommended_fps_override")
+    try:
+        res = await asyncio.to_thread(
+            magnify_video_roi,
+            v_path,
+            target_roi,
+            anchor_roi,
+            target_freq_hz=target_freq_hz,
+            harmonic_order=int(request.harmonic_order),
+            fps_override=float(fps_override) if fps_override else None,
+            gain=float(request.gain),
+            max_frames=120,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc))
+    except Exception as exc:
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail=f"Preset motion magnification failed: {exc}",
+        )
+
+    return sanitize_json(
+        {
+            "preset_id": request.preset_id,
+            "media_data_url": res.media_data_url,
+            "mime_type": res.mime_type,
+            "target_freq_hz": res.target_freq_hz,
+            "harmonic_order": res.harmonic_order,
+            "gain": res.gain,
+            "frames_rendered": res.frames_rendered,
+            "render_ms": res.render_ms,
+            "stabilized": res.stabilized,
+            "quarantine_note": res.quarantine_note or QUARANTINE_DISCLOSURE,
+        }
+    )

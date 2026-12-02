@@ -3,6 +3,7 @@
 import React, { useState, useEffect, useCallback } from "react";
 import type {
   Asset,
+  DemoPresetId,
   DiagnosticResult,
   Preset,
   ROI,
@@ -20,6 +21,8 @@ import {
 import { RoiInteractiveCanvas } from "./RoiInteractiveCanvas";
 import { OscilloscopeCanvas } from "./OscilloscopeCanvas";
 import { SpectrumPlot } from "./SpectrumPlot";
+import { OrbitPlot } from "./OrbitPlot";
+import { MotionMagnifierCard } from "./MotionMagnifierCard";
 import { DiagnosticPanel, type ReferenceRunOption } from "./DiagnosticPanel";
 import {
   Upload,
@@ -28,20 +31,27 @@ import {
   AlertTriangle,
   Clock,
   ShieldCheck,
+  ShieldAlert,
   CheckCircle2,
   FileCheck,
   Sliders,
   Loader2,
+  Zap,
+  Cpu,
 } from "lucide-react";
 
 interface BatchInspectViewProps {
   assets: Asset[];
   activeAsset: Asset | null;
+  onSelectActiveAsset?: (asset: Asset | null) => void;
+  onRefreshAssets?: () => Promise<void> | void;
 }
 
 export const BatchInspectView: React.FC<BatchInspectViewProps> = ({
   assets,
   activeAsset,
+  onSelectActiveAsset,
+  onRefreshAssets,
 }) => {
   const [presets, setPresets] = useState<Preset[]>([]);
   const [selectedPresetId, setSelectedPresetId] = useState<string>("portable_baseline");
@@ -69,6 +79,11 @@ export const BatchInspectView: React.FC<BatchInspectViewProps> = ({
   const [diagRefRunId, setDiagRefRunId] = useState<string>("");
   const [diagRpmOverride, setDiagRpmOverride] = useState<number | null>(null);
   const [diagForceEval, setDiagForceEval] = useState<boolean>(false);
+
+  const [runningDemoId, setRunningDemoId] = useState<DemoPresetId | null>(null);
+  const [activeDemoId, setActiveDemoId] = useState<DemoPresetId | null>(null);
+  const [magnifierOrder, setMagnifierOrder] = useState<number>(2);
+  const [magnifierAutoKey, setMagnifierAutoKey] = useState<string | null>(null);
 
   // Sync activeAsset and persisted scale calibration
   useEffect(() => {
@@ -250,6 +265,8 @@ export const BatchInspectView: React.FC<BatchInspectViewProps> = ({
       });
 
       setAnalysisResult(res);
+      setActiveDemoId(null);
+      setMagnifierAutoKey(null);
       if (res?.run_id) {
         api
           .getRuns(selectedAssetId ? { asset_id: selectedAssetId } : undefined)
@@ -263,6 +280,60 @@ export const BatchInspectView: React.FC<BatchInspectViewProps> = ({
       setIsAnalyzing(false);
     }
   };
+
+  // One-click flagship guided demo workflow
+  const handleRunDemoPreset = async (presetId: DemoPresetId) => {
+    try {
+      setRunningDemoId(presetId);
+      setActiveDemoId(presetId);
+      setErrorMessage(null);
+      setDiagError(null);
+      setUploadedFile(null);
+
+      const res = await api.analyzeDemoPreset({ preset_id: presetId });
+      setAnalysisResult(res);
+      setDiagnosticResult(res.diagnostic || null);
+      if (res.asset_id) {
+        setSelectedAssetId(res.asset_id);
+        if (res.asset) {
+          onSelectActiveAsset?.(res.asset);
+        }
+        api
+          .getRuns({ asset_id: res.asset_id })
+          .then(setAssetRuns)
+          .catch(() => {});
+      }
+      await onRefreshAssets?.();
+
+      if (presetId === "misalignment_fault") {
+        setSelectedPresetId("portable_changed");
+        setDiagRpmOverride(510);
+        setFpsOverride(null);
+        setMagnifierOrder(res.recommended_harmonic_order || 2);
+        setMagnifierAutoKey(`${res.run_id}:${presetId}`);
+      } else if (presetId === "camera_shake_refusal") {
+        setSelectedPresetId("portable_camera_only");
+        setDiagRpmOverride(510);
+        setFpsOverride(null);
+        setMagnifierOrder(1);
+        setMagnifierAutoKey(null);
+      } else {
+        setSelectedPresetId("rotor_1000rpm_unb1");
+        setDiagRpmOverride(1000);
+        setFpsOverride(500);
+        setMagnifierOrder(1);
+        setMagnifierAutoKey(`${res.run_id}:${presetId}`);
+      }
+    } catch (err: any) {
+      setErrorMessage(err.message || `Guided demo '${presetId}' failed`);
+    } finally {
+      setRunningDemoId(null);
+    }
+  };
+
+  const hasIndustrialRotorDataset = presets.some(
+    (p) => p.preset_id === "rotor_1000rpm_unb1" && p.exists,
+  );
 
   const curPreset = presets.find((p) => p.preset_id === selectedPresetId);
 
@@ -321,6 +392,116 @@ export const BatchInspectView: React.FC<BatchInspectViewProps> = ({
           </button>
         </div>
       )}
+
+      {/* 1-Click Guided Demo Presets Bar */}
+      <div
+        data-testid="guided-demo-bar"
+        className="p-3.5 bg-gradient-to-r from-[#0D121A] via-[#101824] to-[#0D121A] border border-[#22D3EE]/25 rounded-lg flex flex-col gap-2.5"
+      >
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <Zap className="w-4 h-4 text-[#22D3EE] shrink-0" />
+            <span className="text-xs font-display font-bold tracking-wider text-white uppercase">
+              1-Click Guided Screening Demos
+            </span>
+          </div>
+          <span className="text-[10px] font-mono text-slate-400">
+            Auto-provisions healthy reference baseline, runs tracker + local RBF-SVM screening, and renders mode shapes
+          </span>
+        </div>
+
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-2.5">
+          {/* Case 1: Shaft Misalignment Fault */}
+          <button
+            type="button"
+            data-testid="btn-demo-misalignment"
+            disabled={runningDemoId !== null || isAnalyzing}
+            onClick={() => handleRunDemoPreset("misalignment_fault")}
+            className={`text-left p-2.5 rounded border transition flex flex-col gap-1 disabled:opacity-50 ${
+              activeDemoId === "misalignment_fault"
+                ? "bg-[#22D3EE]/12 border-[#22D3EE]/70"
+                : "bg-[#131B26] border-white/10 hover:border-[#22D3EE]/50 hover:bg-[#182230]"
+            }`}
+          >
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-xs font-mono font-bold text-[#22D3EE] flex items-center gap-1.5">
+                {runningDemoId === "misalignment_fault" ? (
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                ) : (
+                  <Cpu className="w-3.5 h-3.5" />
+                )}
+                Case 1: Shaft Misalignment Fault
+              </span>
+              <span className="px-1.5 py-0.5 rounded bg-[#22D3EE]/15 text-[#22D3EE] text-[9px] font-mono font-semibold">
+                +2X + 20x LOOP
+              </span>
+            </div>
+            <p className="text-[11px] font-sans text-slate-300 leading-snug">
+              Portable 60 FPS rig · Auto-links healthy 510 RPM baseline, flags +15.7 dB 2X jump &amp; renders 20x 2X WebP loop.
+            </p>
+          </button>
+
+          {/* Case 2: Camera-Shake Refusal */}
+          <button
+            type="button"
+            data-testid="btn-demo-camera-shake"
+            disabled={runningDemoId !== null || isAnalyzing}
+            onClick={() => handleRunDemoPreset("camera_shake_refusal")}
+            className={`text-left p-2.5 rounded border transition flex flex-col gap-1 disabled:opacity-50 ${
+              activeDemoId === "camera_shake_refusal"
+                ? "bg-rose-950/35 border-rose-500/75"
+                : "bg-[#131B26] border-white/10 hover:border-rose-500/50 hover:bg-[#182230]"
+            }`}
+          >
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-xs font-mono font-bold text-rose-300 flex items-center gap-1.5">
+                {runningDemoId === "camera_shake_refusal" ? (
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                ) : (
+                  <ShieldAlert className="w-3.5 h-3.5" />
+                )}
+                Case 2: Camera-Shake Refusal
+              </span>
+              <span className="px-1.5 py-0.5 rounded bg-rose-950/70 border border-rose-700/60 text-rose-300 text-[9px] font-mono font-semibold">
+                PHYSICS GATE
+              </span>
+            </div>
+            <p className="text-[11px] font-sans text-slate-300 leading-snug">
+              Pure camera shake clip · Demonstrates anchor-contamination refusal with zero false fault alarms.
+            </p>
+          </button>
+
+          {/* Case 3: 500 FPS Industrial Rotor (1000 RPM) */}
+          <button
+            type="button"
+            data-testid="btn-demo-industrial-rotor"
+            disabled={runningDemoId !== null || isAnalyzing || !hasIndustrialRotorDataset}
+            onClick={() => handleRunDemoPreset("industrial_rotor_1000")}
+            className={`text-left p-2.5 rounded border transition flex flex-col gap-1 disabled:opacity-45 ${
+              activeDemoId === "industrial_rotor_1000"
+                ? "bg-[#F59E0B]/12 border-[#F59E0B]/70"
+                : "bg-[#131B26] border-white/10 hover:border-[#F59E0B]/50 hover:bg-[#182230]"
+            }`}
+          >
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-xs font-mono font-bold text-amber-300 flex items-center gap-1.5">
+                {runningDemoId === "industrial_rotor_1000" ? (
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                ) : (
+                  <Film className="w-3.5 h-3.5" />
+                )}
+                Case 3: 500 FPS Industrial Rotor
+              </span>
+              <span className="px-1.5 py-0.5 rounded bg-amber-950/60 border border-amber-700/60 text-amber-300 text-[9px] font-mono font-semibold">
+                {hasIndustrialRotorDataset ? "TIER_4X · 500 FPS" : "DATASET ABSENT"}
+              </span>
+            </div>
+            <p className="text-[11px] font-sans text-slate-300 leading-snug">
+              Kang 1000 RPM optical benchmark · Wide 225 Hz Nyquist floor with honest non-forced uncertainty abstention.
+            </p>
+          </button>
+        </div>
+      </div>
 
       {/* Top Configuration Bar */}
       <div className="p-4 bg-[#0D121A] border border-[rgba(255,255,255,0.08)] rounded flex flex-col gap-4">
@@ -746,9 +927,9 @@ export const BatchInspectView: React.FC<BatchInspectViewProps> = ({
         </div>
       </div>
 
-      {/* Full Duration Oscilloscope and Welch Spectrum Plots */}
+      {/* Full Duration Oscilloscope, Welch Spectrum, and 2D Rotor Orbit Plots */}
       {analysisResult && (
-        <div className="grid grid-cols-1 lg:grid-cols-2 gap-5 mt-2">
+        <div className="grid grid-cols-1 lg:grid-cols-3 gap-4 mt-1">
           <OscilloscopeCanvas
             samples={traceSamples}
             maxSamples={traceSamples.length}
@@ -766,65 +947,91 @@ export const BatchInspectView: React.FC<BatchInspectViewProps> = ({
               analysisResult.summary?.mean_min_phase_response ??
               null
             }
-            height={220}
+            height={205}
           />
           <SpectrumPlot
             xMetrics={plotXMetrics}
             yMetrics={plotYMetrics}
             nominalRpm={
+              diagRpmOverride ??
               assets.find((a) => a.asset_id === selectedAssetId)?.nominal_speed_rpm ??
               assets.find((a) => a.asset_id === selectedAssetId)?.nominal_rpm ??
               activeAsset?.nominal_speed_rpm ??
               activeAsset?.nominal_rpm ??
               null
             }
-            height={220}
+            height={205}
+          />
+          <OrbitPlot
+            samples={traceSamples}
+            anisotropyRatio={diagnosticResult?.physical_evidence?.axis_anisotropy_ratio ?? null}
+            height={205}
           />
         </div>
       )}
 
-      {/* Local AI Fault-Mechanism Screening Panel */}
+      {/* Flagship Diagnostic Verdict + Quarantined Motion Magnification */}
       {analysisResult && (
-        <DiagnosticPanel
-          result={diagnosticResult}
-          isLoading={isDiagnosing}
-          errorMessage={diagError}
-          availableReferenceRuns={assetRuns
-            .filter((r) => r.run_id !== analysisResult.run_id)
-            .map((r): ReferenceRunOption => {
-              const xf = r.x_dominant_frequency_hz ?? r.x_frequency_hz ?? null;
-              return {
-                run_id: r.run_id,
-                label: `${r.run_id.slice(0, 14)} · ${xf != null ? `${xf.toFixed(2)} Hz` : r.status}`,
-              };
-            })}
-          selectedReferenceRunId={diagRefRunId}
-          onReferenceRunChange={(newRefId) => {
-            setDiagRefRunId(newRefId);
-            if (analysisResult?.run_id) {
-              runDiagnosticsForBatch(analysisResult.run_id, { refId: newRefId });
-            }
-          }}
-          nominalRpmOverride={
-            diagRpmOverride ??
-            assets.find((a) => a.asset_id === selectedAssetId)?.nominal_speed_rpm ??
-            assets.find((a) => a.asset_id === selectedAssetId)?.nominal_rpm ??
-            null
-          }
-          onNominalRpmOverrideChange={(rpm) => setDiagRpmOverride(rpm)}
-          forceEvaluate={diagForceEval}
-          onForceEvaluateChange={(force) => {
-            setDiagForceEval(force);
-            if (analysisResult?.run_id) {
-              runDiagnosticsForBatch(analysisResult.run_id, { force });
-            }
-          }}
-          onRunEvaluate={() => {
-            if (analysisResult?.run_id) {
-              runDiagnosticsForBatch(analysisResult.run_id);
-            }
-          }}
-        />
+        <div className="grid grid-cols-1 xl:grid-cols-12 gap-4 items-start">
+          <div className="xl:col-span-7">
+            <DiagnosticPanel
+              result={diagnosticResult}
+              isLoading={isDiagnosing}
+              errorMessage={diagError}
+              availableReferenceRuns={assetRuns
+                .filter((r) => r.run_id !== analysisResult.run_id)
+                .map((r): ReferenceRunOption => {
+                  const xf = r.x_dominant_frequency_hz ?? r.x_frequency_hz ?? null;
+                  return {
+                    run_id: r.run_id,
+                    label: `${r.run_id.slice(0, 14)} · ${xf != null ? `${xf.toFixed(2)} Hz` : r.status}`,
+                  };
+                })}
+              selectedReferenceRunId={diagRefRunId}
+              onReferenceRunChange={(newRefId) => {
+                setDiagRefRunId(newRefId);
+                if (analysisResult?.run_id) {
+                  runDiagnosticsForBatch(analysisResult.run_id, { refId: newRefId });
+                }
+              }}
+              nominalRpmOverride={
+                diagRpmOverride ??
+                assets.find((a) => a.asset_id === selectedAssetId)?.nominal_speed_rpm ??
+                assets.find((a) => a.asset_id === selectedAssetId)?.nominal_rpm ??
+                null
+              }
+              onNominalRpmOverrideChange={(rpm) => setDiagRpmOverride(rpm)}
+              forceEvaluate={diagForceEval}
+              onForceEvaluateChange={(force) => {
+                setDiagForceEval(force);
+                if (analysisResult?.run_id) {
+                  runDiagnosticsForBatch(analysisResult.run_id, { force });
+                }
+              }}
+              onRunEvaluate={() => {
+                if (analysisResult?.run_id) {
+                  runDiagnosticsForBatch(analysisResult.run_id);
+                }
+              }}
+            />
+          </div>
+
+          <div className="xl:col-span-5">
+            <MotionMagnifierCard
+              runId={analysisResult.run_id}
+              fpsUsed={analysisResult.measured_fps}
+              nominalRpm={
+                diagRpmOverride ??
+                assets.find((a) => a.asset_id === selectedAssetId)?.nominal_speed_rpm ??
+                assets.find((a) => a.asset_id === selectedAssetId)?.nominal_rpm ??
+                null
+              }
+              defaultHarmonicOrder={magnifierOrder}
+              autoTriggerKey={magnifierAutoKey}
+              measurementRejected={diagnosticResult?.status === "MEASUREMENT_REJECTED"}
+            />
+          </div>
+        </div>
       )}
     </div>
   );

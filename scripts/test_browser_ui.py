@@ -783,6 +783,65 @@ async def run_browser_verification():
             await page.wait_for_function("() => !document.querySelector('dialog[open]')", timeout=5000)
             print("  Verified native <dialog> closes cleanly via backdrop click")
 
+            # ==============================================================
+            # TEST H: Flagship 1-Click Guided Demos, OrbitPlot & Motion Magnifier
+            # ==============================================================
+            print("\n=== [10/10] Testing 1-Click Guided Demos, OrbitPlot & Quarantined Motion Magnifier ===")
+            await page.locator('[data-testid="guided-demo-bar"]').scroll_into_view_if_needed()
+            await asyncio.sleep(0.2)
+            await page.locator('[data-testid="btn-demo-misalignment"]').click()
+
+            await page.wait_for_selector('[data-testid="executive-verdict-card"]', timeout=25000)
+            await page.wait_for_selector('[data-testid="orbit-plot-card"]', timeout=10000)
+            await page.wait_for_selector('[data-testid="motion-magnifier-card"]', timeout=10000)
+            await page.wait_for_selector('[data-testid="magnifier-webp-img"]', timeout=25000)
+            await page.wait_for_function(
+                """() => {
+                    const img = document.querySelector('[data-testid="magnifier-webp-img"]');
+                    return !!(img && img.complete && img.naturalWidth > 0);
+                }""",
+                timeout=15000,
+            )
+
+            verdict_text = await page.inner_text('[data-testid="executive-verdict-card"]')
+            assert "SHAFT MISALIGNMENT" in verdict_text, f"Expected Shaft Misalignment verdict, got: {verdict_text}"
+            badge_text = await page.inner_text('[data-testid="magnifier-quarantine-badge"]')
+            assert "VISUALIZATION ONLY" in badge_text, f"Missing quarantine badge: {badge_text}"
+
+            overflow_1440 = await page.evaluate(
+                "() => document.documentElement.scrollWidth > window.innerWidth"
+            )
+            assert not overflow_1440, "Unexpected horizontal overflow at 1440x900"
+
+            await page.locator('[data-testid="executive-verdict-card"]').scroll_into_view_if_needed()
+            await asyncio.sleep(0.4)
+            shot10 = str(screenshots_dir / "10_flagship_demo_magnifier.png")
+            await page.screenshot(path=shot10, full_page=False)
+            print(f"  Verified Case 1 verdict + OrbitPlot + animated WebP magnifier; saved: {shot10}")
+
+            # Verify 1280x800 laptop viewport fit (zero horizontal overflow)
+            await page.set_viewport_size({"width": 1280, "height": 800})
+            await asyncio.sleep(0.25)
+            overflow_1280 = await page.evaluate(
+                "() => document.documentElement.scrollWidth > window.innerWidth"
+            )
+            assert not overflow_1280, "Unexpected horizontal overflow at 1280x800"
+            await page.set_viewport_size({"width": 1440, "height": 900})
+            print("  Verified 1440x900 & 1280x800 responsive fit (zero horizontal overflow)")
+
+            # Case 2: Camera-Shake Refusal
+            await page.locator('[data-testid="guided-demo-bar"]').scroll_into_view_if_needed()
+            await asyncio.sleep(0.2)
+            await page.locator('[data-testid="btn-demo-camera-shake"]').click()
+            await page.wait_for_selector('[data-testid="diagnostic-status-badge"]:has-text("MEASUREMENT REJECTED")', timeout=25000)
+            await page.wait_for_selector('[data-testid="executive-verdict-card"]:has-text("CAMERA SHAKE")', timeout=10000)
+            await page.locator('[data-testid="executive-verdict-card"]').scroll_into_view_if_needed()
+            await asyncio.sleep(0.3)
+
+            shot11 = str(screenshots_dir / "11_camera_shake_refusal.png")
+            await page.screenshot(path=shot11, full_page=False)
+            print(f"  Verified Case 2 Camera-Shake Refusal; saved: {shot11}")
+
             await browser.close()
 
         # ==============================================================

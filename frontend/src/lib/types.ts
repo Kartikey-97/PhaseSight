@@ -328,6 +328,26 @@ export interface DiagnosticCopilotResponse {
   detail?: string;
 }
 
+export type DemoPresetId =
+  | "misalignment_fault"
+  | "camera_shake_refusal"
+  | "industrial_rotor_1000";
+
+export interface MagnifyResult {
+  run_id?: string;
+  preset_id?: string;
+  media_data_url: string;
+  mime_type: string;
+  target_freq_hz: number;
+  harmonic_order: number;
+  gain: number;
+  frames_rendered: number;
+  render_ms: number;
+  stabilized: boolean;
+  fps_used?: number;
+  quarantine_note: string;
+}
+
 export interface HealthStatus {
   status: string;
   python_version: string;

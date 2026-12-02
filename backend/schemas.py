@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import math
-from typing import Any, Sequence
+from typing import Any, Literal, Sequence
 import numpy as np
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
@@ -283,3 +283,21 @@ class DiagnosticsCopilotRequest(BaseModel):
     diagnostic_result: dict[str, Any]
     question: str = ""
     model: str | None = None
+
+
+class DiagnosticsMagnifyRequest(BaseModel):
+    run_id: str
+    harmonic_order: int = Field(default=2, ge=1, le=4)
+    gain: float = Field(default=20.0, gt=0.0, le=60.0)
+    nominal_rpm_override: float | None = Field(default=None, gt=0)
+
+
+class DiagnosticsMagnifyPresetRequest(BaseModel):
+    preset_id: str
+    harmonic_order: int = Field(default=2, ge=1, le=4)
+    gain: float = Field(default=20.0, gt=0.0, le=60.0)
+    nominal_rpm_override: float | None = Field(default=None, gt=0)
+
+
+class AnalyzeDemoPresetRequest(BaseModel):
+    preset_id: Literal["misalignment_fault", "camera_shake_refusal", "industrial_rotor_1000"]

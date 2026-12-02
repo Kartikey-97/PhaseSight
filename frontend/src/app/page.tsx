@@ -55,7 +55,12 @@ export default function Home() {
         <LiveMonitorView activeAsset={activeAsset} />
       )}
       {currentTab === "batch" && (
-        <BatchInspectView assets={assets} activeAsset={activeAsset} />
+        <BatchInspectView
+          assets={assets}
+          activeAsset={activeAsset}
+          onSelectActiveAsset={handleSelectActiveAsset}
+          onRefreshAssets={loadAssets}
+        />
       )}
       {currentTab === "assets" && (
         <AssetsHistoryView

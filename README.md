@@ -3,11 +3,11 @@
 [![PhaseSight CI](https://github.com/Kartikey-97/PhaseSight/actions/workflows/ci.yml/badge.svg)](https://github.com/Kartikey-97/PhaseSight/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 [![Inference: 100% Local CPU](https://img.shields.io/badge/AI%20Inference-100%25%20Local%20CPU-22D3EE.svg)](phasesight/ml/inference.py)
-[![Tests: 163 Passing](https://img.shields.io/badge/tests-163%20passing-10B981.svg)](tests/)
+[![Tests: 169 Passing](https://img.shields.io/badge/tests-169%20passing-10B981.svg)](tests/)
 
 > **Zero-contact optical vibration screening & abstain-first fault hypothesis ranking from ordinary video cameras — running 100% offline on local CPU.**
 
-![PhaseSight Local AI Diagnostic Workstation](reports/e2e_screenshots/08_diagnostic_panel_batch.png)
+![PhaseSight Flagship AI Diagnostics and Motion Magnification](reports/e2e_screenshots/10_flagship_demo_magnifier.png)
 
 ---
 
@@ -115,6 +115,8 @@ Prints X/Y Welch spectral peaks, calibrated `mm`/`mm/s` estimates, and `AI MECHA
 ---
 
 ## Additional Workstation Capabilities
+- **Quarantined AI-Guided Motion Magnification ([`phasesight/magnifier.py`](phasesight/magnifier.py)):** Renders anchor-stabilized Y-channel 3-level Laplacian-pyramid bandpass comparisons (`1X`–`4X`, soft `tanh` clamping, side-by-side animated WebP) inside `Batch Inspect` with strict `0.43 × FPS` Nyquist gating and complete isolation from displacement/PSD computation.
+- **1-Click Guided Demos, Executive Verdict & 2D Rotor Orbit ([`BatchInspectView.tsx`](frontend/src/components/BatchInspectView.tsx)):** Auto-provisions healthy reference baselines and evaluates Shaft Misalignment, Camera-Shake Refusal, and optional 500 FPS Kang Industrial Rotor scenarios with a live `ΔX` vs `ΔY` rotor orbit canvas.
 - **Co-Planar Optical Calibrator & Scale Calibration ([`/target`](frontend/src/app/target/page.tsx)):** Built-in high-contrast fiducial target generator + 2-point pixel-to-mm scale calibrator converting relative pixels into `mm` (`µm`) and Peak Velocity (`mm/s`).
 - **RTSP IP Camera Support & Adaptive Keyframing:** Connects live RTSP streams or USB webcams (`getUserMedia`) alongside optional Drift-Guard keyframing.
 - **Light-Theme Printable Inspection Reports ([`frontend/src/lib/printReport.ts`](frontend/src/lib/printReport.ts)):** Exports audit-ready PDF/print engineering sheets containing timebase integrity, spectral metrics, statistical baseline Z-scores, and `Local AI Mechanism Screening`.
@@ -122,9 +124,20 @@ Prints X/Y Welch spectral peaks, calibrated `mm`/`mm/s` estimates, and `AI MECHA
 
 ---
 
+## Project Provenance & SLAY HACKS 2026 Development Timeline
+
+PhaseSight began as a deterministic optical vibration toolkit for an earlier engineering competition round (Prasunex Innovathon 2026, Nov 2026 — establishing ZNCC optical tracking, Welch PSD estimation, median/MAD statistical baselines, FastAPI persistence, and the initial Next.js workstation; historical benchmark records under `docs/ROUND3_SUBMISSION_REPORT.md` and `docs/PHASESIGHT_TECHNICAL_SPEC.md` preserve that earlier milestone).
+
+For **SLAY HACKS 2026 (Nov 29 – Dec 2, 2026)**, we architected and empirically audited the **AI fault-mechanism screening and visual diagnostics platform** on top of that measurement core:
+- **Nov 29–30 (Experiment 0A/0B/0C):** Uncovered and eliminated `cv2.phaseCorrelate` 8-bit spurious harmonic distortion by benchmarking and deploying two-stage Guizar-Sicairos `upsampled_zncc` (`30/30` pass, `0.993–1.000` Kang 1000–2000 RPM probe agreement).
+- **Nov 30–Dec 1 (Phase 2 & Experiment 1–3A):** Built `phasesight/ml/` baseline-relative `ΔOrder` engine, ran leak-free multi-dataset training (`MAFAULDA` + `Brito V3`) in Google Colab Pro (`0.999` cross-rig transfer F1), deployed local `RBF-SVM` diagnostics API + `DiagnosticPanel`, and enforced positive-elevation / 2X / kNN OOD abstention guardrails across real optical videos.
+- **Dec 1–2 (Flagship UX & Quarantined Motion Magnification):** Built `phasesight/magnifier.py` (`< 1s` anchor-stabilized Laplacian WebP mode-shape visualizer), `OrbitPlot`, Executive Verdict cards, and 1-Click Guided Screening Demos (`169` automated tests across 13 modules).
+
+---
+
 ## Automated Verification & Benchmarks
 
-Run the full **163-test suite** across 12 modules and regenerate benchmark charts:
+Run the full **169-test suite** across 13 modules and regenerate benchmark charts:
 ```bash
 MPLCONFIGDIR=/tmp .venv/bin/python -m pytest tests/ -q
 cd frontend && npm run build

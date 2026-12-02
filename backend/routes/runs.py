@@ -16,11 +16,22 @@ from starlette.datastructures import UploadFile
 from backend.deps import get_manager, get_storage
 from backend.manager import MonitoringManager
 from backend.presets import resolve_video_path
-from backend.schemas import ScaleCalibration, sanitize_json
+from backend.routes.diagnostics import evaluate_saved_run
+from backend.schemas import (
+    AnalyzeDemoPresetRequest,
+    DiagnosticsEvaluateRequest,
+    ScaleCalibration,
+    sanitize_json,
+)
 from phasesight.analysis import analyse_displacement, compute_calibrated_axis_metrics
-from phasesight.baseline import evaluate_run_against_baseline
-from phasesight.ml import build_run_order_band_summary
-from phasesight.storage import RunArrays, StorageManager
+from phasesight.baseline import build_baseline, evaluate_run_against_baseline
+from phasesight.ml import (
+    aggregate_order_band_summaries,
+    build_run_order_band_summary,
+    extract_order_band_summary,
+    order_band_summary_to_dict,
+)
+from phasesight.storage import AssetRecord, RunArrays, StorageManager
 from phasesight.tracker import ROI
 from phasesight.video import analyse_video
 
@@ -125,6 +136,121 @@ def _execute_analysis(
         y_psd_px2_per_hz=y_res.psd_px2_per_hz,
     )
     return summary, arrays
+
+
+def _score_and_persist_run(
+    *,
+    storage: StorageManager,
+    summary: dict[str, Any],
+    arrays: RunArrays,
+    resolved_path: Path,
+    run_id: str,
+    effective_asset_id: str,
+    existing_asset: AssetRecord,
+    explicit_scale_calibration: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """Apply scale calibration, evaluate statistical baseline, attach order bands, and persist run."""
+    resolved_scale_calibration = (
+        explicit_scale_calibration
+        if explicit_scale_calibration is not None
+        else existing_asset.scale_calibration
+    )
+    summary["scale_calibration"] = resolved_scale_calibration
+    for axis_key in ("x_axis", "y_axis"):
+        axis_summary = summary.get(axis_key)
+        if isinstance(axis_summary, dict):
+            axis_summary.update(
+                compute_calibrated_axis_metrics(
+                    rms_displacement_px=float(
+                        axis_summary.get("rms_displacement_px", 0.0)
+                    ),
+                    dominant_frequency_hz=axis_summary.get("dominant_frequency_hz"),
+                    signal_quality=str(axis_summary.get("signal_quality", "INVALID")),
+                    scale_calibration=resolved_scale_calibration,
+                )
+            )
+
+    baseline_assessment = None
+    stored_b = storage.get_latest_baseline_for_asset(effective_asset_id)
+    run_status = "Unassessed"
+    if stored_b:
+        try:
+            eval_axis = "both"
+            curr_x_valid = summary.get("x_axis", {}).get("signal_quality") == "VALID"
+            curr_y_valid = summary.get("y_axis", {}).get("signal_quality") == "VALID"
+            if curr_x_valid and not curr_y_valid:
+                eval_axis = "x"
+            elif curr_y_valid and not curr_x_valid:
+                eval_axis = "y"
+
+            eval_res = evaluate_run_against_baseline(
+                summary, stored_b.baseline_record, axis=eval_axis
+            )
+            eval_dict = eval_res.to_dict()
+            eval_dict["overall_status"] = eval_res.status
+            dev_zs = [
+                abs(v.z_robust)
+                for v in eval_res.deviations.values()
+                if v.z_robust is not None
+            ]
+            eval_dict["max_z_score"] = max(dev_zs) if dev_zs else 0.0
+            baseline_assessment = eval_dict
+            run_status = eval_res.status
+        except Exception:
+            pass
+
+    obs_summary = build_run_order_band_summary(
+        nominal_rpm=existing_asset.nominal_speed_rpm if existing_asset else None,
+        f_usable_hz=0.45 * float(summary.get("fps_used", 30.0)),
+        freqs_x=arrays.x_frequencies_hz,
+        psd_x=arrays.x_psd_px2_per_hz,
+        freqs_y=arrays.y_frequencies_hz,
+        psd_y=arrays.y_psd_px2_per_hz,
+    )
+    if obs_summary is not None:
+        summary["order_band_summary"] = obs_summary
+
+    run_rec = storage.create_inspection_run(
+        asset_id=effective_asset_id,
+        video_path=str(resolved_path),
+        measured_fps=float(summary.get("fps_used", 30.0)),
+        duration_s=float(summary.get("duration_s", 0.0)),
+        frames_analysed=int(summary.get("frames_analysed", 0)),
+        summary=summary,
+        baseline_id=stored_b.baseline_id if stored_b else None,
+        arrays=arrays,
+        valid_patch_ratio=float(summary.get("valid_patch_ratio", 1.0)),
+        status=run_status,
+        run_id=run_id,
+    )
+
+    return sanitize_json(
+        {
+            "run_id": run_rec.run_id,
+            "asset_id": run_rec.asset_id,
+            "measured_fps": float(summary.get("fps_used", 30.0)),
+            "duration_s": float(summary.get("duration_s", 0.0)),
+            "frames_analysed": int(summary.get("frames_analysed", 0)),
+            "x_metrics": summary.get("x_axis"),
+            "y_metrics": summary.get("y_axis"),
+            "scale_calibration": resolved_scale_calibration,
+            "temporal_stability": summary.get("temporal_stability"),
+            "summary": summary,
+            "baseline_assessment": baseline_assessment,
+            "arrays": {
+                "timestamps_s": arrays.timestamps_s,
+                "times_s": arrays.timestamps_s,
+                "relative_dx_px": arrays.relative_dx_px,
+                "rel_dx_px": arrays.relative_dx_px,
+                "relative_dy_px": arrays.relative_dy_px,
+                "rel_dy_px": arrays.relative_dy_px,
+                "x_frequencies_hz": arrays.x_frequencies_hz,
+                "x_psd_px2_per_hz": arrays.x_psd_px2_per_hz,
+                "y_frequencies_hz": arrays.y_frequencies_hz,
+                "y_psd_px2_per_hz": arrays.y_psd_px2_per_hz,
+            },
+        }
+    )
 
 
 @router.post("/analyze")
@@ -253,109 +379,228 @@ async def analyze_video_run(
             asset_id=effective_asset_id,
         )
 
-    resolved_scale_calibration = (
-        explicit_scale_calibration
-        if explicit_scale_calibration is not None
-        else existing_asset.scale_calibration
-    )
-    summary["scale_calibration"] = resolved_scale_calibration
-    for axis_key in ("x_axis", "y_axis"):
-        axis_summary = summary.get(axis_key)
-        if isinstance(axis_summary, dict):
-            axis_summary.update(
-                compute_calibrated_axis_metrics(
-                    rms_displacement_px=float(
-                        axis_summary.get("rms_displacement_px", 0.0)
-                    ),
-                    dominant_frequency_hz=axis_summary.get("dominant_frequency_hz"),
-                    signal_quality=str(axis_summary.get("signal_quality", "INVALID")),
-                    scale_calibration=resolved_scale_calibration,
-                )
-            )
-
-    # Evaluate against active baseline if available
-    baseline_assessment = None
-    stored_b = storage.get_latest_baseline_for_asset(effective_asset_id)
-    run_status = "Unassessed"
-    if stored_b:
-        try:
-            eval_axis = "both"
-            curr_x_valid = summary.get("x_axis", {}).get("signal_quality") == "VALID"
-            curr_y_valid = summary.get("y_axis", {}).get("signal_quality") == "VALID"
-            if curr_x_valid and not curr_y_valid:
-                eval_axis = "x"
-            elif curr_y_valid and not curr_x_valid:
-                eval_axis = "y"
-
-            eval_res = evaluate_run_against_baseline(
-                summary, stored_b.baseline_record, axis=eval_axis
-            )
-            eval_dict = eval_res.to_dict()
-            eval_dict["overall_status"] = eval_res.status
-            dev_zs = [
-                abs(v.z_robust)
-                for v in eval_res.deviations.values()
-                if v.z_robust is not None
-            ]
-            eval_dict["max_z_score"] = max(dev_zs) if dev_zs else 0.0
-            baseline_assessment = eval_dict
-            run_status = eval_res.status
-        except Exception:
-            pass
-
-    obs_summary = build_run_order_band_summary(
-        nominal_rpm=existing_asset.nominal_speed_rpm if existing_asset else None,
-        f_usable_hz=0.45 * float(summary.get("fps_used", 30.0)),
-        freqs_x=arrays.x_frequencies_hz,
-        psd_x=arrays.x_psd_px2_per_hz,
-        freqs_y=arrays.y_frequencies_hz,
-        psd_y=arrays.y_psd_px2_per_hz,
-    )
-    if obs_summary is not None:
-        summary["order_band_summary"] = obs_summary
-
-    # Persist into storage
-    run_rec = storage.create_inspection_run(
-        asset_id=effective_asset_id,
-        video_path=str(resolved_path),
-        measured_fps=float(summary.get("fps_used", 30.0)),
-        duration_s=float(summary.get("duration_s", 0.0)),
-        frames_analysed=int(summary.get("frames_analysed", 0)),
+    return _score_and_persist_run(
+        storage=storage,
         summary=summary,
-        baseline_id=stored_b.baseline_id if stored_b else None,
         arrays=arrays,
-        valid_patch_ratio=float(summary.get("valid_patch_ratio", 1.0)),
-        status=run_status,
+        resolved_path=resolved_path,
         run_id=run_id,
+        effective_asset_id=effective_asset_id,
+        existing_asset=existing_asset,
+        explicit_scale_calibration=explicit_scale_calibration,
     )
 
-    return sanitize_json(
-        {
-            "run_id": run_rec.run_id,
-            "asset_id": run_rec.asset_id,
-            "measured_fps": float(summary.get("fps_used", 30.0)),
-            "duration_s": float(summary.get("duration_s", 0.0)),
-            "frames_analysed": int(summary.get("frames_analysed", 0)),
-            "x_metrics": summary.get("x_axis"),
-            "y_metrics": summary.get("y_axis"),
-            "scale_calibration": resolved_scale_calibration,
-            "temporal_stability": summary.get("temporal_stability"),
-            "summary": summary,
-            "baseline_assessment": baseline_assessment,
-            "arrays": {
-                "timestamps_s": arrays.timestamps_s,
-                "times_s": arrays.timestamps_s,
-                "relative_dx_px": arrays.relative_dx_px,
-                "rel_dx_px": arrays.relative_dx_px,
-                "relative_dy_px": arrays.relative_dy_px,
-                "rel_dy_px": arrays.relative_dy_px,
-                "x_frequencies_hz": arrays.x_frequencies_hz,
-                "x_psd_px2_per_hz": arrays.x_psd_px2_per_hz,
-                "y_frequencies_hz": arrays.y_frequencies_hz,
-                "y_psd_px2_per_hz": arrays.y_psd_px2_per_hz,
-            },
-        }
+
+_DEMO_PRESET_SPECS: dict[str, dict[str, Any]] = {
+    "misalignment_fault": {
+        "asset_id": "demo_misalignment_rig",
+        "asset_name": "Demo Portable Rotor Rig (510 RPM)",
+        "description": "Guided demo asset (60 FPS portable test rig, 8.5 Hz fundamental).",
+        "nominal_rpm": 510.0,
+        "expected_fps": 60.0,
+        "fps_override": None,
+        "target_roi": ROI(360, 110, 160, 160),
+        "anchor_roi": ROI(60, 100, 160, 160),
+        "ref_video": Path("data/portable/baseline.mp4"),
+        "target_video": Path("data/portable/changed.mp4"),
+        "fallback_target_video": None,
+        "require_valid_axes": ["x"],
+        "force_evaluate": False,
+        "recommended_harmonic_order": 2,
+    },
+    "camera_shake_refusal": {
+        "asset_id": "demo_misalignment_rig",
+        "asset_name": "Demo Portable Rotor Rig (510 RPM)",
+        "description": "Guided demo asset (60 FPS portable test rig, 8.5 Hz fundamental).",
+        "nominal_rpm": 510.0,
+        "expected_fps": 60.0,
+        "fps_override": None,
+        "target_roi": ROI(360, 110, 160, 160),
+        "anchor_roi": ROI(60, 100, 160, 160),
+        "ref_video": Path("data/portable/baseline.mp4"),
+        "target_video": Path("data/portable/camera_only.mp4"),
+        "fallback_target_video": None,
+        "require_valid_axes": ["x"],
+        "force_evaluate": False,
+        "recommended_harmonic_order": 1,
+    },
+    "industrial_rotor_1000": {
+        "asset_id": "demo_industrial_rotor_1000",
+        "asset_name": "Kang 500 FPS Industrial Rotor (1000 RPM)",
+        "description": "Optional local 500 FPS industrial testbed (1000 RPM, 16.67 Hz fundamental).",
+        "nominal_rpm": 1000.0,
+        "expected_fps": 500.0,
+        "fps_override": 500.0,
+        "target_roi": ROI(850, 460, 64, 64),
+        "anchor_roi": ROI(600, 560, 64, 64),
+        "ref_video": Path("data/rotor_dataset/Raw videos/1000rpm-Unb1.avi"),
+        "target_video": Path("data/rotor_dataset/Raw videos/1000rpm-Unb3.avi"),
+        "fallback_target_video": Path("data/rotor_dataset/Raw videos/1000rpm-Unb1.avi"),
+        "require_valid_axes": ["x"],
+        "force_evaluate": True,
+        "recommended_harmonic_order": 1,
+    },
+}
+
+
+@router.post("/analyze-demo-preset")
+async def analyze_demo_preset(
+    request: AnalyzeDemoPresetRequest,
+    storage: StorageManager = Depends(get_storage),
+) -> dict[str, Any]:
+    """One-click guided demo workflow: ensures demo asset & baseline, tracks video, and evaluates ML diagnostics."""
+    spec = _DEMO_PRESET_SPECS[request.preset_id]
+    ref_path: Path = spec["ref_video"]
+    target_path: Path = spec["target_video"]
+    if not target_path.is_file() and spec["fallback_target_video"] is not None:
+        target_path = spec["fallback_target_video"]
+
+    if not ref_path.is_file() or not target_path.is_file():
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=(
+                f"Local video asset for demo '{request.preset_id}' is not installed "
+                f"({ref_path} / {target_path})."
+            ),
+        )
+
+    asset_id: str = spec["asset_id"]
+    nominal_rpm: float = float(spec["nominal_rpm"])
+    target_roi: ROI = spec["target_roi"]
+    anchor_roi: ROI = spec["anchor_roi"]
+    fps_override: float | None = spec["fps_override"]
+
+    asset = storage.get_asset(asset_id)
+    if not asset:
+        asset = storage.create_asset(
+            name=spec["asset_name"],
+            target_roi=target_roi,
+            anchor_roi=anchor_roi,
+            expected_fps=float(spec["expected_fps"]),
+            description=spec["description"],
+            nominal_speed_rpm=nominal_rpm,
+            asset_id=asset_id,
+        )
+
+    stored_b = storage.get_latest_baseline_for_asset(asset_id)
+    if not stored_b:
+        base_run_id = f"run_base_{uuid.uuid4().hex[:8]}"
+        base_dir = storage.storage_root / "batch_outputs" / base_run_id
+        base_summary, base_arrays = await asyncio.to_thread(
+            _execute_analysis,
+            ref_path,
+            target_roi,
+            anchor_roi,
+            base_dir,
+            fps_override,
+            256,
+        )
+        base_obs = build_run_order_band_summary(
+            nominal_rpm=nominal_rpm,
+            f_usable_hz=0.45 * float(base_summary.get("fps_used", spec["expected_fps"])),
+            freqs_x=base_arrays.x_frequencies_hz,
+            psd_x=base_arrays.x_psd_px2_per_hz,
+            freqs_y=base_arrays.y_frequencies_hz,
+            psd_y=base_arrays.y_psd_px2_per_hz,
+        )
+        if base_obs is not None:
+            base_summary["order_band_summary"] = base_obs
+
+        storage.create_inspection_run(
+            asset_id=asset_id,
+            video_path=str(ref_path),
+            measured_fps=float(base_summary.get("fps_used", spec["expected_fps"])),
+            duration_s=float(base_summary.get("duration_s", 0.0)),
+            frames_analysed=int(base_summary.get("frames_analysed", 0)),
+            summary=base_summary,
+            baseline_id=None,
+            arrays=base_arrays,
+            valid_patch_ratio=float(base_summary.get("valid_patch_ratio", 1.0)),
+            status="Normal",
+            run_id=base_run_id,
+        )
+
+        base_record = build_baseline(
+            runs=[dict(base_summary), dict(base_summary), dict(base_summary)],
+            asset_id=asset_id,
+            require_valid_axes=spec["require_valid_axes"],
+            notes=f"Auto-provisioned healthy reference baseline from {ref_path.name}.",
+        )
+        camera_settings: dict[str, Any] = {}
+        f_u = 0.45 * float(base_summary.get("fps_used", spec["expected_fps"]))
+        x_sum = (
+            extract_order_band_summary(
+                base_arrays.x_frequencies_hz,
+                base_arrays.x_psd_px2_per_hz,
+                nominal_rpm=nominal_rpm,
+                f_usable_hz=min(f_u, float(base_arrays.x_frequencies_hz[-1])),
+            )
+            if base_arrays.x_frequencies_hz is not None
+            and base_arrays.x_psd_px2_per_hz is not None
+            and (base_summary.get("x_axis") or {}).get("signal_quality") == "VALID"
+            else None
+        )
+        y_sum = (
+            extract_order_band_summary(
+                base_arrays.y_frequencies_hz,
+                base_arrays.y_psd_px2_per_hz,
+                nominal_rpm=nominal_rpm,
+                f_usable_hz=min(f_u, float(base_arrays.y_frequencies_hz[-1])),
+            )
+            if base_arrays.y_frequencies_hz is not None
+            and base_arrays.y_psd_px2_per_hz is not None
+            and (base_summary.get("y_axis") or {}).get("signal_quality") == "VALID"
+            else None
+        )
+        if x_sum is not None or y_sum is not None:
+            camera_settings["ml_baseline_order_summary"] = {
+                "nominal_rpm": nominal_rpm,
+                "x": order_band_summary_to_dict(x_sum) if x_sum is not None else None,
+                "y": order_band_summary_to_dict(y_sum) if y_sum is not None else None,
+            }
+        storage.create_baseline(
+            asset_id=asset_id,
+            baseline_record=base_record,
+            camera_settings=camera_settings,
+            notes=f"Auto-provisioned demo baseline ({ref_path.name}).",
+        )
+
+    run_id = f"run_{uuid.uuid4().hex[:10]}"
+    output_dir = storage.storage_root / "batch_outputs" / run_id
+    summary, arrays = await asyncio.to_thread(
+        _execute_analysis,
+        target_path,
+        target_roi,
+        anchor_roi,
+        output_dir,
+        fps_override,
+        256,
     )
+
+    payload = _score_and_persist_run(
+        storage=storage,
+        summary=summary,
+        arrays=arrays,
+        resolved_path=target_path,
+        run_id=run_id,
+        effective_asset_id=asset_id,
+        existing_asset=asset,
+        explicit_scale_calibration=None,
+    )
+
+    diag_payload = await asyncio.to_thread(
+        evaluate_saved_run,
+        DiagnosticsEvaluateRequest(
+            run_id=payload["run_id"],
+            force_evaluate=bool(spec["force_evaluate"]),
+        ),
+        storage,
+    )
+    payload["diagnostic"] = diag_payload
+    payload["demo_preset_id"] = request.preset_id
+    payload["recommended_harmonic_order"] = spec["recommended_harmonic_order"]
+    payload["asset"] = sanitize_json(asset.to_dict())
+    return payload
 
 
 def _serialize_run_record(run_rec: Any) -> dict[str, Any]:

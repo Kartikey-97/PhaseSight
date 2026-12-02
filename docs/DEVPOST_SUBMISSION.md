@@ -61,8 +61,17 @@ All metrics below are directly measured on real open-access vibration benchmarks
 
 - **Scientific Core (`phasesight/`):** Pure Python + NumPy + SciPy + OpenCV (`Guizar-Sicairos upsampled ZNCC`, Welch PSD, median/MAD z-score baselining, `phasesight/ml/features.py` & `inference.py`, SQLite + compressed `.npz` storage, 10-subcommand CLI).
 - **Training Pipeline (`tools/ml_audit/train_fault_ranker.py`, Google Colab Pro):** Deterministic shared feature extractor ingested full `MAFAULDA` (`50 kHz`) and `Brito V3` (`25 kHz` Mendeley `.npy` zip archives), exporting compressed `.joblib` + `model_card.json` under `models/`.
-- **Backend & Workstation (`backend/`, `frontend/`):** FastAPI REST + binary `<dIHHHHI` WebSocket server and Next.js 16 + Tailwind CSS Spectral Observatory UI with real-time HTML5 oscilloscope, SVG Welch spectrum, interactive ROI editor, printable light-theme reports, Model Card modal, and optional local Ollama triage Q&A.
-- **DevOps & Verification:** Docker Compose (`Dockerfile.backend` + `Dockerfile.frontend`), GitHub Actions CI (Python 3.12 & 3.13 + Node 20), and `163` automated `pytest` tests.
+- **Workstation & Mode-Shape Visualization (`phasesight/magnifier.py`, `backend/`, `frontend/`):** FastAPI REST + binary `<dIHHHHI` WebSocket server and Next.js 16 + Tailwind CSS Spectral Observatory UI with **1-Click Guided Screening Demos**, **Executive Verdict Hero Cards**, real-time HTML5 oscilloscope, SVG Welch spectrum, **2D `ΔX`/`ΔY` Rotor Orbit (`OrbitPlot`)**, strictly **quarantined AI-Guided Motion Magnification** (anchor-stabilized Laplacian-pyramid WebP loops), Model Card modal, printable light-theme reports, and optional local Ollama triage Q&A.
+- **DevOps & Verification:** Docker Compose (`Dockerfile.backend` + `Dockerfile.frontend`), GitHub Actions CI (Python 3.12 & 3.13 + Node 20), and `169` automated `pytest` tests across 13 modules.
+
+---
+
+## Project Provenance & SLAY HACKS 2026 Development Timeline
+
+PhaseSight originated as a deterministic optical displacement & Welch PSD screening toolkit for an earlier engineering round (Nov 2026). For **SLAY HACKS 2026 (Nov 29 – Dec 2, 2026)**, we built the entire AI diagnostics & visual mode-shape layer from the ground up:
+1. **Optical Physics Hardening (Exp 0A–0C):** Diagnosed 8-bit `cv2.phaseCorrelate` spurious `2X/3X` pixel-locking harmonics and replaced it with Guizar-Sicairos `upsampled_zncc`.
+2. **Transfer-Invariant ΔOrder ML (`phasesight/ml/`, Colab Pro):** Trained baseline-relative `RBF-SVM` across `MAFAULDA` + `Brito V3` (`0.999` cross-rig Macro-F1) with calibrated kNN OOD + physics pre-gates.
+3. **Quarantined Mode-Shape Visualizer & Flagship Workstation:** Engineered `phasesight/magnifier.py`, 1-Click Guided Demos (`misalignment_fault`, `camera_shake_refusal`, `industrial_rotor_1000`), Executive Verdict cards, and 2D rotor orbit plotting, verified by `169` automated `pytest` tests and Chromium E2E runs.
 
 ---
 

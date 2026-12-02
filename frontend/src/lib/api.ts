@@ -3,9 +3,11 @@ import type {
   Asset,
   BaselineSummary,
   CheckROIsResult,
+  DemoPresetId,
   DiagnosticCopilotResponse,
   DiagnosticResult,
   HealthStatus,
+  MagnifyResult,
   ModelCardInfo,
   Preset,
   ROI,
@@ -270,6 +272,34 @@ export const api = {
     model?: string | null;
   }) =>
     request<DiagnosticCopilotResponse>("/api/v1/diagnostics/copilot", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(data),
+    }),
+  magnifyDiagnostics: (data: {
+    run_id: string;
+    harmonic_order?: number;
+    gain?: number;
+    nominal_rpm_override?: number | null;
+  }) =>
+    request<MagnifyResult>("/api/v1/diagnostics/magnify", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(data),
+    }),
+  magnifyPreset: (data: {
+    preset_id: string;
+    harmonic_order?: number;
+    gain?: number;
+    nominal_rpm_override?: number | null;
+  }) =>
+    request<MagnifyResult>("/api/v1/diagnostics/magnify-preset", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(data),
+    }),
+  analyzeDemoPreset: (data: { preset_id: DemoPresetId }) =>
+    request<any>("/api/v1/runs/analyze-demo-preset", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(data),

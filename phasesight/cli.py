@@ -461,7 +461,7 @@ def main() -> None:
         t1, t2, t3, t4, t5, t6 = p["T1"], p["T2"], p["T3"], p["T4"], p["T5"], p["T6"]
 
         print("=" * 80)
-        print("PhaseSight Proposal Validation Matrix (T1–T6) — Innovathon 2026")
+        print("PhaseSight Proposal Validation Matrix (T1–T6)")
         print("=" * 80)
 
         # T1
