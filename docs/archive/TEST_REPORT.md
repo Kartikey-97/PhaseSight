@@ -1,3 +1,5 @@
+> **Archival Prototype Record (Nov 19, 2026):** Preserved for engineering provenance from PhaseSight v0.1.0 (`89` legacy tests, early Streamlit UI, and `phaseCorrelate` baseline). For current architecture (`upsampled_zncc`, `phasesight/ml/`, `phasesight/magnifier.py`, Next.js 16 + FastAPI) and the `171`-test suite, see [`../../README.md`](../../README.md) and [`../../DEMO_GUIDE.md`](../../DEMO_GUIDE.md).
+
 # PhaseSight Technical Validation & Test Report
 
 **Run Date:** 19 November 2026  

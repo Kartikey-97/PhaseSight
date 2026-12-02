@@ -1,15 +1,19 @@
 from __future__ import annotations
 
 import argparse
+import csv
 import json
 import os
 from pathlib import Path
 import tempfile
+from typing import Any
+
+import numpy as np
 
 # Ensure headless Matplotlib does not complain about sandbox cache directory
 os.environ.setdefault("MPLCONFIGDIR", tempfile.gettempdir())
 
-from .analysis import compare_inspection_summaries
+from .analysis import analyse_displacement, compare_inspection_summaries
 from .baseline import (
     build_baseline,
     deserialize_baseline,
@@ -17,6 +21,7 @@ from .baseline import (
     serialize_baseline,
 )
 from .capture import calculate_timestamp_stability, capture_live_clip
+from .ml import build_run_order_band_summary, diagnose_spectrum_pair
 from .storage import StorageManager
 from .synthetic import SyntheticConfig, make_scene, write_video
 from .validation import run_full_validation_matrix, run_validation_suite
@@ -80,6 +85,29 @@ def _build_parser() -> argparse.ArgumentParser:
     inspect.add_argument("--min-frequency", type=float, default=0.5)
     inspect.add_argument("--max-frequency", type=float, default=None)
     inspect.add_argument("--nperseg", type=int, default=256)
+    inspect.add_argument(
+        "--baseline-video",
+        type=Path,
+        default=None,
+        help="Optional healthy reference video for baseline-relative AI fault mechanism screening",
+    )
+    inspect.add_argument(
+        "--baseline-json",
+        type=Path,
+        default=None,
+        help="Optional saved inspection report or OrderBandSummary JSON reference for AI mechanism screening",
+    )
+    inspect.add_argument(
+        "--rpm",
+        type=float,
+        default=None,
+        help="Optional nominal shaft speed (RPM) enabling AI mechanism screening under observability gates",
+    )
+    inspect.add_argument(
+        "--force-evaluate",
+        action="store_true",
+        help="Bypass Normal baseline suppression when running --baseline-video/--baseline-json screening",
+    )
 
     compare = sub.add_parser("compare", help="Compare two inspection summary JSON files")
     compare.add_argument("baseline", type=Path)
@@ -201,10 +229,185 @@ def _print_inspect_summary(summary: dict, saved_json_path: Path | None) -> None:
             else "        Peak Prominence: --"
         )
 
+    diag = summary.get("diagnostic")
+    if isinstance(diag, dict):
+        phys = diag.get("physical_evidence") or {}
+        mod = diag.get("model_evidence") or {}
+        cands = mod.get("candidate_mechanisms") or []
+        deltas = [f"d1X={float(phys['delta_1x_db']):+.2f} dB"] if phys.get("delta_1x_db") is not None else []
+        if phys.get("delta_2x_db") is not None:
+            deltas.append(f"d2X={float(phys['delta_2x_db']):+.2f} dB")
+        if phys.get("delta_3x_db") is not None:
+            deltas.append(f"d3X={float(phys['delta_3x_db']):+.2f} dB")
+        if phys.get("delta_4x_db") is not None:
+            deltas.append(f"d4X={float(phys['delta_4x_db']):+.2f} dB")
+        if phys.get("delta_half_orders_db") is not None:
+            deltas.append(f"dHalf={float(phys['delta_half_orders_db']):+.2f} dB")
+        if phys.get("delta_broadband_db") is not None:
+            deltas.append(f"dBB={float(phys['delta_broadband_db']):+.2f} dB")
+
+        print("----------------------------------------------------------------")
+        print("AI MECHANISM SCREENING")
+        print(f"        Verdict Status:  {diag.get('status')}")
+        print(
+            f"        Tier / Axis:     {phys.get('observability_tier') or '--'} | "
+            f"{phys.get('axis_used') or 'none'} ({phys.get('anchor_status') or '--'})"
+        )
+        if deltas:
+            print(f"        Order Deltas:    {', '.join(deltas)}")
+        if cands:
+            for idx, cand in enumerate(cands, start=1):
+                print(
+                    f"        Rank #{idx}:         {cand.get('label')} "
+                    f"({cand.get('mechanism')}, {float(cand.get('probability', 0.0)) * 100.0:.1f}%)"
+                )
+        else:
+            print(f"        Abstention:      {mod.get('abstention_reason') or diag.get('status')}")
+        if diag.get("recommended_inspection"):
+            print(f"        Recommendation:  {diag.get('recommended_inspection')}")
+        if mod.get("inference_ms") is not None:
+            print(
+                f"        Engine / Time:   {mod.get('model_architecture')} "
+                f"({mod.get('model_source')}, {float(mod['inference_ms']):.2f} ms)"
+            )
+
     print("================================================================")
     if saved_json_path is not None:
         print(f"Saved JSON report to: {saved_json_path}")
     print()
+
+
+def _extract_psd_from_motion_csv(
+    csv_path: Path,
+    *,
+    min_frequency_hz: float,
+    max_frequency_hz: float | None,
+    nperseg: int,
+) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
+    """Compute X/Y Welch displacement PSDs directly from PhaseSight *_motion.csv."""
+    ts, dx, dy = [], [], []
+    with csv_path.open("r", encoding="utf-8") as handle:
+        for row in csv.DictReader(handle):
+            ts.append(float(row["timestamp_s"]))
+            dx.append(float(row["relative_dx_px"]))
+            dy.append(float(row["relative_dy_px"]))
+    t_arr = np.asarray(ts, dtype=np.float64)
+    x_arr = np.asarray(dx, dtype=np.float64)
+    y_arr = np.asarray(dy, dtype=np.float64)
+    x_res = analyse_displacement(
+        t_arr,
+        x_arr,
+        min_frequency_hz=min_frequency_hz,
+        max_frequency_hz=max_frequency_hz,
+        nperseg=nperseg,
+    )
+    y_res = analyse_displacement(
+        t_arr,
+        y_arr,
+        min_frequency_hz=min_frequency_hz,
+        max_frequency_hz=max_frequency_hz,
+        nperseg=nperseg,
+    )
+    return (
+        np.asarray(x_res.frequencies_hz, dtype=np.float64),
+        np.asarray(x_res.psd_px2_per_hz, dtype=np.float64),
+        np.asarray(y_res.frequencies_hz, dtype=np.float64),
+        np.asarray(y_res.psd_px2_per_hz, dtype=np.float64),
+    )
+
+
+def _load_baseline_reference_from_json(
+    json_path: Path,
+    *,
+    min_frequency_hz: float,
+    max_frequency_hz: float | None,
+    nperseg: int,
+) -> dict[str, Any]:
+    """Resolve baseline PSDs or OrderBandSummaries from a saved PhaseSight JSON artifact."""
+    payload = json.loads(json_path.read_text(encoding="utf-8"))
+    spectra = payload.get("spectra")
+    if isinstance(spectra, dict) and spectra.get("frequencies_hz") and spectra.get("x_psd_px2_per_hz"):
+        freqs_x = np.asarray(spectra["frequencies_hz"], dtype=np.float64)
+        psd_x = np.asarray(spectra["x_psd_px2_per_hz"], dtype=np.float64)
+        freqs_y = (
+            np.asarray(spectra["y_frequencies_hz"] or spectra["frequencies_hz"], dtype=np.float64)
+            if spectra.get("y_psd_px2_per_hz")
+            else None
+        )
+        psd_y = np.asarray(spectra["y_psd_px2_per_hz"], dtype=np.float64) if spectra.get("y_psd_px2_per_hz") else None
+        return {
+            "freqs_x": freqs_x,
+            "psd_x": psd_x,
+            "freqs_y": freqs_y,
+            "psd_y": psd_y,
+            "summary_x": None,
+            "summary_y": None,
+        }
+
+    # Support exported SessionReport / RunDetail payloads with x_metrics or arrays
+    x_met = payload.get("x_metrics") or {}
+    y_met = payload.get("y_metrics") or {}
+    arrays = payload.get("arrays") or {}
+    if x_met.get("frequencies") and x_met.get("psd"):
+        return {
+            "freqs_x": np.asarray(x_met["frequencies"], dtype=np.float64),
+            "psd_x": np.asarray(x_met["psd"], dtype=np.float64),
+            "freqs_y": np.asarray(y_met["frequencies"], dtype=np.float64) if y_met.get("frequencies") and y_met.get("psd") else None,
+            "psd_y": np.asarray(y_met["psd"], dtype=np.float64) if y_met.get("frequencies") and y_met.get("psd") else None,
+            "summary_x": None,
+            "summary_y": None,
+        }
+    if arrays.get("x_frequencies_hz") and arrays.get("x_psd_px2_per_hz"):
+        return {
+            "freqs_x": np.asarray(arrays["x_frequencies_hz"], dtype=np.float64),
+            "psd_x": np.asarray(arrays["x_psd_px2_per_hz"], dtype=np.float64),
+            "freqs_y": np.asarray(arrays["y_frequencies_hz"], dtype=np.float64) if arrays.get("y_frequencies_hz") and arrays.get("y_psd_px2_per_hz") else None,
+            "psd_y": np.asarray(arrays["y_psd_px2_per_hz"], dtype=np.float64) if arrays.get("y_frequencies_hz") and arrays.get("y_psd_px2_per_hz") else None,
+            "summary_x": None,
+            "summary_y": None,
+        }
+
+    obs = payload.get("order_band_summary")
+    if isinstance(obs, dict) and (obs.get("x") is not None or obs.get("y") is not None):
+        return {
+            "freqs_x": None,
+            "psd_x": None,
+            "freqs_y": None,
+            "psd_y": None,
+            "summary_x": obs.get("x"),
+            "summary_y": obs.get("y"),
+        }
+
+    if "band_energies" in payload and "nominal_f1_hz" in payload:
+        return {
+            "freqs_x": None,
+            "psd_x": None,
+            "freqs_y": None,
+            "psd_y": None,
+            "summary_x": payload,
+            "summary_y": None,
+        }
+
+    csv_str = (payload.get("outputs") or {}).get("csv")
+    if csv_str and Path(csv_str).is_file():
+        fx, px, fy, py = _extract_psd_from_motion_csv(
+            Path(csv_str),
+            min_frequency_hz=min_frequency_hz,
+            max_frequency_hz=max_frequency_hz,
+            nperseg=nperseg,
+        )
+        return {
+            "freqs_x": fx,
+            "psd_x": px,
+            "freqs_y": fy,
+            "psd_y": py,
+            "summary_x": None,
+            "summary_y": None,
+        }
+
+    raise ValueError(
+        f"Baseline JSON '{json_path}' does not contain 'spectra', 'order_band_summary', spectral metrics, or an existing CSV path."
+    )
 
 
 def main() -> None:
@@ -258,7 +461,7 @@ def main() -> None:
         t1, t2, t3, t4, t5, t6 = p["T1"], p["T2"], p["T3"], p["T4"], p["T5"], p["T6"]
 
         print("=" * 80)
-        print("PhaseSight Proposal Validation Matrix (T1–T6) — Innovathon 2026")
+        print("PhaseSight Proposal Validation Matrix (T1–T6)")
         print("=" * 80)
 
         # T1
@@ -354,18 +557,61 @@ def main() -> None:
             parser.error("--grid-size must be >= 1")
         if args.mm_per_px is not None and args.mm_per_px <= 0:
             parser.error("--mm-per-px must be > 0")
+        if args.rpm is not None and args.rpm <= 0:
+            parser.error("--rpm must be > 0")
+        if args.baseline_video is not None and args.baseline_json is not None:
+            parser.error("Pass either --baseline-video or --baseline-json, not both.")
 
         target_roi = parse_roi(args.target)
         anchor_roi = parse_roi(args.anchor)
         is_json_file_out = args.out is not None and args.out.suffix.lower() == ".json"
+        run_diag = (
+            args.baseline_video is not None
+            or args.baseline_json is not None
+            or args.rpm is not None
+        )
 
-        if args.out is None or is_json_file_out:
-            with tempfile.TemporaryDirectory() as tmp_dir:
-                summary = analyse_video(
-                    args.video,
+        def _enrich_inspect_summary(summary_obj: dict[str, Any], work_tmp_dir: Path) -> None:
+            csv_path = Path(summary_obj["outputs"]["csv"])
+            cur_fx, cur_px, cur_fy, cur_py = _extract_psd_from_motion_csv(
+                csv_path,
+                min_frequency_hz=args.min_frequency,
+                max_frequency_hz=args.max_frequency,
+                nperseg=args.nperseg,
+            )
+            f_usable_hz = 0.45 * float(summary_obj.get("fps_used", 0.0))
+            summary_obj["spectra"] = {
+                "frequencies_hz": [float(v) for v in cur_fx.tolist()],
+                "x_psd_px2_per_hz": [float(v) for v in cur_px.tolist()],
+                "y_frequencies_hz": [float(v) for v in cur_fy.tolist()],
+                "y_psd_px2_per_hz": [float(v) for v in cur_py.tolist()],
+            }
+            if args.rpm is not None:
+                obs_sum = build_run_order_band_summary(
+                    nominal_rpm=args.rpm,
+                    f_usable_hz=f_usable_hz,
+                    freqs_x=cur_fx,
+                    psd_x=cur_px,
+                    freqs_y=cur_fy,
+                    psd_y=cur_py,
+                )
+                if obs_sum is not None:
+                    summary_obj["order_band_summary"] = obs_sum
+
+            if not run_diag:
+                return
+
+            base_fx = base_px = base_fy = base_py = None
+            base_sum_x = base_sum_y = None
+            ref_source: str | None = None
+            ref_id: str | None = None
+
+            if args.baseline_video is not None:
+                base_sum = analyse_video(
+                    args.baseline_video,
                     target_roi,
                     anchor_roi,
-                    Path(tmp_dir),
+                    work_tmp_dir / "baseline_ref",
                     fps_override=args.fps,
                     min_frequency_hz=args.min_frequency,
                     max_frequency_hz=args.max_frequency,
@@ -373,6 +619,72 @@ def main() -> None:
                     grid_size=args.grid_size,
                     mm_per_px=args.mm_per_px,
                 )
+                base_csv = Path(base_sum["outputs"]["csv"])
+                base_fx, base_px, base_fy, base_py = _extract_psd_from_motion_csv(
+                    base_csv,
+                    min_frequency_hz=args.min_frequency,
+                    max_frequency_hz=args.max_frequency,
+                    nperseg=args.nperseg,
+                )
+                ref_source = "baseline_video"
+                ref_id = str(args.baseline_video)
+            elif args.baseline_json is not None:
+                ref_data = _load_baseline_reference_from_json(
+                    args.baseline_json,
+                    min_frequency_hz=args.min_frequency,
+                    max_frequency_hz=args.max_frequency,
+                    nperseg=args.nperseg,
+                )
+                base_fx = ref_data["freqs_x"]
+                base_px = ref_data["psd_x"]
+                base_fy = ref_data["freqs_y"]
+                base_py = ref_data["psd_y"]
+                base_sum_x = ref_data["summary_x"]
+                base_sum_y = ref_data["summary_y"]
+                ref_source = "baseline_json"
+                ref_id = str(args.baseline_json)
+
+            x_qual = str((summary_obj.get("x_axis") or {}).get("signal_quality") or "VALID")
+            y_qual = str((summary_obj.get("y_axis") or {}).get("signal_quality") or "VALID")
+            diag_res = diagnose_spectrum_pair(
+                freqs=cur_fx,
+                psd=cur_px,
+                signal_quality=x_qual,
+                anchor_contaminated=(x_qual == "CONTAMINATED"),
+                nominal_rpm=args.rpm,
+                f_usable_hz=f_usable_hz,
+                baseline_freqs=base_fx,
+                baseline_psd=base_px,
+                baseline_summary=base_sum_x,
+                freqs_y=cur_fy,
+                psd_y=cur_py,
+                signal_quality_y=y_qual,
+                anchor_contaminated_y=(y_qual == "CONTAMINATED"),
+                baseline_freqs_y=base_fy,
+                baseline_psd_y=base_py,
+                baseline_summary_y=base_sum_y,
+                force_evaluate=bool(args.force_evaluate),
+                reference_source=ref_source,
+                reference_id=ref_id,
+            )
+            summary_obj["diagnostic"] = diag_res.to_dict()
+
+        if args.out is None or is_json_file_out:
+            with tempfile.TemporaryDirectory() as tmp_dir:
+                tmp_path = Path(tmp_dir)
+                summary = analyse_video(
+                    args.video,
+                    target_roi,
+                    anchor_roi,
+                    tmp_path,
+                    fps_override=args.fps,
+                    min_frequency_hz=args.min_frequency,
+                    max_frequency_hz=args.max_frequency,
+                    nperseg=args.nperseg,
+                    grid_size=args.grid_size,
+                    mm_per_px=args.mm_per_px,
+                )
+                _enrich_inspect_summary(summary, tmp_path)
             saved_path: Path | None = None
             if is_json_file_out and args.out is not None:
                 args.out.parent.mkdir(parents=True, exist_ok=True)
@@ -392,7 +704,10 @@ def main() -> None:
                 grid_size=args.grid_size,
                 mm_per_px=args.mm_per_px,
             )
+            with tempfile.TemporaryDirectory() as ref_tmp_dir:
+                _enrich_inspect_summary(summary, Path(ref_tmp_dir))
             saved_path = Path(summary["outputs"]["summary"])
+            saved_path.write_text(json.dumps(summary, indent=2), encoding="utf-8")
 
         _print_inspect_summary(summary, saved_path)
         return

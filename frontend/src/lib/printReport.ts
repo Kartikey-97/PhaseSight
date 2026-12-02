@@ -1,4 +1,9 @@
-import type { BaselineAssessment, ScaleCalibration, SpectralMetrics } from "./types";
+import type {
+  BaselineAssessment,
+  DiagnosticResult,
+  ScaleCalibration,
+  SpectralMetrics,
+} from "./types";
 import { CALIBRATION_DISCLOSURE, formatPeakVelocity, formatPhysicalRms } from "./calibration";
 
 export interface PrintableReportInput {
@@ -19,6 +24,7 @@ export interface PrintableReportInput {
   yMetrics?: SpectralMetrics | null;
   baselineAssessment?: BaselineAssessment | null;
   scaleCalibration?: ScaleCalibration | null;
+  diagnosticResult?: DiagnosticResult | null;
 }
 
 function escapeHtml(val: unknown): string {
@@ -36,7 +42,16 @@ function fmtNum(val: number | null | undefined, digits: number, suffix = ""): st
   return `${Number(val).toFixed(digits)}${suffix}`;
 }
 
-export function normalizePrintableInput(raw: any): PrintableReportInput {
+function fmtSignedDb(val: number | null | undefined): string {
+  if (val == null || !Number.isFinite(Number(val))) return "--";
+  const n = Number(val);
+  return `${n >= 0 ? "+" : ""}${n.toFixed(1)} dB`;
+}
+
+export function normalizePrintableInput(
+  raw: any,
+  diagnostic?: DiagnosticResult | null,
+): PrintableReportInput {
   const rep = raw?.report || raw || {};
   const summ = rep.summary || raw?.summary || rep || {};
   const timing = rep.temporal_stability ?? summ.temporal_stability ?? null;
@@ -48,6 +63,14 @@ export function normalizePrintableInput(raw: any): PrintableReportInput {
     rep.scale_calibration ??
     raw?.scale_calibration ??
     summ.scale_calibration ??
+    null;
+  const diagnosticResult: DiagnosticResult | null =
+    diagnostic ??
+    rep.diagnostic_result ??
+    raw?.diagnostic_result ??
+    raw?.diagnostic ??
+    rep.diagnostic ??
+    summ.diagnostic ??
     null;
 
   return {
@@ -74,6 +97,7 @@ export function normalizePrintableInput(raw: any): PrintableReportInput {
     baselineAssessment:
       rep.baseline_assessment ?? raw?.baseline_assessment ?? summ.baseline_assessment ?? null,
     scaleCalibration,
+    diagnosticResult,
   };
 }
 
@@ -173,9 +197,116 @@ function buildBaselineSection(baseline: BaselineAssessment | null | undefined): 
   `;
 }
 
-export function openPrintableInspectionReport(rawReport: any): boolean {
+function buildDiagnosticSection(diagnostic: DiagnosticResult | null | undefined): string {
+  if (!diagnostic) return "";
+  const status = String(diagnostic.status || "UNKNOWN");
+  const statusClass =
+    status === "WITHIN_BASELINE"
+      ? "badge-valid"
+      : status === "CANDIDATE_MECHANISMS"
+      ? "badge-info"
+      : status === "MEASUREMENT_REJECTED" || status === "UNKNOWN_FAULT_PATTERN"
+      ? "badge-bad"
+      : "badge-warn";
+
+  const phys = diagnostic.physical_evidence || {};
+  const mod = diagnostic.model_evidence || ({} as DiagnosticResult["model_evidence"]);
+  const cands = Array.isArray(mod.candidate_mechanisms) ? mod.candidate_mechanisms : [];
+
+  const candRows = cands
+    .map(
+      (cand, idx) => `
+      <tr>
+        <td>#${idx + 1}</td>
+        <td><strong>${escapeHtml(cand.label || cand.mechanism)}</strong></td>
+        <td class="num">${(Number(cand.probability || 0) * 100).toFixed(1)}%</td>
+      </tr>
+    `,
+    )
+    .join("");
+
+  return `
+    <section>
+      <h2>Local AI Mechanism Screening (Baseline-Relative Order Ranking)</h2>
+      <div class="meta-grid">
+        <div class="kv"><span>Diagnostic Verdict</span><strong class="badge ${statusClass}">${escapeHtml(status)}</strong></div>
+        <div class="kv"><span>Observability Tier</span><strong>${escapeHtml(phys.observability_tier || "--")}</strong></div>
+        <div class="kv"><span>Axis / Anchor</span><strong>${escapeHtml(
+          `${(phys.axis_used || "none").toString().toUpperCase()} · ${phys.anchor_status || "--"}`,
+        )}</strong></div>
+        <div class="kv"><span>Model Engine</span><strong>${escapeHtml(
+          `${mod.model_architecture || "--"} (${fmtNum(mod.inference_ms, 2, " ms")})`,
+        )}</strong></div>
+      </div>
+
+      <table>
+        <thead>
+          <tr>
+            <th class="num">Δ1X</th>
+            <th class="num">Δ2X</th>
+            <th class="num">Δ3X</th>
+            <th class="num">Δ4X</th>
+            <th class="num">ΔHalf-Orders</th>
+            <th class="num">ΔSub</th>
+            <th class="num">ΔBroadband</th>
+            <th class="num">1X Prominence</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td class="num">${escapeHtml(fmtSignedDb(phys.delta_1x_db))}</td>
+            <td class="num">${escapeHtml(fmtSignedDb(phys.delta_2x_db))}</td>
+            <td class="num">${escapeHtml(fmtSignedDb(phys.delta_3x_db))}</td>
+            <td class="num">${escapeHtml(fmtSignedDb(phys.delta_4x_db))}</td>
+            <td class="num">${escapeHtml(fmtSignedDb(phys.delta_half_orders_db))}</td>
+            <td class="num">${escapeHtml(fmtSignedDb(phys.delta_sub_db))}</td>
+            <td class="num">${escapeHtml(fmtSignedDb(phys.delta_broadband_db))}</td>
+            <td class="num">${fmtNum(phys.prominence_1x_db, 1, " dB")}</td>
+          </tr>
+        </tbody>
+      </table>
+
+      ${
+        candRows
+          ? `<table>
+              <thead>
+                <tr>
+                  <th>Rank</th>
+                  <th>Candidate Mechanical Fault Mechanism</th>
+                  <th class="num">Confidence</th>
+                </tr>
+              </thead>
+              <tbody>${candRows}</tbody>
+            </table>`
+          : `<div class="disclosure" style="margin-top:8px;">
+              <strong>Mechanism Ranking Abstained / Withheld:</strong> ${escapeHtml(mod.abstention_reason || status)}
+            </div>`
+      }
+
+      ${
+        diagnostic.recommended_inspection
+          ? `<div class="disclosure" style="margin-top:8px;">
+              <strong>Recommended Physical Inspection:</strong> ${escapeHtml(diagnostic.recommended_inspection)}
+            </div>`
+          : ""
+      }
+      ${
+        mod.scope_disclosure
+          ? `<div style="margin-top:6px;font-size:10.5px;color:#475569;">
+              ${escapeHtml(mod.scope_disclosure)}
+            </div>`
+          : ""
+      }
+    </section>
+  `;
+}
+
+export function openPrintableInspectionReport(
+  rawReport: any,
+  diagnostic?: DiagnosticResult | null,
+): boolean {
   if (typeof window === "undefined") return false;
-  const data = normalizePrintableInput(rawReport);
+  const data = normalizePrintableInput(rawReport, diagnostic);
   const fps = data.measuredFps != null && Number.isFinite(data.measuredFps) ? data.measuredFps : null;
   const nyquist = fps != null ? fps / 2 : null;
   const scale = data.scaleCalibration;
@@ -312,6 +443,7 @@ export function openPrintableInspectionReport(rawReport: any): boolean {
       font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
     }
     .badge-valid { background: #dcfce7; color: #166534; border: 1px solid #86efac; }
+    .badge-info { background: #e0f2fe; color: #0369a1; border: 1px solid #7dd3fc; }
     .badge-warn { background: #fef3c7; color: #92400e; border: 1px solid #fde68a; }
     .badge-bad { background: #fee2e2; color: #991b1b; border: 1px solid #fca5a5; }
     .disclosure {
@@ -392,6 +524,8 @@ export function openPrintableInspectionReport(rawReport: any): boolean {
   </section>
 
   ${buildBaselineSection(data.baselineAssessment)}
+
+  ${buildDiagnosticSection(data.diagnosticResult)}
 
   <section>
     <h2>Scientific Disclosure &amp; Measurement Scope</h2>

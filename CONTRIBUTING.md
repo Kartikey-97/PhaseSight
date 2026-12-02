@@ -6,16 +6,16 @@ Thank you for contributing to **PhaseSight**! Please review these architectural 
 
 1. **Framework-Independent Core (`phasesight/`)**
    - Keep `phasesight/` strictly decoupled from FastAPI, Starlette, Pydantic HTTP schemas, or Next.js UI assumptions.
-   - All sub-pixel tracking (`phasesight/tracker.py`), spectral estimation (`phasesight/analysis.py`), capture timing audits (`phasesight/capture.py`), baseline statistics (`phasesight/baseline.py`), persistence (`phasesight/storage.py`), and continuous rolling buffers (`phasesight/monitoring/`) must remain importable and runnable headless via Python and `phasesight.cli`.
+   - All sub-pixel tracking (`phasesight/tracker.py`), spectral estimation (`phasesight/analysis.py`), capture timing audits (`phasesight/capture.py`), baseline statistics (`phasesight/baseline.py`), persistence (`phasesight/storage.py`), ML observability & triage (`phasesight/ml/`), and continuous rolling buffers (`phasesight/monitoring/`) must remain importable and runnable headless via Python and `phasesight.cli`.
 
 2. **Pixel-Domain Honesty (No Uncalibrated Physical Units)**
-   - Primary measurements are computed and reported in native image pixels (`px`) via normalized sub-pixel FFT phase correlation normalized by an independent static anchor ROI.
+   - Primary measurements are computed and reported in native image pixels (`px`) via two-stage Guizar-Sicairos DFT-upsampled Zero-Mean Normalized Cross-Correlation (`upsampled_zncc`) subtracted against an independent static anchor ROI.
    - Never fabricate or infer physical units (`mm`, `µm`, `mm/s`, or `g`) without an explicit co-planar 2-point fiducial calibration (`scale_calibration` / `--mm-per-px`).
    - Physical sinusoidal peak velocity estimates (`2π · f · √2 · RMS_mm`) may only be surfaced when `signal_quality == "VALID"` and a valid dominant peak is resolved; otherwise they must remain `None`.
 
-3. **Strict Decoupling of Any Future Motion Magnification**
-   - If visual phase-based or Eulerian motion magnification overlays are added in the future for human inspection, they must remain **strictly isolated as visualization-only render paths**.
-   - Never feed magnified, sharpened, or non-linearly enhanced video frames back into `PhaseCorrelationTracker`, Welch PSD spectral analysis, or baseline statistical models.
+3. **Strict Decoupling of Motion Magnification (`phasesight/magnifier.py`)**
+   - Band-selective Laplacian motion magnification overlays (`phasesight/magnifier.py`) must remain **strictly isolated as visualization-only render paths** (`max_freq <= 0.43 * fps`).
+   - Never feed magnified, sharpened, or non-linearly enhanced video frames back into `PhaseCorrelationTracker`, Welch PSD spectral analysis, baseline statistical models, or ML feature extraction.
 
 ---
 
@@ -51,5 +51,5 @@ Start the FastAPI backend (`:8000`) and Next.js frontend (`:3000`):
 ```
 In another terminal, run the Playwright live UI verification suite:
 ```bash
-.venv/bin/python scripts/test_browser_ui.py
+MPLCONFIGDIR=/tmp .venv/bin/python scripts/test_browser_ui.py
 ```

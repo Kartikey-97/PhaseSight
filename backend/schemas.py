@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import math
-from typing import Any, Sequence
+from typing import Any, Literal, Sequence
 import numpy as np
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
@@ -55,6 +55,9 @@ class HealthResponse(BaseModel):
     storage_ready: bool = True
     asset_count: int
     run_count: int
+    model_loaded: bool = False
+    architecture: str = "PhysicsRuleFallback"
+    hosted_demo_mode: bool = False
 
 
 class ScaleCalibration(BaseModel):
@@ -263,3 +266,41 @@ class SessionStopResponse(BaseModel):
     run_id: str | None
     state: str
     report: dict[str, Any]
+
+
+class DiagnosticsEvaluateRequest(BaseModel):
+    run_id: str
+    baseline_run_id: str | None = None
+    nominal_rpm_override: float | None = Field(default=None, gt=0)
+    force_evaluate: bool = False
+
+
+class DiagnosticsEvaluateLiveRequest(BaseModel):
+    session_id: str
+    baseline_run_id: str | None = None
+    nominal_rpm_override: float | None = Field(default=None, gt=0)
+    force_evaluate: bool = False
+
+
+class DiagnosticsCopilotRequest(BaseModel):
+    diagnostic_result: dict[str, Any]
+    question: str = ""
+    model: str | None = None
+
+
+class DiagnosticsMagnifyRequest(BaseModel):
+    run_id: str
+    harmonic_order: int = Field(default=2, ge=1, le=4)
+    gain: float = Field(default=20.0, gt=0.0, le=60.0)
+    nominal_rpm_override: float | None = Field(default=None, gt=0)
+
+
+class DiagnosticsMagnifyPresetRequest(BaseModel):
+    preset_id: str
+    harmonic_order: int = Field(default=2, ge=1, le=4)
+    gain: float = Field(default=20.0, gt=0.0, le=60.0)
+    nominal_rpm_override: float | None = Field(default=None, gt=0)
+
+
+class AnalyzeDemoPresetRequest(BaseModel):
+    preset_id: Literal["misalignment_fault", "camera_shake_refusal", "industrial_rotor_1000"]

@@ -726,6 +726,130 @@ async def run_browser_verification():
             overlay_chip = await page.inner_text('[data-testid="spectrum-overlay-chip"]')
             print(f"  Verified History Spectrum Overlay comparison: '{overlay_chip.strip()}'")
 
+            # Also verify DiagnosticPanel inside Assets & History Run Inspector
+            await page.wait_for_selector('[data-testid="diagnostic-panel"]', timeout=8000)
+            await page.locator('[data-testid="btn-run-diagnostics"]').click()
+            await page.wait_for_selector('[data-testid="diagnostic-status-badge"]:has-text("CANDIDATE MECHANISMS")', timeout=10000)
+            print("  Verified Run Inspector Run AI Mechanism Screening -> CANDIDATE MECHANISMS")
+
+            # ==============================================================
+            # TEST G: Phase 3 DiagnosticPanel & Model Card Modal (Batch Inspect)
+            # ==============================================================
+            print("\n=== [9/9] Testing Batch Inspect DiagnosticPanel & Model Card <dialog> ===")
+            await page.click('button:has-text("Batch Inspect")')
+            await page.wait_for_selector('h2:has-text("OFFLINE VIDEO BATCH & BENCHMARK INSPECTOR")', timeout=5000)
+            await page.select_option('[data-testid="batch-select-asset"]', 'demo_bench')
+            await page.select_option('[data-testid="batch-select-preset"]', 'portable_changed')
+            await page.wait_for_selector('img[alt="Preview Frame 0"]', timeout=8000)
+            await asyncio.sleep(0.5)
+
+            await page.click('button:has-text("Run Offline Inspection Analysis")')
+            await page.wait_for_selector('[data-testid="diagnostic-panel"]', timeout=20000)
+            await page.wait_for_selector('[data-testid="diagnostic-status-badge"]:has-text("CANDIDATE MECHANISMS")', timeout=15000)
+            await asyncio.sleep(0.4)
+
+            diag_text = await page.inner_text('[data-testid="diagnostic-panel"]')
+            assert "Local AI Diagnostics" in diag_text, "Missing Local AI Diagnostics header"
+            assert "Δ1X (Shaft)" in diag_text and "Δ2X (Alignment)" in diag_text, "Missing ΔOrder bars"
+            assert "Shaft Misalignment" in diag_text, f"Expected Shaft Misalignment candidate, got: {diag_text}"
+            assert "Recommended Physical Inspection" in diag_text, "Missing recommended inspection"
+            assert "svm_manifold_consensus" not in diag_text.lower(), f"Leaked internal snake_case token in UI: {diag_text}"
+            print("  Verified Batch DiagnosticPanel (Candidate Mechanisms -> Shaft Misalignment, zero leaked debug text)")
+
+            await page.locator('[data-testid="diagnostic-panel"]').scroll_into_view_if_needed()
+            await asyncio.sleep(0.3)
+            shot8 = str(screenshots_dir / "08_diagnostic_panel_batch.png")
+            await page.screenshot(path=shot8, full_page=False)
+            print(f"  Saved screenshot: {shot8}")
+
+            # Open native <dialog> Model Card & Benchmarks modal
+            await page.locator('[data-testid="btn-open-model-card"]').click()
+            await page.wait_for_selector('dialog[open]', timeout=5000)
+            await page.wait_for_selector('dialog[open]:has-text("0.999")', timeout=5000)
+            await page.wait_for_selector('dialog[open]:has-text("3rd Unseen Machine")', timeout=5000)
+            await asyncio.sleep(0.3)
+
+            shot9 = str(screenshots_dir / "09_model_card_modal.png")
+            await page.screenshot(path=shot9, full_page=False)
+            print(f"  Saved screenshot: {shot9}")
+
+            # Close via Escape key
+            await page.keyboard.press("Escape")
+            await page.wait_for_function("() => !document.querySelector('dialog[open]')", timeout=5000)
+            print("  Verified native <dialog> closes cleanly via Escape key")
+
+            # Reopen and close via backdrop click
+            await page.locator('[data-testid="btn-open-model-card"]').click()
+            await page.wait_for_selector('dialog[open]', timeout=5000)
+            await page.mouse.click(8, 8)
+            await page.wait_for_function("() => !document.querySelector('dialog[open]')", timeout=5000)
+            print("  Verified native <dialog> closes cleanly via backdrop click")
+
+            # ==============================================================
+            # TEST H: Flagship 1-Click Guided Demos, OrbitPlot & Motion Magnifier
+            # ==============================================================
+            print("\n=== [10/10] Testing 1-Click Guided Demos, OrbitPlot & Quarantined Motion Magnifier ===")
+            await page.locator('[data-testid="guided-demo-bar"]').scroll_into_view_if_needed()
+            await asyncio.sleep(0.2)
+            await page.locator('[data-testid="btn-demo-misalignment"]').click()
+
+            await page.wait_for_selector('[data-testid="executive-verdict-card"]', timeout=25000)
+            await page.wait_for_selector('[data-testid="orbit-plot-card"]', timeout=10000)
+            await page.wait_for_selector('[data-testid="motion-magnifier-card"]', timeout=10000)
+            await page.wait_for_selector('[data-testid="magnifier-webp-img"]', timeout=25000)
+            await page.wait_for_function(
+                """() => {
+                    const img = document.querySelector('[data-testid="magnifier-webp-img"]');
+                    return !!(img && img.complete && img.naturalWidth > 0);
+                }""",
+                timeout=15000,
+            )
+
+            verdict_text = await page.inner_text('[data-testid="executive-verdict-card"]')
+            assert "shaft misalignment" in verdict_text.lower(), f"Expected Shaft Misalignment verdict, got: {verdict_text}"
+            badge_text = await page.inner_text('[data-testid="magnifier-quarantine-badge"]')
+            assert "visualization only" in badge_text.lower(), f"Missing quarantine badge: {badge_text}"
+
+            overflow_1440 = await page.evaluate(
+                "() => document.documentElement.scrollWidth > window.innerWidth"
+            )
+            assert not overflow_1440, "Unexpected horizontal overflow at 1440x900"
+
+            await page.evaluate("() => window.scrollTo({ top: 0, behavior: 'instant' })")
+            await asyncio.sleep(0.35)
+            shot12 = str(screenshots_dir / "12_landing_guided_demos_orbit.png")
+            await page.screenshot(path=shot12, full_page=False)
+            print(f"  Saved above-the-fold Guided Demos + OrbitPlot screenshot: {shot12}")
+
+            await page.locator('[data-testid="motion-magnifier-card"]').scroll_into_view_if_needed()
+            await asyncio.sleep(0.4)
+            shot10 = str(screenshots_dir / "10_flagship_demo_magnifier.png")
+            await page.screenshot(path=shot10, full_page=False)
+            print(f"  Verified Case 1 verdict + OrbitPlot + animated WebP magnifier; saved: {shot10}")
+
+            # Verify 1280x800 laptop viewport fit (zero horizontal overflow)
+            await page.set_viewport_size({"width": 1280, "height": 800})
+            await asyncio.sleep(0.25)
+            overflow_1280 = await page.evaluate(
+                "() => document.documentElement.scrollWidth > window.innerWidth"
+            )
+            assert not overflow_1280, "Unexpected horizontal overflow at 1280x800"
+            await page.set_viewport_size({"width": 1440, "height": 900})
+            print("  Verified 1440x900 & 1280x800 responsive fit (zero horizontal overflow)")
+
+            # Case 2: Camera-Shake Refusal
+            await page.locator('[data-testid="guided-demo-bar"]').scroll_into_view_if_needed()
+            await asyncio.sleep(0.2)
+            await page.locator('[data-testid="btn-demo-camera-shake"]').click()
+            await page.wait_for_selector('[data-testid="diagnostic-status-badge"]:has-text("MEASUREMENT REJECTED")', timeout=25000)
+            await page.wait_for_selector('[data-testid="executive-verdict-card"]:has-text("SAFE REFUSAL")', timeout=10000)
+            await page.locator('[data-testid="executive-verdict-card"]').scroll_into_view_if_needed()
+            await asyncio.sleep(0.3)
+
+            shot11 = str(screenshots_dir / "11_camera_shake_refusal.png")
+            await page.screenshot(path=shot11, full_page=False)
+            print(f"  Verified Case 2 Camera-Shake Refusal; saved: {shot11}")
+
             await browser.close()
 
         # ==============================================================
@@ -741,12 +865,18 @@ async def run_browser_verification():
             for e in page_errors:
                 print("  -", e)
 
+        if console_errors:
+            print("CONSOLE ERRORS:")
+            for e in console_errors:
+                print("  -", e)
+
         if http_500_errors:
             print("HTTP 500 ERRORS:")
             for e in http_500_errors:
                 print("  -", e)
 
         assert len(page_errors) == 0, f"Expected 0 page errors, got {len(page_errors)}"
+        assert len(console_errors) == 0, f"Expected 0 console errors, got {len(console_errors)}"
         assert len(http_500_errors) == 0, f"Expected 0 HTTP 500 errors, got {len(http_500_errors)}"
         print("\nALL BROWSER UI WORKFLOWS AND USERMEDIA STREAMING VERIFIED CLEANLY!")
 

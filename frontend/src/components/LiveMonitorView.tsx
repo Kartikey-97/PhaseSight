@@ -5,6 +5,7 @@ import type {
   Asset,
   BaselineAssessment,
   BaselineSummary,
+  DiagnosticResult,
   Preset,
   ROI,
   RollingUpdate,
@@ -27,6 +28,7 @@ import { RoiInteractiveCanvas } from "./RoiInteractiveCanvas";
 import { OscilloscopeCanvas } from "./OscilloscopeCanvas";
 import { SpectrumPlot } from "./SpectrumPlot";
 import { SessionReportModal } from "./SessionReportModal";
+import { DiagnosticPanel } from "./DiagnosticPanel";
 import {
   Camera,
   Film,
@@ -124,6 +126,15 @@ export const LiveMonitorView: React.FC<LiveMonitorViewProps> = ({
 
   // Active asset's flattened statistical baseline
   const [activeBaseline, setActiveBaseline] = useState<BaselineSummary | null>(null);
+
+  // Live local AI fault-mechanism screening state (< 5 ms inference)
+  const [liveDiagnosticResult, setLiveDiagnosticResult] =
+    useState<DiagnosticResult | null>(null);
+  const [isLiveDiagnosing, setIsLiveDiagnosing] = useState(false);
+  const [liveDiagError, setLiveDiagError] = useState<string | null>(null);
+  const [liveRpmOverride, setLiveRpmOverride] = useState<number | null>(null);
+  const [liveForceEval, setLiveForceEval] = useState(false);
+  const lastLiveDiagAtRef = useRef<number>(0);
 
   useEffect(() => {
     let cancelled = false;
@@ -291,13 +302,19 @@ export const LiveMonitorView: React.FC<LiveMonitorViewProps> = ({
     setRollingUpdate(update);
   }, []);
 
-  const handleSessionEnded = useCallback((report?: SessionReport) => {
-    setActiveSessionId(null);
-    if (report) {
-      setLatestReport(report);
-      setShowReportModal(true);
-    }
-  }, []);
+  const handleSessionEnded = useCallback(
+    (report?: SessionReport) => {
+      setActiveSessionId(null);
+      if (report) {
+        setLatestReport({
+          ...report,
+          diagnostic_result: report.diagnostic_result ?? liveDiagnosticResult ?? null,
+        });
+        setShowReportModal(true);
+      }
+    },
+    [liveDiagnosticResult],
+  );
 
   const { isConnected: isTelemetryConnected } = useTelemetrySocket({
     sessionId: activeSessionId,
@@ -338,6 +355,40 @@ export const LiveMonitorView: React.FC<LiveMonitorViewProps> = ({
   useEffect(() => {
     setScaleCalibration(activeAsset?.scale_calibration ?? null);
   }, [activeAsset?.asset_id, activeAsset?.scale_calibration]);
+
+  const runLiveDiagnostics = useCallback(
+    async (opts?: { force?: boolean; rpm?: number | null }) => {
+      if (!activeSessionId) return;
+      try {
+        setIsLiveDiagnosing(true);
+        setLiveDiagError(null);
+        const res = await api.evaluateLiveDiagnostics({
+          session_id: activeSessionId,
+          nominal_rpm_override: opts?.rpm !== undefined ? opts.rpm : liveRpmOverride,
+          force_evaluate: opts?.force ?? liveForceEval,
+        });
+        setLiveDiagnosticResult(res);
+      } catch (err: any) {
+        setLiveDiagError(err?.message || "Live AI screening failed");
+      } finally {
+        setIsLiveDiagnosing(false);
+      }
+    },
+    [activeSessionId, liveRpmOverride, liveForceEval],
+  );
+
+  // Throttled live evaluation (< 5 ms CPU backend call) on active rolling telemetry
+  useEffect(() => {
+    if (!activeSessionId) {
+      lastLiveDiagAtRef.current = 0;
+      return;
+    }
+    if (rollingUpdate?.state !== "ACTIVE") return;
+    const now = Date.now();
+    if (now - lastLiveDiagAtRef.current < 1500) return;
+    lastLiveDiagAtRef.current = now;
+    runLiveDiagnostics();
+  }, [activeSessionId, rollingUpdate?.seq, rollingUpdate?.state, runLiveDiagnostics]);
 
   const handleScaleCalibrationChange = useCallback(
     async (cal: ScaleCalibration | null) => {
@@ -462,11 +513,27 @@ export const LiveMonitorView: React.FC<LiveMonitorViewProps> = ({
       }
       const res = await api.stopSession(activeSessionId);
       setActiveSessionId(null);
-      const rep = (res as any).report
+      const rawRep = (res as any).report
         ? { ...(res as any).report, run_id: (res as any).run_id, session_id: (res as any).session_id }
         : res;
+      const rep: SessionReport = {
+        ...rawRep,
+        diagnostic_result: rawRep?.diagnostic_result ?? liveDiagnosticResult ?? null,
+      };
       setLatestReport(rep);
       setShowReportModal(true);
+      if (rep.run_id && !rep.diagnostic_result) {
+        api
+          .evaluateDiagnostics({
+            run_id: rep.run_id,
+            nominal_rpm_override: liveRpmOverride,
+            force_evaluate: liveForceEval,
+          })
+          .then((diag) => {
+            setLatestReport((prev) => (prev ? { ...prev, diagnostic_result: diag } : prev));
+          })
+          .catch(() => {});
+      }
     } catch (err: any) {
       setErrorMessage(err.message || "Failed to stop session");
     } finally {
@@ -1442,6 +1509,35 @@ export const LiveMonitorView: React.FC<LiveMonitorViewProps> = ({
             nominalRpm={activeAsset?.nominal_speed_rpm ?? activeAsset?.nominal_rpm ?? null}
             height={200}
           />
+
+          {/* Live AI Fault-Mechanism Screening Panel (< 5 ms rolling PSD inference) */}
+          {(activeSessionId || liveDiagnosticResult) &&
+            (activeBaseline || activeAsset?.nominal_speed_rpm || liveRpmOverride || liveDiagnosticResult) && (
+              <DiagnosticPanel
+                result={liveDiagnosticResult}
+                isLoading={isLiveDiagnosing}
+                errorMessage={liveDiagError}
+                compact={true}
+                nominalRpmOverride={
+                  liveRpmOverride ??
+                  activeAsset?.nominal_speed_rpm ??
+                  activeAsset?.nominal_rpm ??
+                  null
+                }
+                onNominalRpmOverrideChange={(rpm) => setLiveRpmOverride(rpm)}
+                forceEvaluate={liveForceEval}
+                onForceEvaluateChange={(force) => {
+                  setLiveForceEval(force);
+                  if (activeSessionId) {
+                    runLiveDiagnostics({ force });
+                  }
+                }}
+                onRunEvaluate={
+                  activeSessionId ? () => runLiveDiagnostics() : undefined
+                }
+                actionLabel="Refresh Live Screening"
+              />
+            )}
         </div>
       </div>
 

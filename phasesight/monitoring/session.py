@@ -383,6 +383,28 @@ class MonitoringSession:
                         if latest_b:
                             actual_baseline_id = latest_b.baseline_id
 
+                    rec_obs_summary = None
+                    if asset.nominal_speed_rpm is not None and len(freqs) >= 4:
+                        try:
+                            from phasesight.ml import build_run_order_band_summary
+
+                            rec_obs_summary = build_run_order_band_summary(
+                                nominal_rpm=asset.nominal_speed_rpm,
+                                f_usable_hz=(
+                                    telemetry.get("usable_max_hz")
+                                    if telemetry
+                                    else 0.45 * measured_fps_val
+                                ),
+                                freqs_x=freqs,
+                                psd_x=x_psd,
+                                freqs_y=freqs,
+                                psd_y=y_psd,
+                            )
+                        except Exception:
+                            rec_obs_summary = None
+                    if rec_obs_summary is not None:
+                        summary["order_band_summary"] = rec_obs_summary
+
                     rec = storage.create_inspection_run(
                         asset_id=self.config.asset_id,
                         video_path=video_target,

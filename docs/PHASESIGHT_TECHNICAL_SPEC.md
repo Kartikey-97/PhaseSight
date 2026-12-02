@@ -1,3 +1,5 @@
+> **Archival Pre-Migration Record (Nov 2026):** This document preserves the historical pre-migration Streamlit & `cv2.phaseCorrelate` baseline specification (`129` tests on `master`). Since then, PhaseSight migrated completely to Next.js 16 + FastAPI, Guizar-Sicairos `upsampled_zncc` (`Exp 0A–0C`), Baseline-Relative ΔOrder ML (`phasesight/ml/`), and quarantined motion magnification (`phasesight/magnifier.py`). See [`README.md`](../README.md) and [`DEMO_GUIDE.md`](../DEMO_GUIDE.md) for current architecture and verified results.
+
 # PhaseSight — Canonical Technical Specification & Architectural Baseline
 **Document Version:** 1.0 (Pre-Migration Architecture Specification)  
 **Date:** November 2026  

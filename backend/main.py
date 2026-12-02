@@ -12,19 +12,22 @@ from fastapi.middleware.cors import CORSMiddleware
 from backend.deps import get_manager, get_storage
 from backend.routes.assets import router as assets_router
 from backend.routes.baselines import router as baselines_router
+from backend.routes.diagnostics import router as diagnostics_router
 from backend.routes.health import router as health_router
 from backend.routes.runs import router as runs_router
 from backend.routes.sessions import router as sessions_router
 from backend.routes.videos import router as videos_router
 from backend.ws import router as ws_router
+from phasesight.ml import load_fault_ranker
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
     """Manage application lifespan resources."""
-    # Startup: initialize storage and session manager
+    # Startup: initialize storage, session manager, and warm local ML artifact cache
     storage = get_storage()
     manager = get_manager()
+    load_fault_ranker()
     yield
     # Shutdown: clean up background threads and database handles
     manager.shutdown()
@@ -40,20 +43,27 @@ def create_app() -> FastAPI:
         lifespan=lifespan,
     )
 
-    # CORS configuration
-    cors_env = os.environ.get("PHASESIGHT_CORS_ORIGINS")
-    if cors_env:
+    # CORS configuration (supports PHASESIGHT_ALLOWED_ORIGINS=* or comma-separated origins)
+    cors_env = os.environ.get("PHASESIGHT_ALLOWED_ORIGINS") or os.environ.get(
+        "PHASESIGHT_CORS_ORIGINS"
+    )
+    if cors_env and cors_env.strip() == "*":
+        origins: list[str] = []
+        origin_regex = r".*"
+    elif cors_env:
         origins = [o.strip() for o in cors_env.split(",") if o.strip()]
+        origin_regex = r"^https?://(localhost|127\.0\.0\.1)(:[0-9]+)?$"
     else:
         origins = [
             "http://localhost:3000",
             "http://127.0.0.1:3000",
         ]
+        origin_regex = r"^https?://(localhost|127\.0\.0\.1)(:[0-9]+)?$"
 
     app.add_middleware(
         CORSMiddleware,
         allow_origins=origins,
-        allow_origin_regex=r"^https?://(localhost|127\.0\.0\.1)(:[0-9]+)?$",
+        allow_origin_regex=origin_regex,
         allow_credentials=True,
         allow_methods=["*"],
         allow_headers=["*"],
@@ -65,6 +75,7 @@ def create_app() -> FastAPI:
     app.include_router(videos_router, prefix="/api/v1")
     app.include_router(runs_router, prefix="/api/v1")
     app.include_router(baselines_router, prefix="/api/v1")
+    app.include_router(diagnostics_router, prefix="/api/v1")
     app.include_router(sessions_router, prefix="/api/v1")
 
     # WebSocket router

@@ -398,3 +398,104 @@ def test_cli_inspect_headless_json_output(tmp_path: Path):
     assert x_ax["estimated_velocity_mm_s"] > 0.0
 
 
+def test_cli_inspect_ai_mechanism_screening_with_baseline_video_and_json(tmp_path: Path):
+    """Verify headless `phasesight inspect` AI fault-mechanism screening with --baseline-video and --baseline-json."""
+    import json
+    import os
+    import subprocess
+    import sys
+
+    out_vid_json = tmp_path / "changed_vs_video.json"
+    base_json = tmp_path / "baseline_ref.json"
+    out_ref_json = tmp_path / "changed_vs_json.json"
+    env = dict(os.environ)
+    env["MPLCONFIGDIR"] = str(tmp_path)
+
+    # 1. Single-command --baseline-video + --rpm
+    proc = subprocess.run(
+        [
+            sys.executable,
+            "-m",
+            "phasesight.cli",
+            "inspect",
+            "data/portable/changed.mp4",
+            "--baseline-video",
+            "data/portable/baseline.mp4",
+            "--target",
+            "360,110,160,160",
+            "--anchor",
+            "60,100,160,160",
+            "--rpm",
+            "510",
+            "--out",
+            str(out_vid_json),
+        ],
+        capture_output=True,
+        text=True,
+        check=True,
+        env=env,
+    )
+    assert "AI MECHANISM SCREENING" in proc.stdout
+    assert "CANDIDATE_MECHANISMS" in proc.stdout
+    assert "misalignment" in proc.stdout.lower()
+    assert out_vid_json.is_file()
+
+    rep_vid = json.loads(out_vid_json.read_text(encoding="utf-8"))
+    diag_vid = rep_vid["diagnostic"]
+    assert diag_vid["status"] == "CANDIDATE_MECHANISMS"
+    assert diag_vid["reference_source"] == "baseline_video"
+    assert diag_vid["physical_evidence"]["observability_tier"] == "TIER_2X"
+    assert diag_vid["physical_evidence"]["delta_2x_db"] > 10.0
+    assert diag_vid["model_evidence"]["candidate_mechanisms"][0]["mechanism"] == "misalignment"
+
+    # 2. Two-step workflow: inspect baseline.mp4 -> base_ref.json, then inspect changed.mp4 --baseline-json base_ref.json
+    subprocess.run(
+        [
+            sys.executable,
+            "-m",
+            "phasesight.cli",
+            "inspect",
+            "data/portable/baseline.mp4",
+            "--target",
+            "360,110,160,160",
+            "--anchor",
+            "60,100,160,160",
+            "--rpm",
+            "510",
+            "--out",
+            str(base_json),
+        ],
+        capture_output=True,
+        text=True,
+        check=True,
+        env=env,
+    )
+    subprocess.run(
+        [
+            sys.executable,
+            "-m",
+            "phasesight.cli",
+            "inspect",
+            "data/portable/changed.mp4",
+            "--baseline-json",
+            str(base_json),
+            "--target",
+            "360,110,160,160",
+            "--anchor",
+            "60,100,160,160",
+            "--rpm",
+            "510",
+            "--out",
+            str(out_ref_json),
+        ],
+        capture_output=True,
+        text=True,
+        check=True,
+        env=env,
+    )
+    rep_ref = json.loads(out_ref_json.read_text(encoding="utf-8"))
+    assert rep_ref["diagnostic"]["status"] == "CANDIDATE_MECHANISMS"
+    assert rep_ref["diagnostic"]["reference_source"] == "baseline_json"
+    assert rep_ref["diagnostic"]["model_evidence"]["candidate_mechanisms"][0]["mechanism"] == "misalignment"
+
+

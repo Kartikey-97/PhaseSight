@@ -8,6 +8,12 @@ from fastapi import APIRouter, Depends, HTTPException, status
 from backend.deps import get_storage
 from backend.schemas import BaselineBuildRequest, sanitize_json
 from phasesight.baseline import build_baseline
+from phasesight.ml import (
+    aggregate_order_band_summaries,
+    extract_order_band_summary,
+    order_band_summary_from_dict,
+    order_band_summary_to_dict,
+)
 from phasesight.storage import StorageManager
 
 router = APIRouter(prefix="/baselines", tags=["baselines"])
@@ -84,9 +90,54 @@ def build_new_baseline(
             status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)
         )
 
+    camera_settings: dict[str, Any] = {}
+    if asset.nominal_speed_rpm and float(asset.nominal_speed_rpm) > 0:
+        nom_rpm = float(asset.nominal_speed_rpm)
+        x_sums, y_sums = [], []
+        for rid in request.run_ids:
+            rec = storage.get_inspection_run(rid)
+            if not rec:
+                continue
+            cached_obs = (rec.summary or {}).get("order_band_summary")
+            if isinstance(cached_obs, dict) and cached_obs.get("nominal_rpm") == nom_rpm:
+                if isinstance(cached_obs.get("x"), dict):
+                    x_sums.append(order_band_summary_from_dict(cached_obs["x"]))
+                if isinstance(cached_obs.get("y"), dict):
+                    y_sums.append(order_band_summary_from_dict(cached_obs["y"]))
+                continue
+            if rec.npz_rel_path:
+                try:
+                    arrs = storage.load_run_arrays(rec.npz_rel_path)
+                    f_u = 0.45 * float(rec.measured_fps or (rec.summary or {}).get("fps_used") or 30.0)
+                    for arr_list, f_a, p_a in (
+                        (x_sums, arrs.x_frequencies_hz, arrs.x_psd_px2_per_hz),
+                        (y_sums, arrs.y_frequencies_hz, arrs.y_psd_px2_per_hz),
+                    ):
+                        if f_a is not None and p_a is not None and len(f_a) >= 4:
+                            eff_u = min(f_u, float(f_a[-1]))
+                            if eff_u > 2.0:
+                                arr_list.append(
+                                    extract_order_band_summary(
+                                        f_a, p_a, nominal_rpm=nom_rpm, f_usable_hz=eff_u
+                                    )
+                                )
+                except Exception:
+                    pass
+        if x_sums or y_sums:
+            camera_settings["ml_baseline_order_summary"] = {
+                "nominal_rpm": nom_rpm,
+                "x": order_band_summary_to_dict(aggregate_order_band_summaries(x_sums))
+                if x_sums
+                else None,
+                "y": order_band_summary_to_dict(aggregate_order_band_summaries(y_sums))
+                if y_sums
+                else None,
+            }
+
     stored = storage.create_baseline(
         asset_id=request.asset_id,
         baseline_record=baseline_record,
+        camera_settings=camera_settings,
         notes=request.notes,
     )
     result = stored.to_dict()

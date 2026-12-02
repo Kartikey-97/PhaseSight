@@ -3,7 +3,12 @@ import type {
   Asset,
   BaselineSummary,
   CheckROIsResult,
+  DemoPresetId,
+  DiagnosticCopilotResponse,
+  DiagnosticResult,
   HealthStatus,
+  MagnifyResult,
+  ModelCardInfo,
   Preset,
   ROI,
   RunItem,
@@ -231,6 +236,70 @@ export const api = {
     require_valid_axes?: string[];
   }) =>
     request<BaselineSummary>("/api/v1/baselines/build", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(data),
+    }),
+
+  // Local AI Fault-Mechanism Diagnostics
+  getDiagnosticsModelCard: () =>
+    request<ModelCardInfo>("/api/v1/diagnostics/model-card"),
+  evaluateDiagnostics: (data: {
+    run_id: string;
+    baseline_run_id?: string | null;
+    nominal_rpm_override?: number | null;
+    force_evaluate?: boolean;
+  }) =>
+    request<DiagnosticResult>("/api/v1/diagnostics/evaluate", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(data),
+    }),
+  evaluateLiveDiagnostics: (data: {
+    session_id: string;
+    baseline_run_id?: string | null;
+    nominal_rpm_override?: number | null;
+    force_evaluate?: boolean;
+  }) =>
+    request<DiagnosticResult>("/api/v1/diagnostics/evaluate-live", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(data),
+    }),
+  askDiagnosticsCopilot: (data: {
+    diagnostic_result: DiagnosticResult;
+    question: string;
+    model?: string | null;
+  }) =>
+    request<DiagnosticCopilotResponse>("/api/v1/diagnostics/copilot", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(data),
+    }),
+  magnifyDiagnostics: (data: {
+    run_id: string;
+    harmonic_order?: number;
+    gain?: number;
+    nominal_rpm_override?: number | null;
+  }) =>
+    request<MagnifyResult>("/api/v1/diagnostics/magnify", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(data),
+    }),
+  magnifyPreset: (data: {
+    preset_id: string;
+    harmonic_order?: number;
+    gain?: number;
+    nominal_rpm_override?: number | null;
+  }) =>
+    request<MagnifyResult>("/api/v1/diagnostics/magnify-preset", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(data),
+    }),
+  analyzeDemoPreset: (data: { preset_id: DemoPresetId }) =>
+    request<any>("/api/v1/runs/analyze-demo-preset", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(data),

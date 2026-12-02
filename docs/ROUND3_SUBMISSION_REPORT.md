@@ -1,3 +1,5 @@
+> **Archival Prior-Milestone Record (Nov 25, 2026):** This report preserves the deterministic measurement workstation delivered for the earlier Prasunex Innovathon Round 3 milestone (`137 passed` prior to adding Guizar-Sicairos `upsampled_zncc` Exp 0A–0C audits, Baseline-Relative ΔOrder ML fault screening in `phasesight/ml/`, and quarantined motion magnification in `phasesight/magnifier.py`). For current SLAY HACKS 2026 docs, benchmarks, and the `171`-test suite, see [`README.md`](../README.md), [`DEMO_GUIDE.md`](../DEMO_GUIDE.md), and [`docs/DEVPOST_SUBMISSION.md`](DEVPOST_SUBMISSION.md).
+
 # PhaseSight — Round 3 Submission Technical Report
 **PRASUNEX Innovathon 2026 · Precision Optical Vibration Screening Workstation**  
 *Evaluation Benchmark & Engineering Architecture Verification Report*  

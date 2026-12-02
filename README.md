@@ -1,343 +1,191 @@
-# PhaseSight — Precision Optical Vibration Screening Workstation
+# PhaseSight — Optical Vibration Screening & Local AI Fault Diagnostics
 
-[![Python 3.13+](https://img.shields.io/badge/python-3.13+-blue.svg)](https://www.python.org/)
-[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
-[![Tests: 139 Passing](https://img.shields.io/badge/tests-139%20passed-brightgreen.svg)](tests/)
-[![FastAPI: v0.165](https://img.shields.io/badge/FastAPI-0.165+-009688.svg)](backend/)
-[![Next.js: 16.4](https://img.shields.io/badge/Next.js-16.4-black.svg)](frontend/)
-[![Validation: T1--T6 Passed](https://img.shields.io/badge/Proposal%20Matrix-T1--T6%20Passed%20(100%25)-success.svg)](data/validation_results.json)
-[![Innovathon 2026](https://img.shields.io/badge/Prasunex%20Innovathon-2026%20Round%203-orange.svg)](#)
+[![PhaseSight CI](https://github.com/Kartikey-97/PhaseSight/actions/workflows/ci.yml/badge.svg)](https://github.com/Kartikey-97/PhaseSight/actions/workflows/ci.yml)
+[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
+[![AI Inference: 100% Local CPU](https://img.shields.io/badge/AI%20Inference-100%25%20Local%20CPU-38BDF8.svg)](phasesight/ml/inference.py)
+[![Tests: 171 Passing](https://img.shields.io/badge/tests-171%20passing-10B981.svg)](tests/)
 
-> **PhaseSight** is a precision, local-first industrial monitoring engine and spectral workstation that transforms ordinary video cameras and high-speed sensors into sub-pixel optical vibration screening instruments. By combining phase-domain Fourier shift estimation (`cv2.phaseCorrelate`) with differential stationary anchor subtraction ($\Delta d(t) = d_{\text{target}}(t) - d_{\text{anchor}}(t)$), rolling Welch power spectral density, and robust median/scaled-MAD baselining, PhaseSight isolates machine vibration signatures from ambient optical sway and tripod jitter without requiring invasive contact accelerometers.
+**Built for** reliability engineers, millwrights, and plant diagnostic teams screening guarded, hot, high-voltage, or fragile rotating machines without mounting contact sensors.  
+**Solves** 8-bit sub-pixel quantization harmonics, camera/tripod shake coupling, and machine-specific gain shift that make naïve camera trackers and standalone classifiers fail across rigs.  
+**Achieves** **`0.0029 px`** tracking RMSE (`upsampled_zncc`), **`0.993–1.000`** Kang 500 FPS eddy-current probe agreement, **`0.999`** cross-rig transfer F1 (`MAFAULDA → Brito`), **`0.963–0.987`** cold zero-shot Macro-F1 (**`1.000`** run-level F1) on unseen 3rd machine `Qasim 2026`, and **`100%`** camera-shake refusal in **`< 9 ms`** on local CPU.
 
----
-
-> [!IMPORTANT]
-> ### Non-Negotiable Technical Boundaries & Disclosures
-> 1. **Relative Pixel Measurements Only:** All displacements, RMS amplitudes, and baselines are reported strictly in relative image pixels (`px`). Physical millimetre (`mm`) or velocity (`mm/s`) conversion requires rigid coplanar fiducial calibration; PhaseSight intentionally claims **no** ISO 10816/20816 severity classifications without external physical scaling.
-> 2. **Planar Translation Geometry:** Sub-pixel motion estimation relies on the Fourier shift theorem for 2D rigid in-plane translation. Out-of-plane rotation, perspective warping, zoom, optical parallax, and rolling-shutter artifacts are rejected by quality and texture gates.
-> 3. **Stationary Background Anchor Requirement:** Optical camera shake cancellation requires a rigid, static background anchor located at approximately the same optical depth as the target region of interest (ROI).
-> 4. **Statistical Anomaly Screening vs. Diagnostic Teardown:** Status determinations (`Normal`, `Review`, `Low Confidence`) reflect non-parametric statistical deviation ($Z_{\text{robust}} > 3.0$) against established healthy baselines. They indicate that vibration characteristics have significantly altered; they do not infer specific bearing raceway defects, gear tooth pitting, or predict Remaining Useful Life (RUL).
-> 5. **Separation of Measurement and Magnification:** Riesz video motion magnification operates strictly as an optional human visual verification aid; magnified pixels never feed into the numerical alerting or baseline assessment pipeline.
+<p align="center">
+  <img src="reports/e2e_screenshots/12_landing_guided_demos_orbit.png" alt="PhaseSight Workstation Guided Screening Demos, Oscilloscope, Welch PSD, and 2D Rotor Orbit" width="49%" />
+  <img src="reports/e2e_screenshots/10_flagship_demo_magnifier.png" alt="PhaseSight Shaft Misalignment Executive Verdict and Quarantined 20x Mode-Shape Loop" width="49%" />
+</p>
 
 ---
 
-## Quickstart & Launch Options
+## System Architecture & Codebase Map
 
-### 1. Unified Precision Workstation (Next.js + FastAPI)
-Launch the complete modern stack (FastAPI backend on port 8000 and Next.js workstation on port 3000) with one command:
-```bash
-./scripts/dev.sh
-```
-Open **[http://localhost:3000](http://localhost:3000)** in your browser to access the "Spectral Observatory" workstation.
-
-### 2. Automated Test Suite (139 Passing Tests)
-Run the full pytest suite verifying the scientific core, monitoring engine, and REST/WebSocket backend:
-```bash
-.venv/bin/python -m pytest tests/ -q
-```
-
-### 3. Live End-to-End Verification Scripts
-Verify continuous streaming, pacing, baseline building, and review evaluation:
-```bash
-# Verify backend WebSocket & REST pipelines
-.venv/bin/python scripts/test_live_e2e.py
-
-# Verify browser UI, getUserMedia webcam streaming, /target calibrator, and screenshot captures
-.venv/bin/python scripts/test_browser_ui.py
-```
-
----
-
-## Sampling Rate & Nyquist Feasibility Matrix
-
-The fundamental physical constraint of optical vibration monitoring is the Shannon-Nyquist sampling theorem ($f_{\text{Nyquist}} = f_s / 2$). In `phasesight/analysis.py`, PhaseSight enforces a default analytical upper cutoff ($f_{\text{usable}} = 0.90 \times f_{\text{Nyquist}}$, capped at $0.95 \times f_{\text{Nyquist}}$) to prevent high-frequency aliasing and roll-off distortion.
-
-| Camera / Source Class | Sampling Rate ($f_s$) | Nyquist Limit ($f_{\text{Nyquist}}$) | `0.90×` Cutoff | Measurable Machinery & Screening Scope |
-|---|---|---|---|---|
-| **Standard USB Webcam** | 15–30 FPS | 7.5–15.0 Hz | 6.75–13.5 Hz | Low-speed machinery: Agitators, clarifiers, conveyor drives, structural building/bridge sway, cooling tower fans (<750 RPM 1X). |
-| **Industrial / 60 FPS Webcam** | 60 FPS | 30.0 Hz | 27.0 Hz | Standard industrial electric motors (1X unbalance up to ~1,440 RPM / ~24 Hz, centrifugal pumps, gearboxes safely below Nyquist). |
-| **High-Rate Machine Vision** | 120–240 FPS | 60.0–120.0 Hz | 54.0–108.0 Hz | 2-pole 3600 RPM motors (60 Hz 1X) & 2X harmonics up to ~100 Hz (3000 RPM), high-speed blower fans, positive displacement compressors. |
-| **High-Speed Sensor Video** *(e.g. Mendeley Rotor Benchmark)* | 500 FPS | 250.0 Hz | 225.0 Hz | Rotor test rigs, turbomachinery unbalance dynamics ($1000\text{--}3000\text{ RPM}$, $1\text{X} \approx 16.5\text{--}50\text{ Hz}$), blade pass fundamentals, harmonics through $4\text{X}$. |
-
----
-
-## System Architecture
+PhaseSight strictly separates **measurement physics** (`phasesight/`), **abstain-first local AI** (`phasesight/ml/`), and **quarantined visual mode-shape rendering** (`phasesight/magnifier.py`) behind a FastAPI REST/WebSocket API (`backend/`) and a Next.js 16 TypeScript workstation (`frontend/`).
 
 ```mermaid
-flowchart TD
-    subgraph Capture["1. Ingestion & Optical Capture"]
-        W["Browser Webcam\n(getUserMedia)"] -->|Binary `<dIHHHHI` WS| B_IN["FastAPI Ingest WS\n(/ws/v1/sessions/.../ingest)"]
-        V["Recorded Video\n(MP4 / AVI / Presets)"] -->|Paced Replay Adapter| ENG["Monitoring Session\n(Thread-Safe Lock)"]
-        B_IN --> ENG
-    end
-
-    subgraph Core["2. Scientific Tracking & Signal Engine"]
-        ENG --> TRK["PhaseCorrelationTracker\n(Patch-Direct Fourier Shift)"]
-        TRK --> DIF["Differential Motion:\nd_rel(t) = d_tgt(t) - d_anc(t)"]
-        DIF --> BUF["Thread-Safe Circular Welch Buffer\n(512-sample Capacity)"]
-        BUF --> WELCH["Rolling Welch PSD\n(Hanning Window, Linear Detrend)"]
-        WELCH --> GATE["Signal Quality & Contamination Gate\n(Condition A & Secondary Peak B)"]
-    end
-
-    subgraph Baselining["3. Non-Parametric Baselining & Screening"]
-        GATE --> B_CALC["Median + Scaled MAD\n(N >= 3 Quorum, zero-MAD eps)"]
-        B_CALC --> Z_SCORE["Robust Z-Score Assessment:\nz = |x - median| / (1.4826*MAD + eps)"]
-        Z_SCORE --> STATUS["Status: NORMAL / REVIEW / LOW_CONFIDENCE"]
-    end
-
-    subgraph Storage["4. ACID Persistence"]
-        STATUS --> SQL["SQLite Storage (phasesight.db):\nAssets, Baselines, Runs, Reviews"]
-        STATUS --> NPZ["Compressed NPZ:\nRaw Timestamps, Displacements & PSD Arrays"]
-    end
-
-    subgraph Presentation["5. Next.js Precision Workstation"]
-        SQL <--> REST["FastAPI REST Routes:\n/assets, /runs, /baselines, /videos"]
-        ENG -->|Telemetry JSON WS| WS_OUT["WebSocket Telemetry Stream"]
-        REST --> UI_VIEWS["Next.js Instrument Views"]
-        WS_OUT --> UI_VIEWS
-        UI_VIEWS --> OSC["HTML5 Canvas Dual Oscilloscope\n(60 FPS RequestAnimationFrame)"]
-        UI_VIEWS --> SPEC["SVG Welch Spectrum Plot\n(1X/2X Pins, Baseline Overlay)"]
-        UI_VIEWS --> MODAL["Session Report Modal\n(Audited Timebase & Disclosures)"]
-    end
+flowchart LR
+    V["Camera / RTSP / Recorded Video"] --> T["Guizar-Sicairos upsampled_zncc\n+ Static Anchor Subtraction"]
+    T --> G["Texture + Anchor Contamination Gate\n(Contaminated Axes Blocked Before AI)"]
+    G --> S["Welch PSD & Nyquist Gate\n(Usable Band ≤ 0.45 × FPS)"]
+    S --> B["Median ± MAD Statistical Baseline\n(N ≥ 3 Healthy Runs)"]
+    B --> ML["Baseline-Relative ΔOrder SoftVotingEnsemble\n+ kNN OOD / Positive-Elevation Gates"]
+    T -. "Quarantined Visual Loop Only\n(≤ 0.43 × FPS · Never Alters Metrics)" .-> M["Laplacian Bandpass Magnifier\n(phasesight/magnifier.py)"]
+    ML --> UI["Next.js 16 Spectral Observatory\n& Printable PDF Audit Sheet"]
+    M --> UI
 ```
+
+| Layer | Key Modules & Responsibility |
+|---|---|
+| **Optical & Signal Core** | [`phasesight/tracker.py`](phasesight/tracker.py) (`PhaseCorrelationTracker`: Guizar-Sicairos `upsampled_zncc` + texture/response gates), [`phasesight/analysis.py`](phasesight/analysis.py) (Welch PSD, quadratic peak interpolation, common-mode anchor check, `min_rms_px=0.015` signal quality), [`phasesight/baseline.py`](phasesight/baseline.py) (median + scaled MAD repeatability & change Z-scores), [`phasesight/storage.py`](phasesight/storage.py) (SQLite WAL + compressed `.npz` run arrays), [`phasesight/cli.py`](phasesight/cli.py) (headless `inspect`, `compare`, `validate`, `validate-matrix`). |
+| **Local ML & Triage** | [`phasesight/ml/features.py`](phasesight/ml/features.py) (`check_ml_observability`, `TIER_2X`/`TIER_3X`/`TIER_4X` thresholds `2.3×`/`3.3×`/`4.3×`, transfer-invariant `ΔOrder` feature extractor), [`phasesight/ml/inference.py`](phasesight/ml/inference.py) (`SoftVotingEnsemble` lazy CPU loader, 6-state triage machine, kNN/margin/positive-elevation/broadband guardrails), [`phasesight/ml/ollama_triage.py`](phasesight/ml/ollama_triage.py) (optional local Ollama natural-language summary with deterministic fallback). |
+| **Quarantined Magnifier** | [`phasesight/magnifier.py`](phasesight/magnifier.py) (streaming anchor-stabilized Y-channel 3-level Laplacian bandpass magnifier, soft `tanh` clamp, side-by-side WebP output; strictly isolated from tracking/PSD/ML arrays; caps `max_frames=90`, `max_dim=192` under hosted `PHASESIGHT_HOSTED_DEMO=true`). |
+| **Live Stream Engine** | [`phasesight/capture.py`](phasesight/capture.py) (`perf_counter` jitter/drop monitor), [`phasesight/monitoring/`](phasesight/monitoring/) (`ring_buffer.py`, `rolling_analysis.py`, `replay_adapter.py`, `rtsp_adapter.py`, `session.py`). |
+| **FastAPI Backend** | [`backend/main.py`](backend/main.py), [`backend/routes/`](backend/routes/) (`assets.py`, `baselines.py`, `runs.py` including `POST /api/v1/runs/analyze-demo-preset`, `diagnostics.py` including `/evaluate`, `/evaluate-live`, `/magnify`, `/model-card`, `sessions.py`, `videos.py`, `health.py`), [`backend/ws.py`](backend/ws.py) (binary webcam ingest + live telemetry WebSockets). |
+| **Next.js 16 Workstation** | [`frontend/src/app/page.tsx`](frontend/src/app/page.tsx) (4-tab workstation: `Live Monitor`, `Batch Inspect`, `Assets & History`, `Optical Target` at `/target`), [`DiagnosticPanel.tsx`](frontend/src/components/DiagnosticPanel.tsx), [`OrbitPlot.tsx`](frontend/src/components/OrbitPlot.tsx), [`SpectrumPlot.tsx`](frontend/src/components/SpectrumPlot.tsx), [`OscilloscopeCanvas.tsx`](frontend/src/components/OscilloscopeCanvas.tsx), [`MotionMagnifierCard.tsx`](frontend/src/components/MotionMagnifierCard.tsx). |
+| **Audits & Training** | [`tools/ml_audit/`](tools/ml_audit/) (`experiment0_optical_honesty.py`, `benchmark_subpixel_estimators.py`, `train_fault_ranker.py`, `experiment2c_qasim_cold_eval.py`, `experiment3_optical_ml_audit.py`, `generate_charts.py`) and [`notebooks/train_phasesight_ml.ipynb`](notebooks/train_phasesight_ml.ipynb). |
 
 ---
 
-## Verified E2E Workflow Verification & Screenshots
+## Core Engineering Contributions & Empirical Benchmarks
 
-The complete workstation has been verified under real browser automation using Playwright (`scripts/test_browser_ui.py`) with Chromium fake-camera devices, zero uncaught page errors, and zero HTTP 500 responses:
+### 1. Eliminating 8-Bit Sub-Pixel Harmonic Distortion (`upsampled_zncc`)
 
-| Workflow View | Screenshot | Verified Functionality |
+Standard DFT phase-whitening (`subpixel_method="phase_correlate"`) weights high-frequency 8-bit quantization noise equally with signal texture, injecting **10%–23% fake 2X/3X pixel-locking harmonics** at small displacements (`16/30` Experiment 0A pass; `2/10` on realistic `uint8 + σ=0.5`).
+
+Upgrading `PhaseCorrelationTracker` ([`phasesight/tracker.py`](phasesight/tracker.py)) to **two-stage Guizar-Sicairos DFT-upsampled Zero-Mean Normalized Cross-Correlation (`upsample_factor=100`)** alongside a `min_rms_px=0.015` codec-ripple floor ([`phasesight/analysis.py`](phasesight/analysis.py)):
+- Achieves **`30/30` Experiment 0A pass** (`10/10` on `uint8 + σ=0.5`), cutting RMSE **`23.6×–41.5×`** (`0.0029 px` @ `0.10 px`, `0.0045 px` @ `1.00 px`) and holding spurious 2X/3X harmonics **`<= 1.26%`** for all `A >= 0.10 px`.
+- Recovers **`0.993–1.000`** (`1000 RPM: 0.9931`, `2000 RPM: 0.9996`) and **`0.859`** (`3000 RPM`, up from `0.637`; `Unb3 Target_C: 0.342 → 0.998`) Velocity PSD cosine similarity against paired **1,000 Hz eddy-current probes** in the Kang 500 FPS industrial rotor benchmark ([reports/ml_audit/SUBPIXEL_UPGRADE_COMPARISON.md](reports/ml_audit/SUBPIXEL_UPGRADE_COMPARISON.md)).
+
+<p align="center">
+  <img src="reports/figures/fig1_subpixel_harmonic_fix.png" alt="Experiment 0A Sub-Pixel Tracking RMSE and Spurious Harmonic Reduction" width="96%" />
+</p>
+<p align="center">
+  <img src="reports/figures/fig3_optical_sensor_agreement.png" alt="Experiment 0B/0C Optical vs 1000 Hz Eddy-Current Probe Agreement" width="84%" />
+</p>
+
+### 2. Three-Machine Transfer-Invariant Baseline-Relative `ΔOrder` ML (`phasesight/ml/`)
+
+Raw spectra encode rig gain, lens focal length, and bearing stiffness—causing standalone models trained on one rig to collapse when transferred zero-shot. [`phasesight/ml/features.py`](phasesight/ml/features.py) computes noise-floor-clamped harmonic changes (`Δ1X`, `Δ2X`, `Δ2X − Δ1X`, `ΔSub`, `ΔHalf`, `ΔBroadband`, plus `Δ3X`, `elevated_harmonic_count`, `Δ4X` as Nyquist bandwidth unlocks) relative to the same machine's healthy reference spectrum, paired with a **`5096.51 KB` local `SoftVotingEnsemble` (`RBF-SVM` + `ShallowLightGBM`)** ([models/phasesight_fault_ranker.joblib](models/phasesight_fault_ranker.joblib), `4.6–8.5 ms`/sample CPU).
+
+#### Headline Cross-Machine Benchmark (All 3 Independent Physical Rigs)
+
+| Machine & Dataset | Transfer / Split Setting | Sample Scope | `SoftVotingEnsemble` (`ΔOrder`) | Deterministic `PhysicsRule` (`ΔOrder`) | Standalone Baseline (No Baseline) | Notes & Source |
+|---|---|---|---|---|---|---|
+| **Machine 1: MAFAULDA** (`50 kHz`, SpectraQuest) | Within-rig Speed CV & Severity CV (49 speeds) | `n = 4,986` (`831` runs) | **0.813 / 0.812 Macro-F1** | `0.676 Macro-F1` | `0.764 / 0.773` (within-rig) | [model_card.json](models/model_card.json) |
+| **Machine 2: Brito et al. V3** (`25 kHz`, 5 rigs/class) | Zero-shot `MAFAULDA → Brito` (unbalance / misalignment) | `n = 4,200` | **0.999 Macro-F1** | `0.989 Macro-F1` | **0.336 Macro-F1** (`Ensemble`) | [model_card.json](models/model_card.json) |
+| **Machine 2 → Machine 1** (`Brito → MAFAULDA`) | Reverse zero-shot transfer | `n = 4,986` | **0.774 Macro-F1** (`0.776 LightGBM`) | `0.676 Macro-F1` | **0.513 Macro-F1** (`Ensemble`) | [model_card.json](models/model_card.json) |
+| **Machine 2: Brito V3 LOOCV** (`n = 5` rigs/class) | Leave-one-installation-out (unbal. / misalign. / loose.) | `6,300` ch · `15` rigs | **1.000 Inst F1** (`0.855 ch`) | `0.556 Inst F1` (`0.618 ch`) | **1.000 Inst F1** (`0.853 ch`) | [model_card.json](models/model_card.json) |
+| **Machine 3: Qasim & Almubarak 2026** (`25.6 kHz`, KFUPM) — **`TIER_2X`** | **Cold external test** (`600/900/1200 RPM`, **0 tuning**) | `9,504` windows (`3,545` files) | **0.963 Macro-F1** (**1.000** run F1) | `0.956 Macro-F1` | **0.630 Macro-F1** (`Ratio Rule`*) | [EXPERIMENT2C](reports/ml_audit/EXPERIMENT2C_QASIM_REPORT.md) |
+| **Machine 3: Qasim 2026** — **`TIER_3X`** | **Cold external test** (`600/900/1200 RPM`, **0 tuning**) | `9,504` windows | **0.983 Macro-F1** (**1.000** run F1) | `0.951 Macro-F1` | **0.630 Macro-F1** (`Ratio Rule`*) | [EXPERIMENT2C](reports/ml_audit/EXPERIMENT2C_QASIM_REPORT.md) |
+| **Machine 3: Qasim 2026** — **`TIER_4X`** | **Cold external test** (`600/900/1200 RPM`, **0 tuning**) | `9,504` windows | **0.987 Macro-F1** (**1.000** run F1) | `0.955 Macro-F1` | **0.630 Macro-F1** (`Ratio Rule`*) | [EXPERIMENT2C](reports/ml_audit/EXPERIMENT2C_QASIM_REPORT.md) |
+
+> **Explicit Benchmark Disclosures:**
+> 1. **`TIER_3X` Raw 3-Class Looseness Drift (`0.812` Raw 3-Class Acc):** On cold Qasim 2026 (`n = 9,504`), raw 3-class argmax at `TIER_3X` predicted `looseness` on `1,566 / 4,800` `900 RPM` unbalance windows because spectral leakage raised `elevated_harmonic_count` and `ΔHalf`. Both **`TIER_2X` (`0.963`)** and **`TIER_4X` (`0.948` 3-class / `0.987` 2-class)** resolve this cleanly once `Δ4X` is observable.
+> 2. **Qasim Standalone Comparator:** Because full `MAFAULDA` and `Brito V3` parquets reside in Google Colab cache rather than the local checkout, the Qasim cold test evaluated the deterministic `Standalone Ratio Rule` (`0.630` Macro-F1, no baseline) locally instead of retraining a `Standalone SoftVotingEnsemble` (pending full Colab standalone ensemble evaluation; Colab `MAFAULDA → Brito` standalone ensemble transfer was `0.336`).
+
+<p align="center">
+  <img src="reports/figures/fig2_cross_rig_transfer_ablation.png" alt="Cross-Rig Zero-Shot Fault Transfer Ablation Across All 3 Physical Machines" width="90%" />
+</p>
+
+### 3. Abstain-First Responsible AI & Optical Honesty Gates
+
+[`phasesight/ml/inference.py`](phasesight/ml/inference.py) strictly separates **optical measurement validity** from **hypothetical mechanism probabilities**, emitting six explicit terminal states:
+- **`CANDIDATE_MECHANISMS`**, **`MECHANISM_UNCERTAIN`**, **`UNKNOWN_FAULT_PATTERN`**, **`WITHIN_BASELINE`**, **`OUTSIDE_ENVELOPE`**, and **`MEASUREMENT_REJECTED`**.
+- **DEF-01 Anchor Contamination Gate (`100%` Rejection):** Blocks `9/9` bedplate-coupled Kang rotor conditions and `data/portable/camera_only.mp4` tripod-shake clips in `< 0.4 ms` before ML inference executes ([EXPERIMENT3_OPTICAL_ML_REPORT.md](reports/ml_audit/EXPERIMENT3_OPTICAL_ML_REPORT.md)).
+- **Positive-Elevation & Domain Boundaries:** Rejects forced extrapolation on negative/sub-noise shifts (`no_positive_order_elevation`), prevents broadband false-abstention on dominant `+15.7 dB` 2X faults, retains **`99.6%`** of in-distribution faults (`100.0%` retained accuracy at `TIER_2X`), and surfaces honest all-tier bearing OOD limits (**`30.3%`** TIER_2X → **`38.6%`** TIER_3X → **`47.2%`** TIER_4X) inside the interactive **`Model Card & Benchmarks`** modal.
+
+<p align="center">
+  <img src="reports/e2e_screenshots/11_camera_shake_refusal.png" alt="PhaseSight Camera-Shake Safety Gate Refusal" width="49%" />
+  <img src="reports/e2e_screenshots/09_model_card_modal.png" alt="PhaseSight Model Card and All-Tier OOD Benchmarks Modal" width="49%" />
+</p>
+
+---
+
+## Honest Scope: PhaseSight vs. Contact Piezoelectric Accelerometers
+
+| Dimension | **PhaseSight (Optical Camera + Local AI)** | **Industrial Accelerometer (ISO 20816-3)** |
 |---|---|---|
-| **1. Live Monitor (Active Tracking)** | ![01_live_monitor_active](reports/e2e_screenshots/01_live_monitor_active.png) | 500 FPS Mendeley Rotor replay (`rotor_1000rpm_unb1`), Welch warm-up buffer progress, active state, live oscilloscope, 16.5 Hz 1X spectral peak. |
-| **2. Inspection Run Report Modal** | ![02_session_report_modal](reports/e2e_screenshots/02_session_report_modal.png) | Monotonic duration audit, non-zero measured FPS, X/Y RMS amplitudes, prominence (dB), harmonic ratios, timebase source disclosures. |
-| **3. Batch & Benchmark Inspector** | ![03_batch_inspect](reports/e2e_screenshots/03_batch_inspect.png) | Offline video processing on `portable_baseline`, Nyquist limits, Welch PSD plot with logarithmic scaling, temporal stability metrics. |
-| **4. Machine Assets & History Drawer** | ![04_assets_history](reports/e2e_screenshots/04_assets_history.png) | Asset catalog, statistical baseline summary with scaled MAD tolerances, historical run table, interactive run inspector drawer. |
+| **Frequency Bandwidth** | `0.5 Hz` up to **`0.45 × FPS`** (`27 Hz` @ 60 FPS, `225 Hz` @ 500 FPS) | `10 Hz – 10,000+ Hz` (IEPE/MEMS) |
+| **Low-Frequency Motion (`0.5–10 Hz`)** | **High SNR** — measures sub-pixel displacement directly (`0.0029 px` RMSE) | Piezoelectric roll-off; double integration amplifies noise |
+| **Access & Safety** | **Zero contact** — works across safety guards, hot casings, or light structures | Requires stud, epoxy, or magnetic mounting |
+| **Target Faults Covered** | **1X–4X shaft faults** (`unbalance`, `misalignment`, `looseness` at `TIER_3X`/`TIER_4X`) | Full ISO severity + high-frequency **bearing spalling & gear mesh** |
+| **Rolling-Element Bearings** | **Explicitly excluded** — guarded via `UNKNOWN_FAULT_PATTERN` OOD gate | Primary diagnostic instrument (envelope/ultrasonic spectrum) |
+| **Units & Calibration** | Native relative pixels (`px`), or co-planar fiducial `mm` / `mm/s` via `/target` | Certified absolute RMS velocity (`mm/s`) / acceleration (`g`) |
 
 ---
 
-## Directory Structure
+## Workstation Features & Quarantined Mode-Shape Visualization
 
-```
-PhaseSight_Validation_Kit/
-├── backend/                       # FastAPI REST API & WebSocket Services
-│   ├── main.py                    # App entrypoint, CORS, exception handlers
-│   ├── manager.py                 # Thread-safe MonitoringManager, session lifecycle
-│   ├── presets.py                 # Allowlisted video presets discovery
-│   ├── schemas.py                 # Pydantic v2 schemas, NaN/Inf sanitization
-│   ├── ws.py                      # Binary ROI ingest & JSON telemetry WebSocket endpoints
-│   └── routes/                    # REST modular route controllers
-│       ├── assets.py              # Equipment catalog & baseline management
-│       ├── baselines.py           # Statistical baseline calculation & quorum checks
-│       ├── health.py              # System health, memory, active session status
-│       ├── runs.py                # Inspection run queries, NPZ loading, batch analysis
-│       ├── sessions.py            # Monitoring session start, stop, recalibrate, MJPEG
-│       └── videos.py              # Video preview frame extraction, ROI texture verification
-├── frontend/                      # Next.js 16 Precision Workstation Frontend
-│   ├── src/
-│   │   ├── app/                   # App Router layout, workstation page & /target bench
-│   │   │   ├── page.tsx           # Main Precision Workstation shell
-│   │   │   └── target/page.tsx    # Dark-ground anti-overexposure optical calibrator (/target)
-│   │   ├── components/            # Precision instrument components
-│   │   │   ├── AppShell.tsx       # Header, navigation, asset selector, health badge
-│   │   │   ├── AssetsHistoryView.tsx # Asset catalog, baseline wizard, run inspector
-│   │   │   ├── BatchInspectView.tsx  # Offline batch video processing & benchmark suite
-│   │   │   ├── LiveMonitorView.tsx   # Live camera/replay monitor, controls, telemetry
-│   │   │   ├── OscilloscopeCanvas.tsx# 60 FPS HTML5 canvas oscilloscope with split mode
-│   │   │   ├── RoiInteractiveCanvas.tsx # Interactive ROI bounding box editor with live texture std
-│   │   │   ├── SessionReportModal.tsx# Formatted ISO inspection report with disclosures
-│   │   │   └── SpectrumPlot.tsx   # SVG Welch power spectrum with 1X/2X callouts
-│   │   └── lib/                   # API clients, WebSocket hooks, WebRTC/webcam streamers
-│   │       ├── api.ts             # Typed REST API client
-│   │       ├── config.ts          # API/WS base URL configuration
-│   │       ├── types.ts           # Shared TypeScript domain contracts
-│   │       ├── useTelemetrySocket.ts # WebSocket telemetry receiver & normalizer
-│   │       └── webcamStreamer.ts  # getUserMedia capture & binary `<dIHHHHI` sender
-├── phasesight/                    # Core Python Scientific Engine
-│   ├── tracker.py                 # PhaseCorrelationTracker, ROI validation, texture std check
-│   ├── analysis.py                # Welch PSD, quadratic peak interpolation, contamination checks
-│   ├── baseline.py                # Median + MAD calculation, robust Z-score evaluation
-│   ├── storage.py                 # SQLite storage engine, ACID transactions, NPZ arrays
-│   ├── capture.py                 # Video capture, mock capture, frame-rate jitter metrics
-│   ├── video.py                   # High-performance video decoding & frame iteration
-│   └── monitoring/                # Continuous Monitoring Subsystem
-│       ├── session.py             # MonitoringSession orchestration, report persistence
-│       ├── ring_buffer.py         # Thread-safe ring buffer for streaming samples
-│       ├── rolling_analysis.py    # Rolling Welch analysis, timing & WARMING_UP gating
-│       └── replay_adapter.py      # PacedVideoReplayAdapter for real-time video playback
-├── docs/                          # Technical reports, architecture spec & Round 3 PDF
-├── scripts/
-│   ├── dev.sh                     # Unified local development launcher
-│   ├── reset_demo_db.py           # Clean Round 3 demo asset & baseline seeder
-│   ├── build_round3_pdf.py        # Headless Chromium PDF submission report generator
-│   ├── test_live_e2e.py           # Comprehensive backend REST & WebSocket verification
-│   └── test_browser_ui.py         # Playwright Chromium headless UI verification
-├── tests/                         # 139 Automated Pytest Tests across 10 modules
-└── reports/e2e_screenshots/       # Automated browser verification screenshot captures
-```
+- **Quarantined Motion Magnifier ([`phasesight/magnifier.py`](phasesight/magnifier.py)):** Renders anchor-stabilized Y-channel 3-level Laplacian-pyramid bandpass WebP comparisons (`1X`–`4X`, soft `tanh` clipping) bounded by `max_freq <= 0.43 * fps`. Under `PHASESIGHT_HOSTED_DEMO=true`, frame-by-frame crop streaming caps (`max_frames=90`, `max_dim=192`) keep sequential backend peak RSS at **`419.7 MB`** (`> 92 MB` below Render Free's `512 MB` limit). Never feeds into measurement arrays.
+- **1-Click Guided Demos & 2D Rotor Orbit (`Batch Inspect`):** Provisions clean demo assets & baselines automatically for Case 1 (`Shaft Misalignment` `+15.7 dB` 2X + 20x WebP loop), Case 2 (`Camera-Shake Refusal`), and Case 3 (`500 FPS Industrial Rotor`), paired with a synchronized `ΔX` vs `ΔY` rotor orbit plot.
+- **Live Webcam (`getUserMedia`) & RTSP Streams (`Live Monitor`):** Real-time WebSocket binary ingest (`/ws/v1/sessions/{id}/ingest` + `/telemetry`), interactive canvas ROI drawing, rolling Welch PSDs, and immutable session saving into SQLite/NPZ.
+- **Co-Planar Optical Calibrator ([`/target`](frontend/src/app/target/page.tsx)) & Printable Audit Sheets:** Fiducial target generator + 2-point pixel-to-mm scale calibrator unlocking `mm` (`µm`) and `mm/s` estimates, plus print-ready light-theme inspection PDF sheets ([`printReport.ts`](frontend/src/lib/printReport.ts)).
 
 ---
 
-## Technical References
+## Quickstart & Deployment
 
-1. Wadhwa, N., Rubinstein, M., Durand, F. and Freeman, W. T. (2013). *"Phase-Based Video Motion Processing."* ACM Transactions on Graphics, 32(4), Article 80.
-2. OpenCV Documentation (4.x). *"Motion Analysis and Object Tracking: phaseCorrelate."* [https://docs.opencv.org/4.x/d7/df3/group__imgproc__motion.html](https://docs.opencv.org/4.x/d7/df3/group__imgproc__motion.html)
-3. SciPy Documentation. *"scipy.signal.welch: Power spectral density using Welch's method."* [https://docs.scipy.org/doc/scipy/reference/generated/scipy.signal.welch.html](https://docs.scipy.org/doc/scipy/reference/generated/scipy.signal.welch.html)
-4. Mendeley High-Speed Rotor Video Dataset. [https://data.mendeley.com/datasets/47y7rwc2yg/1](https://data.mendeley.com/datasets/47y7rwc2yg/1) (DOI: 10.17632/47y7rwc2yg.1)
-
----
-
-## License & Setup
-MIT License. Developed for the **Prasunex Innovathon 2026 (Round 3)**.
+### 1. One-Command Docker Stack (Recommended)
 ```bash
 git clone https://github.com/Kartikey-97/PhaseSight.git
 cd PhaseSight
+docker compose up --build
+```
+- Workstation UI: **[http://localhost:3000](http://localhost:3000)**
+- FastAPI Backend & OpenAPI Docs: **[http://localhost:8000/docs](http://localhost:8000/docs)**
 
+### 2. Local Python (`>=3.11`) + Next.js Workstation (`Node >=20`)
+```bash
 python3 -m venv .venv
 source .venv/bin/activate
-python -m pip install --upgrade pip
-python -m pip install -e '.[dev]'
+pip install --upgrade pip
+pip install -e ".[dev,backend]"
+
+cd frontend && npm ci && cd ..
+./scripts/dev.sh
 ```
 
----
-
-## Command-Line Interface (CLI) Reference
-
-PhaseSight provides 9 unified CLI subcommands covering validation, synthetic generation, video inspection, comparison, statistical baseline screening, local storage, and live capture.
-
-### 1. `phasesight validate`
-Executes deterministic validation suites and exports machine-readable JSON reports.
+### 3. Headless CLI Inspection + AI Mechanism Screening
 ```bash
-# Run full Proposal Page 5 matrix (Protocols T1 through T6)
-phasesight validate --json data/validation_results.json
-
-# Run a specific protocol (e.g. T3 Camera Shake Cancellation)
-phasesight validate --test T3 --json data/t3.json
-
-# Run legacy 4-case synthetic validation suite
-phasesight validate --legacy --json data/legacy_results.json
-```
-
-### 2. `phasesight inspect`
-Measures target-minus-anchor relative vibration from a video clip.
-```bash
-phasesight inspect data/portable/baseline.mp4 \
+MPLCONFIGDIR=/tmp .venv/bin/python -m phasesight.cli inspect data/portable/changed.mp4 \
+  --baseline-video data/portable/baseline.mp4 \
   --target 360,110,160,160 \
   --anchor 60,100,160,160 \
-  --out output/baseline \
-  --min-frequency 1.0 --max-frequency 20.0 --nperseg 256
-```
-*Outputs:* `*_motion.csv` (time series), `*_spectrum.png` (plot), `*_summary.json` (features & quality).
-
-### 3. `phasesight compare`
-Compares two inspection summaries using baseline comparison rules.
-```bash
-phasesight compare data/portable/out_baseline/baseline_summary.json \
-  data/portable/out_changed/changed_summary.json \
-  --axis x --out output/compare.json
+  --rpm 510 \
+  --mm-per-px 0.05 \
+  --out output/inspect_report.json
 ```
 
-### 4. `phasesight build-baseline`
-Aggregates $\ge 3$ healthy inspection runs into an immutable statistical `BaselineRecord` using Median and scaled MAD ($1.4826 \times \text{MAD} + \epsilon$).
-```bash
-phasesight build-baseline run1.json run2.json run3.json \
-  --asset-id "pump_101" --out baseline_pump.json
-```
-
-### 5. `phasesight assess`
-Screens an inspection summary against a statistical baseline with confidence and review gates.
-```bash
-phasesight assess current_summary.json baseline_pump.json \
-  --axis x --threshold 3.0
-```
-
-### 6. `phasesight capture`
-Acquires fixed-duration live video clips with monotonic wall-clock timestamping and evaluates frame-rate stability.
-```bash
-# Physical camera capture (index 0)
-phasesight capture 0 --duration 5.0 --target-fps 30.0 --out output/webcam.mp4
-
-# Virtual deterministic mock capture for CI/CD
-phasesight capture mock:0 --duration 3.0 --target-fps 30.0 --out output/mock.mp4
-```
-
-### 7. `phasesight asset`
-Inspects and manages monitored equipment in the SQLite database.
-```bash
-# List all registered assets
-phasesight asset list
-
-# Create a new asset profile
-phasesight asset create "Cooling Fan 4" \
-  --target 200,150,120,120 --anchor 50,50,100,100 --fps 60.0 --rpm 1750.0
-
-# Display asset details and established baselines
-phasesight asset show ast_xxxxxx
-```
-
-### 8. `phasesight db-info`
-Displays storage diagnostics, schema version, and database statistics.
-```bash
-phasesight db-info
-```
-
-### 9. `phasesight generate-synthetic`
-Creates deterministic synthetic test clips with known sub-pixel motion, camera shake, flicker, and noise.
-```bash
-phasesight generate-synthetic data/generated/test.mp4 \
-  --frequency 8.5 --amplitude 0.35 --camera-shake 0.65 --noise 1.5 --seed 42
-```
-
-## Automated Test Suite
-
-PhaseSight features an automated test suite with **139 passing tests** across 10 modules:
-
-```bash
-.venv/bin/python -m pytest tests/ -v
-```
-
-| Test Module | Tests | Scope & Capabilities Verified |
-|---|---:|---|
-| `tests/test_tracker.py` | 19 | Sub-pixel phase correlation, patch-direct tracker (`from_patches`), anchor subtraction, reference patch immutability, ROI bounds, texture thresholding. |
-| `tests/test_analysis.py` | 22 | Welch PSD, quadratic peak interpolation, harmonic ratio, low-signal rejection, DEF-01 anchor contamination (Condition A & secondary peak B), timestamp monotonicity. |
-| `tests/test_video_pipeline.py` | 15 | End-to-end MP4 decode/encode round-trip, portable clip analysis, FPS override provenance, quality gating. |
-| `tests/test_baseline.py` | 23 | Multi-run aggregation, Median + MAD, scaled MAD ($1.4826 \times \text{MAD} + \epsilon$), robust z-scores, quorum rules, spatial ROI matching, `require_valid_axes` enforcement. |
-| `tests/test_storage.py` | 15 | SQLite schema migrations, foreign key cascades, thread-safe RLock, asset/baseline/run/review CRUD, compressed NPZ storage. |
-| `tests/test_capture.py` | 13 | Monotonic timing (`time.perf_counter()`), empirical FPS, timing jitter, dropped frame detection, `MockVideoCapture`, CLI capture. |
-| `tests/test_validation_suite.py` | 1 | 4-case legacy synthetic validation suite backward compatibility. |
-| `tests/test_validation_matrix.py` | 10 | Proposal Page 5 matrix (T1 through T6) and CLI validation flag integration. |
-| `tests/test_monitoring.py` | 11 | Thread-safe circular ring buffer, continuous monitoring engine, paced video replay adapter, rolling Welch warm-up & timing gates. |
-| `tests/test_api.py` | 10 | FastAPI REST service routes (`/health`, `/assets`, `/runs`, `/baselines`, `/videos`, `/sessions`), binary `<dIHHHHI` WebSocket ingest & telemetry, custom video upload, `browser_media_time` enforcement. |
-| **Total** | **139** | **100% Pass Rate across all modules with zero regressions.** |
+### 4. Hosted Demo Deploy Pack (Render Free `512 MB` + Vercel / HF Spaces)
+See [`docs/HOSTED_DEMO_DEPLOY.md`](docs/HOSTED_DEMO_DEPLOY.md), [`Dockerfile.render`](Dockerfile.render), [`render.yaml`](render.yaml), and [`deploy/hf_space/Dockerfile`](deploy/hf_space/Dockerfile).
 
 ---
 
-## Public Benchmark Datasets & Physical Testing
+## Verification & Reproducible Audit Scripts
 
-PhaseSight's software and numerical pipeline has been independently validated using deterministic synthetic scenes with exact mathematical ground truth. To evaluate physical cameras and physical machine vibration:
+```bash
+# Full backend & scientific test suite (171 tests)
+MPLCONFIGDIR=/tmp .venv/bin/python -m pytest tests/ -q
 
-1. **Mendeley High-Speed Rotor Video Dataset:**  
-   Synchronized 500 FPS video and 1 kHz eddy-current displacement sensor data of a rotating machine rig under healthy and unbalance conditions.  
-   *URL:* [https://data.mendeley.com/datasets/47y7rwc2yg/1](https://data.mendeley.com/datasets/47y7rwc2yg/1) (DOI: 10.17632/47y7rwc2yg.1)  
-   *Protocol:* Run `phasesight inspect <video.mp4> --fps 500.0` and compare computed Welch PSD against sensor CSV PSD.
-2. **DMD Lab Structural Motion Dataset:**  
-   240 FPS high-speed video of a vibrating laboratory structure with accelerometer ground truth.  
-   *URL:* [https://zenodo.org/records/18021913](https://zenodo.org/records/18021913)
-3. **MIT CSAIL Phase-Based Video Motion Processing:**  
-   Benchmark video sequences for sub-pixel motion extraction and phase processing.  
-   *URL:* [https://people.csail.mit.edu/nwadhwa/phase-video/](https://people.csail.mit.edu/nwadhwa/phase-video/)
+# Next.js production build & Playwright Chromium E2E verification (screenshots -> reports/e2e_screenshots/)
+cd frontend && npm run build && cd ..
+MPLCONFIGDIR=/tmp .venv/bin/python scripts/test_browser_ui.py
 
----
+# Regenerate dark-theme publication figures from verified audit JSONs
+MPLCONFIGDIR=/tmp .venv/bin/python tools/ml_audit/generate_charts.py
+```
 
-## Technical References
-
-1. Wadhwa, N., Rubinstein, M., Durand, F. and Freeman, W. T. (2013). *"Phase-Based Video Motion Processing."* ACM Transactions on Graphics, 32(4), Article 80.
-2. Wadhwa, N., Rubinstein, M., Durand, F. and Freeman, W. T. (2014). *"Riesz Pyramids for Fast Phase-Based Video Magnification."* IEEE Conference on Computer Vision and Pattern Recognition (CVPR).
-3. OpenCV Documentation (4.x). *"Motion Analysis and Object Tracking: phaseCorrelate."* https://docs.opencv.org/4.x/d7/df3/group__imgproc__motion.html
-4. SciPy Documentation. *"scipy.signal.welch: Power spectral density using Welch's method."* https://docs.scipy.org/doc/scipy/reference/generated/scipy.signal.welch.html
+| Script / Guide | Purpose |
+|---|---|
+| [`DEMO_GUIDE.md`](DEMO_GUIDE.md) | Step-by-step live workstation & CLI walkthrough |
+| [`tools/ml_audit/experiment0_optical_honesty.py`](tools/ml_audit/experiment0_optical_honesty.py) | Exp 0A/0B synthetic sub-pixel harmonic & Kang 500 FPS probe audit |
+| [`tools/ml_audit/benchmark_subpixel_estimators.py`](tools/ml_audit/benchmark_subpixel_estimators.py) | 3-way sub-pixel tracker comparison (`phase_correlate` vs `upsampled_zncc` vs `ic_lucas_kanade`) |
+| [`tools/ml_audit/train_fault_ranker.py`](tools/ml_audit/train_fault_ranker.py) | Leakage-free Exp 1/2/2B training & OOD calibration (`MAFAULDA` + `Brito V3`) |
+| [`tools/ml_audit/experiment2c_qasim_cold_eval.py`](tools/ml_audit/experiment2c_qasim_cold_eval.py) | Cold 3rd-machine Qasim 2026 validation (`600/900/1200 RPM`, `9,504` fault windows) |
+| [`tools/ml_audit/experiment3_optical_ml_audit.py`](tools/ml_audit/experiment3_optical_ml_audit.py) | Real optical video ML audit on Kang 500 FPS & `data/portable/` clips |
+| [`notebooks/train_phasesight_ml.ipynb`](notebooks/train_phasesight_ml.ipynb) | Reproducible Google Colab Pro training notebook using `phasesight/ml/features.py` |
+| [`docs/DEVPOST_SUBMISSION.md`](docs/DEVPOST_SUBMISSION.md) | Technical project summary, ablations, limits, and engineering challenges |
 
 ---
 
 ## License
-MIT License. Developed for the **Prasunex Innovathon 2026 (Round 3)**.
+
+MIT License — see [LICENSE](LICENSE).

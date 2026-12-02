@@ -2,7 +2,7 @@
 
 Provides O(1) circular motion buffering, online rolling Welch PSD analysis,
 thread-safe live session lifecycle orchestration, and paced video stream adapters.
-Zero-coupling with Streamlit, FastAPI, or Matplotlib.
+Zero-coupling with web UI frameworks, FastAPI, or Matplotlib.
 """
 
 from __future__ import annotations

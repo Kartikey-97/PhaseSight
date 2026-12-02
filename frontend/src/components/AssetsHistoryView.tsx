@@ -1,11 +1,12 @@
 "use client";
 
 import React, { useState, useEffect, useCallback } from "react";
-import type { Asset, BaselineSummary, RunItem } from "@/lib/types";
+import type { Asset, BaselineSummary, DiagnosticResult, RunItem } from "@/lib/types";
 import { api } from "@/lib/api";
 import { openPrintableInspectionReport } from "@/lib/printReport";
 import { OscilloscopeCanvas } from "./OscilloscopeCanvas";
 import { SpectrumPlot } from "./SpectrumPlot";
+import { DiagnosticPanel, type ReferenceRunOption } from "./DiagnosticPanel";
 import {
   Layers,
   Plus,
@@ -53,6 +54,14 @@ export const AssetsHistoryView: React.FC<AssetsHistoryViewProps> = ({
   const [isLoadingRun, setIsLoadingRun] = useState<boolean>(false);
   const [overlayRunId, setOverlayRunId] = useState<string>("");
   const [overlayRunDetail, setOverlayRunDetail] = useState<any | null>(null);
+
+  // Local AI Diagnostic Screening inside Run Inspector drawer
+  const [diagnosticResult, setDiagnosticResult] = useState<DiagnosticResult | null>(null);
+  const [isDiagnosing, setIsDiagnosing] = useState<boolean>(false);
+  const [diagError, setDiagError] = useState<string | null>(null);
+  const [diagRefRunId, setDiagRefRunId] = useState<string>("");
+  const [diagRpmOverride, setDiagRpmOverride] = useState<number | null>(null);
+  const [diagForceEval, setDiagForceEval] = useState<boolean>(false);
 
   // Create asset modal
   const [showCreateModal, setShowCreateModal] = useState<boolean>(false);
@@ -182,6 +191,11 @@ export const AssetsHistoryView: React.FC<AssetsHistoryViewProps> = ({
       setIsLoadingRun(true);
       const detail = await api.getRun(runId);
       setInspectedRun(detail);
+      setDiagnosticResult(null);
+      setDiagError(null);
+      setDiagRefRunId("");
+      setDiagRpmOverride(null);
+      setDiagForceEval(false);
 
       // Auto-select first baseline calibration run (excluding current run) if available
       const otherRuns = runs.filter((r) => r.run_id !== runId);
@@ -218,6 +232,31 @@ export const AssetsHistoryView: React.FC<AssetsHistoryViewProps> = ({
       cancelled = true;
     };
   }, [overlayRunId]);
+
+  const handleRunInspectorDiagnostics = useCallback(
+    async (opts?: { refId?: string; rpm?: number | null; force?: boolean }) => {
+      if (!inspectedRun?.run_id) return;
+      try {
+        setIsDiagnosing(true);
+        setDiagError(null);
+        const refId = opts?.refId !== undefined ? opts.refId : diagRefRunId;
+        const rpm = opts?.rpm !== undefined ? opts.rpm : diagRpmOverride;
+        const force = opts?.force !== undefined ? opts.force : diagForceEval;
+        const res = await api.evaluateDiagnostics({
+          run_id: inspectedRun.run_id,
+          baseline_run_id: refId || null,
+          nominal_rpm_override: rpm,
+          force_evaluate: force,
+        });
+        setDiagnosticResult(res);
+      } catch (err: any) {
+        setDiagError(err?.message || "Failed to evaluate local ML diagnostics");
+      } finally {
+        setIsDiagnosing(false);
+      }
+    },
+    [inspectedRun?.run_id, diagRefRunId, diagRpmOverride, diagForceEval],
+  );
 
   // Filter runs
   const filteredRuns = runs.filter((r) => {
@@ -709,7 +748,7 @@ export const AssetsHistoryView: React.FC<AssetsHistoryViewProps> = ({
               <button
                 type="button"
                 data-testid="btn-printable-inspector-report"
-                onClick={() => openPrintableInspectionReport(inspectedRun)}
+                onClick={() => openPrintableInspectionReport(inspectedRun, diagnosticResult)}
                 className="flex items-center gap-1.5 px-3 py-1.5 bg-[#22D3EE]/10 hover:bg-[#22D3EE]/20 border border-[#22D3EE]/40 text-[#22D3EE] rounded font-mono text-xs font-semibold transition"
               >
                 <Printer className="w-3.5 h-3.5" />
@@ -742,6 +781,10 @@ export const AssetsHistoryView: React.FC<AssetsHistoryViewProps> = ({
                     baseline_assessment:
                       inspectedRun.baseline_assessment ??
                       inspectedRun.summary?.baseline_assessment ??
+                      null,
+                    diagnostic_result:
+                      diagnosticResult ??
+                      inspectedRun.diagnostic_result ??
                       null,
                     summary: inspectedRun.summary ?? null,
                   };
@@ -871,6 +914,48 @@ export const AssetsHistoryView: React.FC<AssetsHistoryViewProps> = ({
               />
             </div>
           )}
+
+          {/* AI Fault-Mechanism Screening inside Run Inspector */}
+          <DiagnosticPanel
+            result={diagnosticResult}
+            isLoading={isDiagnosing}
+            errorMessage={diagError}
+            availableReferenceRuns={runs
+              .filter((r) => r.run_id !== inspectedRun.run_id)
+              .map((r): ReferenceRunOption => {
+                const isBsl = baselineSummary?.run_ids?.includes(r.run_id);
+                const xf = r.x_dominant_frequency_hz ?? r.x_frequency_hz ?? null;
+                return {
+                  run_id: r.run_id,
+                  label: `${isBsl ? "[BASELINE] " : ""}${r.run_id.slice(0, 14)} · ${xf != null ? `${xf.toFixed(2)} Hz` : r.status}`,
+                };
+              })}
+            selectedReferenceRunId={diagRefRunId}
+            onReferenceRunChange={(newRefId) => {
+              setDiagRefRunId(newRefId);
+              if (diagnosticResult) {
+                handleRunInspectorDiagnostics({ refId: newRefId });
+              }
+            }}
+            nominalRpmOverride={
+              diagRpmOverride ??
+              currentAsset?.nominal_speed_rpm ??
+              currentAsset?.nominal_rpm ??
+              activeAsset?.nominal_speed_rpm ??
+              activeAsset?.nominal_rpm ??
+              null
+            }
+            onNominalRpmOverrideChange={(rpm) => setDiagRpmOverride(rpm)}
+            forceEvaluate={diagForceEval}
+            onForceEvaluateChange={(force) => {
+              setDiagForceEval(force);
+              if (diagnosticResult) {
+                handleRunInspectorDiagnostics({ force });
+              }
+            }}
+            onRunEvaluate={() => handleRunInspectorDiagnostics()}
+            actionLabel="Run AI Mechanism Screening"
+          />
 
           {/* JSON Summary Dump */}
           <details className="text-xs font-mono bg-[#070A0F] border border-white/10 rounded p-3 text-slate-300">

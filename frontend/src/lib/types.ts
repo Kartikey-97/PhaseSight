@@ -204,6 +204,7 @@ export interface SessionReport {
     bandwidth_disclosure: string;
     screening_purpose_only: boolean;
   } | null;
+  diagnostic_result?: DiagnosticResult | null;
 }
 
 export interface RunItem {
@@ -246,6 +247,108 @@ export interface BaselineSummary {
   y_baseline?: BaselineAxisStats | null;
 }
 
+export type DiagnosticStatus =
+  | "MEASUREMENT_REJECTED"
+  | "OUTSIDE_ENVELOPE"
+  | "WITHIN_BASELINE"
+  | "UNKNOWN_FAULT_PATTERN"
+  | "MECHANISM_UNCERTAIN"
+  | "CANDIDATE_MECHANISMS";
+
+export interface DiagnosticPhysicalEvidence {
+  delta_1x_db?: number | null;
+  delta_2x_db?: number | null;
+  delta_3x_db?: number | null;
+  delta_4x_db?: number | null;
+  delta_sub_db?: number | null;
+  delta_half_orders_db?: number | null;
+  delta_broadband_db?: number | null;
+  delta_2x_minus_1x_db?: number | null;
+  delta_3x_minus_1x_db?: number | null;
+  elevated_harmonic_count?: number | null;
+  prominence_1x_db?: number | null;
+  refined_1x_hz?: number | null;
+  observability_tier?: "TIER_2X" | "TIER_3X" | "TIER_4X" | string | null;
+  axis_used?: string | null;
+  axis_anisotropy_ratio?: number | null;
+  anchor_status?: string | null;
+  nominal_rpm?: number | null;
+  f_usable_hz?: number | null;
+}
+
+export interface DiagnosticCandidateMechanism {
+  mechanism: string;
+  label: string;
+  probability: number;
+}
+
+export interface DiagnosticModelEvidence {
+  model_architecture: string;
+  model_source: string;
+  candidate_mechanisms: DiagnosticCandidateMechanism[];
+  abstention_label: string;
+  abstention_reason: string;
+  inference_ms: number;
+  knn_distance?: number | null;
+  scope_disclosure: string;
+}
+
+export interface DiagnosticResult {
+  status: DiagnosticStatus | string;
+  physical_evidence: DiagnosticPhysicalEvidence;
+  model_evidence: DiagnosticModelEvidence;
+  recommended_inspection: string;
+  run_id?: string | null;
+  reference_source?: string | null;
+  reference_id?: string | null;
+  baseline_status?: string | null;
+  forced_evaluation?: boolean;
+  baseline_z_scores?: Record<string, number> | null;
+}
+
+export interface ModelCardInfo {
+  schema_version?: string;
+  selected_model: string;
+  artifact_loaded: boolean;
+  model_source: string;
+  artifact_size_kb?: number | null;
+  supported_tiers?: string[];
+  cpu_latency_ms_per_sample?: Record<string, number>;
+  experiment_1_shootout?: any;
+  experiment_2_transfer_and_ood?: any;
+  experiment2c_qasim_cold?: any;
+  limitations?: string[];
+}
+
+export interface DiagnosticCopilotResponse {
+  available: boolean;
+  model: string;
+  ollama_url?: string;
+  answer: string;
+  deterministic_fallback?: string;
+  detail?: string;
+}
+
+export type DemoPresetId =
+  | "misalignment_fault"
+  | "camera_shake_refusal"
+  | "industrial_rotor_1000";
+
+export interface MagnifyResult {
+  run_id?: string;
+  preset_id?: string;
+  media_data_url: string;
+  mime_type: string;
+  target_freq_hz: number;
+  harmonic_order: number;
+  gain: number;
+  frames_rendered: number;
+  render_ms: number;
+  stabilized: boolean;
+  fps_used?: number;
+  quarantine_note: string;
+}
+
 export interface HealthStatus {
   status: string;
   python_version: string;
@@ -259,4 +362,7 @@ export interface HealthStatus {
   storage_ready: boolean;
   asset_count: number;
   run_count: number;
+  model_loaded?: boolean;
+  architecture?: string;
+  hosted_demo_mode?: boolean;
 }
