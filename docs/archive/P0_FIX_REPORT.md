@@ -1,3 +1,5 @@
+> **Archival Prototype Record (Nov 19, 2026):** Preserved for engineering provenance from PhaseSight v0.1.0 (`117` legacy tests). For current `upsampled_zncc` tracking, Baseline-Relative ΔOrder ML (`phasesight/ml/`), Next.js 16 + FastAPI workstation, and `171`-test suite, see [`../../README.md`](../../README.md) and [`../../DEMO_GUIDE.md`](../../DEMO_GUIDE.md).
+
 # PhaseSight P0 Engineering Fix Report — Strict Test-Driven Execution
 
 **Repository:** `~/Desktop/PhaseSight_Validation_Kit`  
