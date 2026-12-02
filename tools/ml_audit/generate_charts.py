@@ -125,7 +125,7 @@ def generate_fig1_subpixel_harmonic_fix(eb: dict[str, Any], out_path: Path) -> N
     fig.text(
         0.5,
         0.895,
-        "256x256 band-limited speckle | 8-bit uint8 + Gaussian noise (σ = 0.5 px) | Mean across 64x64 & 128x128 ROIs",
+        "256x256 band-limited speckle | 8-bit uint8 + Gaussian intensity noise (σ = 0.5 gray levels) | Mean across 64x64 & 128x128 ROIs",
         ha="center",
         fontsize=10,
         color=TEXT_MUTED,
@@ -400,17 +400,29 @@ def generate_fig2_cross_rig_transfer_ablation(mc: dict[str, Any], out_path: Path
         zorder=5,
     )
 
-    # Callout on Brito -> MAFAULDA showing RBF-SVM beats PhysicsRule & ShallowLightGBM reaches 0.776
-    ax.text(
-        4 + w,
-        baseline_rel_scores[4] + 0.095,
-        f"ShallowLightGBM:\n{lgbm_b2m:.3f} Macro-F1",
-        ha="center",
-        va="bottom",
-        fontsize=8.2,
-        color=TEXT_MUTED,
-        bbox=dict(boxstyle="round,pad=0.28", facecolor=BG_AX, edgecolor=BORDER, alpha=0.92),
-    )
+    # Callout on Brito -> MAFAULDA showing winner vs ShallowLightGBM comparator
+    if abs(lgbm_b2m - baseline_rel_scores[4]) > 0.005:
+        ax.text(
+            4 + w,
+            baseline_rel_scores[4] + 0.095,
+            f"ShallowLightGBM:\n{lgbm_b2m:.3f} Macro-F1",
+            ha="center",
+            va="bottom",
+            fontsize=8.2,
+            color=TEXT_MUTED,
+            bbox=dict(boxstyle="round,pad=0.28", facecolor=BG_AX, edgecolor=BORDER, alpha=0.92),
+        )
+    else:
+        ax.text(
+            4 + w,
+            baseline_rel_scores[4] + 0.095,
+            f"ShallowLightGBM alone: {lgbm_b2m:.3f}\nSVM+LGBM SoftVoting: {baseline_rel_scores[4]:.3f}",
+            ha="center",
+            va="bottom",
+            fontsize=8.0,
+            color=TEXT_MUTED,
+            bbox=dict(boxstyle="round,pad=0.28", facecolor=BG_AX, edgecolor=BORDER, alpha=0.92),
+        )
 
     ax.set_ylim(0.0, 1.29)
     ax.set_yticks([0.0, 0.2, 0.4, 0.6, 0.8, 1.0])

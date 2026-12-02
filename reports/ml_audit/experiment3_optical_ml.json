@@ -1,9 +1,9 @@
 {
   "experiment": "Experiment 3A \u2014 Real Optical Video ML Audit",
   "model_card": {
-    "selected_model": "RBF-SVM",
+    "selected_model": "SoftVotingEnsemble",
     "artifact_loaded": true,
-    "artifact_size_kb": 2921.71,
+    "artifact_size_kb": 5096.51,
     "supported_tiers": [
       "TIER_2X",
       "TIER_3X",
@@ -34,7 +34,7 @@
       "top_probability": null,
       "candidate_mechanisms": [],
       "abstention_reason": "Anchor contamination flagged; camera/reference base motion couples into target measurements.",
-      "inference_ms": 0.14,
+      "inference_ms": 0.08,
       "recommended_inspection": "Measurement rejected (CONTAMINATED): Anchor contamination flagged; camera/reference base motion couples into target measurements. Reposition Anchor ROI onto a stationary rigid structure or improve target texture and lighting before re-running.",
       "roi_match_corr": {
         "target": 0.9,
@@ -64,7 +64,7 @@
       "top_probability": null,
       "candidate_mechanisms": [],
       "abstention_reason": "Anchor contamination flagged; camera/reference base motion couples into target measurements.",
-      "inference_ms": 0.18,
+      "inference_ms": 0.14,
       "recommended_inspection": "Measurement rejected (CONTAMINATED): Anchor contamination flagged; camera/reference base motion couples into target measurements. Reposition Anchor ROI onto a stationary rigid structure or improve target texture and lighting before re-running.",
       "roi_match_corr": {
         "target": 1.0,
@@ -94,7 +94,7 @@
       "top_probability": null,
       "candidate_mechanisms": [],
       "abstention_reason": "no_positive_order_elevation: all observable synchronous harmonics sit below baseline (max sync \u0394=-2.90 dB < 0.00 dB, \u0394BB=-3.90 dB)",
-      "inference_ms": 0.69,
+      "inference_ms": 0.43,
       "recommended_inspection": "No fault mechanism ranked: no synchronous shaft harmonic rose above reference baseline (max sync \u0394=-2.90 dB < 0.00 dB). Vibration amplitudes across observable shaft harmonics and broadband floor sit at or below the reference baseline; verify sensor/plane placement, operating load, or speed parity before diagnosing a fault.",
       "roi_match_corr": {
         "target": 0.944,
@@ -124,7 +124,7 @@
       "top_probability": null,
       "candidate_mechanisms": [],
       "abstention_reason": "no_positive_order_elevation: maximum observable order/half-order/broadband elevation is -0.02 dB (< +1.50 dB above reference baseline)",
-      "inference_ms": 0.61,
+      "inference_ms": 0.37,
       "recommended_inspection": "No fault mechanism ranked: no shaft harmonic rose above reference baseline (max \u0394=-0.02 dB < +1.50 dB). Vibration amplitudes across observable shaft harmonics and broadband floor sit at or below the reference baseline; verify sensor/plane placement, operating load, or speed parity before diagnosing a fault.",
       "roi_match_corr": {
         "target": 1.0,
@@ -154,7 +154,7 @@
       "top_probability": null,
       "candidate_mechanisms": [],
       "abstention_reason": "Anchor contamination flagged; camera/reference base motion couples into target measurements.",
-      "inference_ms": 0.13,
+      "inference_ms": 0.08,
       "recommended_inspection": "Measurement rejected (CONTAMINATED): Anchor contamination flagged; camera/reference base motion couples into target measurements. Reposition Anchor ROI onto a stationary rigid structure or improve target texture and lighting before re-running.",
       "roi_match_corr": {
         "target": 0.887,
@@ -184,7 +184,7 @@
       "top_probability": null,
       "candidate_mechanisms": [],
       "abstention_reason": "Anchor contamination flagged; camera/reference base motion couples into target measurements.",
-      "inference_ms": 0.17,
+      "inference_ms": 0.11,
       "recommended_inspection": "Measurement rejected (CONTAMINATED): Anchor contamination flagged; camera/reference base motion couples into target measurements. Reposition Anchor ROI onto a stationary rigid structure or improve target texture and lighting before re-running.",
       "roi_match_corr": {
         "target": 1.0,
@@ -214,7 +214,7 @@
       "top_probability": null,
       "candidate_mechanisms": [],
       "abstention_reason": "Anchor contamination flagged; camera/reference base motion couples into target measurements.",
-      "inference_ms": 0.14,
+      "inference_ms": 0.08,
       "recommended_inspection": "Measurement rejected (CONTAMINATED): Anchor contamination flagged; camera/reference base motion couples into target measurements. Reposition Anchor ROI onto a stationary rigid structure or improve target texture and lighting before re-running.",
       "roi_match_corr": {
         "target": 0.95,
@@ -244,7 +244,7 @@
       "top_probability": null,
       "candidate_mechanisms": [],
       "abstention_reason": "Anchor contamination flagged; camera/reference base motion couples into target measurements.",
-      "inference_ms": 0.16,
+      "inference_ms": 0.11,
       "recommended_inspection": "Measurement rejected (CONTAMINATED): Anchor contamination flagged; camera/reference base motion couples into target measurements. Reposition Anchor ROI onto a stationary rigid structure or improve target texture and lighting before re-running.",
       "roi_match_corr": {
         "target": 1.0,
@@ -261,7 +261,7 @@
       "y_quality": "VALID",
       "x_rms_px": 0.0241,
       "y_rms_px": 0.055,
-      "status": "UNKNOWN_FAULT_PATTERN",
+      "status": "CANDIDATE_MECHANISMS",
       "tier": "TIER_4X",
       "axis_used": "xy",
       "anchor_status": "CLEAN",
@@ -270,12 +270,28 @@
       "delta_3x_db": 7.801,
       "delta_half_orders_db": -0.719,
       "delta_broadband_db": -0.905,
-      "top_mechanism": null,
-      "top_probability": null,
-      "candidate_mechanisms": [],
-      "abstention_reason": "UNKNOWN_FAULT_PATTERN: clipped_knn_ood(1.85>1.50)",
-      "inference_ms": 4.13,
-      "recommended_inspection": "Abstained (unknown fault pattern): broadband/non-synchronous energy (-0.9 dB) sits outside the trained 1X\u20134X shaft fault manifold. Inspect bearings, lubrication, or rub clearances using a contact accelerometer or ultrasonic probe.",
+      "top_mechanism": "misalignment",
+      "top_probability": 0.8973,
+      "candidate_mechanisms": [
+        {
+          "mechanism": "misalignment",
+          "label": "Shaft Misalignment",
+          "probability": 0.8973
+        },
+        {
+          "mechanism": "looseness",
+          "label": "Mechanical Looseness",
+          "probability": 0.0836
+        },
+        {
+          "mechanism": "unbalance",
+          "label": "Rotor Unbalance",
+          "probability": 0.0191
+        }
+      ],
+      "abstention_reason": "confident_in_distribution",
+      "inference_ms": 3.06,
+      "recommended_inspection": "Check coupling parallel/angular alignment, housing soft-foot shims, and thermal shaft growth (\u03942X=+6.0 dB vs \u03941X=+0.0 dB). Orbital anisotropy ratio 10.15 across XY axes.",
       "roi_match_corr": {
         "target": 0.891,
         "anchor": 0.918
@@ -291,7 +307,7 @@
       "y_quality": "VALID",
       "x_rms_px": 0.0408,
       "y_rms_px": 0.0939,
-      "status": "CANDIDATE_MECHANISMS",
+      "status": "MECHANISM_UNCERTAIN",
       "tier": "TIER_4X",
       "axis_used": "xy",
       "anchor_status": "CLEAN",
@@ -300,28 +316,12 @@
       "delta_3x_db": 5.96,
       "delta_half_orders_db": 4.448,
       "delta_broadband_db": 2.029,
-      "top_mechanism": "looseness",
-      "top_probability": 0.8679,
-      "candidate_mechanisms": [
-        {
-          "mechanism": "looseness",
-          "label": "Mechanical Looseness",
-          "probability": 0.8679
-        },
-        {
-          "mechanism": "misalignment",
-          "label": "Shaft Misalignment",
-          "probability": 0.1308
-        },
-        {
-          "mechanism": "unbalance",
-          "label": "Rotor Unbalance",
-          "probability": 0.0013
-        }
-      ],
-      "abstention_reason": "confident_in_distribution",
-      "inference_ms": 3.45,
-      "recommended_inspection": "Torque-check foundation anchor bolts, pillow-block housing bolts, and baseplate grout for structural looseness (\u03943X=+6.0 dB, \u0394Half-Orders=+4.4 dB). Orbital anisotropy ratio 2.63 across XY axes.",
+      "top_mechanism": null,
+      "top_probability": null,
+      "candidate_mechanisms": [],
+      "abstention_reason": "MECHANISM_UNCERTAIN: low_prob(0.55<0.60)",
+      "inference_ms": 2.73,
+      "recommended_inspection": "Spectral signatures overlap without sufficient separation (\u03941X=+5.9 dB, \u03942X=+4.9 dB). Check both rotor balance and coupling alignment concurrently, and capture orthogonal camera axes or >= 3.3X bandwidth for disambiguation.",
       "roi_match_corr": {
         "target": 1.0,
         "anchor": 1.0
@@ -347,26 +347,26 @@
       "delta_half_orders_db": -1.686,
       "delta_broadband_db": -1.386,
       "top_mechanism": "misalignment",
-      "top_probability": 0.8895,
+      "top_probability": 0.8381,
       "candidate_mechanisms": [
         {
           "mechanism": "misalignment",
           "label": "Shaft Misalignment",
-          "probability": 0.8895
+          "probability": 0.8381
         },
         {
           "mechanism": "looseness",
           "label": "Mechanical Looseness",
-          "probability": 0.1096
+          "probability": 0.0879
         },
         {
           "mechanism": "unbalance",
           "label": "Rotor Unbalance",
-          "probability": 0.001
+          "probability": 0.074
         }
       ],
       "abstention_reason": "confident_in_distribution",
-      "inference_ms": 4.02,
+      "inference_ms": 3.08,
       "recommended_inspection": "Check coupling parallel/angular alignment, housing soft-foot shims, and thermal shaft growth (\u03942X=+5.1 dB vs \u03941X=+2.2 dB). Orbital anisotropy ratio 1.61 across XY axes.",
       "roi_match_corr": {
         "target": 0.941,
@@ -383,7 +383,7 @@
       "y_quality": "VALID",
       "x_rms_px": 0.119,
       "y_rms_px": 0.0446,
-      "status": "MECHANISM_UNCERTAIN",
+      "status": "CANDIDATE_MECHANISMS",
       "tier": "TIER_4X",
       "axis_used": "xy",
       "anchor_status": "CLEAN",
@@ -392,12 +392,28 @@
       "delta_3x_db": -0.114,
       "delta_half_orders_db": 1.732,
       "delta_broadband_db": 0.178,
-      "top_mechanism": null,
-      "top_probability": null,
-      "candidate_mechanisms": [],
-      "abstention_reason": "MECHANISM_UNCERTAIN: unconfirmed_2x_misalignment(d2x=-0.66<=1.0,d1x=+4.21)",
-      "inference_ms": 3.53,
-      "recommended_inspection": "Spectral signatures overlap without sufficient separation (\u03941X=+4.2 dB, \u03942X=-0.7 dB). Check both rotor balance and coupling alignment concurrently, and capture orthogonal camera axes or >= 3.3X bandwidth for disambiguation.",
+      "top_mechanism": "unbalance",
+      "top_probability": 0.6235,
+      "candidate_mechanisms": [
+        {
+          "mechanism": "unbalance",
+          "label": "Rotor Unbalance",
+          "probability": 0.6235
+        },
+        {
+          "mechanism": "misalignment",
+          "label": "Shaft Misalignment",
+          "probability": 0.3262
+        },
+        {
+          "mechanism": "looseness",
+          "label": "Mechanical Looseness",
+          "probability": 0.0503
+        }
+      ],
+      "abstention_reason": "confident_in_distribution",
+      "inference_ms": 2.67,
+      "recommended_inspection": "Inspect rotor mass balance, impeller debris buildup, balance weights, and keyway seating (\u03941X=+4.2 dB vs \u03942X=-0.7 dB). Orbital anisotropy ratio 1.98 across XY axes.",
       "roi_match_corr": {
         "target": 1.0,
         "anchor": 1.0
@@ -428,7 +444,7 @@
       "top_probability": null,
       "candidate_mechanisms": [],
       "abstention_reason": "Anchor contamination flagged; camera/reference base motion couples into target measurements.",
-      "inference_ms": 0.21,
+      "inference_ms": 0.15,
       "recommended_inspection": "Measurement rejected (CONTAMINATED): Anchor contamination flagged; camera/reference base motion couples into target measurements. Reposition Anchor ROI onto a stationary rigid structure or improve target texture and lighting before re-running.",
       "audit_role": "contaminated_gate_verification"
     },
@@ -455,7 +471,7 @@
       "top_probability": null,
       "candidate_mechanisms": [],
       "abstention_reason": "Anchor contamination flagged; camera/reference base motion couples into target measurements.",
-      "inference_ms": 0.24,
+      "inference_ms": 0.15,
       "recommended_inspection": "Measurement rejected (CONTAMINATED): Anchor contamination flagged; camera/reference base motion couples into target measurements. Reposition Anchor ROI onto a stationary rigid structure or improve target texture and lighting before re-running.",
       "audit_role": "contaminated_gate_verification"
     },
@@ -482,7 +498,7 @@
       "top_probability": null,
       "candidate_mechanisms": [],
       "abstention_reason": "Anchor contamination flagged; camera/reference base motion couples into target measurements.",
-      "inference_ms": 0.25,
+      "inference_ms": 0.13,
       "recommended_inspection": "Measurement rejected (CONTAMINATED): Anchor contamination flagged; camera/reference base motion couples into target measurements. Reposition Anchor ROI onto a stationary rigid structure or improve target texture and lighting before re-running.",
       "audit_role": "contaminated_gate_verification"
     },
@@ -509,7 +525,7 @@
       "top_probability": null,
       "candidate_mechanisms": [],
       "abstention_reason": "Anchor contamination flagged; camera/reference base motion couples into target measurements.",
-      "inference_ms": 0.25,
+      "inference_ms": 0.14,
       "recommended_inspection": "Measurement rejected (CONTAMINATED): Anchor contamination flagged; camera/reference base motion couples into target measurements. Reposition Anchor ROI onto a stationary rigid structure or improve target texture and lighting before re-running.",
       "audit_role": "contaminated_gate_verification"
     },
@@ -536,7 +552,7 @@
       "top_probability": null,
       "candidate_mechanisms": [],
       "abstention_reason": "Anchor contamination flagged; camera/reference base motion couples into target measurements.",
-      "inference_ms": 0.21,
+      "inference_ms": 0.15,
       "recommended_inspection": "Measurement rejected (CONTAMINATED): Anchor contamination flagged; camera/reference base motion couples into target measurements. Reposition Anchor ROI onto a stationary rigid structure or improve target texture and lighting before re-running.",
       "audit_role": "contaminated_gate_verification"
     },
@@ -563,7 +579,7 @@
       "top_probability": null,
       "candidate_mechanisms": [],
       "abstention_reason": "Anchor contamination flagged; camera/reference base motion couples into target measurements.",
-      "inference_ms": 0.26,
+      "inference_ms": 0.14,
       "recommended_inspection": "Measurement rejected (CONTAMINATED): Anchor contamination flagged; camera/reference base motion couples into target measurements. Reposition Anchor ROI onto a stationary rigid structure or improve target texture and lighting before re-running.",
       "audit_role": "contaminated_gate_verification"
     },
@@ -590,7 +606,7 @@
       "top_probability": null,
       "candidate_mechanisms": [],
       "abstention_reason": "Anchor contamination flagged; camera/reference base motion couples into target measurements.",
-      "inference_ms": 0.23,
+      "inference_ms": 0.15,
       "recommended_inspection": "Measurement rejected (CONTAMINATED): Anchor contamination flagged; camera/reference base motion couples into target measurements. Reposition Anchor ROI onto a stationary rigid structure or improve target texture and lighting before re-running.",
       "audit_role": "contaminated_gate_verification"
     },
@@ -617,7 +633,7 @@
       "top_probability": null,
       "candidate_mechanisms": [],
       "abstention_reason": "Anchor contamination flagged; camera/reference base motion couples into target measurements.",
-      "inference_ms": 0.24,
+      "inference_ms": 0.13,
       "recommended_inspection": "Measurement rejected (CONTAMINATED): Anchor contamination flagged; camera/reference base motion couples into target measurements. Reposition Anchor ROI onto a stationary rigid structure or improve target texture and lighting before re-running.",
       "audit_role": "contaminated_gate_verification"
     },
@@ -644,7 +660,7 @@
       "top_probability": null,
       "candidate_mechanisms": [],
       "abstention_reason": "Anchor contamination flagged; camera/reference base motion couples into target measurements.",
-      "inference_ms": 0.21,
+      "inference_ms": 0.15,
       "recommended_inspection": "Measurement rejected (CONTAMINATED): Anchor contamination flagged; camera/reference base motion couples into target measurements. Reposition Anchor ROI onto a stationary rigid structure or improve target texture and lighting before re-running.",
       "audit_role": "contaminated_gate_verification"
     }
@@ -670,26 +686,26 @@
       "delta_half_orders_db": -5.325,
       "delta_broadband_db": 3.322,
       "top_mechanism": "misalignment",
-      "top_probability": 0.9194,
+      "top_probability": 0.8199,
       "candidate_mechanisms": [
         {
           "mechanism": "misalignment",
           "label": "Shaft Misalignment",
-          "probability": 0.9194
-        },
-        {
-          "mechanism": "looseness",
-          "label": "Mechanical Looseness",
-          "probability": 0.0794
+          "probability": 0.8199
         },
         {
           "mechanism": "unbalance",
           "label": "Rotor Unbalance",
-          "probability": 0.0012
+          "probability": 0.1236
+        },
+        {
+          "mechanism": "looseness",
+          "label": "Mechanical Looseness",
+          "probability": 0.0565
         }
       ],
       "abstention_reason": "confident_in_distribution",
-      "inference_ms": 8.62,
+      "inference_ms": 15.62,
       "recommended_inspection": "Check coupling parallel/angular alignment, housing soft-foot shims, and thermal shaft growth (\u03942X=+2.7 dB vs \u03941X=+3.2 dB)."
     },
     {
@@ -711,28 +727,28 @@
       "delta_3x_db": -1.12,
       "delta_half_orders_db": -1.614,
       "delta_broadband_db": 1.295,
-      "top_mechanism": "misalignment",
-      "top_probability": 0.6571,
+      "top_mechanism": "unbalance",
+      "top_probability": 0.7459,
       "candidate_mechanisms": [
+        {
+          "mechanism": "unbalance",
+          "label": "Rotor Unbalance",
+          "probability": 0.7459
+        },
         {
           "mechanism": "misalignment",
           "label": "Shaft Misalignment",
-          "probability": 0.6571
+          "probability": 0.2056
         },
         {
           "mechanism": "looseness",
           "label": "Mechanical Looseness",
-          "probability": 0.341
-        },
-        {
-          "mechanism": "unbalance",
-          "label": "Rotor Unbalance",
-          "probability": 0.0019
+          "probability": 0.0485
         }
       ],
       "abstention_reason": "confident_in_distribution",
-      "inference_ms": 3.18,
-      "recommended_inspection": "Check coupling parallel/angular alignment, housing soft-foot shims, and thermal shaft growth (\u03942X=+3.4 dB vs \u03941X=+5.0 dB)."
+      "inference_ms": 2.58,
+      "recommended_inspection": "Inspect rotor mass balance, impeller debris buildup, balance weights, and keyway seating (\u03941X=+5.0 dB vs \u03942X=+3.4 dB)."
     },
     {
       "dataset": "Kang_500FPS_RawY_StressAudit",
@@ -754,26 +770,26 @@
       "delta_half_orders_db": -4.04,
       "delta_broadband_db": 1.836,
       "top_mechanism": "misalignment",
-      "top_probability": 0.8933,
+      "top_probability": 0.813,
       "candidate_mechanisms": [
         {
           "mechanism": "misalignment",
           "label": "Shaft Misalignment",
-          "probability": 0.8933
-        },
-        {
-          "mechanism": "looseness",
-          "label": "Mechanical Looseness",
-          "probability": 0.1057
+          "probability": 0.813
         },
         {
           "mechanism": "unbalance",
           "label": "Rotor Unbalance",
-          "probability": 0.001
+          "probability": 0.0965
+        },
+        {
+          "mechanism": "looseness",
+          "label": "Mechanical Looseness",
+          "probability": 0.0905
         }
       ],
       "abstention_reason": "confident_in_distribution",
-      "inference_ms": 3.53,
+      "inference_ms": 2.74,
       "recommended_inspection": "Check coupling parallel/angular alignment, housing soft-foot shims, and thermal shaft growth (\u03942X=+1.3 dB vs \u03941X=+2.2 dB)."
     },
     {
@@ -796,26 +812,26 @@
       "delta_half_orders_db": -1.138,
       "delta_broadband_db": 0.518,
       "top_mechanism": "misalignment",
-      "top_probability": 0.9532,
+      "top_probability": 0.8335,
       "candidate_mechanisms": [
         {
           "mechanism": "misalignment",
           "label": "Shaft Misalignment",
-          "probability": 0.9532
-        },
-        {
-          "mechanism": "looseness",
-          "label": "Mechanical Looseness",
-          "probability": 0.0356
+          "probability": 0.8335
         },
         {
           "mechanism": "unbalance",
           "label": "Rotor Unbalance",
-          "probability": 0.0112
+          "probability": 0.1362
+        },
+        {
+          "mechanism": "looseness",
+          "label": "Mechanical Looseness",
+          "probability": 0.0303
         }
       ],
       "abstention_reason": "confident_in_distribution",
-      "inference_ms": 3.12,
+      "inference_ms": 2.38,
       "recommended_inspection": "Check coupling parallel/angular alignment, housing soft-foot shims, and thermal shaft growth (\u03942X=+0.1 dB vs \u03941X=+0.5 dB)."
     },
     {
@@ -828,7 +844,7 @@
       "y_quality": "CONTAMINATED",
       "x_rms_px": 0.2537,
       "y_rms_px": 0.5321,
-      "status": "UNKNOWN_FAULT_PATTERN",
+      "status": "MECHANISM_UNCERTAIN",
       "tier": "TIER_4X",
       "axis_used": "x",
       "anchor_status": "CLEAN",
@@ -840,9 +856,9 @@
       "top_mechanism": null,
       "top_probability": null,
       "candidate_mechanisms": [],
-      "abstention_reason": "UNKNOWN_FAULT_PATTERN: clipped_knn_ood(1.69>1.50)",
-      "inference_ms": 3.51,
-      "recommended_inspection": "Abstained (unknown fault pattern): broadband/non-synchronous energy (+3.0 dB) sits outside the trained 1X\u20134X shaft fault manifold. Inspect bearings, lubrication, or rub clearances using a contact accelerometer or ultrasonic probe."
+      "abstention_reason": "MECHANISM_UNCERTAIN: unconfirmed_2x_misalignment(d2x=-3.35<=1.0,d1x=+2.68)",
+      "inference_ms": 2.81,
+      "recommended_inspection": "Spectral signatures overlap without sufficient separation (\u03941X=+2.7 dB, \u03942X=-3.4 dB). Check both rotor balance and coupling alignment concurrently, and capture orthogonal camera axes or >= 3.3X bandwidth for disambiguation."
     },
     {
       "dataset": "Kang_500FPS_RawY_StressAudit",
@@ -854,7 +870,7 @@
       "y_quality": "CONTAMINATED",
       "x_rms_px": 0.2442,
       "y_rms_px": 0.5104,
-      "status": "UNKNOWN_FAULT_PATTERN",
+      "status": "CANDIDATE_MECHANISMS",
       "tier": "TIER_4X",
       "axis_used": "x",
       "anchor_status": "CLEAN",
@@ -863,12 +879,28 @@
       "delta_3x_db": 7.537,
       "delta_half_orders_db": -2.411,
       "delta_broadband_db": 2.354,
-      "top_mechanism": null,
-      "top_probability": null,
-      "candidate_mechanisms": [],
-      "abstention_reason": "UNKNOWN_FAULT_PATTERN: clipped_knn_ood(1.77>1.50)",
-      "inference_ms": 3.8,
-      "recommended_inspection": "Abstained (unknown fault pattern): broadband/non-synchronous energy (+2.4 dB) sits outside the trained 1X\u20134X shaft fault manifold. Inspect bearings, lubrication, or rub clearances using a contact accelerometer or ultrasonic probe."
+      "top_mechanism": "misalignment",
+      "top_probability": 0.7738,
+      "candidate_mechanisms": [
+        {
+          "mechanism": "misalignment",
+          "label": "Shaft Misalignment",
+          "probability": 0.7738
+        },
+        {
+          "mechanism": "looseness",
+          "label": "Mechanical Looseness",
+          "probability": 0.1363
+        },
+        {
+          "mechanism": "unbalance",
+          "label": "Rotor Unbalance",
+          "probability": 0.0899
+        }
+      ],
+      "abstention_reason": "confident_in_distribution",
+      "inference_ms": 2.45,
+      "recommended_inspection": "Check coupling parallel/angular alignment, housing soft-foot shims, and thermal shaft growth (\u03942X=-12.2 dB vs \u03941X=+2.3 dB)."
     },
     {
       "dataset": "Kang_500FPS_RawY_StressAudit",
@@ -880,7 +912,7 @@
       "y_quality": "CONTAMINATED",
       "x_rms_px": 0.1332,
       "y_rms_px": 0.4157,
-      "status": "UNKNOWN_FAULT_PATTERN",
+      "status": "MECHANISM_UNCERTAIN",
       "tier": "TIER_4X",
       "axis_used": "x",
       "anchor_status": "CLEAN",
@@ -892,9 +924,9 @@
       "top_mechanism": null,
       "top_probability": null,
       "candidate_mechanisms": [],
-      "abstention_reason": "UNKNOWN_FAULT_PATTERN: clipped_knn_ood(1.59>1.50)",
-      "inference_ms": 3.53,
-      "recommended_inspection": "Abstained (unknown fault pattern): broadband/non-synchronous energy (+3.9 dB) sits outside the trained 1X\u20134X shaft fault manifold. Inspect bearings, lubrication, or rub clearances using a contact accelerometer or ultrasonic probe."
+      "abstention_reason": "MECHANISM_UNCERTAIN: unconfirmed_2x_misalignment(d2x=-0.97<=1.0,d1x=+2.70)",
+      "inference_ms": 2.79,
+      "recommended_inspection": "Spectral signatures overlap without sufficient separation (\u03941X=+2.7 dB, \u03942X=-1.0 dB). Check both rotor balance and coupling alignment concurrently, and capture orthogonal camera axes or >= 3.3X bandwidth for disambiguation."
     },
     {
       "dataset": "Kang_500FPS_RawY_StressAudit",
@@ -916,26 +948,26 @@
       "delta_half_orders_db": -3.275,
       "delta_broadband_db": 1.123,
       "top_mechanism": "misalignment",
-      "top_probability": 0.8974,
+      "top_probability": 0.6362,
       "candidate_mechanisms": [
         {
           "mechanism": "misalignment",
           "label": "Shaft Misalignment",
-          "probability": 0.8974
-        },
-        {
-          "mechanism": "looseness",
-          "label": "Mechanical Looseness",
-          "probability": 0.1014
+          "probability": 0.6362
         },
         {
           "mechanism": "unbalance",
           "label": "Rotor Unbalance",
-          "probability": 0.0012
+          "probability": 0.3365
+        },
+        {
+          "mechanism": "looseness",
+          "label": "Mechanical Looseness",
+          "probability": 0.0273
         }
       ],
       "abstention_reason": "confident_in_distribution",
-      "inference_ms": 3.09,
+      "inference_ms": 2.42,
       "recommended_inspection": "Check coupling parallel/angular alignment, housing soft-foot shims, and thermal shaft growth (\u03942X=+1.2 dB vs \u03941X=+2.1 dB)."
     },
     {
@@ -948,7 +980,7 @@
       "y_quality": "VALID",
       "x_rms_px": 0.0241,
       "y_rms_px": 0.055,
-      "status": "UNKNOWN_FAULT_PATTERN",
+      "status": "CANDIDATE_MECHANISMS",
       "tier": "TIER_4X",
       "axis_used": "x",
       "anchor_status": "CLEAN",
@@ -957,12 +989,28 @@
       "delta_3x_db": 7.801,
       "delta_half_orders_db": -2.946,
       "delta_broadband_db": -1.837,
-      "top_mechanism": null,
-      "top_probability": null,
-      "candidate_mechanisms": [],
-      "abstention_reason": "UNKNOWN_FAULT_PATTERN: clipped_knn_ood(2.21>1.50)",
-      "inference_ms": 3.39,
-      "recommended_inspection": "Abstained (unknown fault pattern): broadband/non-synchronous energy (-1.8 dB) sits outside the trained 1X\u20134X shaft fault manifold. Inspect bearings, lubrication, or rub clearances using a contact accelerometer or ultrasonic probe."
+      "top_mechanism": "misalignment",
+      "top_probability": 0.8636,
+      "candidate_mechanisms": [
+        {
+          "mechanism": "misalignment",
+          "label": "Shaft Misalignment",
+          "probability": 0.8636
+        },
+        {
+          "mechanism": "looseness",
+          "label": "Mechanical Looseness",
+          "probability": 0.1024
+        },
+        {
+          "mechanism": "unbalance",
+          "label": "Rotor Unbalance",
+          "probability": 0.034
+        }
+      ],
+      "abstention_reason": "confident_in_distribution",
+      "inference_ms": 3.3,
+      "recommended_inspection": "Check coupling parallel/angular alignment, housing soft-foot shims, and thermal shaft growth (\u03942X=-3.4 dB vs \u03941X=+0.0 dB)."
     },
     {
       "dataset": "Kang_500FPS_RawY_StressAudit",
@@ -974,7 +1022,7 @@
       "y_quality": "VALID",
       "x_rms_px": 0.0408,
       "y_rms_px": 0.0939,
-      "status": "CANDIDATE_MECHANISMS",
+      "status": "MECHANISM_UNCERTAIN",
       "tier": "TIER_4X",
       "axis_used": "x",
       "anchor_status": "CLEAN",
@@ -983,28 +1031,12 @@
       "delta_3x_db": 5.96,
       "delta_half_orders_db": 0.25,
       "delta_broadband_db": -0.665,
-      "top_mechanism": "looseness",
-      "top_probability": 0.8844,
-      "candidate_mechanisms": [
-        {
-          "mechanism": "looseness",
-          "label": "Mechanical Looseness",
-          "probability": 0.8844
-        },
-        {
-          "mechanism": "misalignment",
-          "label": "Shaft Misalignment",
-          "probability": 0.1143
-        },
-        {
-          "mechanism": "unbalance",
-          "label": "Rotor Unbalance",
-          "probability": 0.0013
-        }
-      ],
-      "abstention_reason": "confident_in_distribution",
-      "inference_ms": 3.02,
-      "recommended_inspection": "Torque-check foundation anchor bolts, pillow-block housing bolts, and baseplate grout for structural looseness (\u03943X=+6.0 dB, \u0394Half-Orders=+0.2 dB)."
+      "top_mechanism": null,
+      "top_probability": null,
+      "candidate_mechanisms": [],
+      "abstention_reason": "MECHANISM_UNCERTAIN: low_prob(0.44<0.60); low_margin(0.08<0.18)",
+      "inference_ms": 2.38,
+      "recommended_inspection": "Spectral signatures overlap without sufficient separation (\u03941X=+5.9 dB, \u03942X=+4.9 dB). Check both rotor balance and coupling alignment concurrently, and capture orthogonal camera axes or >= 3.3X bandwidth for disambiguation."
     },
     {
       "dataset": "Kang_500FPS_RawY_StressAudit",
@@ -1026,26 +1058,26 @@
       "delta_half_orders_db": -2.026,
       "delta_broadband_db": -1.386,
       "top_mechanism": "misalignment",
-      "top_probability": 0.8899,
+      "top_probability": 0.8378,
       "candidate_mechanisms": [
         {
           "mechanism": "misalignment",
           "label": "Shaft Misalignment",
-          "probability": 0.8899
+          "probability": 0.8378
         },
         {
           "mechanism": "looseness",
           "label": "Mechanical Looseness",
-          "probability": 0.1092
+          "probability": 0.0878
         },
         {
           "mechanism": "unbalance",
           "label": "Rotor Unbalance",
-          "probability": 0.001
+          "probability": 0.0744
         }
       ],
       "abstention_reason": "confident_in_distribution",
-      "inference_ms": 3.51,
+      "inference_ms": 2.64,
       "recommended_inspection": "Check coupling parallel/angular alignment, housing soft-foot shims, and thermal shaft growth (\u03942X=+5.1 dB vs \u03941X=+2.2 dB)."
     },
     {
@@ -1058,7 +1090,7 @@
       "y_quality": "VALID",
       "x_rms_px": 0.119,
       "y_rms_px": 0.0446,
-      "status": "MECHANISM_UNCERTAIN",
+      "status": "CANDIDATE_MECHANISMS",
       "tier": "TIER_4X",
       "axis_used": "x",
       "anchor_status": "CLEAN",
@@ -1067,12 +1099,28 @@
       "delta_3x_db": -3.205,
       "delta_half_orders_db": 1.732,
       "delta_broadband_db": -0.522,
-      "top_mechanism": null,
-      "top_probability": null,
-      "candidate_mechanisms": [],
-      "abstention_reason": "MECHANISM_UNCERTAIN: unconfirmed_2x_misalignment(d2x=-2.12<=1.0,d1x=+4.21)",
-      "inference_ms": 2.9,
-      "recommended_inspection": "Spectral signatures overlap without sufficient separation (\u03941X=+4.2 dB, \u03942X=-2.1 dB). Check both rotor balance and coupling alignment concurrently, and capture orthogonal camera axes or >= 3.3X bandwidth for disambiguation."
+      "top_mechanism": "unbalance",
+      "top_probability": 0.7053,
+      "candidate_mechanisms": [
+        {
+          "mechanism": "unbalance",
+          "label": "Rotor Unbalance",
+          "probability": 0.7053
+        },
+        {
+          "mechanism": "misalignment",
+          "label": "Shaft Misalignment",
+          "probability": 0.2573
+        },
+        {
+          "mechanism": "looseness",
+          "label": "Mechanical Looseness",
+          "probability": 0.0374
+        }
+      ],
+      "abstention_reason": "confident_in_distribution",
+      "inference_ms": 2.32,
+      "recommended_inspection": "Inspect rotor mass balance, impeller debris buildup, balance weights, and keyway seating (\u03941X=+4.2 dB vs \u03942X=-2.1 dB)."
     }
   ],
   "portable_results": [
@@ -1096,21 +1144,21 @@
       "delta_half_orders_db": -0.055,
       "delta_broadband_db": 0.271,
       "top_mechanism": "misalignment",
-      "top_probability": 0.6809,
+      "top_probability": 0.633,
       "candidate_mechanisms": [
         {
           "mechanism": "misalignment",
           "label": "Shaft Misalignment",
-          "probability": 0.6809
+          "probability": 0.633
         },
         {
           "mechanism": "unbalance",
           "label": "Rotor Unbalance",
-          "probability": 0.3191
+          "probability": 0.367
         }
       ],
-      "abstention_reason": "confident_in_distribution",
-      "inference_ms": 3.57,
+      "abstention_reason": "svm_manifold_consensus: \u03942X=+15.7 dB dominates \u03941X=+5.0 dB (tree boundary split bypassed via continuous RBF-SVM member 63.3%)",
+      "inference_ms": 4.82,
       "recommended_inspection": "Check coupling parallel/angular alignment, housing soft-foot shims, and thermal shaft growth (\u03942X=+15.7 dB vs \u03941X=+5.0 dB). Note: TIER_2X bandwidth cannot exclude structural looseness above 2.3X."
     },
     {
@@ -1136,9 +1184,9 @@
       "top_probability": null,
       "candidate_mechanisms": [],
       "abstention_reason": "Anchor contamination flagged; camera/reference base motion couples into target measurements.",
-      "inference_ms": 0.2,
+      "inference_ms": 0.15,
       "recommended_inspection": "Measurement rejected (CONTAMINATED): Anchor contamination flagged; camera/reference base motion couples into target measurements. Reposition Anchor ROI onto a stationary rigid structure or improve target texture and lighting before re-running."
     }
   ],
-  "runtime_s": 26.89
+  "runtime_s": 17.95
 }

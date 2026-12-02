@@ -813,7 +813,13 @@ async def run_browser_verification():
             )
             assert not overflow_1440, "Unexpected horizontal overflow at 1440x900"
 
-            await page.locator('[data-testid="executive-verdict-card"]').scroll_into_view_if_needed()
+            await page.evaluate("() => window.scrollTo({ top: 0, behavior: 'instant' })")
+            await asyncio.sleep(0.35)
+            shot12 = str(screenshots_dir / "12_landing_guided_demos_orbit.png")
+            await page.screenshot(path=shot12, full_page=False)
+            print(f"  Saved above-the-fold Guided Demos + OrbitPlot screenshot: {shot12}")
+
+            await page.locator('[data-testid="motion-magnifier-card"]').scroll_into_view_if_needed()
             await asyncio.sleep(0.4)
             shot10 = str(screenshots_dir / "10_flagship_demo_magnifier.png")
             await page.screenshot(path=shot10, full_page=False)
@@ -834,7 +840,7 @@ async def run_browser_verification():
             await asyncio.sleep(0.2)
             await page.locator('[data-testid="btn-demo-camera-shake"]').click()
             await page.wait_for_selector('[data-testid="diagnostic-status-badge"]:has-text("MEASUREMENT REJECTED")', timeout=25000)
-            await page.wait_for_selector('[data-testid="executive-verdict-card"]:has-text("CAMERA SHAKE")', timeout=10000)
+            await page.wait_for_selector('[data-testid="executive-verdict-card"]:has-text("SAFE REFUSAL")', timeout=10000)
             await page.locator('[data-testid="executive-verdict-card"]').scroll_into_view_if_needed()
             await asyncio.sleep(0.3)
 

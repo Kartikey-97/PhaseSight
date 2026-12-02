@@ -293,25 +293,52 @@ export const DiagnosticPanel: React.FC<DiagnosticPanelProps> = ({
     looseness: "#FB7185",
   };
 
-  // Extract benchmark stats dynamically from loaded ModelCard (with verified Phase 2 defaults)
+  // Extract benchmark stats dynamically from loaded ModelCard (synced to active selected_model)
+  const selectedModelKey = modelCard?.selected_model || "SoftVotingEnsemble";
   const crossTransfer = (modelCard?.experiment_2_transfer_and_ood?.cross_dataset_transfer ||
     []) as any[];
-  const rbfMafToBritoRel = crossTransfer.find(
-    (r) =>
-      r.direction === "MAFAULDA -> Brito" &&
-      r.model === "RBF-SVM" &&
-      r.feature_mode === "baseline_relative"
-  );
-  const rbfMafToBritoStd = crossTransfer.find(
-    (r) =>
-      r.direction === "MAFAULDA -> Brito" &&
-      r.model === "RBF-SVM" &&
-      r.feature_mode === "standalone"
-  );
-  const britoLoocv = ((modelCard?.experiment_1_shootout?.brito_loocv || []) as any[]).find(
-    (r) => r.model === "RBF-SVM" && r.feature_mode === "baseline_relative"
-  );
-  const oodRbf = modelCard?.experiment_2_transfer_and_ood?.ood_abstention?.["RBF-SVM"];
+  const selMafToBritoRel =
+    crossTransfer.find(
+      (r) =>
+        r.direction === "MAFAULDA -> Brito" &&
+        r.model === selectedModelKey &&
+        r.feature_mode === "baseline_relative"
+    ) ||
+    crossTransfer.find(
+      (r) =>
+        r.direction === "MAFAULDA -> Brito" &&
+        r.model === "RBF-SVM" &&
+        r.feature_mode === "baseline_relative"
+    );
+  const selMafToBritoStd =
+    crossTransfer.find(
+      (r) =>
+        r.direction === "MAFAULDA -> Brito" &&
+        r.model === selectedModelKey &&
+        r.feature_mode === "standalone"
+    ) ||
+    crossTransfer.find(
+      (r) =>
+        r.direction === "MAFAULDA -> Brito" &&
+        r.model === "RBF-SVM" &&
+        r.feature_mode === "standalone"
+    );
+  const britoLoocvList = (modelCard?.experiment_1_shootout?.brito_loocv || []) as any[];
+  const britoLoocv =
+    britoLoocvList.find(
+      (r) => r.model === selectedModelKey && r.feature_mode === "baseline_relative"
+    ) ||
+    britoLoocvList.find(
+      (r) => r.model === "RBF-SVM" && r.feature_mode === "baseline_relative"
+    );
+  const oodSelected =
+    modelCard?.experiment_2_transfer_and_ood?.ood_abstention?.[selectedModelKey] ||
+    modelCard?.experiment_2_transfer_and_ood?.ood_abstention?.["RBF-SVM"];
+  const oodByTier = modelCard?.experiment_2_transfer_and_ood?.ood_abstention_by_tier || {};
+  const oodT2x =
+    oodByTier?.TIER_2X?.[selectedModelKey] || oodByTier?.TIER_2X?.["RBF-SVM"] || oodSelected;
+  const oodT3x = oodByTier?.TIER_3X?.[selectedModelKey] || oodByTier?.TIER_3X?.["RBF-SVM"];
+  const oodT4x = oodByTier?.TIER_4X?.[selectedModelKey] || oodByTier?.TIER_4X?.["RBF-SVM"];
 
   return (
     <div
@@ -454,26 +481,30 @@ export const DiagnosticPanel: React.FC<DiagnosticPanelProps> = ({
         let toneBorder = "border-amber-600/60 bg-amber-950/20";
         let toneText = "text-amber-300";
         let toneBadge = "bg-amber-950/70 text-amber-200 border-amber-600/60";
+        let statusPillLabel = "REVIEW RECOMMENDED";
         let kicker = `SCREENING STATUS · ${result.status}`;
         let headline = statusVis.label;
         let summaryText =
           modelEv?.abstention_reason ||
           "Review harmonic deltas and reference alignment before acting.";
+        let shortNextCheck = "Inspect measurement setup, RPM parity, and reference baseline.";
 
         if (result.status === "MEASUREMENT_REJECTED") {
           toneBorder = "border-rose-500/75 bg-gradient-to-r from-rose-950/45 via-[#131B26] to-rose-950/20";
           toneText = "text-rose-300";
           toneBadge = "bg-rose-950/80 text-rose-200 border-rose-500/70";
+          statusPillLabel = "SAFE REFUSAL";
           kicker = "PHYSICS SAFETY GATE INTERVENTION · ZERO HALLUCINATION";
           headline = "MEASUREMENT REJECTED — CAMERA SHAKE / ANCHOR CONTAMINATED";
           summaryText =
-            modelEv?.abstention_reason ||
-            "Anchor reference motion coupled into target measurements; PhaseSight refused to predict a machine fault.";
+            "Camera or reference base motion coupled into target displacements; fault screening was blocked before inference.";
+          shortNextCheck = "Reposition Anchor ROI onto a rigid static structure before re-running.";
         } else if (result.status === "CANDIDATE_MECHANISMS" && top) {
           toneBorder =
             "border-[#22D3EE]/55 bg-gradient-to-r from-[#22D3EE]/12 via-[#131B26] to-[#F59E0B]/10";
           toneText = "text-[#22D3EE]";
           toneBadge = "bg-[#22D3EE]/15 text-[#22D3EE] border-[#22D3EE]/50";
+          statusPillLabel = "NEXT CHECK READY";
           kicker = `TOP CANDIDATE MECHANISM · ${tierLabel} · ${(phys?.axis_used || "x").toUpperCase()}-AXIS`;
           headline = `${top.label.toUpperCase()} — ${(top.probability * 100).toFixed(1)}% PROBABILITY`;
           if (typeof phys?.delta_2x_db === "number" && typeof phys?.delta_1x_db === "number") {
@@ -481,14 +512,23 @@ export const DiagnosticPanel: React.FC<DiagnosticPanelProps> = ({
           } else {
             summaryText = `Significant baseline-relative harmonic shift observed in ${tierLabel} bandwidth.`;
           }
+          if (top.mechanism === "misalignment") {
+            shortNextCheck = "Inspect coupling alignment, soft-foot shims, and thermal shaft growth.";
+          } else if (top.mechanism === "unbalance") {
+            shortNextCheck = "Inspect rotor mass balance, impeller buildup, and keyway seating.";
+          } else {
+            shortNextCheck = "Torque-check foundation anchor bolts, pillow-block bolts, and baseplate grout.";
+          }
         } else if (result.status === "WITHIN_BASELINE") {
           toneBorder = "border-emerald-600/60 bg-gradient-to-r from-emerald-950/35 via-[#131B26] to-emerald-950/15";
           toneText = "text-emerald-300";
           toneBadge = "bg-emerald-950/70 text-emerald-200 border-emerald-600/60";
+          statusPillLabel = "NORMAL ENVELOPE";
           kicker = "BASELINE SCREENING NORMAL";
           headline = "WITHIN HEALTHY OPERATING ENVELOPE";
           summaryText =
             "All measured displacements and harmonics remain consistent with the healthy asset median ± MAD baseline.";
+          shortNextCheck = "No fault intervention required; continue routine optical monitoring.";
         } else if (
           result.status === "UNKNOWN_FAULT_PATTERN" ||
           result.status === "MECHANISM_UNCERTAIN"
@@ -496,6 +536,7 @@ export const DiagnosticPanel: React.FC<DiagnosticPanelProps> = ({
           toneBorder = "border-amber-600/60 bg-gradient-to-r from-amber-950/30 via-[#131B26] to-[#131B26]";
           toneText = "text-amber-300";
           toneBadge = "bg-amber-950/70 text-amber-200 border-amber-600/60";
+          statusPillLabel = "SAFE ABSTENTION";
           kicker =
             result.status === "UNKNOWN_FAULT_PATTERN"
               ? `CALIBRATED OOD ABSTENTION · ${tierLabel}`
@@ -507,6 +548,10 @@ export const DiagnosticPanel: React.FC<DiagnosticPanelProps> = ({
           summaryText =
             modelEv?.abstention_reason ||
             "Signal did not meet confident in-distribution criteria relative to baseline.";
+          shortNextCheck =
+            result.status === "UNKNOWN_FAULT_PATTERN"
+              ? "Inspect bearings, lubrication, and rub clearances with an accelerometer or ultrasonic probe."
+              : "Verify machine load/speed parity or capture >= 3.3X bandwidth before diagnosing a fault.";
         }
 
         return (
@@ -519,7 +564,7 @@ export const DiagnosticPanel: React.FC<DiagnosticPanelProps> = ({
                 {kicker}
               </span>
               <span className={`px-2 py-0.5 rounded text-[10px] font-mono font-semibold border ${toneBadge}`}>
-                NEXT CHECK READY
+                {statusPillLabel}
               </span>
             </div>
             <div className="flex items-start gap-2.5">
@@ -537,7 +582,7 @@ export const DiagnosticPanel: React.FC<DiagnosticPanelProps> = ({
               <Wrench className={`w-3.5 h-3.5 shrink-0 mt-0.5 ${toneText}`} />
               <span>
                 <strong className={toneText}>Next Check:</strong>{" "}
-                {result.recommended_inspection}
+                {shortNextCheck}
               </span>
             </div>
           </div>
@@ -820,10 +865,10 @@ export const DiagnosticPanel: React.FC<DiagnosticPanelProps> = ({
               PhaseSight ML Model Card &amp; Validation Benchmarks
             </h1>
             <p className="text-[11px] font-mono text-slate-400 mt-0.5">
-              Architecture: {modelCard?.selected_model || "RBF-SVM"} · Artifact:{" "}
+              Architecture: {selectedModelKey} · Artifact:{" "}
               {modelCard?.artifact_size_kb != null
                 ? `${modelCard.artifact_size_kb.toFixed(0)} KB`
-                : "2,922 KB"}{" "}
+                : "5,097 KB"}{" "}
               · Loaded: {modelCard?.artifact_loaded === false ? "Fallback" : "Yes (100% Local CPU)"}
             </p>
           </div>
@@ -844,16 +889,16 @@ export const DiagnosticPanel: React.FC<DiagnosticPanelProps> = ({
                 EXP 2A · ZERO-SHOT CROSS-RIG (MAFAULDA → BRITO)
               </span>
               <span className="text-base font-bold text-emerald-400 tabular-nums">
-                {rbfMafToBritoRel
-                  ? `${rbfMafToBritoRel.macro_f1.toFixed(3)} Macro-F1`
+                {selMafToBritoRel
+                  ? `${selMafToBritoRel.macro_f1.toFixed(3)} Macro-F1`
                   : "0.999 Macro-F1"}{" "}
                 <span className="text-xs text-slate-300">(Baseline-Relative)</span>
               </span>
               <span className="text-[11px] text-rose-300 block mt-1 tabular-nums">
                 vs{" "}
-                {rbfMafToBritoStd
-                  ? `${rbfMafToBritoStd.macro_f1.toFixed(3)} Macro-F1`
-                  : "0.316 Macro-F1"}{" "}
+                {selMafToBritoStd
+                  ? `${selMafToBritoStd.macro_f1.toFixed(3)} Macro-F1`
+                  : "0.336 Macro-F1"}{" "}
                 Standalone (without baseline deltas)
               </span>
             </div>
@@ -869,36 +914,53 @@ export const DiagnosticPanel: React.FC<DiagnosticPanelProps> = ({
               </span>
               <span className="text-[11px] text-slate-300 block mt-1 tabular-nums">
                 Channel Macro-F1:{" "}
-                {britoLoocv?.macro_f1 != null ? britoLoocv.macro_f1.toFixed(3) : "0.846"} (5
+                {britoLoocv?.macro_f1 != null ? britoLoocv.macro_f1.toFixed(3) : "0.855"} (5
                 physical tests held out)
               </span>
             </div>
           </div>
 
-          <div className="p-3 bg-[#131B26] border border-white/10 rounded flex flex-col gap-1.5">
+          <div className="p-3 bg-[#131B26] border border-white/10 rounded flex flex-col gap-2">
             <span className="text-[10px] text-amber-300 font-bold uppercase">
-              EXP 2B · HONEST OOD &amp; TIER_2X VISIBILITY LIMITS
+              EXP 2B · ALL-TIER OOD PROGRESSION &amp; HONEST VISIBILITY LIMITS
             </span>
+            <div className="grid grid-cols-3 gap-2 text-[11px] tabular-nums">
+              <div className="p-2 rounded bg-[#070A0F] border border-white/10">
+                <span className="text-[9px] text-slate-400 block">TIER_2X (≤3.3X)</span>
+                <strong className="text-amber-300 text-xs">
+                  {oodT2x ? `${(oodT2x.bearing_ood_rejection_rate * 100).toFixed(1)}%` : "30.3%"}
+                </strong>
+                <span className="text-[10px] text-slate-400 block">Bearing OOD Caught</span>
+              </div>
+              <div className="p-2 rounded bg-[#070A0F] border border-white/10">
+                <span className="text-[9px] text-slate-400 block">TIER_3X (≤4.3X)</span>
+                <strong className="text-[#22D3EE] text-xs">
+                  {oodT3x ? `${(oodT3x.bearing_ood_rejection_rate * 100).toFixed(1)}%` : "38.6%"}
+                </strong>
+                <span className="text-[10px] text-slate-400 block">Bearing OOD Caught</span>
+              </div>
+              <div className="p-2 rounded bg-[#070A0F] border border-white/10">
+                <span className="text-[9px] text-slate-400 block">TIER_4X (&gt;4.3X)</span>
+                <strong className="text-emerald-300 text-xs">
+                  {oodT4x ? `${(oodT4x.bearing_ood_rejection_rate * 100).toFixed(1)}%` : "47.2%"}
+                </strong>
+                <span className="text-[10px] text-slate-400 block">Bearing OOD Caught</span>
+              </div>
+            </div>
             <p className="text-[11px] text-slate-300 leading-relaxed tabular-nums">
-              In-distribution retention:{" "}
+              TIER_2X ID retention:{" "}
               <strong className="text-emerald-300">
-                {oodRbf ? `${(oodRbf.in_dist_retention_rate * 100).toFixed(1)}%` : "99.7%"}
+                {oodT2x ? `${(oodT2x.in_dist_retention_rate * 100).toFixed(1)}%` : "99.6%"}
               </strong>{" "}
               (accuracy{" "}
-              {oodRbf ? `${(oodRbf.retained_in_dist_accuracy * 100).toFixed(1)}%` : "100.0%"}).
-              Under TIER_2X (narrower bandwidth ≤ 3.3X), automatic rejection catches{" "}
+              {oodT2x ? `${(oodT2x.retained_in_dist_accuracy * 100).toFixed(1)}%` : "100.0%"}).
+              Under TIER_2X (≤3.3X bandwidth), unseen looseness rejection is{" "}
               <strong className="text-amber-300">
-                {oodRbf
-                  ? `${(oodRbf.bearing_ood_rejection_rate * 100).toFixed(1)}%`
-                  : "30.0%"}
+                {oodT2x?.unseen_looseness_rejection_rate != null
+                  ? `${(oodT2x.unseen_looseness_rejection_rate * 100).toFixed(1)}%`
+                  : "3.3%"}
               </strong>{" "}
-              of bearing-fault windows and{" "}
-              <strong className="text-amber-300">
-                {oodRbf
-                  ? `${(oodRbf.unseen_looseness_rejection_rate * 100).toFixed(1)}%`
-                  : "2.6%"}
-              </strong>{" "}
-              of looseness windows when half/broadband energy falls outside 2X observability.
+              (unlocked cleanly as 3rd fault class in TIER_3X/TIER_4X).
             </p>
           </div>
 

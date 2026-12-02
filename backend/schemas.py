@@ -55,6 +55,9 @@ class HealthResponse(BaseModel):
     storage_ready: bool = True
     asset_count: int
     run_count: int
+    model_loaded: bool = False
+    architecture: str = "PhysicsRuleFallback"
+    hosted_demo_mode: bool = False
 
 
 class ScaleCalibration(BaseModel):

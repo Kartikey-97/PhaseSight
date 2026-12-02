@@ -374,6 +374,113 @@ export const BatchInspectView: React.FC<BatchInspectViewProps> = ({
     };
   }, [analysisResult]);
 
+  const resultsSection = analysisResult ? (
+    <>
+      {/* Full Duration Oscilloscope, Welch Spectrum, and 2D Rotor Orbit Plots */}
+      <div className="grid grid-cols-1 lg:grid-cols-3 gap-4 mt-1">
+        <OscilloscopeCanvas
+          samples={traceSamples}
+          maxSamples={traceSamples.length}
+          isStatic={true}
+          resetKey={analysisResult.run_id}
+          correlationResponse={
+            analysisResult.summary?.mean_target_response ??
+            analysisResult.summary?.mean_min_phase_correlation_response ??
+            analysisResult.summary?.mean_min_phase_response ??
+            null
+          }
+          anchorCorrelationResponse={
+            analysisResult.summary?.mean_anchor_response ??
+            analysisResult.summary?.mean_min_phase_correlation_response ??
+            analysisResult.summary?.mean_min_phase_response ??
+            null
+          }
+          height={205}
+        />
+        <SpectrumPlot
+          xMetrics={plotXMetrics}
+          yMetrics={plotYMetrics}
+          nominalRpm={
+            diagRpmOverride ??
+            assets.find((a) => a.asset_id === selectedAssetId)?.nominal_speed_rpm ??
+            assets.find((a) => a.asset_id === selectedAssetId)?.nominal_rpm ??
+            activeAsset?.nominal_speed_rpm ??
+            activeAsset?.nominal_rpm ??
+            null
+          }
+          height={205}
+        />
+        <OrbitPlot
+          samples={traceSamples}
+          anisotropyRatio={diagnosticResult?.physical_evidence?.axis_anisotropy_ratio ?? null}
+          height={205}
+        />
+      </div>
+
+      {/* Flagship Diagnostic Verdict + Quarantined Motion Magnification */}
+      <div className="grid grid-cols-1 xl:grid-cols-12 gap-4 items-start">
+        <div className="xl:col-span-7">
+          <DiagnosticPanel
+            result={diagnosticResult}
+            isLoading={isDiagnosing}
+            errorMessage={diagError}
+            availableReferenceRuns={assetRuns
+              .filter((r) => r.run_id !== analysisResult.run_id)
+              .map((r): ReferenceRunOption => {
+                const xf = r.x_dominant_frequency_hz ?? r.x_frequency_hz ?? null;
+                return {
+                  run_id: r.run_id,
+                  label: `${r.run_id.slice(0, 14)} · ${xf != null ? `${xf.toFixed(2)} Hz` : r.status}`,
+                };
+              })}
+            selectedReferenceRunId={diagRefRunId}
+            onReferenceRunChange={(newRefId) => {
+              setDiagRefRunId(newRefId);
+              if (analysisResult?.run_id) {
+                runDiagnosticsForBatch(analysisResult.run_id, { refId: newRefId });
+              }
+            }}
+            nominalRpmOverride={
+              diagRpmOverride ??
+              assets.find((a) => a.asset_id === selectedAssetId)?.nominal_speed_rpm ??
+              assets.find((a) => a.asset_id === selectedAssetId)?.nominal_rpm ??
+              null
+            }
+            onNominalRpmOverrideChange={(rpm) => setDiagRpmOverride(rpm)}
+            forceEvaluate={diagForceEval}
+            onForceEvaluateChange={(force) => {
+              setDiagForceEval(force);
+              if (analysisResult?.run_id) {
+                runDiagnosticsForBatch(analysisResult.run_id, { force });
+              }
+            }}
+            onRunEvaluate={() => {
+              if (analysisResult?.run_id) {
+                runDiagnosticsForBatch(analysisResult.run_id);
+              }
+            }}
+          />
+        </div>
+
+        <div className="xl:col-span-5">
+          <MotionMagnifierCard
+            runId={analysisResult.run_id}
+            fpsUsed={analysisResult.measured_fps}
+            nominalRpm={
+              diagRpmOverride ??
+              assets.find((a) => a.asset_id === selectedAssetId)?.nominal_speed_rpm ??
+              assets.find((a) => a.asset_id === selectedAssetId)?.nominal_rpm ??
+              null
+            }
+            defaultHarmonicOrder={magnifierOrder}
+            autoTriggerKey={magnifierAutoKey}
+            measurementRejected={diagnosticResult?.status === "MEASUREMENT_REJECTED"}
+          />
+        </div>
+      </div>
+    </>
+  ) : null;
+
   return (
     <div className="flex flex-col gap-5">
       {/* Error banner */}
@@ -406,7 +513,7 @@ export const BatchInspectView: React.FC<BatchInspectViewProps> = ({
             </span>
           </div>
           <span className="text-[10px] font-mono text-slate-400">
-            Auto-provisions healthy reference baseline, runs tracker + local RBF-SVM screening, and renders mode shapes
+            Auto-provisions healthy reference baseline, runs tracker + local SoftVotingEnsemble screening, and renders mode shapes
           </span>
         </div>
 
@@ -502,6 +609,8 @@ export const BatchInspectView: React.FC<BatchInspectViewProps> = ({
           </button>
         </div>
       </div>
+
+      {activeDemoId && resultsSection}
 
       {/* Top Configuration Bar */}
       <div className="p-4 bg-[#0D121A] border border-[rgba(255,255,255,0.08)] rounded flex flex-col gap-4">
@@ -927,112 +1036,7 @@ export const BatchInspectView: React.FC<BatchInspectViewProps> = ({
         </div>
       </div>
 
-      {/* Full Duration Oscilloscope, Welch Spectrum, and 2D Rotor Orbit Plots */}
-      {analysisResult && (
-        <div className="grid grid-cols-1 lg:grid-cols-3 gap-4 mt-1">
-          <OscilloscopeCanvas
-            samples={traceSamples}
-            maxSamples={traceSamples.length}
-            isStatic={true}
-            resetKey={analysisResult.run_id}
-            correlationResponse={
-              analysisResult.summary?.mean_target_response ??
-              analysisResult.summary?.mean_min_phase_correlation_response ??
-              analysisResult.summary?.mean_min_phase_response ??
-              null
-            }
-            anchorCorrelationResponse={
-              analysisResult.summary?.mean_anchor_response ??
-              analysisResult.summary?.mean_min_phase_correlation_response ??
-              analysisResult.summary?.mean_min_phase_response ??
-              null
-            }
-            height={205}
-          />
-          <SpectrumPlot
-            xMetrics={plotXMetrics}
-            yMetrics={plotYMetrics}
-            nominalRpm={
-              diagRpmOverride ??
-              assets.find((a) => a.asset_id === selectedAssetId)?.nominal_speed_rpm ??
-              assets.find((a) => a.asset_id === selectedAssetId)?.nominal_rpm ??
-              activeAsset?.nominal_speed_rpm ??
-              activeAsset?.nominal_rpm ??
-              null
-            }
-            height={205}
-          />
-          <OrbitPlot
-            samples={traceSamples}
-            anisotropyRatio={diagnosticResult?.physical_evidence?.axis_anisotropy_ratio ?? null}
-            height={205}
-          />
-        </div>
-      )}
-
-      {/* Flagship Diagnostic Verdict + Quarantined Motion Magnification */}
-      {analysisResult && (
-        <div className="grid grid-cols-1 xl:grid-cols-12 gap-4 items-start">
-          <div className="xl:col-span-7">
-            <DiagnosticPanel
-              result={diagnosticResult}
-              isLoading={isDiagnosing}
-              errorMessage={diagError}
-              availableReferenceRuns={assetRuns
-                .filter((r) => r.run_id !== analysisResult.run_id)
-                .map((r): ReferenceRunOption => {
-                  const xf = r.x_dominant_frequency_hz ?? r.x_frequency_hz ?? null;
-                  return {
-                    run_id: r.run_id,
-                    label: `${r.run_id.slice(0, 14)} · ${xf != null ? `${xf.toFixed(2)} Hz` : r.status}`,
-                  };
-                })}
-              selectedReferenceRunId={diagRefRunId}
-              onReferenceRunChange={(newRefId) => {
-                setDiagRefRunId(newRefId);
-                if (analysisResult?.run_id) {
-                  runDiagnosticsForBatch(analysisResult.run_id, { refId: newRefId });
-                }
-              }}
-              nominalRpmOverride={
-                diagRpmOverride ??
-                assets.find((a) => a.asset_id === selectedAssetId)?.nominal_speed_rpm ??
-                assets.find((a) => a.asset_id === selectedAssetId)?.nominal_rpm ??
-                null
-              }
-              onNominalRpmOverrideChange={(rpm) => setDiagRpmOverride(rpm)}
-              forceEvaluate={diagForceEval}
-              onForceEvaluateChange={(force) => {
-                setDiagForceEval(force);
-                if (analysisResult?.run_id) {
-                  runDiagnosticsForBatch(analysisResult.run_id, { force });
-                }
-              }}
-              onRunEvaluate={() => {
-                if (analysisResult?.run_id) {
-                  runDiagnosticsForBatch(analysisResult.run_id);
-                }
-              }}
-            />
-          </div>
-
-          <div className="xl:col-span-5">
-            <MotionMagnifierCard
-              runId={analysisResult.run_id}
-              fpsUsed={analysisResult.measured_fps}
-              nominalRpm={
-                diagRpmOverride ??
-                assets.find((a) => a.asset_id === selectedAssetId)?.nominal_speed_rpm ??
-                assets.find((a) => a.asset_id === selectedAssetId)?.nominal_rpm ??
-                null
-              }
-              defaultHarmonicOrder={magnifierOrder}
-              autoTriggerKey={magnifierAutoKey}
-              measurementRejected={diagnosticResult?.status === "MEASUREMENT_REJECTED"}
-            />
-          </div>
-        </div>
-      )}
+      {!activeDemoId && resultsSection}
     </div>
   );
 };

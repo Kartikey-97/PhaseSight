@@ -635,7 +635,8 @@ def physics_rule_ranker(
     logits = np.array([raw[m] / 4.0 for m in mechanisms], dtype=np.float64)
     logits = logits - float(np.max(logits))
     exp_l = np.exp(logits)
-    probs = exp_l / float(np.sum(exp_l))
+    probs = np.clip(exp_l / float(np.sum(exp_l)), 1e-12, 1.0)
+    probs = probs / float(np.sum(probs))
     return {m: float(p) for m, p in zip(mechanisms, probs)}
 
 

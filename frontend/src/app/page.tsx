@@ -8,8 +8,11 @@ import { LiveMonitorView } from "@/components/LiveMonitorView";
 import { BatchInspectView } from "@/components/BatchInspectView";
 import { AssetsHistoryView } from "@/components/AssetsHistoryView";
 
+const INITIAL_TAB: "live" | "batch" | "assets" =
+  process.env.NEXT_PUBLIC_DEMO_MODE === "true" ? "batch" : "live";
+
 export default function Home() {
-  const [currentTab, setCurrentTab] = useState<"live" | "batch" | "assets">("live");
+  const [currentTab, setCurrentTab] = useState<"live" | "batch" | "assets">(INITIAL_TAB);
   const [assets, setAssets] = useState<Asset[]>([]);
   const [activeAsset, setActiveAsset] = useState<Asset | null>(null);
   const userClearedAssetRef = useRef<boolean>(false);

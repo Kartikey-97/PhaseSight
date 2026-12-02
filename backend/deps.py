@@ -17,8 +17,12 @@ def get_storage() -> StorageManager:
     """Provide singleton StorageManager instance, overridable in tests."""
     global _GLOBAL_STORAGE
     if _GLOBAL_STORAGE is None:
-        root = os.environ.get("PHASESIGHT_STORAGE_ROOT", "data/storage")
-        _GLOBAL_STORAGE = StorageManager(storage_root=root)
+        db_env = os.environ.get("PHASESIGHT_DB_PATH")
+        default_root = (
+            str(Path(db_env).parent / "phasesight_storage") if db_env else "data/storage"
+        )
+        root = os.environ.get("PHASESIGHT_STORAGE_ROOT", default_root)
+        _GLOBAL_STORAGE = StorageManager(storage_root=root, db_path=db_env)
     return _GLOBAL_STORAGE
 
 

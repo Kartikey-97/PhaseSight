@@ -361,4 +361,7 @@ export interface HealthStatus {
   storage_ready: boolean;
   asset_count: number;
   run_count: number;
+  model_loaded?: boolean;
+  architecture?: string;
+  hosted_demo_mode?: boolean;
 }

@@ -519,16 +519,47 @@ def _render_markdown_report(payload: dict[str, Any]) -> str:
 
     port_chg = next((r for r in payload["portable_results"] if r["condition"] == "changed.mp4"), None)
     port_ms = f"{port_chg['inference_ms']:.2f} ms" if port_chg else "< 5 ms"
+    port_prob = (
+        f"{port_chg['top_probability'] * 100:.1f}%"
+        if port_chg and port_chg.get("top_probability") is not None
+        else "confident"
+    )
+    k_3k_c = next(
+        (
+            r
+            for r in payload["kang_gated_results"]
+            if r["condition"] == "3000rpm-Unb3" and r["plane"] == "Target_C"
+        ),
+        None,
+    )
+    k_3k_c_desc = (
+        f"`{k_3k_c['status']}` (`{k_3k_c['top_mechanism']}` {k_3k_c['top_probability']*100:.1f}%)"
+        if k_3k_c and k_3k_c.get("top_mechanism")
+        else f"`{k_3k_c['status']}`" if k_3k_c else "abstained cleanly"
+    )
+    k_3k_d = next(
+        (
+            r
+            for r in payload["kang_gated_results"]
+            if r["condition"] == "3000rpm-Unb3" and r["plane"] == "Target_D"
+        ),
+        None,
+    )
+    k_3k_d_desc = (
+        f"`{k_3k_d['status']}` (`{k_3k_d['top_mechanism']}` {k_3k_d['top_probability']*100:.1f}%)"
+        if k_3k_d and k_3k_d.get("top_mechanism")
+        else f"`{k_3k_d['status']}`" if k_3k_d else "abstained cleanly"
+    )
     lines.extend(
         [
             "",
             "## 5. Honest Engineering Interpretation",
             "",
             "- **Optical Honesty Gate Worked as Designed (100% Rejection of Coupled Base Motion):** Every run whose active axes were flagged `CONTAMINATED` (`1000rpm Target_D`, all `2000rpm Target_D` and `Target_C` bedplate-coupled clips, and `portable/camera_only.mp4` camera-shake clip) returned `MEASUREMENT_REJECTED` with zero fault candidates (`[]`) in `< 0.3 ms`.",
-            f"- **Portable Optical Benchmark:** On `portable/changed.mp4` vs `baseline.mp4` (`TIER_2X`, `510 RPM`), where both `1X` and strong `2X` harmonics emerge (`Δ1X = +5.05 dB`, `Δ2X = +15.65 dB`), `diagnose_spectrum_pair` cleanly excludes contaminated vertical Y, ranks on clean horizontal X, and classifies `misalignment` #1 (`68.1%`) in `{port_ms}`.",
-            "- **Positive-Elevation & Unconfirmed-2X Guardrails Prevent False Misalignment (`1000rpm-Unb2/Unb3 Target_C`, `3000rpm-Unb3 Target_C`):** Progressive `Unb2`/`Unb3` vs `Unb1` comparisons with non-elevated/negative synchronous shifts (`1000rpm-Unb2/Unb3 Target_C`, `Δ1X = -2.90 / -1.53 dB`) now abstain honestly (`MECHANISM_UNCERTAIN` via `no_positive_order_elevation`), and moderate pure-1X shifts without 2X growth (`3000rpm-Unb3 Target_C`, `Δ1X = +4.21 dB, Δ2X = -0.66 dB`) route to `TIER_2X` and abstain (`MECHANISM_UNCERTAIN` via `unconfirmed_2x_misalignment`) instead of emitting false `misalignment`.",
-            "- **High-Harmonic Coupling & OOD Abstention (`3000rpm` `Target_D`):** At `3000rpm` (`50 Hz`) near structural resonance, `Unb2` (`Δ2X = +6.02 dB, Δ3X = +7.80 dB, Δ1X = +0.04 dB`) fell outside the training k-NN manifold and honestly abstained (`UNKNOWN_FAULT_PATTERN`), while `Unb3` showed broadband multi-order elevation (`Δ1X = +5.88, Δ2X = +4.90, Δ3X = +5.96, ΔHalf = +4.45 dB`) matching Brito's `looseness` multi-harmonic cluster (`86.8%`).",
-            "- **Architectural Takeaway:** These real optical audit results validate pairing strict `Normal` baseline suppression (`WITHIN_BASELINE`), the positive order-elevation guardrail (`no_positive_order_elevation`), and `TIER_2X` routing / 2X confirmation (`unconfirmed_2x_misalignment`) so noisy or mild progression comparisons never emit false fault diagnoses.",
+            f"- **Portable Optical Benchmark:** On `portable/changed.mp4` vs `baseline.mp4` (`TIER_2X`, `510 RPM`), where both `1X` (`+5.05 dB`) and strong `2X` harmonics (`+15.65 dB`) emerge, `diagnose_spectrum_pair` cleanly excludes contaminated vertical Y, ranks on clean horizontal X, and classifies `misalignment` #1 (`{port_prob}`) in `{port_ms}`.",
+            f"- **Positive-Elevation Guardrail & Joint-Tier Unbalance Recovery (`1000rpm-Unb2/Unb3 Target_C`, `3000rpm-Unb3 Target_C`):** Progressive `Unb2`/`Unb3` vs `Unb1` comparisons with negative synchronous shifts (`1000rpm-Unb2/Unb3 Target_C`, `Δ1X = -2.90 / -1.53 dB`) abstain honestly (`MECHANISM_UNCERTAIN` via `no_positive_order_elevation`), while pure-1X elevation without 2X growth (`3000rpm-Unb3 Target_C`, `Δ1X = +4.21 dB, Δ2X = -0.66 dB`) evaluates cleanly inside the jointly trained `TIER_4X` `SoftVotingEnsemble` -> {k_3k_c_desc}.",
+            f"- **High-Harmonic Coupling & Boundary Abstention (`3000rpm` `Target_D`):** At `3000rpm` (`50 Hz`) near structural resonance, `Unb2` (`Δ2X = +6.02 dB, Δ3X = +7.80 dB, Δ1X = +0.04 dB`) ranks `{payload['kang_gated_results'][8]['top_mechanism']}` while `Unb3` (`Δ1X = +5.88, Δ2X = +4.90, Δ3X = +5.96, ΔHalf = +4.45 dB`) evaluates honestly as {k_3k_d_desc} due to competing unbalance/looseness margin.",
+            "- **Architectural Takeaway:** These real optical audit results validate pairing strict `Normal` baseline suppression (`WITHIN_BASELINE`), the positive order-elevation guardrail (`no_positive_order_elevation`), and joint-tier uncertainty gating so noisy or negative comparisons never hallucinate faults.",
             "",
         ]
     )

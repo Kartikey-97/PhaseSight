@@ -1,12 +1,52 @@
 {
   "schema_version": "phasesight_ml_v2",
-  "selected_model": "RBF-SVM",
+  "selected_model": "SoftVotingEnsemble",
   "artifact_path": "/content/drive/MyDrive/PhaseSight_ML_Cache/artifacts/phasesight_fault_ranker.joblib",
-  "artifact_size_kb": 2921.71,
+  "artifact_size_kb": 5096.51,
   "cpu_latency_ms_per_sample": {
-    "TIER_2X": 2.9161,
-    "TIER_3X": 3.3315,
-    "TIER_4X": 3.7662
+    "TIER_2X": 4.6244,
+    "TIER_3X": 5.9877,
+    "TIER_4X": 8.4957
+  },
+  "training_composition_by_tier": {
+    "TIER_2X": {
+      "n_total": 9186,
+      "mafaulda_counts": {
+        "misalignment": 2988,
+        "unbalance": 1998
+      },
+      "brito_counts": {
+        "misalignment": 2100,
+        "unbalance": 2100
+      },
+      "weighting": "balanced_class_and_dataset_equal"
+    },
+    "TIER_3X": {
+      "n_total": 11286,
+      "mafaulda_counts": {
+        "misalignment": 2988,
+        "unbalance": 1998
+      },
+      "brito_counts": {
+        "looseness": 2100,
+        "misalignment": 2100,
+        "unbalance": 2100
+      },
+      "weighting": "balanced_class_and_dataset_equal"
+    },
+    "TIER_4X": {
+      "n_total": 11286,
+      "mafaulda_counts": {
+        "misalignment": 2988,
+        "unbalance": 1998
+      },
+      "brito_counts": {
+        "looseness": 2100,
+        "misalignment": 2100,
+        "unbalance": 2100
+      },
+      "weighting": "balanced_class_and_dataset_equal"
+    }
   },
   "feature_names_by_tier": {
     "TIER_2X": [
@@ -96,6 +136,15 @@
         "n_eval": 4986
       },
       {
+        "model": "SoftVotingEnsemble",
+        "feature_mode": "baseline_relative",
+        "accuracy": 0.8215002005615724,
+        "balanced_accuracy": 0.8103600588540347,
+        "macro_f1": 0.8126788136096912,
+        "log_loss": 0.43490309990490367,
+        "n_eval": 4986
+      },
+      {
         "model": "PhysicsRule",
         "feature_mode": "standalone",
         "accuracy": 0.5334937825912555,
@@ -129,6 +178,15 @@
         "balanced_accuracy": 0.7368513091404658,
         "macro_f1": 0.7318360854004242,
         "log_loss": 0.516718567318929,
+        "n_eval": 4986
+      },
+      {
+        "model": "SoftVotingEnsemble",
+        "feature_mode": "standalone",
+        "accuracy": 0.7729643000401123,
+        "balanced_accuracy": 0.7642265759735639,
+        "macro_f1": 0.7639182821209305,
+        "log_loss": 0.48981662191410275,
         "n_eval": 4986
       }
     ],
@@ -174,6 +232,16 @@
         "n_recordings": 831
       },
       {
+        "model": "SoftVotingEnsemble",
+        "feature_mode": "baseline_relative",
+        "accuracy": 0.8190934616927397,
+        "balanced_accuracy": 0.8120002532653134,
+        "macro_f1": 0.8117929322688036,
+        "log_loss": 0.42594949375956187,
+        "n_eval": 4986,
+        "n_recordings": 831
+      },
+      {
         "model": "PhysicsRule",
         "feature_mode": "standalone",
         "accuracy": 0.5334937825912555,
@@ -210,6 +278,16 @@
         "balanced_accuracy": 0.7641014508484388,
         "macro_f1": 0.7605856655398604,
         "log_loss": 0.5247331108199335,
+        "n_eval": 4986,
+        "n_recordings": 831
+      },
+      {
+        "model": "SoftVotingEnsemble",
+        "feature_mode": "standalone",
+        "accuracy": 0.7813878860810268,
+        "balanced_accuracy": 0.7737421156095855,
+        "macro_f1": 0.7730080219085513,
+        "log_loss": 0.5044349099630029,
         "n_eval": 4986,
         "n_recordings": 831
       }
@@ -428,6 +506,59 @@
         ]
       },
       {
+        "model": "SoftVotingEnsemble",
+        "feature_mode": "baseline_relative",
+        "accuracy": 0.8553968253968254,
+        "balanced_accuracy": 0.8553968253968254,
+        "macro_f1": 0.8546643898700844,
+        "log_loss": 0.3491719855073948,
+        "installation_macro_f1": 1.0,
+        "installation_accuracy": 1.0,
+        "n_installations_per_class": 5,
+        "per_fold": [
+          {
+            "held_out_test": "Test 01",
+            "accuracy": 0.8777777777777778,
+            "balanced_accuracy": 0.8777777777777778,
+            "macro_f1": 0.8777666908563134,
+            "log_loss": 0.25086516056587016,
+            "n_channels": 1260
+          },
+          {
+            "held_out_test": "Test 02",
+            "accuracy": 0.7761904761904762,
+            "balanced_accuracy": 0.7761904761904761,
+            "macro_f1": 0.7717985913516974,
+            "log_loss": 0.5009336916611529,
+            "n_channels": 1260
+          },
+          {
+            "held_out_test": "Test 03",
+            "accuracy": 0.9293650793650794,
+            "balanced_accuracy": 0.9293650793650793,
+            "macro_f1": 0.9291239037598177,
+            "log_loss": 0.31498785164847254,
+            "n_channels": 1260
+          },
+          {
+            "held_out_test": "Test 04",
+            "accuracy": 0.9111111111111111,
+            "balanced_accuracy": 0.9111111111111111,
+            "macro_f1": 0.9096564899187589,
+            "log_loss": 0.2224390840490519,
+            "n_channels": 1260
+          },
+          {
+            "held_out_test": "Test 05",
+            "accuracy": 0.7825396825396825,
+            "balanced_accuracy": 0.7825396825396824,
+            "macro_f1": 0.7817825120112601,
+            "log_loss": 0.45663413961242677,
+            "n_channels": 1260
+          }
+        ]
+      },
+      {
         "model": "PhysicsRule",
         "feature_mode": "standalone",
         "accuracy": 0.4533333333333333,
@@ -638,6 +769,59 @@
             "n_channels": 1260
           }
         ]
+      },
+      {
+        "model": "SoftVotingEnsemble",
+        "feature_mode": "standalone",
+        "accuracy": 0.8565079365079366,
+        "balanced_accuracy": 0.8565079365079366,
+        "macro_f1": 0.8526698761272323,
+        "log_loss": 0.3772044400499004,
+        "installation_macro_f1": 1.0,
+        "installation_accuracy": 1.0,
+        "n_installations_per_class": 5,
+        "per_fold": [
+          {
+            "held_out_test": "Test 01",
+            "accuracy": 0.9563492063492064,
+            "balanced_accuracy": 0.9563492063492064,
+            "macro_f1": 0.9562890922381285,
+            "log_loss": 0.22375274667198855,
+            "n_channels": 1260
+          },
+          {
+            "held_out_test": "Test 02",
+            "accuracy": 0.7309523809523809,
+            "balanced_accuracy": 0.730952380952381,
+            "macro_f1": 0.6996567745319143,
+            "log_loss": 0.6543438101846067,
+            "n_channels": 1260
+          },
+          {
+            "held_out_test": "Test 03",
+            "accuracy": 0.9023809523809524,
+            "balanced_accuracy": 0.9023809523809524,
+            "macro_f1": 0.9023077108546514,
+            "log_loss": 0.2707117523116007,
+            "n_channels": 1260
+          },
+          {
+            "held_out_test": "Test 04",
+            "accuracy": 0.8873015873015873,
+            "balanced_accuracy": 0.8873015873015873,
+            "macro_f1": 0.8842614048329183,
+            "log_loss": 0.3251086579280819,
+            "n_channels": 1260
+          },
+          {
+            "held_out_test": "Test 05",
+            "accuracy": 0.8055555555555556,
+            "balanced_accuracy": 0.8055555555555557,
+            "macro_f1": 0.8047635119766526,
+            "log_loss": 0.41210523315322384,
+            "n_channels": 1260
+          }
+        ]
       }
     ]
   },
@@ -717,6 +901,24 @@
       },
       {
         "direction": "MAFAULDA -> Brito",
+        "model": "SoftVotingEnsemble",
+        "feature_mode": "baseline_relative",
+        "accuracy": 0.9990476190476191,
+        "balanced_accuracy": 0.9990476190476191,
+        "macro_f1": 0.9990476190476191,
+        "log_loss": 0.13081675842583537
+      },
+      {
+        "direction": "Brito -> MAFAULDA",
+        "model": "SoftVotingEnsemble",
+        "feature_mode": "baseline_relative",
+        "accuracy": 0.7884075411151223,
+        "balanced_accuracy": 0.7677421397300915,
+        "macro_f1": 0.7735037205554256,
+        "log_loss": 0.5944756622027334
+      },
+      {
+        "direction": "MAFAULDA -> Brito",
         "model": "PhysicsRule",
         "feature_mode": "standalone",
         "accuracy": 0.9680952380952381,
@@ -786,6 +988,24 @@
         "balanced_accuracy": 0.590965965965966,
         "macro_f1": 0.49816926141798623,
         "log_loss": 1.8842104578498118
+      },
+      {
+        "direction": "MAFAULDA -> Brito",
+        "model": "SoftVotingEnsemble",
+        "feature_mode": "standalone",
+        "accuracy": 0.48404761904761906,
+        "balanced_accuracy": 0.484047619047619,
+        "macro_f1": 0.3360379424398428,
+        "log_loss": 0.9115357613920944
+      },
+      {
+        "direction": "Brito -> MAFAULDA",
+        "model": "SoftVotingEnsemble",
+        "feature_mode": "standalone",
+        "accuracy": 0.5320898515844364,
+        "balanced_accuracy": 0.5945146954183099,
+        "macro_f1": 0.5133270339353742,
+        "log_loss": 1.4503439313954747
       }
     ],
     "ood_abstention": {
@@ -793,32 +1013,279 @@
         "in_dist_retention_rate": 0.9180952380952381,
         "retained_in_dist_accuracy": 0.9937759336099585,
         "bearing_ood_rejection_rate": 0.3333333333333333,
+        "n_id_eval": 4200,
+        "n_bearing_ood": 360,
         "unseen_looseness_rejection_rate": 0.025
       },
       "RBF-SVM": {
         "in_dist_retention_rate": 0.9973809523809524,
         "retained_in_dist_accuracy": 0.9995225590833134,
         "bearing_ood_rejection_rate": 0.3,
+        "n_id_eval": 4200,
+        "n_bearing_ood": 360,
         "unseen_looseness_rejection_rate": 0.02619047619047619
       },
       "ShallowLightGBM": {
         "in_dist_retention_rate": 0.9940476190476191,
         "retained_in_dist_accuracy": 0.9992814371257485,
         "bearing_ood_rejection_rate": 0.29444444444444445,
+        "n_id_eval": 4200,
+        "n_bearing_ood": 360,
         "unseen_looseness_rejection_rate": 0.04285714285714286
+      },
+      "SoftVotingEnsemble": {
+        "in_dist_retention_rate": 0.9959523809523809,
+        "retained_in_dist_accuracy": 0.9995218742529285,
+        "bearing_ood_rejection_rate": 0.30277777777777776,
+        "n_id_eval": 4200,
+        "n_bearing_ood": 360,
+        "unseen_looseness_rejection_rate": 0.03333333333333333
+      }
+    },
+    "ood_abstention_by_tier": {
+      "TIER_2X": {
+        "LogisticRegression": {
+          "in_dist_retention_rate": 0.9180952380952381,
+          "retained_in_dist_accuracy": 0.9937759336099585,
+          "bearing_ood_rejection_rate": 0.3333333333333333,
+          "n_id_eval": 4200,
+          "n_bearing_ood": 360,
+          "unseen_looseness_rejection_rate": 0.025
+        },
+        "RBF-SVM": {
+          "in_dist_retention_rate": 0.9973809523809524,
+          "retained_in_dist_accuracy": 0.9995225590833134,
+          "bearing_ood_rejection_rate": 0.3,
+          "n_id_eval": 4200,
+          "n_bearing_ood": 360,
+          "unseen_looseness_rejection_rate": 0.02619047619047619
+        },
+        "ShallowLightGBM": {
+          "in_dist_retention_rate": 0.9940476190476191,
+          "retained_in_dist_accuracy": 0.9992814371257485,
+          "bearing_ood_rejection_rate": 0.29444444444444445,
+          "n_id_eval": 4200,
+          "n_bearing_ood": 360,
+          "unseen_looseness_rejection_rate": 0.04285714285714286
+        },
+        "SoftVotingEnsemble": {
+          "in_dist_retention_rate": 0.9959523809523809,
+          "retained_in_dist_accuracy": 0.9995218742529285,
+          "bearing_ood_rejection_rate": 0.30277777777777776,
+          "n_id_eval": 4200,
+          "n_bearing_ood": 360,
+          "unseen_looseness_rejection_rate": 0.03333333333333333
+        }
+      },
+      "TIER_3X": {
+        "LogisticRegression": {
+          "in_dist_retention_rate": 0.8495188101487314,
+          "retained_in_dist_accuracy": 0.7306900102986612,
+          "bearing_ood_rejection_rate": 0.3611111111111111,
+          "n_id_eval": 2286,
+          "n_bearing_ood": 360
+        },
+        "RBF-SVM": {
+          "in_dist_retention_rate": 0.7716535433070866,
+          "retained_in_dist_accuracy": 0.8395691609977324,
+          "bearing_ood_rejection_rate": 0.37777777777777777,
+          "n_id_eval": 2286,
+          "n_bearing_ood": 360
+        },
+        "ShallowLightGBM": {
+          "in_dist_retention_rate": 0.8643919510061242,
+          "retained_in_dist_accuracy": 0.8567813765182186,
+          "bearing_ood_rejection_rate": 0.38333333333333336,
+          "n_id_eval": 2286,
+          "n_bearing_ood": 360
+        },
+        "SoftVotingEnsemble": {
+          "in_dist_retention_rate": 0.7747156605424322,
+          "retained_in_dist_accuracy": 0.8464144551101073,
+          "bearing_ood_rejection_rate": 0.3861111111111111,
+          "n_id_eval": 2286,
+          "n_bearing_ood": 360
+        }
+      },
+      "TIER_4X": {
+        "LogisticRegression": {
+          "in_dist_retention_rate": 0.8280839895013123,
+          "retained_in_dist_accuracy": 0.8066561014263075,
+          "bearing_ood_rejection_rate": 0.45,
+          "n_id_eval": 2286,
+          "n_bearing_ood": 360
+        },
+        "RBF-SVM": {
+          "in_dist_retention_rate": 0.8101487314085739,
+          "retained_in_dist_accuracy": 0.8920086393088553,
+          "bearing_ood_rejection_rate": 0.4777777777777778,
+          "n_id_eval": 2286,
+          "n_bearing_ood": 360
+        },
+        "ShallowLightGBM": {
+          "in_dist_retention_rate": 0.8057742782152231,
+          "retained_in_dist_accuracy": 0.9174809989142236,
+          "bearing_ood_rejection_rate": 0.45555555555555555,
+          "n_id_eval": 2286,
+          "n_bearing_ood": 360
+        },
+        "SoftVotingEnsemble": {
+          "in_dist_retention_rate": 0.7992125984251969,
+          "retained_in_dist_accuracy": 0.9129720853858785,
+          "bearing_ood_rejection_rate": 0.4722222222222222,
+          "n_id_eval": 2286,
+          "n_bearing_ood": 360
+        }
       }
     }
   },
   "predicted_vs_actual_audit": [
     {
       "tier": "TIER_2X",
+      "dataset": "MAFAULDA",
+      "physical_test_id": "maf_00000_12.288",
+      "channel": 1,
+      "actual": "misalignment",
+      "predicted": "misalignment",
+      "probabilities": {
+        "unbalance": 0.2043,
+        "misalignment": 0.7957
+      },
+      "abstained": true,
+      "abstention_label": "UNKNOWN_FAULT_PATTERN",
+      "abstention_reason": "UNKNOWN_FAULT_PATTERN: broadband_dominant(20.08>19.17)",
+      "delta_1x_db": 2.391,
+      "delta_2x_db": 16.167
+    },
+    {
+      "tier": "TIER_2X",
+      "dataset": "MAFAULDA",
+      "physical_test_id": "maf_00000_12.288",
+      "channel": 2,
+      "actual": "misalignment",
+      "predicted": "misalignment",
+      "probabilities": {
+        "unbalance": 0.2295,
+        "misalignment": 0.7705
+      },
+      "abstained": true,
+      "abstention_label": "UNKNOWN_FAULT_PATTERN",
+      "abstention_reason": "UNKNOWN_FAULT_PATTERN: broadband_dominant(23.94>3.80)",
+      "delta_1x_db": 0.803,
+      "delta_2x_db": 0.183
+    },
+    {
+      "tier": "TIER_2X",
+      "dataset": "MAFAULDA",
+      "physical_test_id": "maf_00000_12.288",
+      "channel": 3,
+      "actual": "misalignment",
+      "predicted": "misalignment",
+      "probabilities": {
+        "unbalance": 0.2486,
+        "misalignment": 0.7514
+      },
+      "abstained": true,
+      "abstention_label": "UNKNOWN_FAULT_PATTERN",
+      "abstention_reason": "UNKNOWN_FAULT_PATTERN: broadband_dominant(25.71>6.72)",
+      "delta_1x_db": 3.724,
+      "delta_2x_db": 2.155
+    },
+    {
+      "tier": "TIER_2X",
+      "dataset": "MAFAULDA",
+      "physical_test_id": "maf_00000_12.288",
+      "channel": 4,
+      "actual": "misalignment",
+      "predicted": "misalignment",
+      "probabilities": {
+        "unbalance": 0.4908,
+        "misalignment": 0.5092
+      },
+      "abstained": true,
+      "abstention_label": "MECHANISM_UNCERTAIN",
+      "abstention_reason": "MECHANISM_UNCERTAIN: low_prob(0.51<0.60); low_margin(0.02<0.18)",
+      "delta_1x_db": 8.094,
+      "delta_2x_db": -7.457
+    },
+    {
+      "tier": "TIER_2X",
+      "dataset": "MAFAULDA",
+      "physical_test_id": "maf_00000_12.288",
+      "channel": 5,
+      "actual": "misalignment",
+      "predicted": "unbalance",
+      "probabilities": {
+        "unbalance": 0.8404,
+        "misalignment": 0.1596
+      },
+      "abstained": false,
+      "abstention_label": "ACCEPTED",
+      "abstention_reason": "confident_in_distribution",
+      "delta_1x_db": 20.8,
+      "delta_2x_db": 6.348
+    },
+    {
+      "tier": "TIER_2X",
+      "dataset": "MAFAULDA",
+      "physical_test_id": "maf_00000_12.288",
+      "channel": 6,
+      "actual": "misalignment",
+      "predicted": "misalignment",
+      "probabilities": {
+        "unbalance": 0.3988,
+        "misalignment": 0.6012
+      },
+      "abstained": false,
+      "abstention_label": "ACCEPTED",
+      "abstention_reason": "confident_in_distribution",
+      "delta_1x_db": 5.15,
+      "delta_2x_db": -5.175
+    },
+    {
+      "tier": "TIER_2X",
+      "dataset": "MAFAULDA",
+      "physical_test_id": "maf_00001_13.5168",
+      "channel": 1,
+      "actual": "misalignment",
+      "predicted": "misalignment",
+      "probabilities": {
+        "unbalance": 0.331,
+        "misalignment": 0.669
+      },
+      "abstained": false,
+      "abstention_label": "ACCEPTED",
+      "abstention_reason": "confident_in_distribution",
+      "delta_1x_db": -0.903,
+      "delta_2x_db": -1.13
+    },
+    {
+      "tier": "TIER_2X",
+      "dataset": "MAFAULDA",
+      "physical_test_id": "maf_00001_13.5168",
+      "channel": 2,
+      "actual": "misalignment",
+      "predicted": "misalignment",
+      "probabilities": {
+        "unbalance": 0.1532,
+        "misalignment": 0.8468
+      },
+      "abstained": false,
+      "abstention_label": "ACCEPTED",
+      "abstention_reason": "confident_in_distribution",
+      "delta_1x_db": 1.139,
+      "delta_2x_db": 1.269
+    },
+    {
+      "tier": "TIER_2X",
+      "dataset": "BritoV3",
       "physical_test_id": "Test 01",
       "channel": 1,
       "actual": "misalignment",
       "predicted": "misalignment",
       "probabilities": {
-        "unbalance": 0.0729,
-        "misalignment": 0.9271
+        "unbalance": 0.0627,
+        "misalignment": 0.9373
       },
       "abstained": false,
       "abstention_label": "ACCEPTED",
@@ -828,13 +1295,14 @@
     },
     {
       "tier": "TIER_2X",
+      "dataset": "BritoV3",
       "physical_test_id": "Test 01",
       "channel": 2,
       "actual": "misalignment",
       "predicted": "misalignment",
       "probabilities": {
-        "unbalance": 0.0445,
-        "misalignment": 0.9555
+        "unbalance": 0.0455,
+        "misalignment": 0.9545
       },
       "abstained": false,
       "abstention_label": "ACCEPTED",
@@ -844,13 +1312,14 @@
     },
     {
       "tier": "TIER_2X",
+      "dataset": "BritoV3",
       "physical_test_id": "Test 01",
       "channel": 3,
       "actual": "misalignment",
       "predicted": "misalignment",
       "probabilities": {
-        "unbalance": 0.067,
-        "misalignment": 0.933
+        "unbalance": 0.0618,
+        "misalignment": 0.9382
       },
       "abstained": false,
       "abstention_label": "ACCEPTED",
@@ -860,40 +1329,9 @@
     },
     {
       "tier": "TIER_2X",
+      "dataset": "BritoV3",
       "physical_test_id": "Test 01",
       "channel": 4,
-      "actual": "misalignment",
-      "predicted": "misalignment",
-      "probabilities": {
-        "unbalance": 0.0684,
-        "misalignment": 0.9316
-      },
-      "abstained": false,
-      "abstention_label": "ACCEPTED",
-      "abstention_reason": "confident_in_distribution",
-      "delta_1x_db": 0.145,
-      "delta_2x_db": 4.299
-    },
-    {
-      "tier": "TIER_2X",
-      "physical_test_id": "Test 01",
-      "channel": 1,
-      "actual": "misalignment",
-      "predicted": "misalignment",
-      "probabilities": {
-        "unbalance": 0.076,
-        "misalignment": 0.924
-      },
-      "abstained": false,
-      "abstention_label": "ACCEPTED",
-      "abstention_reason": "confident_in_distribution",
-      "delta_1x_db": -1.137,
-      "delta_2x_db": 12.156
-    },
-    {
-      "tier": "TIER_2X",
-      "physical_test_id": "Test 01",
-      "channel": 2,
       "actual": "misalignment",
       "predicted": "misalignment",
       "probabilities": {
@@ -903,18 +1341,53 @@
       "abstained": false,
       "abstention_label": "ACCEPTED",
       "abstention_reason": "confident_in_distribution",
+      "delta_1x_db": 0.145,
+      "delta_2x_db": 4.299
+    },
+    {
+      "tier": "TIER_2X",
+      "dataset": "BritoV3",
+      "physical_test_id": "Test 01",
+      "channel": 1,
+      "actual": "misalignment",
+      "predicted": "misalignment",
+      "probabilities": {
+        "unbalance": 0.065,
+        "misalignment": 0.935
+      },
+      "abstained": false,
+      "abstention_label": "ACCEPTED",
+      "abstention_reason": "confident_in_distribution",
+      "delta_1x_db": -1.137,
+      "delta_2x_db": 12.156
+    },
+    {
+      "tier": "TIER_2X",
+      "dataset": "BritoV3",
+      "physical_test_id": "Test 01",
+      "channel": 2,
+      "actual": "misalignment",
+      "predicted": "misalignment",
+      "probabilities": {
+        "unbalance": 0.0757,
+        "misalignment": 0.9243
+      },
+      "abstained": false,
+      "abstention_label": "ACCEPTED",
+      "abstention_reason": "confident_in_distribution",
       "delta_1x_db": -1.262,
       "delta_2x_db": 3.026
     },
     {
       "tier": "TIER_2X",
+      "dataset": "BritoV3",
       "physical_test_id": "Test 01",
       "channel": 3,
       "actual": "misalignment",
       "predicted": "misalignment",
       "probabilities": {
-        "unbalance": 0.0987,
-        "misalignment": 0.9013
+        "unbalance": 0.0794,
+        "misalignment": 0.9206
       },
       "abstained": false,
       "abstention_label": "ACCEPTED",
@@ -924,13 +1397,14 @@
     },
     {
       "tier": "TIER_2X",
+      "dataset": "BritoV3",
       "physical_test_id": "Test 01",
       "channel": 4,
       "actual": "misalignment",
       "predicted": "misalignment",
       "probabilities": {
-        "unbalance": 0.1338,
-        "misalignment": 0.8662
+        "unbalance": 0.1562,
+        "misalignment": 0.8438
       },
       "abstained": false,
       "abstention_label": "ACCEPTED",
@@ -939,127 +1413,160 @@
       "delta_2x_db": 4.993
     },
     {
-      "tier": "TIER_2X",
-      "physical_test_id": "Test 01",
+      "tier": "TIER_3X",
+      "dataset": "MAFAULDA",
+      "physical_test_id": "maf_00000_12.288",
       "channel": 1,
       "actual": "misalignment",
       "predicted": "misalignment",
       "probabilities": {
-        "unbalance": 0.0692,
-        "misalignment": 0.9308
+        "unbalance": 0.2818,
+        "misalignment": 0.6673,
+        "looseness": 0.0509
       },
-      "abstained": false,
-      "abstention_label": "ACCEPTED",
-      "abstention_reason": "confident_in_distribution",
-      "delta_1x_db": -4.796,
-      "delta_2x_db": 12.045
-    },
-    {
-      "tier": "TIER_2X",
-      "physical_test_id": "Test 01",
-      "channel": 2,
-      "actual": "misalignment",
-      "predicted": "misalignment",
-      "probabilities": {
-        "unbalance": 0.0676,
-        "misalignment": 0.9324
-      },
-      "abstained": false,
-      "abstention_label": "ACCEPTED",
-      "abstention_reason": "confident_in_distribution",
-      "delta_1x_db": -0.55,
-      "delta_2x_db": 3.724
-    },
-    {
-      "tier": "TIER_2X",
-      "physical_test_id": "Test 01",
-      "channel": 3,
-      "actual": "misalignment",
-      "predicted": "misalignment",
-      "probabilities": {
-        "unbalance": 0.0841,
-        "misalignment": 0.9159
-      },
-      "abstained": false,
-      "abstention_label": "ACCEPTED",
-      "abstention_reason": "confident_in_distribution",
-      "delta_1x_db": -0.004,
-      "delta_2x_db": 12.388
-    },
-    {
-      "tier": "TIER_2X",
-      "physical_test_id": "Test 01",
-      "channel": 4,
-      "actual": "misalignment",
-      "predicted": "misalignment",
-      "probabilities": {
-        "unbalance": 0.0624,
-        "misalignment": 0.9376
-      },
-      "abstained": false,
-      "abstention_label": "ACCEPTED",
-      "abstention_reason": "confident_in_distribution",
-      "delta_1x_db": -0.779,
-      "delta_2x_db": 4.767
-    },
-    {
-      "tier": "TIER_2X",
-      "physical_test_id": "Test 01",
-      "channel": 1,
-      "actual": "misalignment",
-      "predicted": "misalignment",
-      "probabilities": {
-        "unbalance": 0.074,
-        "misalignment": 0.926
-      },
-      "abstained": false,
-      "abstention_label": "ACCEPTED",
-      "abstention_reason": "confident_in_distribution",
-      "delta_1x_db": -4.542,
-      "delta_2x_db": 12.103
-    },
-    {
-      "tier": "TIER_2X",
-      "physical_test_id": "Test 01",
-      "channel": 2,
-      "actual": "misalignment",
-      "predicted": "misalignment",
-      "probabilities": {
-        "unbalance": 0.0714,
-        "misalignment": 0.9286
-      },
-      "abstained": false,
-      "abstention_label": "ACCEPTED",
-      "abstention_reason": "confident_in_distribution",
-      "delta_1x_db": -1.013,
-      "delta_2x_db": 3.398
-    },
-    {
-      "tier": "TIER_2X",
-      "physical_test_id": "Test 01",
-      "channel": 3,
-      "actual": "misalignment",
-      "predicted": "misalignment",
-      "probabilities": {
-        "unbalance": 0.0871,
-        "misalignment": 0.9129
-      },
-      "abstained": false,
-      "abstention_label": "ACCEPTED",
-      "abstention_reason": "confident_in_distribution",
-      "delta_1x_db": -0.129,
-      "delta_2x_db": 12.214
+      "abstained": true,
+      "abstention_label": "UNKNOWN_FAULT_PATTERN",
+      "abstention_reason": "UNKNOWN_FAULT_PATTERN: broadband_dominant(20.07>19.17)",
+      "delta_1x_db": 2.391,
+      "delta_2x_db": 16.167
     },
     {
       "tier": "TIER_3X",
+      "dataset": "MAFAULDA",
+      "physical_test_id": "maf_00000_12.288",
+      "channel": 2,
+      "actual": "misalignment",
+      "predicted": "misalignment",
+      "probabilities": {
+        "unbalance": 0.2631,
+        "misalignment": 0.7149,
+        "looseness": 0.022
+      },
+      "abstained": true,
+      "abstention_label": "UNKNOWN_FAULT_PATTERN",
+      "abstention_reason": "UNKNOWN_FAULT_PATTERN: broadband_dominant(23.95>3.80)",
+      "delta_1x_db": 0.803,
+      "delta_2x_db": 0.183
+    },
+    {
+      "tier": "TIER_3X",
+      "dataset": "MAFAULDA",
+      "physical_test_id": "maf_00000_12.288",
+      "channel": 3,
+      "actual": "misalignment",
+      "predicted": "misalignment",
+      "probabilities": {
+        "unbalance": 0.286,
+        "misalignment": 0.6806,
+        "looseness": 0.0334
+      },
+      "abstained": true,
+      "abstention_label": "UNKNOWN_FAULT_PATTERN",
+      "abstention_reason": "UNKNOWN_FAULT_PATTERN: broadband_dominant(25.71>6.72)",
+      "delta_1x_db": 3.724,
+      "delta_2x_db": 2.155
+    },
+    {
+      "tier": "TIER_3X",
+      "dataset": "MAFAULDA",
+      "physical_test_id": "maf_00000_12.288",
+      "channel": 4,
+      "actual": "misalignment",
+      "predicted": "unbalance",
+      "probabilities": {
+        "unbalance": 0.4742,
+        "misalignment": 0.3142,
+        "looseness": 0.2116
+      },
+      "abstained": true,
+      "abstention_label": "MECHANISM_UNCERTAIN",
+      "abstention_reason": "MECHANISM_UNCERTAIN: low_prob(0.47<0.60); low_margin(0.16<0.18)",
+      "delta_1x_db": 8.094,
+      "delta_2x_db": -7.457
+    },
+    {
+      "tier": "TIER_3X",
+      "dataset": "MAFAULDA",
+      "physical_test_id": "maf_00000_12.288",
+      "channel": 5,
+      "actual": "misalignment",
+      "predicted": "unbalance",
+      "probabilities": {
+        "unbalance": 0.4734,
+        "misalignment": 0.1631,
+        "looseness": 0.3634
+      },
+      "abstained": true,
+      "abstention_label": "MECHANISM_UNCERTAIN",
+      "abstention_reason": "MECHANISM_UNCERTAIN: low_prob(0.47<0.60); low_margin(0.11<0.18)",
+      "delta_1x_db": 20.8,
+      "delta_2x_db": 6.348
+    },
+    {
+      "tier": "TIER_3X",
+      "dataset": "MAFAULDA",
+      "physical_test_id": "maf_00000_12.288",
+      "channel": 6,
+      "actual": "misalignment",
+      "predicted": "misalignment",
+      "probabilities": {
+        "unbalance": 0.2453,
+        "misalignment": 0.6743,
+        "looseness": 0.0803
+      },
+      "abstained": false,
+      "abstention_label": "ACCEPTED",
+      "abstention_reason": "confident_in_distribution",
+      "delta_1x_db": 5.15,
+      "delta_2x_db": -5.175
+    },
+    {
+      "tier": "TIER_3X",
+      "dataset": "MAFAULDA",
+      "physical_test_id": "maf_00001_13.5168",
+      "channel": 1,
+      "actual": "misalignment",
+      "predicted": "misalignment",
+      "probabilities": {
+        "unbalance": 0.2437,
+        "misalignment": 0.6733,
+        "looseness": 0.083
+      },
+      "abstained": false,
+      "abstention_label": "ACCEPTED",
+      "abstention_reason": "confident_in_distribution",
+      "delta_1x_db": -0.903,
+      "delta_2x_db": -1.13
+    },
+    {
+      "tier": "TIER_3X",
+      "dataset": "MAFAULDA",
+      "physical_test_id": "maf_00001_13.5168",
+      "channel": 2,
+      "actual": "misalignment",
+      "predicted": "misalignment",
+      "probabilities": {
+        "unbalance": 0.1702,
+        "misalignment": 0.8045,
+        "looseness": 0.0253
+      },
+      "abstained": false,
+      "abstention_label": "ACCEPTED",
+      "abstention_reason": "confident_in_distribution",
+      "delta_1x_db": 1.139,
+      "delta_2x_db": 1.269
+    },
+    {
+      "tier": "TIER_3X",
+      "dataset": "BritoV3",
       "physical_test_id": "Test 01",
       "channel": 1,
       "actual": "looseness",
       "predicted": "looseness",
       "probabilities": {
-        "unbalance": 0.3388,
-        "misalignment": 0.0005,
-        "looseness": 0.6606
+        "unbalance": 0.1852,
+        "misalignment": 0.0159,
+        "looseness": 0.7989
       },
       "abstained": false,
       "abstention_label": "ACCEPTED",
@@ -1069,14 +1576,15 @@
     },
     {
       "tier": "TIER_3X",
+      "dataset": "BritoV3",
       "physical_test_id": "Test 01",
       "channel": 2,
       "actual": "looseness",
       "predicted": "looseness",
       "probabilities": {
-        "unbalance": 0.0646,
-        "misalignment": 0.0006,
-        "looseness": 0.9348
+        "unbalance": 0.0772,
+        "misalignment": 0.0358,
+        "looseness": 0.887
       },
       "abstained": false,
       "abstention_label": "ACCEPTED",
@@ -1086,14 +1594,15 @@
     },
     {
       "tier": "TIER_3X",
+      "dataset": "BritoV3",
       "physical_test_id": "Test 01",
       "channel": 3,
       "actual": "looseness",
       "predicted": "looseness",
       "probabilities": {
-        "unbalance": 0.3459,
-        "misalignment": 0.0004,
-        "looseness": 0.6537
+        "unbalance": 0.2329,
+        "misalignment": 0.0139,
+        "looseness": 0.7532
       },
       "abstained": false,
       "abstention_label": "ACCEPTED",
@@ -1103,14 +1612,15 @@
     },
     {
       "tier": "TIER_3X",
+      "dataset": "BritoV3",
       "physical_test_id": "Test 01",
       "channel": 4,
       "actual": "looseness",
       "predicted": "looseness",
       "probabilities": {
-        "unbalance": 0.0381,
-        "misalignment": 0.1051,
-        "looseness": 0.8568
+        "unbalance": 0.0221,
+        "misalignment": 0.1101,
+        "looseness": 0.8678
       },
       "abstained": false,
       "abstention_label": "ACCEPTED",
@@ -1120,14 +1630,15 @@
     },
     {
       "tier": "TIER_3X",
+      "dataset": "BritoV3",
       "physical_test_id": "Test 01",
       "channel": 1,
       "actual": "looseness",
       "predicted": "looseness",
       "probabilities": {
-        "unbalance": 0.3296,
-        "misalignment": 0.0005,
-        "looseness": 0.6699
+        "unbalance": 0.2031,
+        "misalignment": 0.0136,
+        "looseness": 0.7833
       },
       "abstained": false,
       "abstention_label": "ACCEPTED",
@@ -1137,14 +1648,15 @@
     },
     {
       "tier": "TIER_3X",
+      "dataset": "BritoV3",
       "physical_test_id": "Test 01",
       "channel": 2,
       "actual": "looseness",
       "predicted": "looseness",
       "probabilities": {
-        "unbalance": 0.0677,
-        "misalignment": 0.0006,
-        "looseness": 0.9317
+        "unbalance": 0.0449,
+        "misalignment": 0.0545,
+        "looseness": 0.9007
       },
       "abstained": false,
       "abstention_label": "ACCEPTED",
@@ -1154,14 +1666,15 @@
     },
     {
       "tier": "TIER_3X",
+      "dataset": "BritoV3",
       "physical_test_id": "Test 01",
       "channel": 3,
       "actual": "looseness",
       "predicted": "looseness",
       "probabilities": {
-        "unbalance": 0.3516,
-        "misalignment": 0.0004,
-        "looseness": 0.648
+        "unbalance": 0.2097,
+        "misalignment": 0.0114,
+        "looseness": 0.7789
       },
       "abstained": false,
       "abstention_label": "ACCEPTED",
@@ -1171,14 +1684,15 @@
     },
     {
       "tier": "TIER_3X",
+      "dataset": "BritoV3",
       "physical_test_id": "Test 01",
       "channel": 4,
       "actual": "looseness",
       "predicted": "looseness",
       "probabilities": {
-        "unbalance": 0.0381,
-        "misalignment": 0.1036,
-        "looseness": 0.8583
+        "unbalance": 0.023,
+        "misalignment": 0.1109,
+        "looseness": 0.8661
       },
       "abstained": false,
       "abstention_label": "ACCEPTED",
@@ -1187,134 +1701,160 @@
       "delta_2x_db": 21.558
     },
     {
-      "tier": "TIER_3X",
-      "physical_test_id": "Test 01",
+      "tier": "TIER_4X",
+      "dataset": "MAFAULDA",
+      "physical_test_id": "maf_00000_12.288",
       "channel": 1,
-      "actual": "looseness",
-      "predicted": "looseness",
+      "actual": "misalignment",
+      "predicted": "misalignment",
       "probabilities": {
-        "unbalance": 0.1,
-        "misalignment": 0.0005,
-        "looseness": 0.8995
+        "unbalance": 0.3673,
+        "misalignment": 0.5971,
+        "looseness": 0.0356
       },
-      "abstained": false,
-      "abstention_label": "ACCEPTED",
-      "abstention_reason": "confident_in_distribution",
-      "delta_1x_db": 21.808,
-      "delta_2x_db": 2.154
-    },
-    {
-      "tier": "TIER_3X",
-      "physical_test_id": "Test 01",
-      "channel": 2,
-      "actual": "looseness",
-      "predicted": "looseness",
-      "probabilities": {
-        "unbalance": 0.0622,
-        "misalignment": 0.0007,
-        "looseness": 0.9371
-      },
-      "abstained": false,
-      "abstention_label": "ACCEPTED",
-      "abstention_reason": "confident_in_distribution",
-      "delta_1x_db": 16.417,
-      "delta_2x_db": 16.75
-    },
-    {
-      "tier": "TIER_3X",
-      "physical_test_id": "Test 01",
-      "channel": 3,
-      "actual": "looseness",
-      "predicted": "looseness",
-      "probabilities": {
-        "unbalance": 0.3457,
-        "misalignment": 0.0004,
-        "looseness": 0.6538
-      },
-      "abstained": false,
-      "abstention_label": "ACCEPTED",
-      "abstention_reason": "confident_in_distribution",
-      "delta_1x_db": 20.93,
-      "delta_2x_db": 5.809
-    },
-    {
-      "tier": "TIER_3X",
-      "physical_test_id": "Test 01",
-      "channel": 4,
-      "actual": "looseness",
-      "predicted": "looseness",
-      "probabilities": {
-        "unbalance": 0.0551,
-        "misalignment": 0.0662,
-        "looseness": 0.8786
-      },
-      "abstained": false,
-      "abstention_label": "ACCEPTED",
-      "abstention_reason": "confident_in_distribution",
-      "delta_1x_db": 19.797,
-      "delta_2x_db": 22.165
-    },
-    {
-      "tier": "TIER_3X",
-      "physical_test_id": "Test 01",
-      "channel": 1,
-      "actual": "looseness",
-      "predicted": "looseness",
-      "probabilities": {
-        "unbalance": 0.3439,
-        "misalignment": 0.0005,
-        "looseness": 0.6557
-      },
-      "abstained": false,
-      "abstention_label": "ACCEPTED",
-      "abstention_reason": "confident_in_distribution",
-      "delta_1x_db": 21.621,
-      "delta_2x_db": 1.831
-    },
-    {
-      "tier": "TIER_3X",
-      "physical_test_id": "Test 01",
-      "channel": 2,
-      "actual": "looseness",
-      "predicted": "looseness",
-      "probabilities": {
-        "unbalance": 0.0639,
-        "misalignment": 0.0006,
-        "looseness": 0.9355
-      },
-      "abstained": false,
-      "abstention_label": "ACCEPTED",
-      "abstention_reason": "confident_in_distribution",
-      "delta_1x_db": 16.276,
-      "delta_2x_db": 16.704
-    },
-    {
-      "tier": "TIER_3X",
-      "physical_test_id": "Test 01",
-      "channel": 3,
-      "actual": "looseness",
-      "predicted": "looseness",
-      "probabilities": {
-        "unbalance": 0.1504,
-        "misalignment": 0.0005,
-        "looseness": 0.8491
-      },
-      "abstained": false,
-      "abstention_label": "ACCEPTED",
-      "abstention_reason": "confident_in_distribution",
-      "delta_1x_db": 20.903,
-      "delta_2x_db": 5.655
+      "abstained": true,
+      "abstention_label": "MECHANISM_UNCERTAIN",
+      "abstention_reason": "MECHANISM_UNCERTAIN: low_prob(0.60<0.60)",
+      "delta_1x_db": 2.391,
+      "delta_2x_db": 18.019
     },
     {
       "tier": "TIER_4X",
+      "dataset": "MAFAULDA",
+      "physical_test_id": "maf_00000_12.288",
+      "channel": 2,
+      "actual": "misalignment",
+      "predicted": "misalignment",
+      "probabilities": {
+        "unbalance": 0.2226,
+        "misalignment": 0.7483,
+        "looseness": 0.0292
+      },
+      "abstained": true,
+      "abstention_label": "UNKNOWN_FAULT_PATTERN",
+      "abstention_reason": "UNKNOWN_FAULT_PATTERN: broadband_dominant(23.78>3.80)",
+      "delta_1x_db": 0.803,
+      "delta_2x_db": 0.183
+    },
+    {
+      "tier": "TIER_4X",
+      "dataset": "MAFAULDA",
+      "physical_test_id": "maf_00000_12.288",
+      "channel": 3,
+      "actual": "misalignment",
+      "predicted": "misalignment",
+      "probabilities": {
+        "unbalance": 0.2422,
+        "misalignment": 0.7175,
+        "looseness": 0.0402
+      },
+      "abstained": true,
+      "abstention_label": "UNKNOWN_FAULT_PATTERN",
+      "abstention_reason": "UNKNOWN_FAULT_PATTERN: broadband_dominant(25.67>6.72)",
+      "delta_1x_db": 3.724,
+      "delta_2x_db": 2.155
+    },
+    {
+      "tier": "TIER_4X",
+      "dataset": "MAFAULDA",
+      "physical_test_id": "maf_00000_12.288",
+      "channel": 4,
+      "actual": "misalignment",
+      "predicted": "misalignment",
+      "probabilities": {
+        "unbalance": 0.2123,
+        "misalignment": 0.4157,
+        "looseness": 0.372
+      },
+      "abstained": true,
+      "abstention_label": "MECHANISM_UNCERTAIN",
+      "abstention_reason": "MECHANISM_UNCERTAIN: low_prob(0.42<0.60); low_margin(0.04<0.18)",
+      "delta_1x_db": 8.094,
+      "delta_2x_db": -7.457
+    },
+    {
+      "tier": "TIER_4X",
+      "dataset": "MAFAULDA",
+      "physical_test_id": "maf_00000_12.288",
+      "channel": 5,
+      "actual": "misalignment",
+      "predicted": "unbalance",
+      "probabilities": {
+        "unbalance": 0.4447,
+        "misalignment": 0.2164,
+        "looseness": 0.3389
+      },
+      "abstained": true,
+      "abstention_label": "UNKNOWN_FAULT_PATTERN",
+      "abstention_reason": "UNKNOWN_FAULT_PATTERN: clipped_knn_ood(2.06>2.06)",
+      "delta_1x_db": 20.8,
+      "delta_2x_db": 6.348
+    },
+    {
+      "tier": "TIER_4X",
+      "dataset": "MAFAULDA",
+      "physical_test_id": "maf_00000_12.288",
+      "channel": 6,
+      "actual": "misalignment",
+      "predicted": "misalignment",
+      "probabilities": {
+        "unbalance": 0.1822,
+        "misalignment": 0.6573,
+        "looseness": 0.1606
+      },
+      "abstained": false,
+      "abstention_label": "ACCEPTED",
+      "abstention_reason": "confident_in_distribution",
+      "delta_1x_db": 5.15,
+      "delta_2x_db": -5.175
+    },
+    {
+      "tier": "TIER_4X",
+      "dataset": "MAFAULDA",
+      "physical_test_id": "maf_00001_13.5168",
+      "channel": 1,
+      "actual": "misalignment",
+      "predicted": "misalignment",
+      "probabilities": {
+        "unbalance": 0.1549,
+        "misalignment": 0.7595,
+        "looseness": 0.0856
+      },
+      "abstained": false,
+      "abstention_label": "ACCEPTED",
+      "abstention_reason": "confident_in_distribution",
+      "delta_1x_db": -0.903,
+      "delta_2x_db": -1.13
+    },
+    {
+      "tier": "TIER_4X",
+      "dataset": "MAFAULDA",
+      "physical_test_id": "maf_00001_13.5168",
+      "channel": 2,
+      "actual": "misalignment",
+      "predicted": "misalignment",
+      "probabilities": {
+        "unbalance": 0.1268,
+        "misalignment": 0.8426,
+        "looseness": 0.0306
+      },
+      "abstained": false,
+      "abstention_label": "ACCEPTED",
+      "abstention_reason": "confident_in_distribution",
+      "delta_1x_db": 1.139,
+      "delta_2x_db": 1.269
+    },
+    {
+      "tier": "TIER_4X",
+      "dataset": "BritoV3",
       "physical_test_id": "Test 01",
       "channel": 1,
       "actual": "looseness",
       "predicted": "looseness",
       "probabilities": {
-        "unbalance": 0.0646,
-        "misalignment": 0.0001,
-        "looseness": 0.9353
+        "unbalance": 0.0771,
+        "misalignment": 0.0096,
+        "looseness": 0.9133
       },
       "abstained": false,
       "abstention_label": "ACCEPTED",
@@ -1324,14 +1864,15 @@
     },
     {
       "tier": "TIER_4X",
+      "dataset": "BritoV3",
       "physical_test_id": "Test 01",
       "channel": 2,
       "actual": "looseness",
       "predicted": "looseness",
       "probabilities": {
-        "unbalance": 0.0376,
-        "misalignment": 0.0001,
-        "looseness": 0.9623
+        "unbalance": 0.0697,
+        "misalignment": 0.0143,
+        "looseness": 0.916
       },
       "abstained": false,
       "abstention_label": "ACCEPTED",
@@ -1341,14 +1882,15 @@
     },
     {
       "tier": "TIER_4X",
+      "dataset": "BritoV3",
       "physical_test_id": "Test 01",
       "channel": 3,
       "actual": "looseness",
       "predicted": "looseness",
       "probabilities": {
-        "unbalance": 0.1105,
-        "misalignment": 0.0001,
-        "looseness": 0.8894
+        "unbalance": 0.1609,
+        "misalignment": 0.0106,
+        "looseness": 0.8284
       },
       "abstained": false,
       "abstention_label": "ACCEPTED",
@@ -1358,14 +1900,15 @@
     },
     {
       "tier": "TIER_4X",
+      "dataset": "BritoV3",
       "physical_test_id": "Test 01",
       "channel": 4,
       "actual": "looseness",
       "predicted": "looseness",
       "probabilities": {
-        "unbalance": 0.0013,
-        "misalignment": 0.049,
-        "looseness": 0.9496
+        "unbalance": 0.0398,
+        "misalignment": 0.1439,
+        "looseness": 0.8163
       },
       "abstained": false,
       "abstention_label": "ACCEPTED",
@@ -1375,14 +1918,15 @@
     },
     {
       "tier": "TIER_4X",
+      "dataset": "BritoV3",
       "physical_test_id": "Test 01",
       "channel": 1,
       "actual": "looseness",
       "predicted": "looseness",
       "probabilities": {
-        "unbalance": 0.0814,
-        "misalignment": 0.0001,
-        "looseness": 0.9185
+        "unbalance": 0.0849,
+        "misalignment": 0.0102,
+        "looseness": 0.9049
       },
       "abstained": false,
       "abstention_label": "ACCEPTED",
@@ -1392,14 +1936,15 @@
     },
     {
       "tier": "TIER_4X",
+      "dataset": "BritoV3",
       "physical_test_id": "Test 01",
       "channel": 2,
       "actual": "looseness",
       "predicted": "looseness",
       "probabilities": {
-        "unbalance": 0.0378,
-        "misalignment": 0.0001,
-        "looseness": 0.962
+        "unbalance": 0.0774,
+        "misalignment": 0.017,
+        "looseness": 0.9056
       },
       "abstained": false,
       "abstention_label": "ACCEPTED",
@@ -1409,14 +1954,15 @@
     },
     {
       "tier": "TIER_4X",
+      "dataset": "BritoV3",
       "physical_test_id": "Test 01",
       "channel": 3,
       "actual": "looseness",
       "predicted": "looseness",
       "probabilities": {
-        "unbalance": 0.1158,
-        "misalignment": 0.0001,
-        "looseness": 0.8841
+        "unbalance": 0.1257,
+        "misalignment": 0.0086,
+        "looseness": 0.8656
       },
       "abstained": false,
       "abstention_label": "ACCEPTED",
@@ -1426,143 +1972,26 @@
     },
     {
       "tier": "TIER_4X",
+      "dataset": "BritoV3",
       "physical_test_id": "Test 01",
       "channel": 4,
       "actual": "looseness",
       "predicted": "looseness",
       "probabilities": {
-        "unbalance": 0.0013,
-        "misalignment": 0.0482,
-        "looseness": 0.9504
+        "unbalance": 0.0395,
+        "misalignment": 0.1442,
+        "looseness": 0.8163
       },
       "abstained": false,
       "abstention_label": "ACCEPTED",
       "abstention_reason": "confident_in_distribution",
       "delta_1x_db": 19.889,
       "delta_2x_db": 22.033
-    },
-    {
-      "tier": "TIER_4X",
-      "physical_test_id": "Test 01",
-      "channel": 1,
-      "actual": "looseness",
-      "predicted": "looseness",
-      "probabilities": {
-        "unbalance": 0.0456,
-        "misalignment": 0.0001,
-        "looseness": 0.9543
-      },
-      "abstained": false,
-      "abstention_label": "ACCEPTED",
-      "abstention_reason": "confident_in_distribution",
-      "delta_1x_db": 21.796,
-      "delta_2x_db": 2.231
-    },
-    {
-      "tier": "TIER_4X",
-      "physical_test_id": "Test 01",
-      "channel": 2,
-      "actual": "looseness",
-      "predicted": "looseness",
-      "probabilities": {
-        "unbalance": 0.0343,
-        "misalignment": 0.0001,
-        "looseness": 0.9655
-      },
-      "abstained": false,
-      "abstention_label": "ACCEPTED",
-      "abstention_reason": "confident_in_distribution",
-      "delta_1x_db": 16.417,
-      "delta_2x_db": 16.803
-    },
-    {
-      "tier": "TIER_4X",
-      "physical_test_id": "Test 01",
-      "channel": 3,
-      "actual": "looseness",
-      "predicted": "looseness",
-      "probabilities": {
-        "unbalance": 0.1155,
-        "misalignment": 0.0001,
-        "looseness": 0.8845
-      },
-      "abstained": false,
-      "abstention_label": "ACCEPTED",
-      "abstention_reason": "confident_in_distribution",
-      "delta_1x_db": 20.93,
-      "delta_2x_db": 5.814
-    },
-    {
-      "tier": "TIER_4X",
-      "physical_test_id": "Test 01",
-      "channel": 4,
-      "actual": "looseness",
-      "predicted": "looseness",
-      "probabilities": {
-        "unbalance": 0.0013,
-        "misalignment": 0.0485,
-        "looseness": 0.9502
-      },
-      "abstained": false,
-      "abstention_label": "ACCEPTED",
-      "abstention_reason": "confident_in_distribution",
-      "delta_1x_db": 19.787,
-      "delta_2x_db": 22.64
-    },
-    {
-      "tier": "TIER_4X",
-      "physical_test_id": "Test 01",
-      "channel": 1,
-      "actual": "looseness",
-      "predicted": "looseness",
-      "probabilities": {
-        "unbalance": 0.0576,
-        "misalignment": 0.0001,
-        "looseness": 0.9423
-      },
-      "abstained": false,
-      "abstention_label": "ACCEPTED",
-      "abstention_reason": "confident_in_distribution",
-      "delta_1x_db": 21.609,
-      "delta_2x_db": 1.909
-    },
-    {
-      "tier": "TIER_4X",
-      "physical_test_id": "Test 01",
-      "channel": 2,
-      "actual": "looseness",
-      "predicted": "looseness",
-      "probabilities": {
-        "unbalance": 0.0348,
-        "misalignment": 0.0001,
-        "looseness": 0.965
-      },
-      "abstained": false,
-      "abstention_label": "ACCEPTED",
-      "abstention_reason": "confident_in_distribution",
-      "delta_1x_db": 16.276,
-      "delta_2x_db": 16.758
-    },
-    {
-      "tier": "TIER_4X",
-      "physical_test_id": "Test 01",
-      "channel": 3,
-      "actual": "looseness",
-      "predicted": "looseness",
-      "probabilities": {
-        "unbalance": 0.0986,
-        "misalignment": 0.0001,
-        "looseness": 0.9013
-      },
-      "abstained": false,
-      "abstention_label": "ACCEPTED",
-      "abstention_reason": "confident_in_distribution",
-      "delta_1x_db": 20.903,
-      "delta_2x_db": 5.66
     }
   ],
   "limitations": [
-    "Brito et al. V3 contains n=5 physical test installations per fault class.",
+    "Brito et al. V3 contains n=5 physical test installations per fault class (sole source of structural looseness).",
+    "Joint TIER_2X/TIER_3X/TIER_4X training pairs MAFAULDA (unbalance/misalignment across 49 speeds) with Brito V3 under balanced class & dataset weighting.",
     "Training PSDs originate from accelerometers converted to Velocity PSD; cross-domain transfer to optical cameras relies on baseline-relative dimensionless deltas.",
     "Bearing faults are excluded from trained mechanisms and guarded via OOD entropy/margin + empirical support gates."
   ]

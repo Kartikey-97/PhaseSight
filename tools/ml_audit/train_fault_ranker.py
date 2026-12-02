@@ -1163,7 +1163,8 @@ def _standalone_rule_proba(row: pd.Series, mechanisms: list[str]) -> dict[str, f
     logits = np.array([raw[m] / 4.0 for m in mechanisms], dtype=np.float64)
     logits -= float(np.max(logits))
     ex = np.exp(logits)
-    probs = ex / float(np.sum(ex))
+    probs = np.clip(ex / float(np.sum(ex)), 1e-12, 1.0)
+    probs = probs / float(np.sum(probs))
     return {m: float(p) for m, p in zip(mechanisms, probs)}
 
 
@@ -1183,9 +1184,11 @@ def predict_physics_rule(
         )
         probs = np.array([scores.get(c, 0.0) for c in class_names], dtype=np.float64)
         s = float(np.sum(probs))
-        probs = probs / s if s > 0.0 else np.full(len(class_names), 1.0 / len(class_names))
+        probs = probs / s if s > 0.0 else np.full(len(class_names), 1.0 / len(class_names), dtype=np.float64)
+        probs = np.clip(probs, 1e-12, 1.0)
+        probs = probs / float(np.sum(probs))
         rows.append(probs.tolist())
-    return np.asarray(rows, dtype=np.float64)
+    return np.ascontiguousarray(rows, dtype=np.float64)
 
 
 def _make_svm_pipeline(class_weight: str | None = "balanced") -> Pipeline:
@@ -1292,8 +1295,9 @@ def _fit_single_estimator(
     sample_weight: np.ndarray | None = None,
 ) -> Any:
     """Fit sklearn/LightGBM/VotingClassifier cleanly on pure float64 arrays with optional weights."""
+    X_clean = np.ascontiguousarray(X_np, dtype=np.float64)
     if sample_weight is None:
-        est.fit(X_np, y_idx)
+        est.fit(X_clean, y_idx)
         return est
 
     sw = np.asarray(sample_weight, dtype=np.float64)
@@ -1302,7 +1306,7 @@ def _fit_single_estimator(
         fitted_subs: list[Any] = []
         named = Bunch()
         for name, sub_est in est.estimators:
-            _fit_single_estimator(sub_est, X_np, y_idx, sw)
+            _fit_single_estimator(sub_est, X_clean, y_idx, sw)
             fitted_subs.append(sub_est)
             named[name] = sub_est
         est.le_ = le_sub
@@ -1312,10 +1316,10 @@ def _fit_single_estimator(
         return est
 
     if isinstance(est, Pipeline):
-        est.fit(X_np, y_idx, clf__sample_weight=sw)
+        est.fit(X_clean, y_idx, clf__sample_weight=sw)
         return est
 
-    est.fit(X_np, y_idx, sample_weight=sw)
+    est.fit(X_clean, y_idx, sample_weight=sw)
     return est
 
 
@@ -1338,10 +1342,10 @@ def _fit_and_predict_proba(
     le.fit(class_names)
     y_idx = le.transform(y_train)
     est = factory()
-    X_train_np = np.asarray(X_train, dtype=np.float64)
-    X_eval_np = np.asarray(X_eval, dtype=np.float64)
+    X_train_np = np.ascontiguousarray(X_train, dtype=np.float64)
+    X_eval_np = np.ascontiguousarray(X_eval, dtype=np.float64)
     _fit_single_estimator(est, X_train_np, y_idx, sample_weight=sample_weight)
-    raw_proba = est.predict_proba(X_eval_np)
+    raw_proba = np.asarray(est.predict_proba(X_eval_np), dtype=np.float64)
 
     # Align probabilities cleanly onto canonical class_names order
     aligned = np.zeros((len(X_eval_np), len(class_names)), dtype=np.float64)
@@ -1350,8 +1354,8 @@ def _fit_and_predict_proba(
         cls_name = le.inverse_transform([int(cls_idx)])[0]
         target_i = class_names.index(cls_name)
         aligned[:, target_i] = raw_proba[:, col_i]
-    row_sums = np.sum(aligned, axis=1, keepdims=True)
-    aligned = np.where(row_sums > 0.0, aligned / np.maximum(row_sums, 1e-12), 1.0 / len(class_names))
+    aligned = np.clip(aligned, 1e-12, 1.0)
+    aligned = aligned / np.sum(aligned, axis=1, keepdims=True)
     return (est, le), aligned
 
 
@@ -1360,12 +1364,14 @@ def _score_predictions(
     proba: np.ndarray,
     class_names: list[str],
 ) -> dict[str, float]:
-    y_pred = np.array([class_names[int(i)] for i in np.argmax(proba, axis=1)])
+    probs_clean = np.clip(np.asarray(proba, dtype=np.float64), 1e-12, 1.0)
+    probs_clean = probs_clean / np.sum(probs_clean, axis=1, keepdims=True)
+    y_pred = np.array([class_names[int(i)] for i in np.argmax(probs_clean, axis=1)])
     labels_idx = np.array([class_names.index(y) for y in y_true])
     acc = float(accuracy_score(y_true, y_pred))
     bal_acc = float(balanced_accuracy_score(y_true, y_pred))
     f1 = float(f1_score(y_true, y_pred, labels=class_names, average="macro", zero_division=0))
-    ll = float(log_loss(labels_idx, np.clip(proba, 1e-7, 1.0 - 1e-7), labels=list(range(len(class_names)))))
+    ll = float(log_loss(labels_idx, probs_clean, labels=list(range(len(class_names)))))
     return {
         "accuracy": acc,
         "balanced_accuracy": bal_acc,
@@ -1417,14 +1423,14 @@ def _apply_ood_feature_clipping(
     clip_bounds: dict[str, tuple[float | None, float | None]],
 ) -> np.ndarray:
     """Clip strong textbook order deltas to training [p01, p99] so severe faults stay in-manifold."""
-    arr = X_df[knn_cols].to_numpy(dtype=np.float64, copy=True)
+    arr = np.ascontiguousarray(X_df[knn_cols].to_numpy(dtype=np.float64, copy=True), dtype=np.float64)
     for j, col in enumerate(knn_cols):
         lo, hi = clip_bounds.get(col, (None, None))
         if lo is not None:
             arr[:, j] = np.maximum(arr[:, j], lo)
         if hi is not None:
             arr[:, j] = np.minimum(arr[:, j], hi)
-    return arr
+    return np.ascontiguousarray(arr, dtype=np.float64)
 
 
 def fit_abstention_gate(
@@ -1449,7 +1455,7 @@ def fit_abstention_gate(
     scaler = RobustScaler()
     scaler.fit(X_clipped)
     scaler.scale_ = np.maximum(scaler.scale_, float(min_scale_db))
-    X_scaled = scaler.transform(X_clipped)
+    X_scaled = np.ascontiguousarray(scaler.transform(X_clipped), dtype=np.float64)
 
     k_eff = min(int(n_neighbors), max(len(X_train) - 1, 1))
     nn = NearestNeighbors(n_neighbors=min(k_eff + 1, len(X_train)), metric="euclidean")
@@ -1482,7 +1488,7 @@ def evaluate_abstention(
     *,
     min_prob: float = 0.60,
     min_margin: float = 0.18,
-    bb_dominance_margin_db: float = 3.0,
+    bb_dominance_margin_db: float = 6.0,
     quiet_order_max_db: float = 1.5,
     broadband_rise_min_db: float = 4.0,
 ) -> list[dict[str, Any]]:
@@ -1492,7 +1498,7 @@ def evaluate_abstention(
 
     knn_cols = list(ood_gate["knn_cols"])
     X_clipped = _apply_ood_feature_clipping(X_df, knn_cols, ood_gate["clip_bounds"])
-    X_scaled = ood_gate["scaler"].transform(X_clipped)
+    X_scaled = np.ascontiguousarray(ood_gate["scaler"].transform(X_clipped), dtype=np.float64)
     dists, _ = ood_gate["nn"].kneighbors(X_scaled, n_neighbors=int(ood_gate["k_neighbors"]))
     mean_knn_dists = np.mean(dists, axis=1)
 
@@ -1997,8 +2003,8 @@ def train_and_export_artifacts(
         ood_gate = fit_abstention_gate(X_train)
         gates = evaluate_abstention(X_train, proba, ood_gate)
 
-        # Measure per-sample CPU inference latency using pure NumPy float64 array
-        one_row = np.asarray(X_train.iloc[[0]], dtype=np.float64)
+        # Measure per-sample CPU inference latency using pure contiguous NumPy float64 array
+        one_row = np.ascontiguousarray(X_train.iloc[[0]].to_numpy(dtype=np.float64), dtype=np.float64)
         t0 = time.perf_counter()
         n_rep = 200
         for _ in range(n_rep):
@@ -2042,7 +2048,7 @@ def train_and_export_artifacts(
             "abstention_config": {
                 "min_prob": 0.60,
                 "min_margin": 0.18,
-                "bb_dominance_margin_db": 3.0,
+                "bb_dominance_margin_db": 6.0,
                 "quiet_order_max_db": 1.5,
                 "broadband_rise_min_db": 4.0,
                 "knn_quantile": 99.5,

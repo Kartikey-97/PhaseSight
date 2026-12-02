@@ -43,20 +43,27 @@ def create_app() -> FastAPI:
         lifespan=lifespan,
     )
 
-    # CORS configuration
-    cors_env = os.environ.get("PHASESIGHT_CORS_ORIGINS")
-    if cors_env:
+    # CORS configuration (supports PHASESIGHT_ALLOWED_ORIGINS=* or comma-separated origins)
+    cors_env = os.environ.get("PHASESIGHT_ALLOWED_ORIGINS") or os.environ.get(
+        "PHASESIGHT_CORS_ORIGINS"
+    )
+    if cors_env and cors_env.strip() == "*":
+        origins: list[str] = []
+        origin_regex = r".*"
+    elif cors_env:
         origins = [o.strip() for o in cors_env.split(",") if o.strip()]
+        origin_regex = r"^https?://(localhost|127\.0\.0\.1)(:[0-9]+)?$"
     else:
         origins = [
             "http://localhost:3000",
             "http://127.0.0.1:3000",
         ]
+        origin_regex = r"^https?://(localhost|127\.0\.0\.1)(:[0-9]+)?$"
 
     app.add_middleware(
         CORSMiddleware,
         allow_origins=origins,
-        allow_origin_regex=r"^https?://(localhost|127\.0\.0\.1)(:[0-9]+)?$",
+        allow_origin_regex=origin_regex,
         allow_credentials=True,
         allow_methods=["*"],
         allow_headers=["*"],

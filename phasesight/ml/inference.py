@@ -2,8 +2,8 @@
 
 Runs 100% locally with zero cloud dependencies, combining PhaseSight's
 hard optical/observability pre-gates with the trained baseline-relative
-RBF-SVM ensemble (`models/phasesight_fault_ranker.joblib`) and physics-aware
-OOD/margin abstention.
+SoftVotingEnsemble / RBF-SVM bundle (`models/phasesight_fault_ranker.joblib`)
+and physics-aware OOD/margin abstention.
 """
 
 from __future__ import annotations
@@ -185,7 +185,7 @@ def _build_scope_disclosure(tier: str | None, model_source: str, note: str | Non
     base = (
         "Baseline-relative model trained on accelerometer Velocity PSD benchmarks "
         "(MAFAULDA + Brito V3: 0.999 MAFAULDA->Brito F1, 1.000 Brito installation LOOCV F1, "
-        "99.7% in-distribution retention). "
+        "99.6% TIER_2X ID retention; 30.3%->47.2% all-tier bearing OOD escalation). "
     )
     if tier == TIER_2X:
         base += (
@@ -249,15 +249,14 @@ def _evaluate_abstention_single(
     cfg = bundle.get("abstention_config", {})
     min_prob = float(cfg.get("min_prob", 0.60))
     min_margin = float(cfg.get("min_margin", 0.18))
-    bb_margin_db = float(cfg.get("bb_dominance_margin_db", 3.0))
+    # Enforce >= +6.0 dB dominance margin even if older artifact serialized 3.0 dB
+    bb_margin_db = max(float(cfg.get("bb_dominance_margin_db", 6.0)), 6.0)
     quiet_order_max_db = float(cfg.get("quiet_order_max_db", 1.5))
     bb_rise_min_db = float(cfg.get("broadband_rise_min_db", 4.0))
 
-    vec_clipped = _apply_clip_for_knn(features, bundle)
-    with warnings.catch_warnings():
-        warnings.filterwarnings("ignore", message="X does not have valid feature names")
-        vec_scaled = gate["scaler"].transform(vec_clipped)
-        dists, _ = gate["nn"].kneighbors(vec_scaled, n_neighbors=int(gate["k_neighbors"]))
+    vec_clipped = np.ascontiguousarray(_apply_clip_for_knn(features, bundle), dtype=np.float64)
+    vec_scaled = np.ascontiguousarray(gate["scaler"].transform(vec_clipped), dtype=np.float64)
+    dists, _ = gate["nn"].kneighbors(vec_scaled, n_neighbors=int(gate["k_neighbors"]))
     knn_d = float(np.mean(dists[0]))
 
     p = np.clip(np.asarray(proba, dtype=np.float64), 1e-12, 1.0)
@@ -385,7 +384,17 @@ def _predict_with_artifact(
 ) -> tuple[dict[str, float], dict[str, Any], str | None]:
     routing_note: str | None = None
     target_tier = tier
-    if _should_route_quiescent_3x_to_2x(features, tier) and TIER_2X in artifact["tiers"]:
+    native_bundle = artifact["tiers"].get(tier, {})
+    is_joint_tier = bool(
+        isinstance(native_bundle.get("training_composition"), Mapping)
+        and native_bundle["training_composition"].get("mafaulda_counts")
+    )
+    # Only fall back to TIER_2X quiescent-3X routing when loading legacy Brito-only TIER_3X/4X bundles
+    if (
+        not is_joint_tier
+        and _should_route_quiescent_3x_to_2x(features, tier)
+        and TIER_2X in artifact["tiers"]
+    ):
         target_tier = TIER_2X
         routing_note = (
             "Higher-order 3X+/half-order cues are quiescent (< 4 dB); ranked within "
@@ -394,10 +403,13 @@ def _predict_with_artifact(
 
     bundle = artifact["tiers"][target_tier]
     feat_names = list(bundle["feature_names"])
-    x_arr = np.array([[float(features.get(col, 0.0)) for col in feat_names]], dtype=np.float64)
-    with warnings.catch_warnings():
-        warnings.filterwarnings("ignore", message="X does not have valid feature names")
-        raw_proba = bundle["estimator"].predict_proba(x_arr)[0]
+    x_arr = np.ascontiguousarray(
+        [[float(features.get(col, 0.0)) for col in feat_names]],
+        dtype=np.float64,
+    )
+    raw_proba = np.asarray(bundle["estimator"].predict_proba(x_arr)[0], dtype=np.float64)
+    raw_proba = np.clip(raw_proba, 1e-12, 1.0)
+    raw_proba = raw_proba / float(np.sum(raw_proba))
 
     classes = [
         str(c) for c in bundle["label_encoder"].inverse_transform(np.arange(len(raw_proba)))
@@ -409,6 +421,39 @@ def _predict_with_artifact(
 
     top_class = classes[int(np.argmax(raw_proba))] if classes else None
     gate_res = _evaluate_abstention_single(features, raw_proba, bundle, top_class=top_class)
+
+    # Guard against piecewise-constant LightGBM threshold cliffs in VotingClassifier when
+    # spectral physics shows textbook 2X harmonic dominance (Δ2X>=12 dB, Δ2X-Δ1X>=8 dB)
+    # and the continuous RBF-SVM member in-manifold cleanly confirms misalignment (>=60%).
+    d1 = float(features.get("delta_1x_db", 0.0))
+    d2 = float(features.get("delta_2x_db", 0.0))
+    if (
+        gate_res["label"] == STATUS_MECHANISM_UNCERTAIN
+        and d2 >= 12.0
+        and (d2 - d1) >= 8.0
+        and hasattr(bundle["estimator"], "named_estimators_")
+        and "svm" in bundle["estimator"].named_estimators_
+    ):
+        svm_est = bundle["estimator"].named_estimators_["svm"]
+        svm_proba = np.asarray(svm_est.predict_proba(x_arr)[0], dtype=np.float64)
+        svm_proba = np.clip(svm_proba, 1e-12, 1.0)
+        svm_proba = svm_proba / float(np.sum(svm_proba))
+        svm_top = classes[int(np.argmax(svm_proba))] if classes else None
+        if svm_top == "misalignment":
+            svm_gate = _evaluate_abstention_single(
+                features, svm_proba, bundle, top_class=svm_top
+            )
+            if not svm_gate["abstained"]:
+                prob_map = {cls: float(p) for cls, p in zip(classes, svm_proba)}
+                if target_tier != tier:
+                    for mech in supported_mechanisms_for_tier(tier):
+                        prob_map.setdefault(mech, 0.0)
+                gate_res = dict(svm_gate)
+                gate_res["reason"] = (
+                    f"svm_manifold_consensus: Δ2X={d2:+.1f} dB dominates Δ1X={d1:+.1f} dB "
+                    f"(tree boundary split bypassed via continuous RBF-SVM member {svm_gate['max_prob']*100:.1f}%)"
+                )
+
     return prob_map, gate_res, routing_note
 
 

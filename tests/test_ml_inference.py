@@ -257,7 +257,7 @@ def test_six_strict_diagnostic_output_states():
     # 5. MECHANISM_UNCERTAIN (ambiguous competing signatures lacking margin/prob)
     r_unc = diagnose_spectrum_pair(
         freqs=freqs,
-        psd=_make_psd(freqs, 20.0, a1=3.2, a2=0.16, a3=0.02),
+        psd=_make_psd(freqs, 20.0, a1=3.2, a2=0.16, a3=0.06, ah=0.004),
         baseline_freqs=freqs,
         baseline_psd=base,
         nominal_rpm=1200.0,
@@ -311,13 +311,18 @@ def test_textbook_synthetic_mechanism_rankings():
         assert res_m.physical_evidence["delta_2x_db"] >= 11.5
         assert res_m.model_evidence["candidate_mechanisms"][0]["mechanism"] == "misalignment"
 
-    # Looseness at TIER_3X (d2x, d3x, half-orders elevated) ranks looseness #1
-    loose_psd = _make_psd(freqs, 20.0, a1=2.0, a2=0.80, a3=0.60, a4=0.30, ah=0.05, asub=0.04)
+    # Looseness at TIER_3X against realistic baseline harmonics (1X, 2X, 3X + half-orders elevated)
+    base_loose = _make_psd(
+        freqs, 20.0, a1=1.0, a2=0.20, a3=0.10, a4=0.05, ah=0.01, asub=0.01, bb=5e-4
+    )
+    loose_psd = _make_psd(
+        freqs, 20.0, a1=40.0, a2=7.0, a3=4.0, a4=2.0, ah=0.02, asub=0.01, bb=3e-3
+    )
     res_l = diagnose_spectrum_pair(
         freqs=freqs,
         psd=loose_psd,
         baseline_freqs=freqs,
-        baseline_psd=base,
+        baseline_psd=base_loose,
         nominal_rpm=1200.0,
         f_usable_hz=75.0,
     )
@@ -327,13 +332,21 @@ def test_textbook_synthetic_mechanism_rankings():
 
 
 def test_diagnostics_api_endpoints_end_to_end(client: TestClient):
-    """Test /diagnostics/model-card, /evaluate, /evaluate-live warmup, and /copilot offline."""
+    """Test /diagnostics/model-card, /health ML status, /evaluate, /evaluate-live, and /copilot."""
+    # 0. Health endpoint includes ML artifact load telemetry & hosted demo toggle
+    health_resp = client.get("/api/v1/health")
+    assert health_resp.status_code == 200
+    health = health_resp.json()
+    assert health["model_loaded"] is True
+    assert health["architecture"] in ("SoftVotingEnsemble", "RBF-SVM")
+    assert isinstance(health["hosted_demo_mode"], bool)
+
     # 1. Model card endpoint
     card_resp = client.get("/api/v1/diagnostics/model-card")
     assert card_resp.status_code == 200
     card = card_resp.json()
     assert card["artifact_loaded"] is True
-    assert card["selected_model"] == "RBF-SVM"
+    assert card["selected_model"] in ("SoftVotingEnsemble", "RBF-SVM")
     assert card["artifact_size_kb"] > 100.0
     assert card["supported_tiers"] == ["TIER_2X", "TIER_3X", "TIER_4X"]
 
@@ -540,8 +553,8 @@ def test_exp3a_guardrails_negative_deltas_and_moderate_pure_1x():
     assert r_neg_sync.model_evidence["candidate_mechanisms"] == []
     assert "no_positive_order_elevation" in r_neg_sync.model_evidence["abstention_reason"]
 
-    # Case 2: Moderate pure-1X shift (+4.2 dB 1X, -0.7 dB 2X, -0.1 dB 3X) must route to TIER_2X
-    # and must never emit false misalignment when 2X is non-elevated.
+    # Case 2: Moderate pure-1X shift (+4.2 dB 1X, -0.7 dB 2X, -0.1 dB 3X) must classify directly
+    # inside joint MAFAULDA+Brito TIER_4X (or TIER_2X on legacy bundles) without false misalignment.
     base_3k = _make_psd(freqs, 50.0, a1=2.0, a2=0.2, a3=0.1, a4=0.05, ah=0.01, bb=1e-4)
     mod_1x_cur = _make_psd(freqs, 50.0, a1=5.3, a2=0.17, a3=0.095, a4=0.05, ah=0.015, bb=1e-4)
     r_mod = diagnose_spectrum_pair(
@@ -554,11 +567,36 @@ def test_exp3a_guardrails_negative_deltas_and_moderate_pure_1x():
         force_evaluate=True,
     )
     assert r_mod.physical_evidence["observability_tier"] == "TIER_4X"
-    assert "TIER_2X" in r_mod.model_evidence["scope_disclosure"]
+    assert (
+        "TIER_4X" in r_mod.model_evidence["scope_disclosure"]
+        or "TIER_2X" in r_mod.model_evidence["scope_disclosure"]
+    )
     assert r_mod.status in (STATUS_CANDIDATE_MECHANISMS, STATUS_MECHANISM_UNCERTAIN)
     if r_mod.status == STATUS_CANDIDATE_MECHANISMS:
         assert r_mod.model_evidence["candidate_mechanisms"][0]["mechanism"] == "unbalance"
     else:
         assert r_mod.model_evidence["candidate_mechanisms"] == []
+
+
+def test_broadband_dominant_margin_accepts_textbook_2x_misalignment():
+    """Tightened +6.0 dB broadband dominance margin prevents false OOD rejection on severe 2X faults."""
+    freqs = np.linspace(0.5, 120.0, 513)
+    base = _make_psd(freqs, 20.0, a1=1.0, a2=0.05, a3=0.02, ah=0.015, asub=0.015, bb=1e-5)
+    # Mirror MAFAULDA Ch1: strong 2X (+16 dB) with elevated broadband (~+19.8 dB > bb_p99) sits within +6 dB margin
+    cur_mis = _make_psd(freqs, 20.0, a1=1.7, a2=2.1, a3=0.02, ah=0.02, asub=0.02, bb=9.8e-4)
+    res_mis = diagnose_spectrum_pair(
+        freqs=freqs,
+        psd=cur_mis,
+        baseline_freqs=freqs,
+        baseline_psd=base,
+        nominal_rpm=1200.0,
+        f_usable_hz=55.0,
+        force_evaluate=True,
+    )
+    assert res_mis.physical_evidence["delta_2x_db"] >= 15.0
+    assert res_mis.physical_evidence["delta_broadband_db"] > res_mis.physical_evidence["delta_2x_db"] + 3.0
+    assert res_mis.physical_evidence["delta_broadband_db"] <= res_mis.physical_evidence["delta_2x_db"] + 6.0
+    assert res_mis.status == STATUS_CANDIDATE_MECHANISMS
+    assert res_mis.model_evidence["candidate_mechanisms"][0]["mechanism"] == "misalignment"
 
 

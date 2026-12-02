@@ -9,7 +9,7 @@ flowchart LR
     V["Camera / RTSP / Recorded MP4·AVI"] --> T["Guizar-Sicairos upsampled_zncc\n+ Anchor Subtraction"]
     T --> S["Welch PSD & Nyquist Gate\n(0.45 × FPS)"]
     S --> B["Median ± MAD Statistical Baseline\n(N ≥ 3 Healthy Runs)"]
-    B --> ML["Baseline-Relative ΔOrder RBF-SVM\n+ kNN OOD Abstention (phasesight/ml/)"]
+    B --> ML["Baseline-Relative ΔOrder SoftVotingEnsemble\n+ kNN OOD Abstention (phasesight/ml/)"]
     T -. "Quarantined Visual Loop Only\n(Never touches PSD / Z-scores)" .-> M["Band-Selective Laplacian Magnifier\n(phasesight/magnifier.py)"]
     ML --> UI["Next.js 16 Spectral Observatory\n& Printable Engineering Report"]
     M --> UI
@@ -44,7 +44,7 @@ Open `http://localhost:3000` and switch to **Batch Inspect**. At the top of the 
 1. **Case 1 · Shaft Misalignment Fault (`misalignment_fault`)**
    - Uses `data/portable/baseline.mp4` (`510 RPM`, `60 FPS`, `8.5 Hz` fundamental) to auto-provision the asset's healthy reference baseline, then analyzes `data/portable/changed.mp4`.
    - **Observe:**
-     - **Executive Verdict Hero Card** flags **`SHAFT MISALIGNMENT — 68.1% PROBABILITY`** (`TIER_2X`), explaining the **`+15.7 dB` 2X jump** relative to healthy baseline vs `+5.0 dB` at 1X.
+     - **Executive Verdict Hero Card** flags **`SHAFT MISALIGNMENT — 63.3% PROBABILITY`** (`TIER_2X`), explaining the **`+15.7 dB` 2X jump** relative to healthy baseline vs `+5.0 dB` at 1X.
      - **Oscilloscope, Welch PSD & 2D Rotor Orbit (`ΔX` vs `ΔY`)** render side-by-side.
      - **AI-Guided Band-Selective Motion Magnifier** auto-renders a **20x magnified `2X` (`17.0 Hz`)** anchor-stabilized animated WebP loop alongside the unmagnified original — while enforcing the **`0.43 × FPS`** Nyquist ceiling (disabling `3X` at `25.5 Hz` / allowing up to `25.8 Hz` only when within margin) and carrying the explicit **Visualization Only · Quarantined From Measurement Math** disclosure.
 2. **Case 2 · Camera-Shake Refusal (`camera_shake_refusal`)**
@@ -60,7 +60,7 @@ Open `http://localhost:3000` and switch to **Batch Inspect**. At the top of the 
 
 - **Live Monitor Tab:** Connect a browser webcam (`getUserMedia`) or server-side RTSP/USB stream, draw Target & Anchor ROIs interactively on live preview frames, inspect real-time rolling Welch PSDs + 2D drift guard, and stop sessions into immutable SQLite/NPZ history.
 - **Co-Planar Scale Calibration (`/target`):** Print or display the high-contrast optical calibration pattern, pick two pixel points along a known `mm` reference, and unlock physical `mm` / `µm` RMS & Peak Velocity (`mm/s`) readouts.
-- **Model Card & Printable Engineering Report:** Click **Model Card & Benchmarks** inside `DiagnosticPanel` to inspect real cross-rig ablations (`0.999` MAFAULDA->Brito F1, `1.000` Brito installation LOOCV F1, and `TIER_2X` OOD boundary disclosures) or print a light-theme PDF audit sheet from `Assets & History`.
+- **Model Card & Printable Engineering Report:** Click **Model Card & Benchmarks** inside `DiagnosticPanel` to inspect real cross-rig ablations (`0.999` MAFAULDA->Brito F1, `1.000` Brito installation LOOCV F1, and all-tier `30.3% -> 38.6% -> 47.2%` OOD boundary disclosures) or print a light-theme PDF audit sheet from `Assets & History`.
 
 ---
 
@@ -87,7 +87,7 @@ MPLCONFIGDIR=/tmp .venv/bin/python -m phasesight.cli validate-matrix --json repo
 
 ## 6. Automated Test Suite & End-to-End Browser Verification
 
-Run the full backend & scientific `pytest` suite (`169` tests across 13 modules) and Next.js production build:
+Run the full backend & scientific `pytest` suite (`170` tests across 13 modules) and Next.js production build:
 ```bash
 MPLCONFIGDIR=/tmp .venv/bin/python -m pytest tests/ -q
 cd frontend && npm run build

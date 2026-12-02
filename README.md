@@ -3,7 +3,7 @@
 [![PhaseSight CI](https://github.com/Kartikey-97/PhaseSight/actions/workflows/ci.yml/badge.svg)](https://github.com/Kartikey-97/PhaseSight/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 [![Inference: 100% Local CPU](https://img.shields.io/badge/AI%20Inference-100%25%20Local%20CPU-22D3EE.svg)](phasesight/ml/inference.py)
-[![Tests: 169 Passing](https://img.shields.io/badge/tests-169%20passing-10B981.svg)](tests/)
+[![Tests: 170 Passing](https://img.shields.io/badge/tests-170%20passing-10B981.svg)](tests/)
 
 > **Zero-contact optical vibration screening & abstain-first fault hypothesis ranking from ordinary video cameras — running 100% offline on local CPU.**
 
@@ -41,9 +41,9 @@ Upgrading `PhaseCorrelationTracker` ([phasesight/tracker.py](phasesight/tracker.
 Raw vibration spectra encode sensor gain, camera stand-off, lens focal length, and mounting stiffness—causing standalone ML classifiers trained on one rig to collapse to **`0.316` Macro-F1** zero-shot on a second machine.
 
 By normalizing each run's noise-floor-clamped harmonic energy (`1X–4X`, sub-synchronous, half-orders `0.5X+1.5X`, broadband floor) relative to the same asset's healthy baseline in [`phasesight/ml/features.py`](phasesight/ml/features.py):
-- Unifies accelerometer training benchmarks (`MAFAULDA` 50 kHz SpectraQuest + `Brito et al. V3` 25 kHz bench rig) in Velocity PSD space and transfers **zero-shot from `0.316 -> 0.999` Macro-F1** (`MAFAULDA -> Brito`).
-- Reaches **`1.000` installation-level LOOCV Macro-F1** (`0.846` channel Macro-F1 across Brito's `n=5` physical installations/class) and beats the 5-line Physics Rule across all 5 splits (`ShallowLightGBM` peaks at `0.776` on reverse `Brito -> MAFAULDA`).
-- Ships as a portable **`2921.71 KB` local `RBF-SVM` artifact** ([models/phasesight_fault_ranker.joblib](models/phasesight_fault_ranker.joblib)) running in **`2.9–3.8 ms` per spectrum on CPU** with **zero cloud APIs**.
+- Unifies accelerometer training benchmarks (`MAFAULDA` 50 kHz SpectraQuest + `Brito et al. V3` 25 kHz bench rig) across `TIER_2X`/`TIER_3X`/`TIER_4X` in Velocity PSD space and transfers **zero-shot from `0.336 -> 0.999` Macro-F1** (`MAFAULDA -> Brito`).
+- Reaches **`1.000` installation-level LOOCV Macro-F1** (`0.855` channel Macro-F1 across Brito's `n=5` physical installations/class) and beats the 5-line Physics Rule across all 5 splits (`ShallowLightGBM` peaks at `0.776` on reverse `Brito -> MAFAULDA`; `SoftVotingEnsemble` achieves `0.774`).
+- Ships as a portable **`5096.51 KB` local `SoftVotingEnsemble` (`RBF-SVM` + `ShallowLightGBM`) artifact** ([models/phasesight_fault_ranker.joblib](models/phasesight_fault_ranker.joblib)) running in **`4.6–8.5 ms` per spectrum on CPU** with **zero cloud APIs**.
 
 <p align="center">
   <img src="reports/figures/fig2_cross_rig_transfer_ablation.png" alt="Cross-Rig Zero-Shot Fault Transfer Ablation" width="90%" />
@@ -54,8 +54,8 @@ By normalizing each run's noise-floor-clamped harmonic energy (`1X–4X`, sub-sy
 PhaseSight enforces strict physical separation between **what was measured** (`ΔOrder`, `1X` prominence, anchor status, Nyquist tier) and **what the ML model ranks** ([phasesight/ml/inference.py](phasesight/ml/inference.py)):
 - **6 Explicit Verdict States:** `MEASUREMENT_REJECTED`, `OUTSIDE_ENVELOPE`, `WITHIN_BASELINE`, `UNKNOWN_FAULT_PATTERN`, `MECHANISM_UNCERTAIN`, `CANDIDATE_MECHANISMS`.
 - **DEF-01 Anchor Contamination Rejection (`100%` Gate):** Rejects `9/9` bedplate-coupled Kang rotor conditions and `portable/camera_only.mp4` camera-shake clips in `< 0.4 ms` before classification ([reports/ml_audit/EXPERIMENT3_OPTICAL_ML_REPORT.md](reports/ml_audit/EXPERIMENT3_OPTICAL_ML_REPORT.md)).
-- **Positive-Elevation & Unconfirmed-2X Guardrails:** Blocks forced evaluation from extrapolating negative/sub-noise shifts (`no_positive_order_elevation`) or emitting `misalignment` when `2X` failed to grow (`unconfirmed_2x_misalignment`).
-- **In-Distribution Retention & Limits Disclosure:** Retains **`99.7%`** of in-distribution faults (`100.0%` retained accuracy) while exposing an inspectable **`Model Card & Benchmarks`** modal (including explicit `30.0%` bearing / `2.6%` looseness OOD visibility limits under narrow `TIER_2X`).
+- **Positive-Elevation & Broadband Guardrails:** Blocks forced evaluation from extrapolating negative/sub-noise shifts (`no_positive_order_elevation`), relaxes false broadband OOD false-positives on `+16 dB` 2X faults (`+6.0 dB` dominance margin), and resolves LightGBM tree step cliffs transparently via continuous `RBF-SVM` consensus.
+- **In-Distribution Retention & All-Tier Limits Disclosure:** Retains **`99.6%`** of in-distribution faults (`100.0%` retained accuracy) while exposing explicit all-tier bearing OOD progression (**`30.3%`** TIER_2X → **`38.6%`** TIER_3X → **`47.2%`** TIER_4X) in the **`Model Card & Benchmarks`** modal.
 
 ![PhaseSight Model Card and Validation Benchmarks Modal](reports/e2e_screenshots/09_model_card_modal.png)
 
@@ -131,13 +131,13 @@ PhaseSight began as a deterministic optical vibration toolkit for an earlier eng
 For **SLAY HACKS 2026 (Nov 29 – Dec 2, 2026)**, we architected and empirically audited the **AI fault-mechanism screening and visual diagnostics platform** on top of that measurement core:
 - **Nov 29–30 (Experiment 0A/0B/0C):** Uncovered and eliminated `cv2.phaseCorrelate` 8-bit spurious harmonic distortion by benchmarking and deploying two-stage Guizar-Sicairos `upsampled_zncc` (`30/30` pass, `0.993–1.000` Kang 1000–2000 RPM probe agreement).
 - **Nov 30–Dec 1 (Phase 2 & Experiment 1–3A):** Built `phasesight/ml/` baseline-relative `ΔOrder` engine, ran leak-free multi-dataset training (`MAFAULDA` + `Brito V3`) in Google Colab Pro (`0.999` cross-rig transfer F1), deployed local `RBF-SVM` diagnostics API + `DiagnosticPanel`, and enforced positive-elevation / 2X / kNN OOD abstention guardrails across real optical videos.
-- **Dec 1–2 (Flagship UX & Quarantined Motion Magnification):** Built `phasesight/magnifier.py` (`< 1s` anchor-stabilized Laplacian WebP mode-shape visualizer), `OrbitPlot`, Executive Verdict cards, and 1-Click Guided Screening Demos (`169` automated tests across 13 modules).
+- **Dec 1–2 (Flagship UX, SoftVotingEnsemble Sync & Hosted Demo Pack):** Built `phasesight/magnifier.py` (`< 1s` anchor-stabilized Laplacian WebP mode-shape visualizer), `OrbitPlot`, Executive Verdict cards, 1-Click Guided Screening Demos, Hugging Face Spaces + Vercel hosted deployment configs (`docs/HOSTED_DEMO_DEPLOY.md`), and fixed LGBM/log-loss root-cause warnings (`170` automated tests across 13 modules).
 
 ---
 
 ## Automated Verification & Benchmarks
 
-Run the full **169-test suite** across 13 modules and regenerate benchmark charts:
+Run the full **170-test suite** across 13 modules and regenerate benchmark charts:
 ```bash
 MPLCONFIGDIR=/tmp .venv/bin/python -m pytest tests/ -q
 cd frontend && npm run build
@@ -155,6 +155,7 @@ MPLCONFIGDIR=/tmp .venv/bin/python tools/ml_audit/generate_charts.py
 | [`notebooks/train_phasesight_ml.ipynb`](notebooks/train_phasesight_ml.ipynb) | Reproducible Google Colab Pro notebook using `phasesight/ml/features.py` |
 | [`docs/DEVPOST_SUBMISSION.md`](docs/DEVPOST_SUBMISSION.md) | SLAY HACKS 2026 project overview, ablations, limits, and engineering challenges |
 | [`docs/DEMO_VIDEO_SCRIPT.md`](docs/DEMO_VIDEO_SCRIPT.md) | 3-minute timestamped live/batch demo & research walkthrough script |
+| [`docs/HOSTED_DEMO_DEPLOY.md`](docs/HOSTED_DEMO_DEPLOY.md) | 5-minute Hugging Face Spaces (16 GB Docker) + Vercel public demo setup |
 
 ---
 
