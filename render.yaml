@@ -1,0 +1,20 @@
+services:
+  - type: web
+    name: phasesight-api
+    runtime: docker
+    dockerfilePath: ./Dockerfile.render
+    plan: free
+    healthCheckPath: /api/v1/health
+    envVars:
+      - key: PHASESIGHT_DB_PATH
+        value: /tmp/phasesight_demo.db
+      - key: PHASESIGHT_STORAGE_ROOT
+        value: /tmp/phasesight_storage
+      - key: PHASESIGHT_ALLOWED_ORIGINS
+        value: "*"
+      - key: PHASESIGHT_HOSTED_DEMO
+        value: "true"
+      - key: OMP_NUM_THREADS
+        value: "1"
+      - key: OPENBLAS_NUM_THREADS
+        value: "1"

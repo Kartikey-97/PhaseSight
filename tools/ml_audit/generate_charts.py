@@ -304,10 +304,11 @@ def _lookup_score(
 
 
 def generate_fig2_cross_rig_transfer_ablation(mc: dict[str, Any], out_path: Path) -> None:
-    """Plot cross-rig & within-rig Macro-F1 ablation from models/model_card.json."""
+    """Plot cross-rig & within-rig Macro-F1 ablation including Cold 3rd Machine (Qasim 2026)."""
     exp1 = mc["experiment_1_shootout"]
     xfer = mc["experiment_2_transfer_and_ood"]["cross_dataset_transfer"]
-    sel_model = str(mc.get("selected_model", "RBF-SVM"))
+    qasim_t = (mc.get("experiment2c_qasim_cold") or {}).get("results_by_tier") or {}
+    sel_model = str(mc.get("selected_model", "SoftVotingEnsemble"))
 
     splits = [
         ("MAFAULDA\nSpeed Holdout", exp1["mafaulda_speed_cv"], "macro_f1", None),
@@ -329,15 +330,26 @@ def generate_fig2_cross_rig_transfer_ablation(mc: dict[str, Any], out_path: Path
         _lookup_score(rows, model=sel_model, feature_mode="baseline_relative", metric=metric, direction=d)
         for _, rows, metric, d in splits
     ]
+
+    has_qasim = bool(qasim_t.get("TIER_2X"))
+    labels_x = [s[0] for s in splits]
+    if has_qasim:
+        q2 = qasim_t["TIER_2X"]
+        q4 = qasim_t.get("TIER_4X", q2)
+        labels_x.append("Cold 3rd Machine\n(Qasim 2026, 2X)")
+        standalone_scores.append(float(q2["physics_rule_standalone_macro_f1"]))
+        physics_scores.append(float(q2["physics_rule_baseline_rel_macro_f1"]))
+        baseline_rel_scores.append(float(q2["frozen_macro_f1"]))
+
     lgbm_b2m = _lookup_score(
         xfer, model="ShallowLightGBM", feature_mode="baseline_relative", metric="macro_f1", direction="Brito -> MAFAULDA"
     )
 
-    x = np.arange(len(splits), dtype=np.float64)
+    x = np.arange(len(labels_x), dtype=np.float64)
     w = 0.25
 
-    fig, ax = plt.subplots(figsize=(13.6, 6.4), dpi=200)
-    fig.subplots_adjust(left=0.07, right=0.97, top=0.80, bottom=0.17)
+    fig, ax = plt.subplots(figsize=(15.0, 6.7), dpi=200)
+    fig.subplots_adjust(left=0.06, right=0.98, top=0.80, bottom=0.17)
 
     b1 = ax.bar(
         x - w,
@@ -346,9 +358,14 @@ def generate_fig2_cross_rig_transfer_ablation(mc: dict[str, Any], out_path: Path
         color=ROSE,
         edgecolor="#0B0F17",
         linewidth=1.0,
-        label=f"Standalone Order Ratios ({sel_model}, No Baseline)",
+        label=f"Standalone Order Ratios ({sel_model} / Ratio Rule*, No Baseline)",
         zorder=3,
     )
+    if has_qasim:
+        b1[-1].set_hatch("///")
+        b1[-1].set_edgecolor("#FDA4AF")
+        b1[-1].set_linewidth(0.8)
+
     b2 = ax.bar(
         x,
         physics_scores,
@@ -356,7 +373,7 @@ def generate_fig2_cross_rig_transfer_ablation(mc: dict[str, Any], out_path: Path
         color=AMBER,
         edgecolor="#0B0F17",
         linewidth=1.0,
-        label="5-Line Physics Rule (Baseline-Relative)",
+        label="5-Line Physics Rule (Baseline-Relative ΔOrder)",
         zorder=3,
     )
     b3 = ax.bar(
@@ -366,75 +383,96 @@ def generate_fig2_cross_rig_transfer_ablation(mc: dict[str, Any], out_path: Path
         color=CYAN,
         edgecolor="#0B0F17",
         linewidth=1.0,
-        label=f"Baseline-Relative ΔOrder ({sel_model}, Selected)",
+        label=f"Baseline-Relative ΔOrder ({sel_model}, Frozen/Selected)",
         zorder=3,
     )
 
-    for bars, txt_col in ((b1, "#FDA4AF"), (b2, "#FCD34D"), (b3, "#67E8F9")):
-        for bar in bars:
+    for b_idx, (bars, txt_col) in enumerate(((b1, "#FDA4AF"), (b2, "#FCD34D"), (b3, "#67E8F9"))):
+        for i, bar in enumerate(bars):
             val = bar.get_height()
+            suffix = "*" if (has_qasim and b_idx == 0 and i == len(labels_x) - 1) else ""
             ax.text(
                 bar.get_x() + bar.get_width() / 2.0,
                 val + 0.016,
-                f"{val:.3f}",
+                f"{val:.3f}{suffix}",
                 ha="center",
                 va="bottom",
-                fontsize=8.7,
+                fontsize=8.5,
                 fontweight="bold",
                 color=txt_col,
             )
 
-    # Highlight 0.316 -> 0.999 zero-shot transfer jump at index 3
+    # Highlight MAFAULDA -> Brito zero-shot transfer jump at index 3
     s4_standalone = standalone_scores[3]
     s4_rel = baseline_rel_scores[3]
     ax.annotate(
         f"Cross-Rig Jump: {s4_standalone:.3f} -> {s4_rel:.3f}\n(+{s4_rel - s4_standalone:.3f} Macro-F1 zero-shot)",
-        xy=(3 + w, s4_rel + 0.068),
-        xytext=(2.30, 1.155),
+        xy=(3 + w, s4_rel + 0.062),
+        xytext=(2.35, 1.155),
         ha="center",
-        fontsize=9.1,
+        fontsize=8.8,
         fontweight="bold",
         color=EMERALD,
-        bbox=dict(boxstyle="round,pad=0.35", facecolor="#0B1917", edgecolor=EMERALD, alpha=0.95),
-        arrowprops=dict(arrowstyle="->", color=EMERALD, lw=1.6, connectionstyle="arc3,rad=-0.12"),
+        bbox=dict(boxstyle="round,pad=0.33", facecolor="#0B1917", edgecolor=EMERALD, alpha=0.95),
+        arrowprops=dict(arrowstyle="->", color=EMERALD, lw=1.5, connectionstyle="arc3,rad=-0.12"),
         zorder=5,
     )
 
-    # Callout on Brito -> MAFAULDA showing winner vs ShallowLightGBM comparator
+    # Callout on Brito -> MAFAULDA showing ensemble vs ShallowLightGBM comparator
     if abs(lgbm_b2m - baseline_rel_scores[4]) > 0.005:
         ax.text(
             4 + w,
-            baseline_rel_scores[4] + 0.095,
+            baseline_rel_scores[4] + 0.085,
             f"ShallowLightGBM:\n{lgbm_b2m:.3f} Macro-F1",
-            ha="center",
-            va="bottom",
-            fontsize=8.2,
-            color=TEXT_MUTED,
-            bbox=dict(boxstyle="round,pad=0.28", facecolor=BG_AX, edgecolor=BORDER, alpha=0.92),
-        )
-    else:
-        ax.text(
-            4 + w,
-            baseline_rel_scores[4] + 0.095,
-            f"ShallowLightGBM alone: {lgbm_b2m:.3f}\nSVM+LGBM SoftVoting: {baseline_rel_scores[4]:.3f}",
             ha="center",
             va="bottom",
             fontsize=8.0,
             color=TEXT_MUTED,
-            bbox=dict(boxstyle="round,pad=0.28", facecolor=BG_AX, edgecolor=BORDER, alpha=0.92),
+            bbox=dict(boxstyle="round,pad=0.25", facecolor=BG_AX, edgecolor=BORDER, alpha=0.92),
+        )
+    else:
+        ax.text(
+            4 + w,
+            baseline_rel_scores[4] + 0.075,
+            f"LGBM: {lgbm_b2m:.3f} | Vote: {baseline_rel_scores[4]:.3f}",
+            ha="center",
+            va="bottom",
+            fontsize=7.9,
+            color=TEXT_MUTED,
+            bbox=dict(boxstyle="round,pad=0.25", facecolor=BG_AX, edgecolor=BORDER, alpha=0.92),
         )
 
-    ax.set_ylim(0.0, 1.29)
+    if has_qasim:
+        q2 = qasim_t["TIER_2X"]
+        q4 = qasim_t.get("TIER_4X", q2)
+        q_f1_2x = float(q2["frozen_macro_f1"])
+        q_f1_4x = float(q4["frozen_macro_f1"])
+        q_run_f1 = float(q2.get("acquisition_run_macro_f1", 1.0))
+        ax.annotate(
+            f"Cold 3rd Machine (0 tuning):\n"
+            f"{q_f1_2x:.3f} (2X) · {q_f1_4x:.3f} (4X) | Run F1: {q_run_f1:.3f}",
+            xy=(5 + w, q_f1_2x + 0.062),
+            xytext=(4.95, 1.155),
+            ha="center",
+            fontsize=8.7,
+            fontweight="bold",
+            color=CYAN,
+            bbox=dict(boxstyle="round,pad=0.33", facecolor="#0B1622", edgecolor=CYAN, alpha=0.95),
+            arrowprops=dict(arrowstyle="->", color=CYAN, lw=1.5, connectionstyle="arc3,rad=0.10"),
+            zorder=5,
+        )
+
+    ax.set_ylim(0.0, 1.30)
     ax.set_yticks([0.0, 0.2, 0.4, 0.6, 0.8, 1.0])
     ax.set_xticks(x)
-    ax.set_xticklabels([s[0] for s in splits], fontsize=9.5)
+    ax.set_xticklabels(labels_x, fontsize=9.3)
     ax.set_ylabel("Macro-F1 Score (Higher is Better)", fontsize=10.5, labelpad=8)
     _style_axis(ax)
     ax.grid(axis="x", visible=False)
 
     fig.suptitle(
-        "Cross-Rig Zero-Shot Fault Transfer & Ablation: Baseline-Relative ΔOrder vs. Standalone Features",
-        fontsize=14.0,
+        "Cross-Rig & Cold 3rd-Machine Transfer Ablation: Baseline-Relative ΔOrder vs. Standalone",
+        fontsize=13.8,
         fontweight="bold",
         y=0.945,
         color=TEXT_MAIN,
@@ -442,9 +480,9 @@ def generate_fig2_cross_rig_transfer_ablation(mc: dict[str, Any], out_path: Path
     fig.text(
         0.5,
         0.885,
-        f"Real MAFAULDA (50 kHz SpectraQuest) <-> Brito V3 (25 kHz Bench Rig) | Baseline-Relative {sel_model} beats 5-Line Physics Rule on all 5 splits",
+        f"MAFAULDA (50 kHz) <-> Brito V3 (25 kHz) -> Cold Qasim 2026 (25.6 kHz, n=9,504 windows) | Frozen {sel_model} wins across all 6 splits",
         ha="center",
-        fontsize=9.8,
+        fontsize=9.6,
         color=TEXT_MUTED,
     )
 
@@ -454,15 +492,15 @@ def generate_fig2_cross_rig_transfer_ablation(mc: dict[str, Any], out_path: Path
         frameon=True,
         facecolor=BG_AX,
         edgecolor=BORDER,
-        fontsize=9.0,
+        fontsize=8.6,
     )
     fig.text(
         0.99,
         0.01,
-        "Source: models/model_card.json (Experiment 1 & Experiment 2A)",
+        "*Qasim 2026 rose bar = No-Baseline Standalone Ratio Rule (MAFAULDA+Brito standalone model unavailable locally). Sources: model_card.json & experiment2c_qasim_cold.json",
         ha="right",
         va="bottom",
-        fontsize=7.8,
+        fontsize=7.6,
         color=TEXT_MUTED,
     )
 

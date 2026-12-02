@@ -66,7 +66,7 @@ export const MotionMagnifierCard: React.FC<MotionMagnifierCardProps> = ({
         setResult(null);
         setErrorMsg(
           err?.message ||
-            "Motion magnification unavailable for this clip or exceeds 0.43 × FPS Nyquist guard.",
+            "Motion magnification unavailable for this clip or exceeds 0.43 × FPS Nyquist limit.",
         );
       } finally {
         setIsLoading(false);
@@ -92,19 +92,19 @@ export const MotionMagnifierCard: React.FC<MotionMagnifierCardProps> = ({
   return (
     <div
       data-testid="motion-magnifier-card"
-      className="bg-[#0D121A] border border-[rgba(255,255,255,0.1)] rounded-lg p-4 flex flex-col gap-3 h-full"
+      className="bg-[#111317] border border-white/[0.08] rounded-xl p-5 flex flex-col gap-4 h-full"
     >
-      {/* Card Header + Mandatory Quarantine Badge */}
-      <div className="flex flex-wrap items-start justify-between gap-2 border-b border-white/10 pb-2.5">
-        <div className="flex items-center gap-2">
-          <div className="w-6 h-6 rounded bg-[#22D3EE]/15 border border-[#22D3EE]/40 flex items-center justify-center shrink-0">
-            <Eye className="w-3.5 h-3.5 text-[#22D3EE]" />
+      {/* Header + Quarantine Badge */}
+      <div className="flex flex-wrap items-start justify-between gap-2.5 border-b border-white/[0.08] pb-3.5">
+        <div className="flex items-center gap-2.5">
+          <div className="w-7 h-7 rounded-md bg-sky-500/15 border border-sky-400/25 flex items-center justify-center shrink-0">
+            <Eye className="w-4 h-4 text-sky-400" />
           </div>
           <div>
-            <h3 className="text-xs font-bold font-display text-white tracking-wide">
-              AI-GUIDED BAND-SELECTIVE MOTION MAGNIFIER
+            <h3 className="text-sm font-semibold text-white tracking-tight">
+              Band-selective motion magnifier
             </h3>
-            <p className="text-[10px] font-mono text-slate-400">
+            <p className="text-xs text-zinc-400 mt-0.5">
               Anchor-stabilized Y-channel Laplacian bandpass visualization
             </p>
           </div>
@@ -112,21 +112,21 @@ export const MotionMagnifierCard: React.FC<MotionMagnifierCardProps> = ({
 
         <span
           data-testid="magnifier-quarantine-badge"
-          className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-950/60 border border-emerald-700/70 text-emerald-300 text-[9px] font-mono font-semibold"
+          className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-emerald-500/10 border border-emerald-500/20 text-emerald-300 text-[11px] font-medium whitespace-nowrap"
         >
-          <ShieldCheck className="w-3 h-3 shrink-0" />
-          VISUALIZATION ONLY · QUARANTINED FROM MEASUREMENT MATH
+          <ShieldCheck className="w-3.5 h-3.5 shrink-0" />
+          Visualization only · Quarantined from metrics
         </span>
       </div>
 
-      {/* Controls: Harmonic Order + Gain */}
-      <div className="flex flex-wrap items-center justify-between gap-2.5 p-2.5 bg-[#131B26] border border-white/5 rounded text-xs font-mono">
+      {/* Controls Bar */}
+      <div className="flex flex-wrap items-center justify-between gap-3 p-3 bg-[#161920] border border-white/[0.08] rounded-lg text-xs">
         <div className="flex items-center gap-1.5">
-          <span className="text-[10px] text-slate-400 uppercase mr-1">Mode Band</span>
+          <span className="text-[11px] text-zinc-400 mr-1">Mode band</span>
           {[1, 2, 3].map((ord) => {
             const safe = isOrderSafe(ord);
             const active = harmonicOrder === ord;
-            const hzLabel = f1Hz != null ? `${(ord * f1Hz).toFixed(1)}Hz` : "";
+            const hzLabel = f1Hz != null ? `${(ord * f1Hz).toFixed(1)} Hz` : "";
             return (
               <button
                 key={ord}
@@ -136,29 +136,34 @@ export const MotionMagnifierCard: React.FC<MotionMagnifierCardProps> = ({
                 title={
                   safe
                     ? `Magnify ${ord}X shaft harmonic`
-                    : `${ord}X exceeds safe 0.43 × FPS (${maxSafeHz.toFixed(1)} Hz) Nyquist guard`
+                    : `${ord}X exceeds safe 0.43 × FPS (${maxSafeHz.toFixed(1)} Hz) Nyquist limit`
                 }
                 onClick={() => {
                   setHarmonicOrder(ord);
                   handleRender(ord, gain);
                 }}
-                className={`px-2 py-1 rounded border text-[11px] font-semibold transition flex items-center gap-1 ${
+                className={`px-2.5 py-1 rounded-md border text-xs font-medium transition flex items-center gap-1 cursor-pointer ${
                   active
-                    ? "bg-[#22D3EE] text-black border-[#22D3EE]"
+                    ? "bg-sky-500 text-slate-950 border-sky-400 font-semibold"
                     : safe
-                    ? "bg-[#0D121A] text-slate-200 border-white/15 hover:border-[#22D3EE]/50"
-                    : "bg-[#0D121A]/50 text-slate-600 border-white/5 cursor-not-allowed"
+                    ? "bg-[#111317] text-zinc-200 border-white/[0.1] hover:border-white/[0.2]"
+                    : "bg-[#111317]/40 text-zinc-600 border-white/[0.05] cursor-not-allowed"
                 }`}
               >
-                {!safe && <Lock className="w-2.5 h-2.5" />}
-                {ord}X {hzLabel && <span className="opacity-75 text-[10px]">{hzLabel}</span>}
+                {!safe && <Lock className="w-3 h-3" />}
+                <span>{ord}X</span>
+                {hzLabel && (
+                  <span className={`font-mono text-[10px] tabular-nums ${active ? "text-slate-900" : "text-zinc-400"}`}>
+                    {hzLabel}
+                  </span>
+                )}
               </button>
             );
           })}
         </div>
 
         <div className="flex items-center gap-2">
-          <span className="text-[10px] text-slate-400 uppercase">Gain</span>
+          <span className="text-[11px] text-zinc-400">Gain</span>
           <div className="flex items-center gap-1">
             {[10, 20, 30].map((g) => (
               <button
@@ -169,10 +174,10 @@ export const MotionMagnifierCard: React.FC<MotionMagnifierCardProps> = ({
                   setGain(g);
                   handleRender(harmonicOrder, g);
                 }}
-                className={`px-1.5 py-0.5 rounded border text-[10px] tabular-nums transition ${
+                className={`px-2 py-0.5 rounded border font-mono text-[11px] tabular-nums transition cursor-pointer ${
                   gain === g
-                    ? "bg-[#F59E0B]/20 border-[#F59E0B] text-amber-300 font-bold"
-                    : "bg-[#0D121A] border-white/10 text-slate-400 hover:text-white"
+                    ? "bg-amber-500/15 border-amber-500/35 text-amber-300 font-semibold"
+                    : "bg-[#111317] border-white/[0.08] text-zinc-400 hover:text-zinc-200"
                 }`}
               >
                 {g}x
@@ -180,26 +185,26 @@ export const MotionMagnifierCard: React.FC<MotionMagnifierCardProps> = ({
             ))}
           </div>
           <input
-            aria-label="Magnification Gain"
+            aria-label="Magnification gain slider"
             type="range"
             min={5}
             max={40}
             step={5}
             value={gain}
             onChange={(e) => setGain(Number(e.target.value))}
-            className="w-16 accent-[#22D3EE]"
+            className="w-16 accent-sky-400"
           />
           <button
             type="button"
             data-testid="btn-render-magnification"
             disabled={!runId || isLoading || nyquistBlocked}
             onClick={() => handleRender(harmonicOrder, gain)}
-            className="inline-flex items-center gap-1 px-2.5 py-1 rounded bg-[#22D3EE] hover:bg-[#22D3EE]/90 text-black font-semibold text-[11px] transition disabled:opacity-40"
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md bg-sky-500 hover:bg-sky-400 text-slate-950 font-semibold text-xs transition disabled:opacity-40 cursor-pointer"
           >
             {isLoading ? (
-              <Loader2 className="w-3 h-3 animate-spin" />
+              <Loader2 className="w-3.5 h-3.5 animate-spin" />
             ) : (
-              <Sparkles className="w-3 h-3" />
+              <Sparkles className="w-3.5 h-3.5" />
             )}
             Render
           </button>
@@ -207,72 +212,77 @@ export const MotionMagnifierCard: React.FC<MotionMagnifierCardProps> = ({
       </div>
 
       {/* Rendered Viewport */}
-      <div className="flex-1 flex flex-col justify-center bg-[#070A0F] border border-white/10 rounded p-2.5 min-h-[215px]">
+      <div className="flex-1 flex flex-col justify-center bg-[#09090b] border border-white/[0.08] rounded-lg p-3 min-h-[220px]">
         {isLoading && (
-          <div className="flex flex-col items-center justify-center gap-2 py-8 text-[#22D3EE] font-mono text-xs">
+          <div className="flex flex-col items-center justify-center gap-2 py-8 text-sky-300 text-xs">
             <Loader2 className="w-6 h-6 animate-spin" />
             <span>
-              Stabilizing camera shake &amp; magnifying {harmonicOrder}X mode shape ({gain}x gain)...
+              Stabilizing camera motion &amp; magnifying {harmonicOrder}X mode shape ({gain}x gain)...
             </span>
           </div>
         )}
 
         {!isLoading && errorMsg && (
-          <div className="flex items-start gap-2 p-3 bg-rose-950/30 border border-rose-700/70 rounded text-rose-300 text-xs font-mono">
+          <div className="flex items-start gap-2.5 p-3.5 bg-rose-500/10 border border-rose-500/20 rounded-lg text-rose-300 text-xs">
             <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
             <span>{errorMsg}</span>
           </div>
         )}
 
         {!isLoading && !errorMsg && result?.media_data_url && (
-          <div className="flex flex-col gap-2 items-center">
+          <div className="flex flex-col gap-2.5 items-center">
             <img
               data-testid="magnifier-webp-img"
               src={result.media_data_url}
               alt={`Anchor-stabilized ${result.harmonic_order}X motion-magnified loop`}
-              className="w-full max-w-[490px] rounded border border-white/10 object-contain bg-[#0B0F17]"
+              className="w-full max-w-[490px] rounded-md border border-white/[0.08] object-contain bg-[#111317]"
             />
-            <div className="w-full flex flex-wrap items-center justify-between gap-2 text-[10px] font-mono text-slate-400 pt-1">
+            <div className="w-full flex flex-wrap items-center justify-between gap-2 text-xs text-zinc-400 pt-1">
               <span>
-                Target:{" "}
-                <strong className="text-[#22D3EE] tabular-nums">
+                Target{" "}
+                <strong className="font-mono text-sky-300 tabular-nums font-medium">
                   {result.target_freq_hz.toFixed(2)} Hz ({result.harmonic_order}X)
                 </strong>{" "}
-                · Gain <strong className="text-amber-300">{result.gain.toFixed(0)}x</strong>
+                · Gain{" "}
+                <strong className="font-mono text-amber-300 tabular-nums font-medium">
+                  {result.gain.toFixed(0)}x
+                </strong>
               </span>
-              <span className="tabular-nums">
+              <span className="font-mono text-[11px] tabular-nums text-zinc-400">
                 {result.frames_rendered} frames · {result.render_ms.toFixed(0)} ms ·{" "}
-                {result.stabilized ? "Anchor-Stabilized" : "Unstabilized"}
+                {result.stabilized ? "Anchor-stabilized" : "Unstabilized"}
               </span>
             </div>
           </div>
         )}
 
         {!isLoading && !errorMsg && !result && (
-          <div className="flex flex-col items-center justify-center text-center gap-2 py-6 px-4 text-slate-400 font-mono text-xs">
-            <Eye className="w-7 h-7 text-slate-600" />
+          <div className="flex flex-col items-center justify-center text-center gap-2.5 py-6 px-4 text-zinc-400 text-xs">
+            <Eye className="w-7 h-7 text-zinc-600" />
             {measurementRejected ? (
-              <p className="max-w-sm text-amber-300/90 text-[11px]">
-                Camera-shake refusal active: optical displacement was flagged as CONTAMINATED. Click{" "}
-                <strong className="text-white">Render</strong> above if you still want to inspect the
+              <p className="max-w-sm text-amber-300/90 leading-relaxed">
+                Camera-shake refusal active: optical displacement was flagged as contaminated. Click{" "}
+                <strong className="text-white font-semibold">Render</strong> above if you still want to inspect the
                 anchor-stabilized ROI visually.
               </p>
             ) : (
-              <p className="max-w-sm text-[11px]">
-                Select <strong className="text-slate-200">1X</strong> or{" "}
-                <strong className="text-slate-200">2X</strong> and click{" "}
-                <strong className="text-[#22D3EE]">Render</strong> to visualize subtle sub-pixel mode
-                shapes side-by-side without affecting Welch PSD math.
+              <p className="max-w-sm leading-relaxed">
+                Select <strong className="text-zinc-200">1X</strong> or{" "}
+                <strong className="text-zinc-200">2X</strong> and click{" "}
+                <strong className="text-sky-300">Render</strong> to preview subtle mode shapes
+                side-by-side without affecting Welch PSD scoring.
               </p>
             )}
           </div>
         )}
       </div>
 
-      <p className="text-[10px] font-mono text-slate-500 leading-relaxed">
-        Nyquist Safety Ceiling: 0.43 × FPS ({maxSafeHz.toFixed(1)} Hz max) ·{" "}
-        {result?.quarantine_note ||
-          "Zero-phase Butterworth bandpass & tanh residual saturation strictly isolated from tracker displacement & PSD scoring."}
+      <p className="text-[11px] text-zinc-500 leading-relaxed">
+        Nyquist guard:{" "}
+        <span className="font-mono tabular-nums text-zinc-400">
+          0.43 × FPS ({maxSafeHz.toFixed(1)} Hz max)
+        </span>{" "}
+        · Isolated bandpass visual loop; never alters tracker or PSD math.
       </p>
     </div>
   );

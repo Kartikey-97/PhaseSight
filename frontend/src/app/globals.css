@@ -2,59 +2,63 @@
 
 @layer base {
   :root {
-    --font-display: "Space Grotesk", sans-serif;
-    --font-sans: "Instrument Sans", "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
-    --font-mono: "IBM Plex Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+    color-scheme: dark;
+    --font-sans: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
 
-    --bg-canvas: #070A0F;
-    --bg-panel: #0D121A;
-    --bg-card: #131B26;
-    --bg-card-hover: #1A2433;
+    --bg-canvas: #09090b;
+    --bg-card: #111317;
+    --bg-panel: #161920;
+    --bg-panel-hover: #1c202a;
 
     --border-hairline: rgba(255, 255, 255, 0.08);
-    --border-subtle: rgba(255, 255, 255, 0.14);
-    --border-active: rgba(34, 211, 238, 0.35);
-
-    --accent-cyan: #22D3EE;
-    --accent-cyan-glow: rgba(34, 211, 238, 0.15);
-    --accent-amber: #F59E0B;
-    --accent-amber-glow: rgba(245, 158, 11, 0.15);
-
-    --status-emerald: #10B981;
-    --status-emerald-glow: rgba(16, 185, 129, 0.15);
-    --status-rose: #FB7185;
-    --status-rose-glow: rgba(251, 113, 133, 0.15);
-    --status-amber: #F59E0B;
+    --border-subtle: rgba(255, 255, 255, 0.16);
+    --accent-sky: #38bdf8;
+    --accent-sky-solid: #0284c7;
   }
 
   body {
     background-color: var(--bg-canvas);
-    color: #E2E8F0;
+    color: #e4e4e7;
     font-family: var(--font-sans);
     margin: 0;
     padding: 0;
     overflow-x: hidden;
   }
 
-  /* Custom scrollbar for instrument panels */
+  :where(a, button, input, select, textarea):focus-visible {
+    outline: 2px solid var(--accent-sky);
+    outline-offset: 2px;
+  }
+
+  ::selection {
+    background-color: rgba(56, 189, 248, 0.25);
+    color: #f4f4f5;
+  }
+
+  /* Subtle dark scrollbar matching Zinc/Carbon palette */
   ::-webkit-scrollbar {
     width: 6px;
     height: 6px;
   }
   ::-webkit-scrollbar-track {
-    background: #070A0F;
+    background: #09090b;
   }
   ::-webkit-scrollbar-thumb {
-    background: rgba(255, 255, 255, 0.15);
+    background: rgba(255, 255, 255, 0.14);
     border-radius: 3px;
   }
   ::-webkit-scrollbar-thumb:hover {
-    background: rgba(255, 255, 255, 0.25);
+    background: rgba(255, 255, 255, 0.24);
   }
 }
 
+.font-sans {
+  font-family: var(--font-sans);
+}
+
 .font-display {
-  font-family: var(--font-display);
+  font-family: var(--font-sans);
 }
 
 .font-mono {
@@ -62,58 +66,33 @@
   font-variant-numeric: tabular-nums;
 }
 
-.font-sans {
-  font-family: var(--font-sans);
-}
-
-/* Tabular digits on all numbers and metrics */
 .tabular-nums {
   font-variant-numeric: tabular-nums;
 }
 
-/* Panel and Card classes */
+/* Clean hairline panel containers */
 .panel-base {
-  background-color: var(--bg-panel);
-  border: 1px solid var(--border-hairline);
-}
-
-.card-elevated {
   background-color: var(--bg-card);
   border: 1px solid var(--border-hairline);
 }
 
+.card-elevated {
+  background-color: var(--bg-panel);
+  border: 1px solid var(--border-hairline);
+}
+
 .card-elevated:hover {
-  border-color: rgba(255, 255, 255, 0.12);
+  border-color: var(--border-subtle);
 }
 
-.card-active {
-  border-color: var(--border-active);
-  box-shadow: 0 0 12px var(--accent-cyan-glow);
-}
-
-/* Pulse animation for live indicators */
+/* Subtle pulse indicator for live capture only */
 @keyframes pulse-subtle {
   0%, 100% { opacity: 1; }
-  50% { opacity: 0.4; }
+  50% { opacity: 0.45; }
 }
 
 .animate-pulse-subtle {
   animation: pulse-subtle 2s cubic-bezier(0.4, 0, 0.6, 1) infinite;
-}
-
-@keyframes pulse-border-rose {
-  0%, 100% {
-    border-color: rgba(244, 63, 94, 0.9);
-    box-shadow: 0 0 12px rgba(244, 63, 94, 0.25);
-  }
-  50% {
-    border-color: rgba(244, 63, 94, 0.35);
-    box-shadow: 0 0 2px rgba(244, 63, 94, 0.05);
-  }
-}
-
-.animate-border-rose-pulse {
-  animation: pulse-border-rose 2s ease-in-out infinite;
 }
 
 /* Native top-layer modal containment (prevents background scroll chaining) */
@@ -122,8 +101,8 @@ dialog:modal {
 }
 
 dialog::backdrop {
-  background-color: rgba(0, 0, 0, 0.72);
-  backdrop-filter: blur(3px);
+  background-color: rgba(9, 9, 11, 0.78);
+  backdrop-filter: blur(4px);
   overflow: hidden;
   overscroll-behavior: contain;
 }

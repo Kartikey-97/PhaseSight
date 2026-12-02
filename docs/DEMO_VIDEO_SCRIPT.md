@@ -62,5 +62,5 @@
     --target 360,110,160,160 --anchor 60,100,160,160 --rpm 510
   ```
 - **Narration:**
-  > "For field engineers and edge gateways, PhaseSight also runs headlessly from the CLI—outputting deltas, `TIER_2X` gates, and candidate fault rankings in one command—or deploys anywhere via `docker compose up --build`, backed by 170 automated tests under the MIT License.
+  > "For field engineers and edge gateways, PhaseSight also runs headlessly from the CLI—outputting deltas, `TIER_2X` gates, and candidate fault rankings in one command—or deploys anywhere via `docker compose up --build`, backed by 171 automated tests under the MIT License.
   > **PhaseSight**: optical truth first, transfer-invariant physics features second, and honest abstention always."

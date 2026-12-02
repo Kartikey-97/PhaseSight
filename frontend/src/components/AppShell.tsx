@@ -9,11 +9,8 @@ import {
   Film,
   Database,
   Plus,
-  ShieldCheck,
-  AlertCircle,
-  HelpCircle,
-  Terminal,
   Gauge,
+  Loader2,
 } from "lucide-react";
 
 interface AppShellProps {
@@ -26,6 +23,8 @@ interface AppShellProps {
   children: React.ReactNode;
 }
 
+const IS_HOSTED_DEMO = process.env.NEXT_PUBLIC_DEMO_MODE === "true";
+
 export const AppShell: React.FC<AppShellProps> = ({
   currentTab,
   onTabChange,
@@ -36,24 +35,33 @@ export const AppShell: React.FC<AppShellProps> = ({
   children,
 }) => {
   const [health, setHealth] = useState<HealthStatus | null>(null);
+  const [waitingTooLong, setWaitingTooLong] = useState<boolean>(false);
   const [showNewAssetModal, setShowNewAssetModal] = useState<boolean>(false);
   const [newAssetName, setNewAssetName] = useState<string>("");
 
-  // Poll backend health every 5 seconds
+  // Poll backend health smoothly (faster 3s cadence while waking up on hosted free tier)
   useEffect(() => {
     let cancel = false;
+    const wakeTimer = setTimeout(() => {
+      if (!cancel) setWaitingTooLong(true);
+    }, 2000);
+
     const check = async () => {
       try {
         const h = await api.getHealth();
-        if (!cancel) setHealth(h);
+        if (!cancel) {
+          setHealth(h);
+          setWaitingTooLong(false);
+        }
       } catch {
         if (!cancel) setHealth(null);
       }
     };
     check();
-    const interval = setInterval(check, 5000);
+    const interval = setInterval(check, IS_HOSTED_DEMO ? 3000 : 5000);
     return () => {
       cancel = true;
+      clearTimeout(wakeTimer);
       clearInterval(interval);
     };
   }, []);
@@ -76,37 +84,42 @@ export const AppShell: React.FC<AppShellProps> = ({
     }
   };
 
+  const isWakingHosted = !health && (IS_HOSTED_DEMO || !waitingTooLong);
+
   return (
-    <div className="min-h-screen bg-[#070A0F] text-slate-100 flex flex-col">
-      {/* 56px Top Instrument Bar */}
-      <header className="h-14 bg-[#0D121A] border-b border-[rgba(255,255,255,0.08)] px-4 flex items-center justify-between gap-3 select-none sticky top-0 z-40">
+    <div className="min-h-screen bg-[#09090b] text-zinc-100 flex flex-col">
+      {/* Clean SaaS Header Bar */}
+      <header className="h-14 bg-[#111317] border-b border-white/[0.08] px-4 lg:px-6 flex items-center justify-between gap-3 sticky top-0 z-40">
         {/* Brand & Subtitle */}
         <div className="flex items-center gap-3 shrink-0">
-          <div className="flex items-center gap-2">
-            <div className="w-6 h-6 rounded bg-[#22D3EE]/20 border border-[#22D3EE] flex items-center justify-center shrink-0">
-              <Activity className="w-3.5 h-3.5 text-[#22D3EE]" />
+          <div className="flex items-center gap-2.5">
+            <div className="w-7 h-7 rounded-md bg-sky-500/15 border border-sky-400/30 flex items-center justify-center shrink-0">
+              <Activity className="w-4 h-4 text-sky-400" />
             </div>
-            <span className="font-display font-bold text-base tracking-wider text-white whitespace-nowrap">
-              PHASESIGHT
+            <span className="font-sans font-semibold text-base tracking-tight text-white whitespace-nowrap">
+              PhaseSight
             </span>
           </div>
 
-          <span className="hidden 2xl:inline-block h-4 w-px bg-white/10" />
+          <span className="hidden 2xl:inline-block h-4 w-px bg-white/[0.1]" />
 
-          <span className="hidden 2xl:inline-block text-[10px] font-mono tracking-widest text-slate-400 uppercase whitespace-nowrap">
-            NON-CONTACT OPTICAL VIBRATION SCREENING
+          <span className="hidden 2xl:inline-block text-xs text-zinc-400 whitespace-nowrap">
+            Optical Vibration Screening
           </span>
         </div>
 
         {/* Navigation Tabs */}
-        <nav className="flex items-center gap-1 bg-[#131B26] border border-white/10 rounded-lg p-1 text-xs font-mono shrink-0">
+        <nav
+          aria-label="Primary workspace navigation"
+          className="flex items-center gap-1 bg-[#161920] border border-white/[0.08] rounded-lg p-1 text-xs font-sans shrink-0"
+        >
           <button
             type="button"
             onClick={() => onTabChange("live")}
-            className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-md transition whitespace-nowrap shrink-0 ${
+            className={`flex items-center gap-1.5 px-3 py-1.5 rounded-md transition whitespace-nowrap shrink-0 cursor-pointer ${
               currentTab === "live"
-                ? "bg-[#22D3EE] text-black font-semibold shadow"
-                : "text-slate-400 hover:text-white"
+                ? "bg-sky-500 text-slate-950 font-semibold"
+                : "text-zinc-400 hover:text-zinc-100 hover:bg-white/[0.04]"
             }`}
           >
             <Activity className="w-3.5 h-3.5 shrink-0" />
@@ -115,10 +128,10 @@ export const AppShell: React.FC<AppShellProps> = ({
           <button
             type="button"
             onClick={() => onTabChange("batch")}
-            className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-md transition whitespace-nowrap shrink-0 ${
+            className={`flex items-center gap-1.5 px-3 py-1.5 rounded-md transition whitespace-nowrap shrink-0 cursor-pointer ${
               currentTab === "batch"
-                ? "bg-[#22D3EE] text-black font-semibold shadow"
-                : "text-slate-400 hover:text-white"
+                ? "bg-sky-500 text-slate-950 font-semibold"
+                : "text-zinc-400 hover:text-zinc-100 hover:bg-white/[0.04]"
             }`}
           >
             <Film className="w-3.5 h-3.5 shrink-0" />
@@ -127,44 +140,45 @@ export const AppShell: React.FC<AppShellProps> = ({
           <button
             type="button"
             onClick={() => onTabChange("assets")}
-            className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-md transition whitespace-nowrap shrink-0 ${
+            className={`flex items-center gap-1.5 px-3 py-1.5 rounded-md transition whitespace-nowrap shrink-0 cursor-pointer ${
               currentTab === "assets"
-                ? "bg-[#22D3EE] text-black font-semibold shadow"
-                : "text-slate-400 hover:text-white"
+                ? "bg-sky-500 text-slate-950 font-semibold"
+                : "text-zinc-400 hover:text-zinc-100 hover:bg-white/[0.04]"
             }`}
           >
             <Database className="w-3.5 h-3.5 shrink-0" />
-            Assets & History
+            Assets &amp; History
           </button>
           <Link
             href="/target"
-            className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-md text-slate-400 hover:text-[#22D3EE] hover:bg-white/5 transition whitespace-nowrap shrink-0"
+            className="flex items-center gap-1.5 px-3 py-1.5 rounded-md text-zinc-400 hover:text-sky-300 hover:bg-white/[0.04] transition whitespace-nowrap shrink-0"
             title="Open Optical Bench Test Target (for camera & tracking verification)"
           >
-            <Gauge className="w-3.5 h-3.5 text-[#22D3EE] shrink-0" />
+            <Gauge className="w-3.5 h-3.5 text-sky-400 shrink-0" />
             <span className="hidden sm:inline">Optical Target</span>
           </Link>
         </nav>
 
-        {/* Right Tools: Asset selector & Backend health */}
+        {/* Right Controls: Asset selector & Engine status */}
         <div className="flex items-center gap-2.5 shrink-0">
           {/* Active Asset Selector */}
-          <div className="flex items-center gap-1.5 bg-[#131B26] border border-white/10 rounded px-2 py-1 text-xs font-mono whitespace-nowrap shrink-0">
-            <span className="text-slate-400 text-[10px]">ASSET:</span>
+          <div className="flex items-center gap-1.5 bg-[#161920] border border-white/[0.08] rounded-md px-2.5 py-1.5 text-xs font-sans whitespace-nowrap shrink-0">
+            <span className="text-zinc-400 text-[11px]">Asset</span>
             <select
+              aria-label="Active machine asset"
               data-testid="select-active-asset"
               value={activeAsset?.asset_id || ""}
               onChange={(e) => {
                 const found = assets.find((a) => a.asset_id === e.target.value) || null;
                 onSelectActiveAsset(found);
               }}
-              className="bg-transparent text-slate-200 outline-none cursor-pointer max-w-[140px] truncate"
+              className="bg-transparent text-zinc-100 outline-none cursor-pointer max-w-[140px] truncate font-medium"
             >
-              <option value="" className="bg-[#131B26]">
-                -- None --
+              <option value="" className="bg-[#161920]">
+                None selected
               </option>
               {assets.map((a) => (
-                <option key={a.asset_id} value={a.asset_id} className="bg-[#131B26]">
+                <option key={a.asset_id} value={a.asset_id} className="bg-[#161920]">
                   {a.name}
                 </option>
               ))}
@@ -172,94 +186,106 @@ export const AppShell: React.FC<AppShellProps> = ({
             <button
               type="button"
               onClick={() => setShowNewAssetModal(true)}
-              className="text-slate-400 hover:text-[#22D3EE] ml-0.5 shrink-0"
-              title="Add New Asset"
+              aria-label="Register new machine asset"
+              className="text-zinc-400 hover:text-sky-400 ml-0.5 shrink-0 cursor-pointer"
+              title="Register new asset"
             >
               <Plus className="w-3.5 h-3.5" />
             </button>
           </div>
 
-          {/* Backend Health Dot */}
-          <div
-            className="flex items-center gap-2 px-2.5 py-1 bg-[#131B26] border border-white/10 rounded text-xs font-mono whitespace-nowrap shrink-0"
-            title={
-              health
-                ? `Python ${health.python_version} · OpenCV ${health.versions.cv2} · FastAPI ${health.versions.fastapi}`
-                : "Backend Offline"
-            }
-          >
-            <span
-              className={`w-2 h-2 rounded-full shrink-0 ${
-                health?.status === "ok"
-                  ? "bg-emerald-400 shadow-[0_0_8px_rgba(16,185,129,0.6)]"
-                  : "bg-rose-500 shadow-[0_0_8px_rgba(244,63,94,0.6)]"
-              }`}
-            />
-            <span className="text-[11px] text-slate-300 hidden sm:inline whitespace-nowrap">
-              {health?.status === "ok" ? "ENGINE ONLINE" : "OFFLINE"}
-            </span>
-            {health?.active_session_id && (
-              <span className="px-1.5 py-0.2 rounded bg-cyan-950 text-[#22D3EE] border border-cyan-800 text-[9px] font-bold shrink-0">
-                BUSY
+          {/* Engine Status Pill (calm cold-start pill on hosted demo mode) */}
+          {health?.status === "ok" ? (
+            <div
+              className="flex items-center gap-2 px-2.5 py-1.5 bg-[#161920] border border-white/[0.08] rounded-md text-xs font-sans whitespace-nowrap shrink-0"
+              title={`Python ${health.python_version} · OpenCV ${health.versions.cv2} · FastAPI ${health.versions.fastapi}`}
+            >
+              <span className="w-2 h-2 rounded-full bg-emerald-400 shrink-0" />
+              <span className="text-zinc-200 hidden sm:inline whitespace-nowrap">
+                Engine Online
               </span>
-            )}
-          </div>
+              {health.active_session_id && (
+                <span className="px-1.5 py-0.5 rounded bg-sky-500/15 text-sky-300 border border-sky-500/20 text-[10px] font-medium shrink-0">
+                  Busy
+                </span>
+              )}
+            </div>
+          ) : isWakingHosted ? (
+            <div
+              data-testid="engine-waking-pill"
+              className="flex items-center gap-2 px-2.5 py-1.5 bg-amber-500/10 border border-amber-500/20 rounded-md text-xs font-sans text-amber-300 whitespace-nowrap shrink-0"
+              title="Free-tier backend container is waking from idle; automatically retrying every 3s"
+            >
+              <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
+              <span className="hidden md:inline">
+                Waking hosted analysis engine (~30s on free tier)...
+              </span>
+              <span className="md:hidden">Waking engine...</span>
+            </div>
+          ) : (
+            <div className="flex items-center gap-2 px-2.5 py-1.5 bg-rose-500/10 border border-rose-500/20 rounded-md text-xs font-sans text-rose-300 whitespace-nowrap shrink-0">
+              <span className="w-2 h-2 rounded-full bg-rose-400 shrink-0" />
+              <span className="hidden sm:inline">Engine Offline</span>
+            </div>
+          )}
         </div>
       </header>
 
-      {/* Measurement Scope Pill */}
-      <div className="w-full bg-[#0D121A]/60 border-b border-white/5 px-4 py-1 flex items-center justify-between text-[11px] font-mono text-slate-400">
+      {/* Subtle Instrumentation Metadata Strip */}
+      <div className="w-full bg-[#111317]/60 border-b border-white/[0.05] px-4 lg:px-6 py-1.5 flex items-center justify-between text-xs font-sans text-zinc-400">
         <div className="flex items-center gap-2">
-          <span className="w-1.5 h-1.5 rounded-full bg-[#22D3EE]" />
-          <span>UNITS: RELATIVE IMAGE PIXELS (px) · SCREENING ONLY</span>
+          <span className="w-1.5 h-1.5 rounded-full bg-sky-400 shrink-0" />
+          <span>Relative pixel displacement screening</span>
         </div>
-        <div className="hidden sm:flex items-center gap-4 text-[10px]">
-          <span>METHOD: SUB-PIXEL CROSS-SPECTRAL PHASE CORRELATION</span>
-          <span>ESTIMATOR: WELCH PERIODOGRAM</span>
+        <div className="hidden sm:flex items-center gap-3 text-[11px] text-zinc-400">
+          <span>Guizar-Sicairos ZNCC · Welch PSD · Local CPU</span>
         </div>
       </div>
 
       {/* Main Content Area */}
-      <main className="flex-1 p-4 lg:p-6 max-w-[1600px] w-full mx-auto">
+      <main className="flex-1 p-5 lg:p-6 max-w-[1600px] w-full mx-auto">
         {children}
       </main>
 
-      {/* Quick Asset Modal */}
+      {/* Register Asset Modal */}
       {showNewAssetModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-sm animate-in fade-in duration-200">
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/75 backdrop-blur-sm">
           <form
             onSubmit={handleCreateAsset}
-            className="w-full max-w-sm bg-[#0D121A] border border-white/10 rounded-lg p-5 flex flex-col gap-4 text-slate-100"
+            className="w-full max-w-sm bg-[#111317] border border-white/[0.12] rounded-xl p-6 flex flex-col gap-4 text-zinc-100 shadow-2xl"
           >
-            <span className="text-sm font-bold font-display">
-              REGISTER NEW MACHINE ASSET
-            </span>
+            <h2 className="text-base font-semibold text-white">
+              Register new machine asset
+            </h2>
 
-            <div className="flex flex-col gap-1 font-mono text-xs">
-              <label className="text-slate-400 text-[10px]">ASSET NAME *</label>
+            <div className="flex flex-col gap-1.5 text-xs">
+              <label htmlFor="new-asset-name" className="text-zinc-400 font-medium">
+                Asset name
+              </label>
               <input
+                id="new-asset-name"
                 type="text"
                 required
                 placeholder="e.g. Blower Fan B-12"
                 value={newAssetName}
                 onChange={(e) => setNewAssetName(e.target.value)}
-                className="w-full bg-[#131B26] border border-white/10 rounded px-2.5 py-1.5 text-white"
+                className="w-full bg-[#161920] border border-white/[0.12] rounded-lg px-3 py-2 text-white text-sm"
               />
             </div>
 
-            <div className="flex justify-end gap-2 pt-2 border-t border-white/10">
+            <div className="flex justify-end gap-2 pt-3 border-t border-white/[0.08]">
               <button
                 type="button"
                 onClick={() => setShowNewAssetModal(false)}
-                className="px-3 py-1.5 rounded font-mono text-xs text-slate-400 hover:bg-white/5"
+                className="px-3.5 py-2 rounded-lg text-xs font-medium text-zinc-300 hover:bg-white/[0.06] transition cursor-pointer"
               >
                 Cancel
               </button>
               <button
                 type="submit"
-                className="px-4 py-1.5 bg-[#22D3EE] text-black font-semibold rounded font-mono text-xs hover:bg-[#22D3EE]/90"
+                className="px-4 py-2 bg-sky-500 hover:bg-sky-400 text-slate-950 font-semibold rounded-lg text-xs transition cursor-pointer"
               >
-                Create
+                Create Asset
               </button>
             </div>
           </form>

@@ -261,3 +261,27 @@ def test_api_magnify_preset_and_nyquist_guard(api_client: TestClient):
         json={"preset_id": "portable_changed", "harmonic_order": 4, "gain": 20.0},
     )
     assert bad_resp.status_code == 422
+
+
+def test_hosted_demo_mode_caps_magnifier_and_reports_health(api_client: TestClient, monkeypatch: pytest.MonkeyPatch):
+    """Verify PHASESIGHT_HOSTED_DEMO=true caps magnification memory bounds and reports in /health."""
+    monkeypatch.setenv("PHASESIGHT_HOSTED_DEMO", "true")
+    h_resp = api_client.get("/api/v1/health")
+    assert h_resp.status_code == 200
+    assert h_resp.json()["hosted_demo_mode"] is True
+
+    v_path = Path("data/portable/changed.mp4")
+    if v_path.is_file():
+        res = magnify_video_roi(
+            v_path,
+            target_roi=ROI(360, 110, 160, 160),
+            anchor_roi=ROI(60, 100, 160, 160),
+            target_freq_hz=17.0,
+            harmonic_order=2,
+            fps_override=60.0,
+            gain=20.0,
+            max_frames=180,
+            max_dim=224,
+        )
+        assert res.frames_rendered <= 36
+        assert res.mime_type == "image/webp"

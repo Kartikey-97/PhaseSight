@@ -87,7 +87,7 @@ MPLCONFIGDIR=/tmp .venv/bin/python -m phasesight.cli validate-matrix --json repo
 
 ## 6. Automated Test Suite & End-to-End Browser Verification
 
-Run the full backend & scientific `pytest` suite (`170` tests across 13 modules) and Next.js production build:
+Run the full backend & scientific `pytest` suite (`171` tests across 13 modules) and Next.js production build:
 ```bash
 MPLCONFIGDIR=/tmp .venv/bin/python -m pytest tests/ -q
 cd frontend && npm run build

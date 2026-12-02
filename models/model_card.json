@@ -1994,5 +1994,66 @@
     "Joint TIER_2X/TIER_3X/TIER_4X training pairs MAFAULDA (unbalance/misalignment across 49 speeds) with Brito V3 under balanced class & dataset weighting.",
     "Training PSDs originate from accelerometers converted to Velocity PSD; cross-domain transfer to optical cameras relies on baseline-relative dimensionless deltas.",
     "Bearing faults are excluded from trained mechanisms and guarded via OOD entropy/margin + empirical support gates."
-  ]
+  ],
+  "experiment2c_qasim_cold": {
+    "dataset": "SRO-Cross-Speed-Dataset (KFUPM, 600/900/1200 RPM, 25.6 kHz, 4 channels)",
+    "selected_model": "SoftVotingEnsemble",
+    "n_files_ingested": 3545,
+    "n_fault_eval_per_tier": 9504,
+    "n_normal_baselines_per_tier": 4676,
+    "results_by_tier": {
+      "TIER_2X": {
+        "frozen_macro_f1": 0.9634,
+        "frozen_accuracy": 0.9635,
+        "frozen_balanced_accuracy": 0.9631,
+        "frozen_log_loss": 0.1782,
+        "frozen_raw_3cls_accuracy": 0.9635,
+        "acquisition_run_macro_f1": 1.0,
+        "retention_rate": 0.865,
+        "retained_accuracy": 0.9589,
+        "physics_rule_baseline_rel_macro_f1": 0.9558,
+        "physics_rule_standalone_macro_f1": 0.6296,
+        "per_rpm_macro_f1": {
+          "600rpm": 0.9997,
+          "900rpm": 1.0,
+          "1200rpm": 0.8868
+        }
+      },
+      "TIER_3X": {
+        "frozen_macro_f1": 0.9826,
+        "frozen_accuracy": 0.9826,
+        "frozen_balanced_accuracy": 0.9825,
+        "frozen_log_loss": 0.1253,
+        "frozen_raw_3cls_accuracy": 0.8116,
+        "acquisition_run_macro_f1": 1.0,
+        "retention_rate": 0.7703,
+        "retained_accuracy": 0.9883,
+        "physics_rule_baseline_rel_macro_f1": 0.9505,
+        "physics_rule_standalone_macro_f1": 0.6299,
+        "per_rpm_macro_f1": {
+          "600rpm": 0.9997,
+          "900rpm": 1.0,
+          "1200rpm": 0.947
+        }
+      },
+      "TIER_4X": {
+        "frozen_macro_f1": 0.9867,
+        "frozen_accuracy": 0.9867,
+        "frozen_balanced_accuracy": 0.9866,
+        "frozen_log_loss": 0.1038,
+        "frozen_raw_3cls_accuracy": 0.9477,
+        "acquisition_run_macro_f1": 1.0,
+        "retention_rate": 0.8277,
+        "retained_accuracy": 0.9905,
+        "physics_rule_baseline_rel_macro_f1": 0.9553,
+        "physics_rule_standalone_macro_f1": 0.6299,
+        "per_rpm_macro_f1": {
+          "600rpm": 1.0,
+          "900rpm": 1.0,
+          "1200rpm": 0.9594
+        }
+      }
+    },
+    "standalone_soft_voting_status": "not_evaluated_locally_missing_mafaulda_brito_cache"
+  }
 }

@@ -225,116 +225,118 @@ export const SpectrumPlot: React.FC<SpectrumPlotProps> = ({
   };
 
   return (
-    <div className="flex flex-col gap-1.5 p-3 bg-[#0D121A] border border-[rgba(255,255,255,0.08)] rounded">
-      {/* Control header */}
-      <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
-        <div className="flex flex-wrap items-center gap-2">
-          <BarChart2 className="w-3.5 h-3.5 text-[#22D3EE]" />
-          <span className="font-semibold text-slate-200">
-            WELCH POWER SPECTRAL DENSITY (PSD)
-          </span>
-          <span className="text-[10px] text-slate-500 font-mono">
-            Δf = {(xMetrics?.frequency_resolution_hz ?? 0.23).toFixed(2)} Hz
+    <div className="flex flex-col gap-3 p-4 bg-[#111317] border border-white/[0.08] rounded-xl">
+      {/* Title Row */}
+      <div className="flex items-center justify-between gap-2 text-xs">
+        <div className="flex items-center gap-2 min-w-0">
+          <BarChart2 className="w-3.5 h-3.5 text-sky-400 shrink-0" />
+          <span className="font-semibold text-zinc-100 truncate">
+            Welch Power Spectral Density
           </span>
           {pathOverlay && (
             <span
               data-testid="spectrum-overlay-chip"
-              className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-emerald-950/50 border border-emerald-700/60 text-emerald-300 font-mono text-[10px]"
+              className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-emerald-500/10 border border-emerald-500/20 text-emerald-300 font-mono text-[10px] shrink-0"
             >
-              <span className="w-2.5 border-t-2 border-dashed border-[#10B981]" />
+              <span className="w-2 border-t-2 border-dashed border-emerald-400" />
               vs {overlayLabel || "Reference"}
             </span>
           )}
         </div>
+        <span className="text-[11px] text-zinc-400 font-mono tabular-nums shrink-0">
+          Δf = {(xMetrics?.frequency_resolution_hz ?? 0.23).toFixed(2)} Hz
+        </span>
+      </div>
 
-        <div className="flex flex-wrap items-center gap-2 font-mono text-[11px]">
-          {/* Kinematic RPM & Harmonic Orders (1X–4X) */}
-          <div className="flex items-center gap-1 bg-[#131B26] border border-white/10 rounded p-0.5">
-            <button
-              type="button"
-              data-testid="toggle-harmonic-orders"
-              onClick={() => setOrdersEnabled((v) => !v)}
-              className={`px-2 py-0.5 rounded transition ${
-                ordersEnabled
-                  ? "bg-violet-500/25 text-violet-200 border border-violet-400/60 font-semibold"
-                  : "text-slate-400 hover:text-white border border-transparent"
-              }`}
-            >
-              Orders (1X–4X)
-            </button>
-            <input
-              type="number"
-              min="1"
-              step="1"
-              data-testid="input-spectrum-rpm"
-              value={rpmInput}
-              onChange={(e) => {
-                const next = e.target.value;
-                setRpmInput(next);
-                if (Number(next) > 0 && !ordersEnabled) {
-                  setOrdersEnabled(true);
-                }
-              }}
-              placeholder="RPM"
-              aria-label="Shaft speed RPM"
-              className="w-16 bg-[#070A0F] border border-white/10 rounded px-1.5 py-0.5 text-right text-slate-200 placeholder:text-slate-600 focus:outline-none focus:border-violet-400/60 tabular-nums"
-            />
-          </div>
-
-          {/* Axis visibility toggle */}
-          <div className="flex items-center bg-[#131B26] border border-white/10 rounded p-0.5">
-            <button
-              type="button"
-              onClick={() => setActiveAxis("both")}
-              className={`px-2 py-0.5 rounded transition ${
-                activeAxis === "both"
-                  ? "bg-slate-700 text-white"
-                  : "text-slate-400 hover:text-white"
-              }`}
-            >
-              X & Y
-            </button>
-            <button
-              type="button"
-              onClick={() => setActiveAxis("x")}
-              className={`px-2 py-0.5 rounded transition ${
-                activeAxis === "x"
-                  ? "bg-[#22D3EE] text-black font-semibold"
-                  : "text-[#22D3EE] hover:opacity-80"
-              }`}
-            >
-              X Only
-            </button>
-            <button
-              type="button"
-              onClick={() => setActiveAxis("y")}
-              className={`px-2 py-0.5 rounded transition ${
-                activeAxis === "y"
-                  ? "bg-[#F59E0B] text-black font-semibold"
-                  : "text-[#F59E0B] hover:opacity-80"
-              }`}
-            >
-              Y Only
-            </button>
-          </div>
-
-          {/* Linear vs Log10 dB toggle */}
+      {/* Single-Row Control Strip */}
+      <div className="flex items-center justify-between gap-1.5 flex-nowrap overflow-x-auto text-[11px]">
+        {/* Kinematic RPM & Harmonic Orders (1X–4X) */}
+        <div className="flex items-center gap-1 bg-[#161920] border border-white/[0.08] rounded-md p-0.5 shrink-0">
           <button
             type="button"
-            onClick={() => setUseLogScale(!useLogScale)}
-            className={`px-2 py-0.5 rounded border transition ${
-              useLogScale
-                ? "bg-slate-700 text-white border-slate-500"
-                : "bg-white/5 text-slate-400 border-white/10 hover:bg-white/10"
+            data-testid="toggle-harmonic-orders"
+            onClick={() => setOrdersEnabled((v) => !v)}
+            title="Toggle 1X–4X harmonic order markers"
+            className={`px-2 py-0.5 rounded transition cursor-pointer whitespace-nowrap ${
+              ordersEnabled
+                ? "bg-violet-500/20 text-violet-200 border border-violet-400/35 font-medium"
+                : "text-zinc-400 hover:text-zinc-100 border border-transparent"
             }`}
           >
-            {useLogScale ? "Log10 (dB)" : "Linear"}
+            Orders
+          </button>
+          <input
+            type="number"
+            min="1"
+            step="1"
+            data-testid="input-spectrum-rpm"
+            value={rpmInput}
+            onChange={(e) => {
+              const next = e.target.value;
+              setRpmInput(next);
+              if (Number(next) > 0 && !ordersEnabled) {
+                setOrdersEnabled(true);
+              }
+            }}
+            placeholder="RPM"
+            aria-label="Shaft speed RPM"
+            className="w-12 bg-[#09090b] border border-white/[0.08] rounded px-1.5 py-0.5 text-right font-mono text-zinc-100 placeholder:text-zinc-600 tabular-nums"
+          />
+        </div>
+
+        {/* Axis Visibility Toggle */}
+        <div className="flex items-center bg-[#161920] border border-white/[0.08] rounded-md p-0.5 shrink-0">
+          <button
+            type="button"
+            onClick={() => setActiveAxis("both")}
+            className={`px-2 py-0.5 rounded transition cursor-pointer whitespace-nowrap ${
+              activeAxis === "both"
+                ? "bg-zinc-700 text-white font-medium"
+                : "text-zinc-400 hover:text-zinc-100"
+            }`}
+          >
+            Both
+          </button>
+          <button
+            type="button"
+            onClick={() => setActiveAxis("x")}
+            className={`px-2 py-0.5 rounded transition cursor-pointer whitespace-nowrap ${
+              activeAxis === "x"
+                ? "bg-sky-500 text-slate-950 font-semibold"
+                : "text-sky-300 hover:text-sky-200"
+            }`}
+          >
+            X
+          </button>
+          <button
+            type="button"
+            onClick={() => setActiveAxis("y")}
+            className={`px-2 py-0.5 rounded transition cursor-pointer whitespace-nowrap ${
+              activeAxis === "y"
+                ? "bg-amber-500 text-slate-950 font-semibold"
+                : "text-amber-300 hover:text-amber-200"
+            }`}
+          >
+            Y
           </button>
         </div>
+
+        {/* Linear vs Log10 dB Toggle */}
+        <button
+          type="button"
+          onClick={() => setUseLogScale(!useLogScale)}
+          className={`px-2 py-1 rounded-md border font-mono text-[10px] transition shrink-0 whitespace-nowrap cursor-pointer ${
+            useLogScale
+              ? "bg-zinc-800 text-zinc-100 border-white/[0.16]"
+              : "bg-[#161920] text-zinc-400 border-white/[0.08] hover:text-zinc-100"
+          }`}
+        >
+          {useLogScale ? "Log dB" : "Linear"}
+        </button>
       </div>
 
       {/* Main SVG spectrum chart */}
-      <div className="relative w-full bg-[#070A0F] border border-[rgba(255,255,255,0.08)] rounded overflow-hidden select-none">
+      <div className="relative w-full bg-[#09090b] border border-white/[0.08] rounded-lg overflow-hidden select-none">
         <svg
           viewBox={`0 0 ${plotWidth} ${plotHeight}`}
           className="w-full h-auto cursor-crosshair"
@@ -478,7 +480,7 @@ export const SpectrumPlot: React.FC<SpectrumPlotProps> = ({
             <path
               d={pathX}
               fill="none"
-              stroke="#22D3EE"
+              stroke="#38bdf8"
               strokeWidth="2"
               strokeLinejoin="round"
             />
@@ -492,7 +494,7 @@ export const SpectrumPlot: React.FC<SpectrumPlotProps> = ({
                 y1={padding.top}
                 x2={scaleX(xMetrics.dominant_frequency_hz)}
                 y2={padding.top + innerH}
-                stroke="#22D3EE"
+                stroke="#38bdf8"
                 strokeWidth="1"
                 strokeDasharray="2 3"
               />
@@ -507,12 +509,12 @@ export const SpectrumPlot: React.FC<SpectrumPlotProps> = ({
                   ] || maxPsd
                 )}
                 r="3.5"
-                fill="#22D3EE"
+                fill="#38bdf8"
               />
               <text
                 x={scaleX(xMetrics.dominant_frequency_hz) + 4}
                 y={padding.top + 24}
-                fill="#22D3EE"
+                fill="#38bdf8"
                 fontSize="9"
                 fontWeight="bold"
                 fontFamily="var(--font-mono)"
@@ -669,30 +671,30 @@ export const SpectrumPlot: React.FC<SpectrumPlotProps> = ({
 
         {/* Empty state prompt */}
         {freqs.length === 0 && (
-          <div className="absolute inset-0 flex items-center justify-center text-slate-500 font-mono text-xs">
-            WARMING UP ROLLING SPECTRAL BUFFER (PSD WITHHELD)...
+          <div className="absolute inset-0 flex items-center justify-center text-zinc-500 text-xs">
+            Warming up rolling spectral buffer...
           </div>
         )}
       </div>
 
       {/* Hover Readout Footer */}
-      <div className="flex flex-wrap items-center justify-between px-2 py-1 bg-[#131B26] border border-[rgba(255,255,255,0.08)] rounded text-xs font-mono">
-        <div className="flex items-center gap-4">
-          <span className="text-slate-400">CURSOR FREQ:</span>
-          <span className="text-white font-semibold tabular-nums">
+      <div className="flex flex-wrap items-center justify-between gap-2 px-2.5 py-1.5 bg-[#161920] border border-white/[0.08] rounded-lg text-[11px]">
+        <div className="flex items-center gap-3">
+          <span className="text-zinc-400">Cursor</span>
+          <span className="font-mono text-zinc-100 font-medium tabular-nums">
             {hoverCoord ? `${hoverCoord.freq.toFixed(2)} Hz` : "--"}
           </span>
           {hoverCoord?.psdX !== undefined && (
-            <span className="text-[#22D3EE] tabular-nums" title="dB re px²/Hz">
-              PSD X:{" "}
+            <span className="font-mono text-sky-300 tabular-nums" title="dB re px²/Hz">
+              X:{" "}
               {useLogScale
                 ? `${(10 * Math.log10(Math.max(hoverCoord.psdX, 1e-12))).toFixed(1)} dB`
                 : hoverCoord.psdX.toExponential(2)}
             </span>
           )}
           {hoverCoord?.psdY !== undefined && (
-            <span className="text-[#F59E0B] tabular-nums" title="dB re px²/Hz">
-              PSD Y:{" "}
+            <span className="font-mono text-amber-300 tabular-nums" title="dB re px²/Hz">
+              Y:{" "}
               {useLogScale
                 ? `${(10 * Math.log10(Math.max(hoverCoord.psdY, 1e-12))).toFixed(1)} dB`
                 : hoverCoord.psdY.toExponential(2)}
@@ -700,9 +702,9 @@ export const SpectrumPlot: React.FC<SpectrumPlotProps> = ({
           )}
         </div>
 
-        <div className="flex items-center gap-3 text-[11px] text-slate-400">
-          <span>Nyquist: {nyquistHz != null ? `${nyquistHz.toFixed(1)} Hz` : "--"}</span>
-          <span>Usable Band: 0.5–{usableMaxHz != null ? `${usableMaxHz.toFixed(1)} Hz` : "--"}</span>
+        <div className="flex items-center gap-3 font-mono text-[10px] text-zinc-400 tabular-nums">
+          <span>Nyquist {nyquistHz != null ? `${nyquistHz.toFixed(1)} Hz` : "--"}</span>
+          <span>Usable 0.5–{usableMaxHz != null ? `${usableMaxHz.toFixed(1)} Hz` : "--"}</span>
         </div>
       </div>
     </div>

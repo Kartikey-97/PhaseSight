@@ -12,8 +12,10 @@ from __future__ import annotations
 
 import base64
 from dataclasses import dataclass
+import gc
 import io
 import math
+import os
 from pathlib import Path
 import time
 from typing import Sequence
@@ -86,6 +88,43 @@ def _fit_work_dimensions(width: int, height: int, max_width: int = 224) -> tuple
     return w, h
 
 
+def _crop_stabilized_patch(
+    frame: np.ndarray,
+    *,
+    x_origin: float,
+    y_origin: float,
+    crop_w: int,
+    crop_h: int,
+    work_w: int,
+    work_h: int,
+    dx_a: float,
+    dy_a: float,
+) -> np.ndarray:
+    """Extract anchor-stabilized BGR ROI patch at `(work_w, work_h)` without buffering full frames."""
+    bgr = (
+        cv2.cvtColor(frame, cv2.COLOR_GRAY2BGR)
+        if frame.ndim == 2
+        else frame[:, :, :3]
+    )
+    mat = np.array(
+        [
+            [1.0, 0.0, -(x_origin + dx_a)],
+            [0.0, 1.0, -(y_origin + dy_a)],
+        ],
+        dtype=np.float32,
+    )
+    patch = cv2.warpAffine(
+        bgr,
+        mat,
+        (crop_w, crop_h),
+        flags=cv2.INTER_CUBIC,
+        borderMode=cv2.BORDER_REFLECT_101,
+    )
+    if work_w != crop_w or work_h != crop_h:
+        patch = cv2.resize(patch, (work_w, work_h), interpolation=cv2.INTER_AREA)
+    return patch
+
+
 def _stabilize_target_crops(
     frames: Sequence[np.ndarray],
     target_roi: ROI,
@@ -133,74 +172,56 @@ def _stabilize_target_crops(
     pad = int(max(0, pad_px))
     crop_w = int(target_roi.width + 2 * pad)
     crop_h = int(target_roi.height + 2 * pad)
+    work_w, work_h = _fit_work_dimensions(crop_w, crop_h, max_width=max_work_width)
     x_origin = float(target_roi.x - pad)
     y_origin = float(target_roi.y - pad)
 
-    stabilized_crops = np.empty((len(frames), crop_h, crop_w, 3), dtype=np.uint8)
+    resized = np.empty((len(frames), work_h, work_w, 3), dtype=np.uint8)
     for idx, frame in enumerate(frames):
-        bgr = (
-            cv2.cvtColor(frame, cv2.COLOR_GRAY2BGR)
-            if frame.ndim == 2
-            else frame[:, :, :3]
+        resized[idx] = _crop_stabilized_patch(
+            frame,
+            x_origin=x_origin,
+            y_origin=y_origin,
+            crop_w=crop_w,
+            crop_h=crop_h,
+            work_w=work_w,
+            work_h=work_h,
+            dx_a=float(shifts_arr[idx, 0]),
+            dy_a=float(shifts_arr[idx, 1]),
         )
-        dx_a = float(shifts_arr[idx, 0])
-        dy_a = float(shifts_arr[idx, 1])
-        # Anchor shifted +dx in frame[idx]; inverse translation shifts frame back by -dx_a
-        mat = np.array(
-            [
-                [1.0, 0.0, -(x_origin + dx_a)],
-                [0.0, 1.0, -(y_origin + dy_a)],
-            ],
-            dtype=np.float32,
-        )
-        stabilized_crops[idx] = cv2.warpAffine(
-            bgr,
-            mat,
-            (crop_w, crop_h),
-            flags=cv2.INTER_CUBIC,
-            borderMode=cv2.BORDER_REFLECT_101,
-        )
-
-    work_w, work_h = _fit_work_dimensions(crop_w, crop_h, max_width=max_work_width)
-    if work_w != crop_w or work_h != crop_h:
-        resized = np.empty((len(frames), work_h, work_w, 3), dtype=np.uint8)
-        for idx in range(len(frames)):
-            resized[idx] = cv2.resize(
-                stabilized_crops[idx], (work_w, work_h), interpolation=cv2.INTER_AREA
-            )
-    else:
-        resized = stabilized_crops
 
     pad_w = max(2, int(round(pad * (work_w / float(crop_w)))))
     pad_h = max(2, int(round(pad * (work_h / float(crop_h)))))
     return resized, stabilized, pad_w, pad_h
 
 
-def magnify_motion_frames(
-    frames: Sequence[np.ndarray],
-    target_roi: ROI,
-    anchor_roi: ROI | None,
-    *,
-    fps: float,
-    target_freq_hz: float,
-    harmonic_order: int = 1,
-    gain: float = 20.0,
-    max_delta_y: float = 38.0,
-    max_output_frames: int = 36,
-    anchor_shifts: Sequence[tuple[float, float]] | None = None,
-) -> MagnificationResult:
-    """Apply anchor-stabilized Laplacian-pyramid bandpass magnification and encode animated WebP."""
-    t_start = time.perf_counter()
-    gain_val = float(gain)
-    if not np.isfinite(gain_val) or gain_val <= 0.0:
-        raise ValueError("Magnification gain must be positive.")
-
-    f_lo, f_hi = _compute_band_limits(float(target_freq_hz), float(fps))
-    roi_bgr, stabilized, pad_w, pad_h = _stabilize_target_crops(
-        frames, target_roi, anchor_roi, anchor_shifts=anchor_shifts
+def _is_hosted_demo_mode() -> bool:
+    return any(
+        os.environ.get(var, "").strip().lower() in ("1", "true", "yes")
+        for var in ("PHASESIGHT_HOSTED_DEMO", "PHASESIGHT_DEMO_MODE")
     )
 
+
+def _magnify_from_stabilized_crops(
+    roi_bgr: np.ndarray,
+    *,
+    stabilized: bool,
+    pad_w: int,
+    pad_h: int,
+    fps: float,
+    target_freq_hz: float,
+    harmonic_order: int,
+    gain: float,
+    max_delta_y: float,
+    max_output_frames: int,
+    t_start: float,
+) -> MagnificationResult:
+    """Run 3-level Laplacian bandpass magnification on pre-stabilized ROI crops."""
+    gain_val = float(gain)
+    f_lo, f_hi = _compute_band_limits(float(target_freq_hz), float(fps))
     n_frames, work_h, work_w, _ = roi_bgr.shape
+    if n_frames < 8:
+        raise ValueError("At least 8 frames are required for temporal motion magnification.")
     ycrcb = np.empty((n_frames, work_h, work_w, 3), dtype=np.float32)
     l1_stack = np.empty((n_frames, work_h // 2, work_w // 2), dtype=np.float32)
     l2_stack = np.empty((n_frames, work_h // 4, work_w // 4), dtype=np.float32)
@@ -341,6 +362,10 @@ def magnify_motion_frames(
     )
     webp_bytes = buf.getvalue()
     data_url = f"data:image/webp;base64,{base64.b64encode(webp_bytes).decode('ascii')}"
+    rendered_count = len(pil_frames)
+    pil_frames.clear()
+    del ycrcb, l1_stack, l2_stack, l1_zero, l2_zero, bp_l1, bp_l2, roi_bgr
+    gc.collect()
     render_ms = round((time.perf_counter() - t_start) * 1000.0, 2)
 
     return MagnificationResult(
@@ -349,11 +374,55 @@ def magnify_motion_frames(
         target_freq_hz=round(float(target_freq_hz), 3),
         harmonic_order=int(harmonic_order),
         gain=float(gain_val),
-        frames_rendered=len(pil_frames),
+        frames_rendered=rendered_count,
         render_ms=render_ms,
         stabilized=stabilized,
         quarantine_note=QUARANTINE_DISCLOSURE,
         webp_bytes=webp_bytes,
+    )
+
+
+def magnify_motion_frames(
+    frames: Sequence[np.ndarray],
+    target_roi: ROI,
+    anchor_roi: ROI | None,
+    *,
+    fps: float,
+    target_freq_hz: float,
+    harmonic_order: int = 1,
+    gain: float = 20.0,
+    max_delta_y: float = 38.0,
+    max_output_frames: int = 36,
+    max_dim: int = 224,
+    anchor_shifts: Sequence[tuple[float, float]] | None = None,
+) -> MagnificationResult:
+    """Apply anchor-stabilized Laplacian-pyramid bandpass magnification and encode animated WebP."""
+    t_start = time.perf_counter()
+    gain_val = float(gain)
+    if not np.isfinite(gain_val) or gain_val <= 0.0:
+        raise ValueError("Magnification gain must be positive.")
+
+    work_max_dim = min(int(max_dim), 192) if _is_hosted_demo_mode() else int(max_dim)
+    _compute_band_limits(float(target_freq_hz), float(fps))
+    roi_bgr, stabilized, pad_w, pad_h = _stabilize_target_crops(
+        frames,
+        target_roi,
+        anchor_roi,
+        anchor_shifts=anchor_shifts,
+        max_work_width=work_max_dim,
+    )
+    return _magnify_from_stabilized_crops(
+        roi_bgr,
+        stabilized=stabilized,
+        pad_w=pad_w,
+        pad_h=pad_h,
+        fps=float(fps),
+        target_freq_hz=float(target_freq_hz),
+        harmonic_order=int(harmonic_order),
+        gain=gain_val,
+        max_delta_y=float(max_delta_y),
+        max_output_frames=int(max_output_frames),
+        t_start=t_start,
     )
 
 
@@ -367,17 +436,29 @@ def magnify_video_roi(
     fps_override: float | None = None,
     gain: float = 20.0,
     max_frames: int = 120,
+    max_dim: int = 224,
     anchor_shifts: Sequence[tuple[float, float]] | None = None,
 ) -> MagnificationResult:
-    """Read up to `max_frames` from `video_path` and produce an anchor-stabilized WebP loop."""
+    """Stream frames from `video_path`, stabilize crops in-flight (low RAM), and encode WebP."""
+    t_start = time.perf_counter()
     v_path = Path(video_path)
     if not v_path.is_file():
         raise FileNotFoundError(f"Video file not found: {v_path}")
+
+    gain_val = float(gain)
+    if not np.isfinite(gain_val) or gain_val <= 0.0:
+        raise ValueError("Magnification gain must be positive.")
+
+    hosted_demo = _is_hosted_demo_mode()
+    eff_max_frames = min(int(max_frames), 90) if hosted_demo else int(max_frames)
+    eff_max_dim = min(int(max_dim), 192) if hosted_demo else int(max_dim)
 
     cap = cv2.VideoCapture(str(v_path))
     if not cap.isOpened():
         raise RuntimeError(f"Could not open video file: {v_path}")
 
+    patches: list[np.ndarray] = []
+    stabilized = False
     try:
         fps = (
             float(fps_override)
@@ -387,26 +468,106 @@ def magnify_video_roi(
         if not np.isfinite(fps) or fps <= 0 or fps > 1000.0:
             raise ValueError("Could not determine valid video FPS; supply fps_override explicitly.")
 
-        # Validate Nyquist guard BEFORE decoding frames
         _compute_band_limits(float(target_freq_hz), fps)
 
-        frames: list[np.ndarray] = []
-        limit = max(8, int(max_frames))
-        while len(frames) < limit:
+        ok0, f0 = cap.read()
+        if not ok0 or f0 is None:
+            raise ValueError("At least 8 frames are required for temporal motion magnification.")
+        frame_h, frame_w = f0.shape[:2]
+        target_roi.validate((frame_h, frame_w), name="target_roi")
+
+        pad_px = 16
+        crop_w = int(target_roi.width + 2 * pad_px)
+        crop_h = int(target_roi.height + 2 * pad_px)
+        work_w, work_h = _fit_work_dimensions(crop_w, crop_h, max_width=eff_max_dim)
+        x_origin = float(target_roi.x - pad_px)
+        y_origin = float(target_roi.y - pad_px)
+
+        use_precomputed = anchor_shifts is not None and len(anchor_shifts) >= 8
+        tracker: PhaseCorrelationTracker | None = None
+        if use_precomputed:
+            stabilized = True
+        elif anchor_roi is not None:
+            anchor_roi.validate((frame_h, frame_w), name="anchor_roi")
+            tracker = PhaseCorrelationTracker(
+                f0,
+                target_roi,
+                anchor_roi,
+                grid_size=1,
+                subpixel_method="upsampled_zncc",
+                upsample_factor=100,
+            )
+            stabilized = True
+
+        dx0, dy0 = (0.0, 0.0)
+        if use_precomputed and anchor_shifts is not None:
+            ax0, ay0 = anchor_shifts[0]
+            if np.isfinite(ax0) and np.isfinite(ay0):
+                dx0, dy0 = float(ax0), float(ay0)
+        patches.append(
+            _crop_stabilized_patch(
+                f0,
+                x_origin=x_origin,
+                y_origin=y_origin,
+                crop_w=crop_w,
+                crop_h=crop_h,
+                work_w=work_w,
+                work_h=work_h,
+                dx_a=dx0,
+                dy_a=dy0,
+            )
+        )
+        del f0
+
+        limit = max(8, eff_max_frames)
+        idx = 1
+        while len(patches) < limit:
             ok, frame = cap.read()
-            if not ok:
+            if not ok or frame is None:
                 break
-            frames.append(frame)
+            dx_a, dy_a = 0.0, 0.0
+            if use_precomputed and anchor_shifts is not None and idx < len(anchor_shifts):
+                ax, ay = anchor_shifts[idx]
+                if np.isfinite(ax) and np.isfinite(ay):
+                    dx_a, dy_a = float(ax), float(ay)
+            elif tracker is not None:
+                sample = tracker.process(frame, timestamp_s=float(idx))
+                if np.isfinite(sample.anchor_dx_px) and np.isfinite(sample.anchor_dy_px):
+                    dx_a, dy_a = float(sample.anchor_dx_px), float(sample.anchor_dy_px)
+            patches.append(
+                _crop_stabilized_patch(
+                    frame,
+                    x_origin=x_origin,
+                    y_origin=y_origin,
+                    crop_w=crop_w,
+                    crop_h=crop_h,
+                    work_w=work_w,
+                    work_h=work_h,
+                    dx_a=dx_a,
+                    dy_a=dy_a,
+                )
+            )
+            idx += 1
     finally:
         cap.release()
 
-    return magnify_motion_frames(
-        frames,
-        target_roi,
-        anchor_roi,
+    if len(patches) < 8:
+        raise ValueError("At least 8 frames are required for temporal motion magnification.")
+
+    roi_bgr = np.stack(patches, axis=0)
+    patches.clear()
+    pad_w = max(2, int(round(pad_px * (work_w / float(crop_w)))))
+    pad_h = max(2, int(round(pad_px * (work_h / float(crop_h)))))
+    return _magnify_from_stabilized_crops(
+        roi_bgr,
+        stabilized=stabilized,
+        pad_w=pad_w,
+        pad_h=pad_h,
         fps=fps,
         target_freq_hz=float(target_freq_hz),
-        harmonic_order=harmonic_order,
-        gain=gain,
-        anchor_shifts=anchor_shifts,
+        harmonic_order=int(harmonic_order),
+        gain=gain_val,
+        max_delta_y=38.0,
+        max_output_frames=36,
+        t_start=t_start,
     )

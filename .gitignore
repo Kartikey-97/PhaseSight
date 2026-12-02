@@ -46,8 +46,9 @@ frontend/node_modules/
 frontend/.next/
 frontend/out/
 
-# External Heavy Datasets (503 MB Mendeley CC-BY-4.0 dataset - DOI 10.17632/47y7rwc2yg.1)
+# External Heavy Datasets (503 MB Mendeley CC-BY-4.0 dataset - DOI 10.17632/47y7rwc2yg.1 & Qasim 2026)
 data/rotor_dataset/
+data/qasim_2026/
 
 # Local Storage Runtime Artifacts & SQLite WAL
 data/storage/uploads/

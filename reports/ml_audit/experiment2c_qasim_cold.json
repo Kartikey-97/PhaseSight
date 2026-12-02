@@ -1,0 +1,430 @@
+{
+  "experiment": "Experiment 2C \u2014 Cold 3rd-Machine Validation (Qasim & Almubarak 2026)",
+  "dataset": "SRO-Cross-Speed-Dataset (KFUPM, 600/900/1200 RPM, 25.6 kHz, 4 channels)",
+  "artifact_path": "models/phasesight_fault_ranker.joblib",
+  "selected_model": "SoftVotingEnsemble",
+  "zero_shot_note": "Frozen Colab-trained MAFAULDA+Brito model evaluated with 0 training and 0 retuning on Qasim 2026.",
+  "schema": {
+    "dataset_root": "data/qasim_2026/Four-Channel Vibration Dataset for Cross-Speed Rot/SRO-Cross-Speed-Dataset",
+    "manifest_rows": 3545,
+    "manifest_columns": [
+      "sample_id",
+      "archive_name",
+      "archived_filename",
+      "condition",
+      "label",
+      "speed_rpm",
+      "fs_hz",
+      "duration_seconds",
+      "channels",
+      "samples_per_channel",
+      "original_file",
+      "group_id",
+      "second_id",
+      "cv_fold",
+      "signal_sha256",
+      "file_sha256",
+      "file_size_bytes"
+    ],
+    "zip_count": 9,
+    "sample_mat": {
+      "archive": "imbalance_1200rpm.zip",
+      "member": "sro_imbalance_1200_0001.mat",
+      "mat_keys": [
+        "condition",
+        "duration",
+        "fs",
+        "original_file",
+        "run_number",
+        "second_id",
+        "segment_id",
+        "severity",
+        "signals",
+        "speed_rpm"
+      ],
+      "raw_signals_shape": [
+        4,
+        25600
+      ],
+      "oriented_shape": [
+        25600,
+        4
+      ],
+      "fs_hz": 25600.0,
+      "speed_rpm": 1200.0,
+      "condition": "imbalance"
+    }
+  },
+  "ingestion": {
+    "files": 3545,
+    "channels_processed": 14180
+  },
+  "runtime_seconds": 45.76,
+  "ablation_note": {
+    "baseline_relative_soft_voting": "Evaluated directly using frozen models/phasesight_fault_ranker.joblib across all 9,504 Qasim fault channel-windows.",
+    "baseline_relative_physics_rule": "Evaluated directly using phasesight.ml.features.physics_rule_ranker across all 9,504 Qasim fault pairs.",
+    "standalone_physics_rule_no_baseline": "Evaluated directly using unbaselined standalone PSD ratios (extract_standalone_order_features) on the same 9,504 Qasim fault channels.",
+    "standalone_soft_voting_mafaulda_brito": {
+      "status": "not_evaluated_locally_missing_mafaulda_brito_cache",
+      "reason": "Raw MAFAULDA (~10+ GB) & Brito upstream training parquets reside in Google Colab Drive cache only.",
+      "reference_colab_cross_rig_macro_f1_mafaulda_to_brito": 0.3360379424398428
+    }
+  },
+  "results_by_tier": {
+    "TIER_2X": {
+      "n_fault_eval": 9504,
+      "n_normal_baselines": 4676,
+      "n_unique_fault_runs": 119,
+      "frozen_soft_voting_ensemble": {
+        "accuracy": 0.9635,
+        "balanced_accuracy": 0.9631,
+        "macro_f1": 0.9634,
+        "log_loss": 0.1782,
+        "raw_3cls_accuracy": 0.9635,
+        "acquisition_run_macro_f1": 1.0,
+        "acquisition_run_accuracy": 1.0,
+        "retention_rate": 0.865,
+        "retained_accuracy": 0.9589,
+        "gate_breakdown": {
+          "ACCEPTED": 8221,
+          "MECHANISM_UNCERTAIN": 26,
+          "UNKNOWN_FAULT_PATTERN": 1257
+        },
+        "raw_3cls_confusion": {
+          "unbalance": {
+            "unbalance": 4800,
+            "misalignment": 0
+          },
+          "misalignment": {
+            "unbalance": 347,
+            "misalignment": 4357
+          }
+        }
+      },
+      "physics_rule_baseline_relative": {
+        "accuracy": 0.9559,
+        "balanced_accuracy": 0.9555,
+        "macro_f1": 0.9558,
+        "log_loss": 0.2048
+      },
+      "physics_rule_standalone_no_baseline": {
+        "accuracy": 0.6719,
+        "balanced_accuracy": 0.6686,
+        "macro_f1": 0.6296,
+        "log_loss": 0.8305
+      },
+      "per_rpm": {
+        "600rpm": {
+          "n_eval": 3192,
+          "frozen_soft_voting_2cls": {
+            "accuracy": 0.9997,
+            "balanced_accuracy": 0.9997,
+            "macro_f1": 0.9997,
+            "log_loss": 0.055
+          },
+          "frozen_raw_3cls_accuracy": 0.9997,
+          "retention_rate": 0.9953,
+          "retained_accuracy": 0.9997,
+          "physics_rule_baseline_rel": {
+            "accuracy": 0.9981,
+            "balanced_accuracy": 0.9981,
+            "macro_f1": 0.9981,
+            "log_loss": 0.0788
+          },
+          "physics_rule_standalone": {
+            "accuracy": 0.7415,
+            "balanced_accuracy": 0.7409,
+            "macro_f1": 0.7227,
+            "log_loss": 0.7009
+          }
+        },
+        "900rpm": {
+          "n_eval": 3196,
+          "frozen_soft_voting_2cls": {
+            "accuracy": 1.0,
+            "balanced_accuracy": 1.0,
+            "macro_f1": 1.0,
+            "log_loss": 0.1092
+          },
+          "frozen_raw_3cls_accuracy": 1.0,
+          "retention_rate": 0.6195,
+          "retained_accuracy": 1.0,
+          "physics_rule_baseline_rel": {
+            "accuracy": 0.9975,
+            "balanced_accuracy": 0.9975,
+            "macro_f1": 0.9975,
+            "log_loss": 0.111
+          },
+          "physics_rule_standalone": {
+            "accuracy": 0.6402,
+            "balanced_accuracy": 0.6397,
+            "macro_f1": 0.5862,
+            "log_loss": 0.6967
+          }
+        },
+        "1200rpm": {
+          "n_eval": 3116,
+          "frozen_soft_voting_2cls": {
+            "accuracy": 0.889,
+            "balanced_accuracy": 0.8859,
+            "macro_f1": 0.8868,
+            "log_loss": 0.3752
+          },
+          "frozen_raw_3cls_accuracy": 0.889,
+          "retention_rate": 0.9833,
+          "retained_accuracy": 0.89,
+          "physics_rule_baseline_rel": {
+            "accuracy": 0.87,
+            "balanced_accuracy": 0.8664,
+            "macro_f1": 0.8667,
+            "log_loss": 0.4301
+          },
+          "physics_rule_standalone": {
+            "accuracy": 0.6332,
+            "balanced_accuracy": 0.623,
+            "macro_f1": 0.5659,
+            "log_loss": 1.1007
+          }
+        }
+      }
+    },
+    "TIER_3X": {
+      "n_fault_eval": 9504,
+      "n_normal_baselines": 4676,
+      "n_unique_fault_runs": 119,
+      "frozen_soft_voting_ensemble": {
+        "accuracy": 0.9826,
+        "balanced_accuracy": 0.9825,
+        "macro_f1": 0.9826,
+        "log_loss": 0.1253,
+        "raw_3cls_accuracy": 0.8116,
+        "acquisition_run_macro_f1": 1.0,
+        "acquisition_run_accuracy": 1.0,
+        "retention_rate": 0.7703,
+        "retained_accuracy": 0.9883,
+        "gate_breakdown": {
+          "ACCEPTED": 7321,
+          "MECHANISM_UNCERTAIN": 1392,
+          "UNKNOWN_FAULT_PATTERN": 791
+        },
+        "raw_3cls_confusion": {
+          "unbalance": {
+            "unbalance": 3234,
+            "misalignment": 0,
+            "looseness": 1566
+          },
+          "misalignment": {
+            "unbalance": 118,
+            "misalignment": 4479,
+            "looseness": 107
+          }
+        }
+      },
+      "physics_rule_baseline_relative": {
+        "accuracy": 0.9507,
+        "balanced_accuracy": 0.9501,
+        "macro_f1": 0.9505,
+        "log_loss": 0.1446
+      },
+      "physics_rule_standalone_no_baseline": {
+        "accuracy": 0.6721,
+        "balanced_accuracy": 0.6688,
+        "macro_f1": 0.6299,
+        "log_loss": 0.8303
+      },
+      "per_rpm": {
+        "600rpm": {
+          "n_eval": 3192,
+          "frozen_soft_voting_2cls": {
+            "accuracy": 0.9997,
+            "balanced_accuracy": 0.9997,
+            "macro_f1": 0.9997,
+            "log_loss": 0.0841
+          },
+          "frozen_raw_3cls_accuracy": 0.989,
+          "retention_rate": 0.9627,
+          "retained_accuracy": 1.0,
+          "physics_rule_baseline_rel": {
+            "accuracy": 0.9944,
+            "balanced_accuracy": 0.9943,
+            "macro_f1": 0.9944,
+            "log_loss": 0.0688
+          },
+          "physics_rule_standalone": {
+            "accuracy": 0.7422,
+            "balanced_accuracy": 0.7415,
+            "macro_f1": 0.7234,
+            "log_loss": 0.7001
+          }
+        },
+        "900rpm": {
+          "n_eval": 3196,
+          "frozen_soft_voting_2cls": {
+            "accuracy": 1.0,
+            "balanced_accuracy": 1.0,
+            "macro_f1": 1.0,
+            "log_loss": 0.0895
+          },
+          "frozen_raw_3cls_accuracy": 0.6956,
+          "retention_rate": 0.5354,
+          "retained_accuracy": 1.0,
+          "physics_rule_baseline_rel": {
+            "accuracy": 0.9972,
+            "balanced_accuracy": 0.9972,
+            "macro_f1": 0.9972,
+            "log_loss": 0.0874
+          },
+          "physics_rule_standalone": {
+            "accuracy": 0.6402,
+            "balanced_accuracy": 0.6397,
+            "macro_f1": 0.5862,
+            "log_loss": 0.6967
+          }
+        },
+        "1200rpm": {
+          "n_eval": 3116,
+          "frozen_soft_voting_2cls": {
+            "accuracy": 0.9474,
+            "balanced_accuracy": 0.9459,
+            "macro_f1": 0.947,
+            "log_loss": 0.2042
+          },
+          "frozen_raw_3cls_accuracy": 0.7487,
+          "retention_rate": 0.8142,
+          "retained_accuracy": 0.9661,
+          "physics_rule_baseline_rel": {
+            "accuracy": 0.8582,
+            "balanced_accuracy": 0.8542,
+            "macro_f1": 0.854,
+            "log_loss": 0.281
+          },
+          "physics_rule_standalone": {
+            "accuracy": 0.6332,
+            "balanced_accuracy": 0.623,
+            "macro_f1": 0.5659,
+            "log_loss": 1.1007
+          }
+        }
+      }
+    },
+    "TIER_4X": {
+      "n_fault_eval": 9504,
+      "n_normal_baselines": 4676,
+      "n_unique_fault_runs": 119,
+      "frozen_soft_voting_ensemble": {
+        "accuracy": 0.9867,
+        "balanced_accuracy": 0.9866,
+        "macro_f1": 0.9867,
+        "log_loss": 0.1038,
+        "raw_3cls_accuracy": 0.9477,
+        "acquisition_run_macro_f1": 1.0,
+        "acquisition_run_accuracy": 1.0,
+        "retention_rate": 0.8277,
+        "retained_accuracy": 0.9905,
+        "gate_breakdown": {
+          "ACCEPTED": 7866,
+          "MECHANISM_UNCERTAIN": 679,
+          "UNKNOWN_FAULT_PATTERN": 959
+        },
+        "raw_3cls_confusion": {
+          "unbalance": {
+            "unbalance": 4455,
+            "misalignment": 0,
+            "looseness": 345
+          },
+          "misalignment": {
+            "unbalance": 101,
+            "misalignment": 4552,
+            "looseness": 51
+          }
+        }
+      },
+      "physics_rule_baseline_relative": {
+        "accuracy": 0.9554,
+        "balanced_accuracy": 0.9549,
+        "macro_f1": 0.9553,
+        "log_loss": 0.1318
+      },
+      "physics_rule_standalone_no_baseline": {
+        "accuracy": 0.6721,
+        "balanced_accuracy": 0.6688,
+        "macro_f1": 0.6299,
+        "log_loss": 0.8303
+      },
+      "per_rpm": {
+        "600rpm": {
+          "n_eval": 3192,
+          "frozen_soft_voting_2cls": {
+            "accuracy": 1.0,
+            "balanced_accuracy": 1.0,
+            "macro_f1": 1.0,
+            "log_loss": 0.0671
+          },
+          "frozen_raw_3cls_accuracy": 0.9994,
+          "retention_rate": 0.9962,
+          "retained_accuracy": 1.0,
+          "physics_rule_baseline_rel": {
+            "accuracy": 0.9944,
+            "balanced_accuracy": 0.9943,
+            "macro_f1": 0.9944,
+            "log_loss": 0.0745
+          },
+          "physics_rule_standalone": {
+            "accuracy": 0.7422,
+            "balanced_accuracy": 0.7415,
+            "macro_f1": 0.7234,
+            "log_loss": 0.7
+          }
+        },
+        "900rpm": {
+          "n_eval": 3196,
+          "frozen_soft_voting_2cls": {
+            "accuracy": 1.0,
+            "balanced_accuracy": 1.0,
+            "macro_f1": 1.0,
+            "log_loss": 0.0833
+          },
+          "frozen_raw_3cls_accuracy": 0.9972,
+          "retention_rate": 0.643,
+          "retained_accuracy": 1.0,
+          "physics_rule_baseline_rel": {
+            "accuracy": 0.9941,
+            "balanced_accuracy": 0.994,
+            "macro_f1": 0.9941,
+            "log_loss": 0.0967
+          },
+          "physics_rule_standalone": {
+            "accuracy": 0.6402,
+            "balanced_accuracy": 0.6397,
+            "macro_f1": 0.5862,
+            "log_loss": 0.6967
+          }
+        },
+        "1200rpm": {
+          "n_eval": 3116,
+          "frozen_soft_voting_2cls": {
+            "accuracy": 0.9596,
+            "balanced_accuracy": 0.9584,
+            "macro_f1": 0.9594,
+            "log_loss": 0.1623
+          },
+          "frozen_raw_3cls_accuracy": 0.844,
+          "retention_rate": 0.8444,
+          "retained_accuracy": 0.9715,
+          "physics_rule_baseline_rel": {
+            "accuracy": 0.8758,
+            "balanced_accuracy": 0.8724,
+            "macro_f1": 0.8729,
+            "log_loss": 0.2264
+          },
+          "physics_rule_standalone": {
+            "accuracy": 0.6332,
+            "balanced_accuracy": 0.623,
+            "macro_f1": 0.5659,
+            "log_loss": 1.1007
+          }
+        }
+      }
+    }
+  }
+}

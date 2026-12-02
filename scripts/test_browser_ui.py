@@ -749,11 +749,12 @@ async def run_browser_verification():
             await asyncio.sleep(0.4)
 
             diag_text = await page.inner_text('[data-testid="diagnostic-panel"]')
-            assert "LOCAL AI DIAGNOSTICS" in diag_text, "Missing LOCAL AI DIAGNOSTICS header pill"
+            assert "Local AI Diagnostics" in diag_text, "Missing Local AI Diagnostics header"
             assert "Δ1X (Shaft)" in diag_text and "Δ2X (Alignment)" in diag_text, "Missing ΔOrder bars"
             assert "Shaft Misalignment" in diag_text, f"Expected Shaft Misalignment candidate, got: {diag_text}"
-            assert "SECTION C · RECOMMENDED PHYSICAL INSPECTION" in diag_text, "Missing recommended inspection"
-            print("  Verified Batch DiagnosticPanel (CANDIDATE MECHANISMS -> Shaft Misalignment)")
+            assert "Recommended Physical Inspection" in diag_text, "Missing recommended inspection"
+            assert "svm_manifold_consensus" not in diag_text.lower(), f"Leaked internal snake_case token in UI: {diag_text}"
+            print("  Verified Batch DiagnosticPanel (Candidate Mechanisms -> Shaft Misalignment, zero leaked debug text)")
 
             await page.locator('[data-testid="diagnostic-panel"]').scroll_into_view_if_needed()
             await asyncio.sleep(0.3)
@@ -765,6 +766,7 @@ async def run_browser_verification():
             await page.locator('[data-testid="btn-open-model-card"]').click()
             await page.wait_for_selector('dialog[open]', timeout=5000)
             await page.wait_for_selector('dialog[open]:has-text("0.999")', timeout=5000)
+            await page.wait_for_selector('dialog[open]:has-text("3rd Unseen Machine")', timeout=5000)
             await asyncio.sleep(0.3)
 
             shot9 = str(screenshots_dir / "09_model_card_modal.png")
@@ -804,9 +806,9 @@ async def run_browser_verification():
             )
 
             verdict_text = await page.inner_text('[data-testid="executive-verdict-card"]')
-            assert "SHAFT MISALIGNMENT" in verdict_text, f"Expected Shaft Misalignment verdict, got: {verdict_text}"
+            assert "shaft misalignment" in verdict_text.lower(), f"Expected Shaft Misalignment verdict, got: {verdict_text}"
             badge_text = await page.inner_text('[data-testid="magnifier-quarantine-badge"]')
-            assert "VISUALIZATION ONLY" in badge_text, f"Missing quarantine badge: {badge_text}"
+            assert "visualization only" in badge_text.lower(), f"Missing quarantine badge: {badge_text}"
 
             overflow_1440 = await page.evaluate(
                 "() => document.documentElement.scrollWidth > window.innerWidth"

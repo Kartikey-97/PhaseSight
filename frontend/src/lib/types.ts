@@ -316,6 +316,7 @@ export interface ModelCardInfo {
   cpu_latency_ms_per_sample?: Record<string, number>;
   experiment_1_shootout?: any;
   experiment_2_transfer_and_ood?: any;
+  experiment2c_qasim_cold?: any;
   limitations?: string[];
 }
 

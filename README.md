@@ -3,7 +3,7 @@
 [![PhaseSight CI](https://github.com/Kartikey-97/PhaseSight/actions/workflows/ci.yml/badge.svg)](https://github.com/Kartikey-97/PhaseSight/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 [![Inference: 100% Local CPU](https://img.shields.io/badge/AI%20Inference-100%25%20Local%20CPU-22D3EE.svg)](phasesight/ml/inference.py)
-[![Tests: 170 Passing](https://img.shields.io/badge/tests-170%20passing-10B981.svg)](tests/)
+[![Tests: 171 Passing](https://img.shields.io/badge/tests-171%20passing-10B981.svg)](tests/)
 
 > **Zero-contact optical vibration screening & abstain-first fault hypothesis ranking from ordinary video cameras — running 100% offline on local CPU.**
 
@@ -42,7 +42,8 @@ Raw vibration spectra encode sensor gain, camera stand-off, lens focal length, a
 
 By normalizing each run's noise-floor-clamped harmonic energy (`1X–4X`, sub-synchronous, half-orders `0.5X+1.5X`, broadband floor) relative to the same asset's healthy baseline in [`phasesight/ml/features.py`](phasesight/ml/features.py):
 - Unifies accelerometer training benchmarks (`MAFAULDA` 50 kHz SpectraQuest + `Brito et al. V3` 25 kHz bench rig) across `TIER_2X`/`TIER_3X`/`TIER_4X` in Velocity PSD space and transfers **zero-shot from `0.336 -> 0.999` Macro-F1** (`MAFAULDA -> Brito`).
-- Reaches **`1.000` installation-level LOOCV Macro-F1** (`0.855` channel Macro-F1 across Brito's `n=5` physical installations/class) and beats the 5-line Physics Rule across all 5 splits (`ShallowLightGBM` peaks at `0.776` on reverse `Brito -> MAFAULDA`; `SoftVotingEnsemble` achieves `0.774`).
+- **Cold 3rd-Machine Transfer (`Qasim & Almubarak 2026`, ZERO Retraining/Retuning):** Evaluated frozen across all `3,545` files (`9,504` channel-windows, `600/900/1200 RPM`), achieving **`0.963` (`TIER_2X`) / `0.983` (`TIER_3X`) / `0.987` (`TIER_4X`) Macro-F1** and **`1.000` acquisition-run F1** vs. `0.956` `5-Line Physics Rule` and `0.630` `Standalone Ratio Rule` ([reports/ml_audit/EXPERIMENT2C_QASIM_REPORT.md](reports/ml_audit/EXPERIMENT2C_QASIM_REPORT.md)).
+- Reaches **`1.000` installation-level LOOCV Macro-F1** (`0.855` channel Macro-F1 across Brito's `n=5` physical installations/class) and beats the 5-line Physics Rule across all 6 splits (`ShallowLightGBM` peaks at `0.776` on reverse `Brito -> MAFAULDA`; `SoftVotingEnsemble` achieves `0.774`).
 - Ships as a portable **`5096.51 KB` local `SoftVotingEnsemble` (`RBF-SVM` + `ShallowLightGBM`) artifact** ([models/phasesight_fault_ranker.joblib](models/phasesight_fault_ranker.joblib)) running in **`4.6–8.5 ms` per spectrum on CPU** with **zero cloud APIs**.
 
 <p align="center">
@@ -131,13 +132,13 @@ PhaseSight began as a deterministic optical vibration toolkit for an earlier eng
 For **SLAY HACKS 2026 (Nov 29 – Dec 2, 2026)**, we architected and empirically audited the **AI fault-mechanism screening and visual diagnostics platform** on top of that measurement core:
 - **Nov 29–30 (Experiment 0A/0B/0C):** Uncovered and eliminated `cv2.phaseCorrelate` 8-bit spurious harmonic distortion by benchmarking and deploying two-stage Guizar-Sicairos `upsampled_zncc` (`30/30` pass, `0.993–1.000` Kang 1000–2000 RPM probe agreement).
 - **Nov 30–Dec 1 (Phase 2 & Experiment 1–3A):** Built `phasesight/ml/` baseline-relative `ΔOrder` engine, ran leak-free multi-dataset training (`MAFAULDA` + `Brito V3`) in Google Colab Pro (`0.999` cross-rig transfer F1), deployed local `RBF-SVM` diagnostics API + `DiagnosticPanel`, and enforced positive-elevation / 2X / kNN OOD abstention guardrails across real optical videos.
-- **Dec 1–2 (Flagship UX, SoftVotingEnsemble Sync & Hosted Demo Pack):** Built `phasesight/magnifier.py` (`< 1s` anchor-stabilized Laplacian WebP mode-shape visualizer), `OrbitPlot`, Executive Verdict cards, 1-Click Guided Screening Demos, Hugging Face Spaces + Vercel hosted deployment configs (`docs/HOSTED_DEMO_DEPLOY.md`), and fixed LGBM/log-loss root-cause warnings (`170` automated tests across 13 modules).
+- **Dec 1–2 (Sprint 2 & Sprint 3 — Cold 3rd-Machine Qasim 2026 + Executive SaaS Redesign + Render Free Pack):** Added `phasesight/magnifier.py` streaming mode-shape visualizer (`419.7 MB` peak RSS under `PHASESIGHT_HOSTED_DEMO=true`), **Cold 3rd-Machine Experiment 2C** (`0.963`/`0.987` Macro-F1, `1.000` run-level F1 across `n=9,504` Qasim windows with 0 tuning), clean Zinc/Sky executive SaaS UI redesign (`Inter` + `JetBrains Mono`), Render Free (`Dockerfile.render`, `render.yaml`) + Hugging Face Spaces + Vercel deployment pack ([docs/HOSTED_DEMO_DEPLOY.md](docs/HOSTED_DEMO_DEPLOY.md)), and **`171` automated tests** across 13 modules.
 
 ---
 
 ## Automated Verification & Benchmarks
 
-Run the full **170-test suite** across 13 modules and regenerate benchmark charts:
+Run the full **171-test suite** across 13 modules and regenerate benchmark charts:
 ```bash
 MPLCONFIGDIR=/tmp .venv/bin/python -m pytest tests/ -q
 cd frontend && npm run build
@@ -150,12 +151,13 @@ MPLCONFIGDIR=/tmp .venv/bin/python tools/ml_audit/generate_charts.py
 |---|---|
 | [`tools/ml_audit/experiment0_audit.py`](tools/ml_audit/experiment0_audit.py) | Experiment 0A/0B sub-pixel harmonic & Kang 500 FPS eddy-current probe audit |
 | [`tools/ml_audit/benchmark_subpixel_estimators.py`](tools/ml_audit/benchmark_subpixel_estimators.py) | 3-way comparison (`phase_correlate` vs `upsampled_zncc` vs `ic_lucas_kanade`) |
-| [`tools/ml_audit/train_fault_ranker.py`](tools/ml_audit/train_fault_ranker.py) | Leakage-free Exp 1/2/2B/2C pipeline (`MAFAULDA` + `Brito V3` + optional `Qasim 2026`) |
+| [`tools/ml_audit/experiment2c_qasim_cold_eval.py`](tools/ml_audit/experiment2c_qasim_cold_eval.py) | Frozen cold 3rd-machine Qasim 2026 validation (`600/900/1200 RPM`, `9,504` windows) |
+| [`tools/ml_audit/train_fault_ranker.py`](tools/ml_audit/train_fault_ranker.py) | Leakage-free Exp 1/2/2B pipeline (`MAFAULDA` + `Brito V3`) |
 | [`tools/ml_audit/experiment3_optical_ml_audit.py`](tools/ml_audit/experiment3_optical_ml_audit.py) | Real optical video ML audit on Kang 500 FPS & portable clips |
 | [`notebooks/train_phasesight_ml.ipynb`](notebooks/train_phasesight_ml.ipynb) | Reproducible Google Colab Pro notebook using `phasesight/ml/features.py` |
 | [`docs/DEVPOST_SUBMISSION.md`](docs/DEVPOST_SUBMISSION.md) | SLAY HACKS 2026 project overview, ablations, limits, and engineering challenges |
 | [`docs/DEMO_VIDEO_SCRIPT.md`](docs/DEMO_VIDEO_SCRIPT.md) | 3-minute timestamped live/batch demo & research walkthrough script |
-| [`docs/HOSTED_DEMO_DEPLOY.md`](docs/HOSTED_DEMO_DEPLOY.md) | 5-minute Hugging Face Spaces (16 GB Docker) + Vercel public demo setup |
+| [`docs/HOSTED_DEMO_DEPLOY.md`](docs/HOSTED_DEMO_DEPLOY.md) | 3-minute Render Free (`512 MB`) / Hugging Face Spaces + Vercel public demo setup |
 
 ---
 

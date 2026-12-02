@@ -52,53 +52,101 @@ function getStatusVisuals(status: string) {
   switch (status) {
     case "CANDIDATE_MECHANISMS":
       return {
-        label: "CANDIDATE MECHANISMS",
-        border: "border-[#22D3EE]/50",
-        bg: "bg-[#22D3EE]/10",
-        badge: "bg-[#22D3EE]/15 text-[#22D3EE] border-[#22D3EE]/50",
-        icon: <Cpu className="w-4 h-4 text-[#22D3EE] shrink-0" />,
+        label: "Candidate Mechanisms",
+        border: "border-white/[0.08]",
+        bg: "bg-sky-500/[0.06]",
+        badge: "bg-sky-500/10 text-sky-300 border-sky-500/20",
+        icon: <Cpu className="w-4 h-4 text-sky-400 shrink-0" />,
       };
     case "WITHIN_BASELINE":
       return {
-        label: "WITHIN HEALTHY BASELINE",
-        border: "border-emerald-700/70",
-        bg: "bg-emerald-950/20",
-        badge: "bg-emerald-950/60 text-emerald-300 border-emerald-700/70",
+        label: "Within Healthy Baseline",
+        border: "border-emerald-500/20",
+        bg: "bg-emerald-500/[0.06]",
+        badge: "bg-emerald-500/10 text-emerald-300 border-emerald-500/20",
         icon: <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />,
       };
     case "MEASUREMENT_REJECTED":
       return {
-        label: "MEASUREMENT REJECTED",
-        border: "border-rose-700/80",
-        bg: "bg-rose-950/25",
-        badge: "bg-rose-950/70 text-rose-300 border-rose-700/80",
+        label: "Measurement Rejected",
+        border: "border-rose-500/25",
+        bg: "bg-rose-500/[0.06]",
+        badge: "bg-rose-500/10 text-rose-300 border-rose-500/20",
         icon: <ShieldAlert className="w-4 h-4 text-rose-400 shrink-0" />,
       };
     case "UNKNOWN_FAULT_PATTERN":
       return {
-        label: "UNKNOWN FAULT PATTERN (OOD)",
-        border: "border-rose-700/80",
-        bg: "bg-rose-950/25",
-        badge: "bg-rose-950/70 text-rose-300 border-rose-700/80",
+        label: "Unknown Fault Pattern (OOD)",
+        border: "border-rose-500/25",
+        bg: "bg-rose-500/[0.06]",
+        badge: "bg-rose-500/10 text-rose-300 border-rose-500/20",
         icon: <AlertTriangle className="w-4 h-4 text-rose-400 shrink-0" />,
       };
     case "MECHANISM_UNCERTAIN":
       return {
-        label: "MECHANISM UNCERTAIN",
-        border: "border-amber-700/80",
-        bg: "bg-amber-950/25",
-        badge: "bg-amber-950/70 text-amber-300 border-amber-700/80",
+        label: "Mechanism Uncertain",
+        border: "border-amber-500/25",
+        bg: "bg-amber-500/[0.06]",
+        badge: "bg-amber-500/10 text-amber-300 border-amber-500/20",
         icon: <AlertTriangle className="w-4 h-4 text-amber-400 shrink-0" />,
       };
     default:
       return {
-        label: "OUTSIDE ENVELOPE",
-        border: "border-slate-700",
-        bg: "bg-slate-900/50",
-        badge: "bg-slate-800 text-slate-300 border-slate-600",
+        label: "Outside Envelope",
+        border: "border-white/[0.08]",
+        bg: "bg-zinc-900/60",
+        badge: "bg-zinc-800/80 text-zinc-300 border-white/[0.1]",
         icon: <Info className="w-4 h-4 text-amber-400 shrink-0" />,
       };
   }
+}
+
+/** Translate internal ML / OOD tokens into plain engineering English without snake_case leaks. */
+function formatPlainEnglishReason(
+  rawReason: string | null | undefined,
+  status: string,
+  phys: DiagnosticResult["physical_evidence"] | undefined,
+): string | null {
+  if (!rawReason) return null;
+  const low = rawReason.toLowerCase();
+
+  if (low === "confident_in_distribution" || low.includes("accepted")) {
+    return null;
+  }
+
+  if (low.includes("svm_manifold_consensus")) {
+    const d2 = typeof phys?.delta_2x_db === "number" ? `${phys.delta_2x_db >= 0 ? "+" : ""}${phys.delta_2x_db.toFixed(1)} dB` : "strong surge";
+    const d1 = typeof phys?.delta_1x_db === "number" ? `${phys.delta_1x_db >= 0 ? "+" : ""}${phys.delta_1x_db.toFixed(1)} dB` : "baseline 1X";
+    return `2X harmonic surge (${d2}) clearly exceeds 1X shift (${d1}), confirmed across the continuous RBF-SVM decision boundary.`;
+  }
+
+  if (low.includes("no_positive_order_elevation")) {
+    return "No shaft harmonics increased meaningfully above the healthy baseline; holding classification without guessing.";
+  }
+
+  if (low.includes("unconfirmed_2x_misalignment")) {
+    return "1X shifted without confirming 2X misalignment growth; withholding fault assignment.";
+  }
+
+  if (low.includes("broadband_dominant") || low.includes("non_order_broadband_rise") || low.includes("flat_broadband_elevation")) {
+    return "Broadband noise energy rose without localized 1X–3X tonal peaks, matching out-of-band bearing or rub activity outside optical bandwidth.";
+  }
+
+  if (low.includes("clipped_knn_ood")) {
+    return "Spectral delta pattern lies outside the calibrated training envelope (OOD distance threshold exceeded); abstaining for safety.";
+  }
+
+  if (low.includes("low_prob") || low.includes("low_margin")) {
+    return "Confidence margin between competing fault mechanisms is below the 60% / 18-point safety threshold; withholding a forced prediction.";
+  }
+
+  if (status === "MEASUREMENT_REJECTED") {
+    return "Common-mode camera or fixture motion contaminated both target and reference regions; fault screening stopped before inference.";
+  }
+
+  // Fallback sanitizer: strip any snake_case tag prefix like "foo_bar: " or "STATUS_KEY: "
+  const cleaned = rawReason.replace(/^[A-Za-z0-9_]+:\s*/g, "").trim();
+  return cleaned || null;
 }
 
 function DeltaBar({
@@ -112,40 +160,39 @@ function DeltaBar({
 }) {
   const isValid = typeof valueDb === "number" && Number.isFinite(valueDb);
   const clamped = isValid ? Math.max(-12, Math.min(24, valueDb)) : 0;
-  // Center baseline (0 dB) at 33.3% so positive jumps have wide resolution
   const zeroPct = (12 / 36) * 100;
   const valPct = ((clamped + 12) / 36) * 100;
   const leftPct = Math.min(zeroPct, valPct);
   const widthPct = Math.max(Math.abs(valPct - zeroPct), isValid ? 1.5 : 0);
 
   return (
-    <div className="grid grid-cols-[110px_1fr_64px] items-center gap-2 text-[11px] font-mono">
-      <span className="text-slate-300 truncate">{label}</span>
-      <div className="relative h-2.5 bg-[#070A0F] border border-white/10 rounded overflow-hidden">
+    <div className="grid grid-cols-[118px_1fr_72px] items-center gap-3 text-xs">
+      <span className="text-zinc-300 truncate font-medium">{label}</span>
+      <div className="relative h-2.5 bg-[#09090b] border border-white/[0.08] rounded-full overflow-hidden">
         <div
           className="absolute top-0 bottom-0 w-px bg-white/30 z-10"
           style={{ left: `${zeroPct}%` }}
         />
         {isValid && (
           <div
-            className="absolute top-0 bottom-0 rounded-sm transition-all duration-300"
+            className="absolute top-0 bottom-0 rounded-full transition-all duration-300"
             style={{
               left: `${leftPct}%`,
               width: `${widthPct}%`,
-              backgroundColor: valueDb >= 0 ? accentHex : "#64748B",
+              backgroundColor: valueDb >= 0 ? accentHex : "#71717a",
             }}
           />
         )}
       </div>
       <span
-        className={`text-right tabular-nums font-semibold ${
+        className={`font-mono text-right tabular-nums font-medium ${
           !isValid
-            ? "text-slate-500"
+            ? "text-zinc-500"
             : valueDb >= 6.0
             ? "text-amber-300"
             : valueDb > 0
-            ? "text-slate-200"
-            : "text-slate-400"
+            ? "text-zinc-100"
+            : "text-zinc-400"
         }`}
       >
         {isValid ? `${valueDb >= 0 ? "+" : ""}${valueDb.toFixed(1)} dB` : "--"}
@@ -173,7 +220,7 @@ export const DiagnosticPanel: React.FC<DiagnosticPanelProps> = ({
   const [isCardOpen, setIsCardOpen] = useState(false);
   const [isCopilotOpen, setIsCopilotOpen] = useState(false);
   const [copilotQuestion, setCopilotQuestion] = useState(
-    "Explain why these ΔOrder features rank this mechanism and what to inspect first."
+    "Explain why these harmonic deltas rank this mechanism and what to inspect first."
   );
   const [copilotLoading, setCopilotLoading] = useState(false);
   const [copilotResponse, setCopilotResponse] =
@@ -194,12 +241,11 @@ export const DiagnosticPanel: React.FC<DiagnosticPanelProps> = ({
         const card = await api.getDiagnosticsModelCard();
         setModelCard(card);
       } catch {
-        // Modal gracefully uses verified static fallback metrics below
+        // Modal falls back cleanly to bundled benchmark telemetry
       }
     }
   };
 
-  // Synchronize native <dialog>.showModal() and Safari light-dismiss fallback
   useEffect(() => {
     const dialog = dialogRef.current;
     if (!dialog) return;
@@ -272,7 +318,7 @@ export const DiagnosticPanel: React.FC<DiagnosticPanelProps> = ({
   const modelEv = result?.model_evidence;
   const statusVis = getStatusVisuals(result?.status || "OUTSIDE_ENVELOPE");
   const archLabel =
-    modelEv?.model_architecture?.replace(" (Calibrated)", "") || "RBF-SVM";
+    modelEv?.model_architecture?.replace(" (Calibrated)", "") || "SoftVotingEnsemble";
   const latencyStr =
     modelEv?.inference_ms != null ? `${modelEv.inference_ms.toFixed(2)} ms` : "-- ms";
 
@@ -288,12 +334,12 @@ export const DiagnosticPanel: React.FC<DiagnosticPanelProps> = ({
     typeof phys?.delta_3x_db === "number";
 
   const mechColors: Record<string, string> = {
-    unbalance: "#22D3EE",
-    misalignment: "#F59E0B",
-    looseness: "#FB7185",
+    unbalance: "#38bdf8",
+    misalignment: "#f59e0b",
+    looseness: "#fb7185",
   };
 
-  // Extract benchmark stats dynamically from loaded ModelCard (synced to active selected_model)
+  // Extract benchmark stats dynamically from loaded ModelCard
   const selectedModelKey = modelCard?.selected_model || "SoftVotingEnsemble";
   const crossTransfer = (modelCard?.experiment_2_transfer_and_ood?.cross_dataset_transfer ||
     []) as any[];
@@ -331,6 +377,10 @@ export const DiagnosticPanel: React.FC<DiagnosticPanelProps> = ({
     britoLoocvList.find(
       (r) => r.model === "RBF-SVM" && r.feature_mode === "baseline_relative"
     );
+  const qasimCard = modelCard?.experiment2c_qasim_cold?.results_by_tier || null;
+  const qasim2x = qasimCard?.TIER_2X;
+  const qasim4x = qasimCard?.TIER_4X;
+
   const oodSelected =
     modelCard?.experiment_2_transfer_and_ood?.ood_abstention?.[selectedModelKey] ||
     modelCard?.experiment_2_transfer_and_ood?.ood_abstention?.["RBF-SVM"];
@@ -340,56 +390,69 @@ export const DiagnosticPanel: React.FC<DiagnosticPanelProps> = ({
   const oodT3x = oodByTier?.TIER_3X?.[selectedModelKey] || oodByTier?.TIER_3X?.["RBF-SVM"];
   const oodT4x = oodByTier?.TIER_4X?.[selectedModelKey] || oodByTier?.TIER_4X?.["RBF-SVM"];
 
+  const friendlyReason = formatPlainEnglishReason(
+    modelEv?.abstention_reason,
+    result?.status || "",
+    phys,
+  );
+
   return (
     <div
       data-testid="diagnostic-panel"
-      className={`bg-[#0D121A] border border-[rgba(255,255,255,0.1)] rounded-lg flex flex-col ${
-        compact ? "p-3.5 gap-3" : "p-4 gap-4"
+      className={`bg-[#111317] border border-white/[0.08] rounded-xl flex flex-col ${
+        compact ? "p-4 gap-4" : "p-5 lg:p-6 gap-5"
       }`}
     >
-      {/* Header Pill + Model Card Trigger */}
-      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/10 pb-3">
-        <div className="flex flex-wrap items-center gap-2">
-          <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-[#22D3EE]/10 border border-[#22D3EE]/35 text-[#22D3EE] text-[10px] font-mono font-bold tracking-wider">
-            <Cpu className="w-3.5 h-3.5" />
-            LOCAL AI DIAGNOSTICS · {archLabel.toUpperCase()} · {latencyStr} · 100% OFFLINE
-          </span>
-          {result?.status && (
-            <span
-              data-testid="diagnostic-status-badge"
-              className={`px-2 py-0.5 rounded text-[10px] font-mono font-bold border ${statusVis.badge}`}
-            >
-              {statusVis.label}
+      {/* Single-Row Header */}
+      <div className="flex items-center justify-between gap-3 border-b border-white/[0.08] pb-3.5">
+        <div className="flex items-center gap-2.5 min-w-0">
+          <div className="w-7 h-7 rounded-md bg-sky-500/15 border border-sky-400/25 flex items-center justify-center shrink-0">
+            <Cpu className="w-4 h-4 text-sky-400" />
+          </div>
+          <div className="flex items-center gap-2.5 min-w-0 flex-wrap">
+            <h2 className="text-sm font-semibold text-white whitespace-nowrap">
+              Local AI Diagnostics
+            </h2>
+            <span className="text-[11px] text-zinc-400 font-mono tabular-nums whitespace-nowrap hidden sm:inline">
+              {archLabel} · {latencyStr}
             </span>
-          )}
+            {result?.status && (
+              <span
+                data-testid="diagnostic-status-badge"
+                className={`px-2 py-0.5 rounded-full text-[11px] font-medium border whitespace-nowrap ${statusVis.badge}`}
+              >
+                {statusVis.label}
+              </span>
+            )}
+          </div>
         </div>
 
         <button
           type="button"
           data-testid="btn-open-model-card"
           onClick={openModelCard}
-          className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded bg-white/5 hover:bg-white/10 border border-white/15 text-slate-300 hover:text-white text-[11px] font-mono transition"
+          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md bg-[#161920] hover:bg-white/[0.06] border border-white/[0.08] hover:border-white/[0.16] text-zinc-200 hover:text-white text-xs font-medium whitespace-nowrap shrink-0 transition cursor-pointer"
         >
-          <BookOpen className="w-3.5 h-3.5 text-[#22D3EE]" />
+          <BookOpen className="w-3.5 h-3.5 text-sky-400" />
           Model Card &amp; Benchmarks
         </button>
       </div>
 
-      {/* Optional Reference Comparison & Screening Controls */}
+      {/* Reference Comparison & Screening Controls */}
       {showControlsBar && (
-        <div className="flex flex-wrap items-end gap-2.5 p-2.5 bg-[#131B26] border border-white/5 rounded text-xs font-mono">
+        <div className="flex flex-wrap items-end gap-3 p-3.5 bg-[#161920] border border-white/[0.08] rounded-lg text-xs">
           {onReferenceRunChange && (
-            <div className="flex flex-col gap-1 min-w-[200px] flex-1">
-              <label className="text-[10px] text-slate-400 uppercase tracking-wider">
-                Compare vs. Reference Run
+            <div className="flex flex-col gap-1.5 min-w-[200px] flex-1">
+              <label className="text-[11px] text-zinc-400 font-medium">
+                Compare vs. reference run
               </label>
               <select
                 data-testid="select-diagnostic-reference"
                 value={selectedReferenceRunId || ""}
                 onChange={(e) => onReferenceRunChange(e.target.value)}
-                className="bg-[#0D121A] border border-white/15 rounded px-2 py-1 text-slate-200 text-xs"
+                className="bg-[#111317] border border-white/[0.1] rounded-md px-2.5 py-1.5 text-zinc-100 text-xs"
               >
-                <option value="">Asset Active Healthy Baseline</option>
+                <option value="">Asset active healthy baseline</option>
                 {(availableReferenceRuns || []).map((opt) => (
                   <option key={opt.run_id} value={opt.run_id}>
                     {opt.label}
@@ -400,9 +463,9 @@ export const DiagnosticPanel: React.FC<DiagnosticPanelProps> = ({
           )}
 
           {onNominalRpmOverrideChange && (
-            <div className="flex flex-col gap-1 w-28">
-              <label className="text-[10px] text-slate-400 uppercase tracking-wider">
-                RPM Override
+            <div className="flex flex-col gap-1.5 w-28">
+              <label className="text-[11px] text-zinc-400 font-medium">
+                RPM override
               </label>
               <input
                 type="number"
@@ -414,20 +477,20 @@ export const DiagnosticPanel: React.FC<DiagnosticPanelProps> = ({
                     e.target.value ? Number(e.target.value) : null
                   )
                 }
-                className="bg-[#0D121A] border border-white/15 rounded px-2 py-1 text-slate-200 text-xs tabular-nums"
+                className="bg-[#111317] border border-white/[0.1] rounded-md px-2.5 py-1.5 text-zinc-100 text-xs font-mono tabular-nums"
               />
             </div>
           )}
 
           {onForceEvaluateChange && (
-            <label className="flex items-center gap-1.5 text-[11px] text-slate-300 cursor-pointer pb-1 select-none">
+            <label className="flex items-center gap-2 text-xs text-zinc-300 cursor-pointer pb-1.5 select-none">
               <input
                 type="checkbox"
                 checked={Boolean(forceEvaluate)}
                 onChange={(e) => onForceEvaluateChange(e.target.checked)}
-                className="accent-[#22D3EE]"
+                className="accent-sky-400"
               />
-              Force Reference Delta Comparison
+              Force reference delta comparison
             </label>
           )}
 
@@ -437,7 +500,7 @@ export const DiagnosticPanel: React.FC<DiagnosticPanelProps> = ({
               data-testid="btn-run-diagnostics"
               disabled={isLoading}
               onClick={onRunEvaluate}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded bg-[#22D3EE] hover:bg-[#22D3EE]/90 text-black font-semibold text-xs transition disabled:opacity-40 ml-auto"
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-md bg-sky-500 hover:bg-sky-400 text-slate-950 font-semibold text-xs transition disabled:opacity-40 ml-auto cursor-pointer whitespace-nowrap"
             >
               {isLoading ? (
                 <Loader2 className="w-3.5 h-3.5 animate-spin" />
@@ -451,64 +514,63 @@ export const DiagnosticPanel: React.FC<DiagnosticPanelProps> = ({
       )}
 
       {errorMessage && (
-        <div className="p-2.5 bg-rose-950/30 border border-rose-700/70 rounded text-rose-300 text-xs font-mono flex items-center gap-2">
+        <div className="p-3 bg-rose-500/10 border border-rose-500/20 rounded-lg text-rose-300 text-xs flex items-center gap-2">
           <AlertTriangle className="w-4 h-4 shrink-0" />
           <span>{errorMessage}</span>
         </div>
       )}
 
       {!result && !isLoading && (
-        <div className="p-4 bg-[#131B26]/60 border border-white/5 rounded text-xs font-mono text-slate-400 flex items-center justify-between">
+        <div className="p-5 bg-[#161920]/60 border border-white/[0.06] rounded-lg text-xs text-zinc-400 flex items-center justify-between">
           <span>
-            No diagnostic screening evaluated yet. Link a healthy baseline or pick a reference run and click{" "}
-            <strong className="text-slate-200">{actionLabel}</strong>.
+            No screening result yet. Link a healthy baseline or select a reference run, then click{" "}
+            <strong className="text-zinc-200 font-medium">{actionLabel}</strong>.
           </span>
         </div>
       )}
 
       {isLoading && !result && (
-        <div className="p-4 bg-[#131B26]/60 border border-white/5 rounded text-xs font-mono text-[#22D3EE] flex items-center gap-2">
-          <Loader2 className="w-4 h-4 animate-spin" />
-          <span>Computing baseline-relative ΔOrder features &amp; RBF-SVM probabilities...</span>
+        <div className="p-5 bg-[#161920]/60 border border-white/[0.06] rounded-lg text-xs text-sky-300 flex items-center gap-2.5">
+          <Loader2 className="w-4 h-4 animate-spin shrink-0" />
+          <span>Computing baseline-relative harmonic deltas &amp; ensemble probabilities...</span>
         </div>
       )}
 
+      {/* Executive Verdict Card */}
       {result && (() => {
         const cands = modelEv?.candidate_mechanisms || [];
         const top = cands[0];
         const tierLabel = phys?.observability_tier || "UNOBSERVABLE";
 
-        let toneBorder = "border-amber-600/60 bg-amber-950/20";
+        let toneSurface = "border-amber-500/20 bg-amber-500/[0.06]";
         let toneText = "text-amber-300";
-        let toneBadge = "bg-amber-950/70 text-amber-200 border-amber-600/60";
-        let statusPillLabel = "REVIEW RECOMMENDED";
-        let kicker = `SCREENING STATUS · ${result.status}`;
+        let toneBadge = "bg-amber-500/10 text-amber-300 border-amber-500/20";
+        let statusPillLabel = "Review recommended";
+        let metaTag = `Status · ${tierLabel}`;
         let headline = statusVis.label;
         let summaryText =
-          modelEv?.abstention_reason ||
-          "Review harmonic deltas and reference alignment before acting.";
+          friendlyReason || "Review harmonic deltas and reference alignment before acting.";
         let shortNextCheck = "Inspect measurement setup, RPM parity, and reference baseline.";
 
         if (result.status === "MEASUREMENT_REJECTED") {
-          toneBorder = "border-rose-500/75 bg-gradient-to-r from-rose-950/45 via-[#131B26] to-rose-950/20";
+          toneSurface = "border-rose-500/25 bg-rose-500/[0.06]";
           toneText = "text-rose-300";
-          toneBadge = "bg-rose-950/80 text-rose-200 border-rose-500/70";
-          statusPillLabel = "SAFE REFUSAL";
-          kicker = "PHYSICS SAFETY GATE INTERVENTION · ZERO HALLUCINATION";
-          headline = "MEASUREMENT REJECTED — CAMERA SHAKE / ANCHOR CONTAMINATED";
+          toneBadge = "bg-rose-500/10 text-rose-300 border-rose-500/20";
+          statusPillLabel = "Safe Refusal";
+          metaTag = "Physics Safety Gate";
+          headline = "Measurement rejected — Camera shake detected";
           summaryText =
-            "Camera or reference base motion coupled into target displacements; fault screening was blocked before inference.";
-          shortNextCheck = "Reposition Anchor ROI onto a rigid static structure before re-running.";
+            "Common-mode base or camera motion coupled into target displacements; fault screening was blocked before ML inference.";
+          shortNextCheck = "Reposition the anchor ROI onto a rigid stationary structure before re-running.";
         } else if (result.status === "CANDIDATE_MECHANISMS" && top) {
-          toneBorder =
-            "border-[#22D3EE]/55 bg-gradient-to-r from-[#22D3EE]/12 via-[#131B26] to-[#F59E0B]/10";
-          toneText = "text-[#22D3EE]";
-          toneBadge = "bg-[#22D3EE]/15 text-[#22D3EE] border-[#22D3EE]/50";
-          statusPillLabel = "NEXT CHECK READY";
-          kicker = `TOP CANDIDATE MECHANISM · ${tierLabel} · ${(phys?.axis_used || "x").toUpperCase()}-AXIS`;
-          headline = `${top.label.toUpperCase()} — ${(top.probability * 100).toFixed(1)}% PROBABILITY`;
+          toneSurface = "border-sky-500/25 bg-sky-500/[0.06]";
+          toneText = "text-sky-300";
+          toneBadge = "bg-sky-500/10 text-sky-300 border-sky-500/20";
+          statusPillLabel = "Next Check Ready";
+          metaTag = `${tierLabel} · ${(phys?.axis_used || "x").toUpperCase()}-axis`;
+          headline = `${top.label} — ${(top.probability * 100).toFixed(1)}% probability`;
           if (typeof phys?.delta_2x_db === "number" && typeof phys?.delta_1x_db === "number") {
-            summaryText = `2X harmonic shifted ${phys.delta_2x_db >= 0 ? "+" : ""}${phys.delta_2x_db.toFixed(1)} dB over healthy baseline vs ${phys.delta_1x_db >= 0 ? "+" : ""}${phys.delta_1x_db.toFixed(1)} dB at 1X shaft speed (f₁ ≈ ${(phys.refined_1x_hz ?? (phys.nominal_rpm ? phys.nominal_rpm / 60 : 0)).toFixed(2)} Hz).`;
+            summaryText = `2X harmonic shifted ${phys.delta_2x_db >= 0 ? "+" : ""}${phys.delta_2x_db.toFixed(1)} dB over healthy baseline vs. ${phys.delta_1x_db >= 0 ? "+" : ""}${phys.delta_1x_db.toFixed(1)} dB at 1X shaft speed (f₁ ≈ ${(phys.refined_1x_hz ?? (phys.nominal_rpm ? phys.nominal_rpm / 60 : 0)).toFixed(2)} Hz).`;
           } else {
             summaryText = `Significant baseline-relative harmonic shift observed in ${tierLabel} bandwidth.`;
           }
@@ -520,34 +582,31 @@ export const DiagnosticPanel: React.FC<DiagnosticPanelProps> = ({
             shortNextCheck = "Torque-check foundation anchor bolts, pillow-block bolts, and baseplate grout.";
           }
         } else if (result.status === "WITHIN_BASELINE") {
-          toneBorder = "border-emerald-600/60 bg-gradient-to-r from-emerald-950/35 via-[#131B26] to-emerald-950/15";
+          toneSurface = "border-emerald-500/20 bg-emerald-500/[0.06]";
           toneText = "text-emerald-300";
-          toneBadge = "bg-emerald-950/70 text-emerald-200 border-emerald-600/60";
-          statusPillLabel = "NORMAL ENVELOPE";
-          kicker = "BASELINE SCREENING NORMAL";
-          headline = "WITHIN HEALTHY OPERATING ENVELOPE";
+          toneBadge = "bg-emerald-500/10 text-emerald-300 border-emerald-500/20";
+          statusPillLabel = "Normal Envelope";
+          metaTag = "Baseline Check Normal";
+          headline = "Within healthy operating envelope";
           summaryText =
-            "All measured displacements and harmonics remain consistent with the healthy asset median ± MAD baseline.";
+            "Measured displacements and harmonic orders align with the asset median ± MAD baseline.";
           shortNextCheck = "No fault intervention required; continue routine optical monitoring.";
         } else if (
           result.status === "UNKNOWN_FAULT_PATTERN" ||
           result.status === "MECHANISM_UNCERTAIN"
         ) {
-          toneBorder = "border-amber-600/60 bg-gradient-to-r from-amber-950/30 via-[#131B26] to-[#131B26]";
+          toneSurface = "border-amber-500/25 bg-amber-500/[0.06]";
           toneText = "text-amber-300";
-          toneBadge = "bg-amber-950/70 text-amber-200 border-amber-600/60";
-          statusPillLabel = "SAFE ABSTENTION";
-          kicker =
-            result.status === "UNKNOWN_FAULT_PATTERN"
-              ? `CALIBRATED OOD ABSTENTION · ${tierLabel}`
-              : `LOW-MARGIN ABSTENTION · ${tierLabel}`;
+          toneBadge = "bg-amber-500/10 text-amber-300 border-amber-500/20";
+          statusPillLabel = "Safe Abstention";
+          metaTag = `${tierLabel} Bandwidth`;
           headline =
             result.status === "UNKNOWN_FAULT_PATTERN"
-              ? "OUTSIDE LEARNED FAULT ENVELOPE — ABSTAINING"
-              : "MECHANISM UNCERTAIN — NO FORCED GUESS";
+              ? "Outside learned fault envelope — Abstaining"
+              : "Mechanism uncertain — Withholding prediction";
           summaryText =
-            modelEv?.abstention_reason ||
-            "Signal did not meet confident in-distribution criteria relative to baseline.";
+            friendlyReason ||
+            "Signal did not satisfy confident in-distribution criteria relative to baseline.";
           shortNextCheck =
             result.status === "UNKNOWN_FAULT_PATTERN"
               ? "Inspect bearings, lubrication, and rub clearances with an accelerometer or ultrasonic probe."
@@ -557,31 +616,34 @@ export const DiagnosticPanel: React.FC<DiagnosticPanelProps> = ({
         return (
           <div
             data-testid="executive-verdict-card"
-            className={`p-3.5 rounded-lg border flex flex-col gap-2 ${toneBorder}`}
+            className={`p-4 rounded-xl border flex flex-col gap-3 ${toneSurface}`}
           >
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <span className={`text-[10px] font-mono font-bold tracking-widest uppercase ${toneText}`}>
-                {kicker}
-              </span>
-              <span className={`px-2 py-0.5 rounded text-[10px] font-mono font-semibold border ${toneBadge}`}>
-                {statusPillLabel}
-              </span>
-            </div>
-            <div className="flex items-start gap-2.5">
-              <div className="mt-0.5">{statusVis.icon}</div>
-              <div className="flex flex-col gap-1 min-w-0">
-                <h3 className="text-sm sm:text-base font-display font-bold text-white tracking-wide leading-snug">
-                  {headline}
-                </h3>
-                <p className="text-xs font-sans text-slate-200 leading-relaxed">
-                  {summaryText}
-                </p>
+            <div className="flex items-start justify-between gap-3">
+              <div className="flex items-start gap-2.5 min-w-0">
+                <div className="mt-0.5">{statusVis.icon}</div>
+                <div className="flex flex-col gap-1 min-w-0">
+                  <h3 className="text-base font-semibold text-white tracking-tight leading-snug">
+                    {headline}
+                  </h3>
+                  <p className="text-xs text-zinc-200 leading-relaxed">
+                    {summaryText}
+                  </p>
+                </div>
+              </div>
+              <div className="flex items-center gap-1.5 shrink-0">
+                <span className="px-2 py-0.5 rounded-md bg-white/[0.05] border border-white/[0.08] text-zinc-300 text-[11px] font-mono tabular-nums whitespace-nowrap">
+                  {metaTag}
+                </span>
+                <span className={`px-2.5 py-0.5 rounded-full text-[11px] font-medium border whitespace-nowrap ${toneBadge}`}>
+                  {statusPillLabel}
+                </span>
               </div>
             </div>
-            <div className="pt-1.5 border-t border-white/10 text-[11px] font-mono text-slate-300 flex items-start gap-1.5">
-              <Wrench className={`w-3.5 h-3.5 shrink-0 mt-0.5 ${toneText}`} />
+
+            <div className="pt-2.5 border-t border-white/[0.08] text-xs text-zinc-300 flex items-center gap-2">
+              <Wrench className={`w-3.5 h-3.5 shrink-0 ${toneText}`} />
               <span>
-                <strong className={toneText}>Next Check:</strong>{" "}
+                <strong className={`${toneText} font-semibold`}>Next check:</strong>{" "}
                 {shortNextCheck}
               </span>
             </div>
@@ -589,84 +651,89 @@ export const DiagnosticPanel: React.FC<DiagnosticPanelProps> = ({
         );
       })()}
 
+      {/* Two-Column Physical Evidence + Evidence-Bounded Ranking */}
       {result && (
-        <div className={`grid grid-cols-1 ${compact ? "gap-3" : "lg:grid-cols-2 gap-4"}`}>
-          {/* SECTION A: MEASURED PHYSICAL EVIDENCE */}
-          <div className="p-3 bg-[#131B26] border border-white/10 rounded flex flex-col gap-2.5">
-            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/5 pb-2">
-              <span className="text-[11px] font-bold font-mono text-slate-200 tracking-wider flex items-center gap-1.5">
-                <Activity className="w-3.5 h-3.5 text-[#22D3EE]" />
-                SECTION A · MEASURED PHYSICAL EVIDENCE
-              </span>
-              <span className="px-2 py-0.5 rounded text-[10px] font-mono font-bold bg-[#0D121A] border border-white/15 text-[#22D3EE]">
+        <div className={`grid grid-cols-1 ${compact ? "gap-4" : "lg:grid-cols-2 gap-5"}`}>
+          {/* Left Panel: Measured Physical Evidence + Spacious 2x2 Readouts */}
+          <div className="p-4 bg-[#161920] border border-white/[0.08] rounded-xl flex flex-col gap-3.5">
+            <div className="flex items-center justify-between gap-2 border-b border-white/[0.06] pb-2.5">
+              <h3 className="text-xs font-semibold text-zinc-100 flex items-center gap-2">
+                <Activity className="w-3.5 h-3.5 text-sky-400 shrink-0" />
+                Measured physical evidence
+              </h3>
+              <span className="px-2 py-0.5 rounded bg-[#111317] border border-white/[0.08] text-sky-300 font-mono text-[10px] tabular-nums">
                 {phys?.observability_tier || "UNOBSERVABLE"}
               </span>
             </div>
 
-            <div className="flex flex-col gap-1.5">
-              <DeltaBar label="Δ1X (Shaft)" valueDb={phys?.delta_1x_db} accentHex="#22D3EE" />
-              <DeltaBar label="Δ2X (Alignment)" valueDb={phys?.delta_2x_db} accentHex="#F59E0B" />
+            <div className="flex flex-col gap-2">
+              <DeltaBar label="Δ1X (Shaft)" valueDb={phys?.delta_1x_db} accentHex="#38bdf8" />
+              <DeltaBar label="Δ2X (Alignment)" valueDb={phys?.delta_2x_db} accentHex="#f59e0b" />
               {show3xBar && (
                 <DeltaBar
                   label="Δ3X (Harmonic)"
                   valueDb={phys?.delta_3x_db}
-                  accentHex="#FB7185"
+                  accentHex="#fb7185"
                 />
               )}
               <DeltaBar
                 label="ΔHalf-Orders"
                 valueDb={phys?.delta_half_orders_db}
-                accentHex="#A78BFA"
+                accentHex="#a78bfa"
               />
               <DeltaBar
                 label="ΔBroadband"
                 valueDb={phys?.delta_broadband_db}
-                accentHex="#94A3B8"
+                accentHex="#71717a"
               />
             </div>
 
-            <div className="grid grid-cols-2 sm:grid-cols-[0.8fr_0.9fr_0.6fr_2.1fr] gap-2 pt-2 border-t border-white/5 text-[10px] font-mono">
-              <div>
-                <span className="text-slate-400 block">REFINED 1X</span>
-                <span className="text-slate-100 font-semibold tabular-nums">
+            {/* Spacious 2x2 Telemetry Grid */}
+            <div className="grid grid-cols-2 gap-2.5 pt-2 border-t border-white/[0.06] text-xs">
+              <div className="p-2.5 rounded-lg bg-[#111317] border border-white/[0.06]">
+                <span className="text-[11px] text-zinc-400 block">Refined 1X</span>
+                <span className="font-mono text-zinc-100 font-medium tabular-nums mt-0.5 block">
                   {phys?.refined_1x_hz != null ? `${phys.refined_1x_hz.toFixed(2)} Hz` : "--"}
                 </span>
               </div>
-              <div>
-                <span className="text-slate-400 block">1X PROMINENCE</span>
-                <span className="text-slate-100 font-semibold tabular-nums">
+              <div className="p-2.5 rounded-lg bg-[#111317] border border-white/[0.06]">
+                <span className="text-[11px] text-zinc-400 block">1X prominence</span>
+                <span className="font-mono text-zinc-100 font-medium tabular-nums mt-0.5 block">
                   {phys?.prominence_1x_db != null
                     ? `${phys.prominence_1x_db.toFixed(1)} dB`
                     : "--"}
                 </span>
               </div>
-              <div>
-                <span className="text-slate-400 block">AXIS USED</span>
-                <span className="text-slate-100 font-semibold uppercase">
-                  {phys?.axis_used || "--"}
+              <div className="p-2.5 rounded-lg bg-[#111317] border border-white/[0.06]">
+                <span className="text-[11px] text-zinc-400 block">Active axis</span>
+                <span className="font-mono text-zinc-100 font-medium tabular-nums mt-0.5 block">
+                  {(phys?.axis_used || "--").toUpperCase()}
                   {phys?.axis_anisotropy_ratio != null
                     ? ` (${phys.axis_anisotropy_ratio.toFixed(1)}x)`
                     : ""}
                 </span>
               </div>
-              <div>
-                <span className="text-slate-400 block">ANCHOR GATE</span>
-                <span className="text-slate-200 font-semibold block" title={phys?.anchor_status || ""}>
+              <div className="p-2.5 rounded-lg bg-[#111317] border border-white/[0.06]">
+                <span className="text-[11px] text-zinc-400 block">Anchor gate</span>
+                <span
+                  className="text-zinc-200 font-medium text-[11px] leading-snug mt-0.5 block"
+                  title={phys?.anchor_status || ""}
+                >
                   {phys?.anchor_status || "--"}
                 </span>
               </div>
             </div>
           </div>
 
-          {/* SECTION B: EVIDENCE-BOUNDED CANDIDATE RANKING */}
-          <div className="p-3 bg-[#131B26] border border-white/10 rounded flex flex-col gap-2.5">
-            <div className="flex items-center justify-between border-b border-white/5 pb-2">
-              <span className="text-[11px] font-bold font-mono text-slate-200 tracking-wider flex items-center gap-1.5">
-                <ShieldCheck className="w-3.5 h-3.5 text-[#F59E0B]" />
-                SECTION B · EVIDENCE-BOUNDED RANKING
-              </span>
+          {/* Right Panel: Evidence-Bounded Ranking */}
+          <div className="p-4 bg-[#161920] border border-white/[0.08] rounded-xl flex flex-col gap-3.5">
+            <div className="flex items-center justify-between gap-2 border-b border-white/[0.06] pb-2.5">
+              <h3 className="text-xs font-semibold text-zinc-100 flex items-center gap-2">
+                <ShieldCheck className="w-3.5 h-3.5 text-amber-400 shrink-0" />
+                Evidence-bounded ranking
+              </h3>
               {modelEv?.knn_distance != null && (
-                <span className="text-[10px] font-mono text-slate-400 tabular-nums">
+                <span className="text-[11px] font-mono text-zinc-400 tabular-nums">
                   kNN d={modelEv.knn_distance.toFixed(2)}
                 </span>
               )}
@@ -674,31 +741,31 @@ export const DiagnosticPanel: React.FC<DiagnosticPanelProps> = ({
 
             {result.status === "CANDIDATE_MECHANISMS" &&
             modelEv?.candidate_mechanisms?.length ? (
-              <div className="flex flex-col gap-2.5">
-                <p className="text-xs font-mono text-[#22D3EE]">
-                  Spectral pattern consistent with:
+              <div className="flex flex-col gap-3">
+                <p className="text-xs text-zinc-400">
+                  Baseline-relative harmonic pattern matches:
                 </p>
-                <div className="flex flex-col gap-2">
+                <div className="flex flex-col gap-2.5">
                   {modelEv.candidate_mechanisms.map((cand, idx) => {
                     const pct = Math.max(0, Math.min(100, cand.probability * 100));
-                    const color = mechColors[cand.mechanism] || "#22D3EE";
+                    const color = mechColors[cand.mechanism] || "#38bdf8";
                     return (
-                      <div key={cand.mechanism} className="flex flex-col gap-1">
-                        <div className="flex items-center justify-between text-xs font-mono">
+                      <div key={cand.mechanism} className="flex flex-col gap-1.5">
+                        <div className="flex items-center justify-between text-xs">
                           <span
                             className={
-                              idx === 0 ? "text-white font-bold" : "text-slate-300"
+                              idx === 0 ? "text-white font-semibold" : "text-zinc-300"
                             }
                           >
                             {idx + 1}. {cand.label}
                           </span>
-                          <span className="tabular-nums font-bold text-slate-100">
+                          <span className="font-mono tabular-nums font-semibold text-zinc-100">
                             {pct.toFixed(1)}%
                           </span>
                         </div>
-                        <div className="h-2 bg-[#070A0F] border border-white/10 rounded overflow-hidden">
+                        <div className="h-2 bg-[#09090b] border border-white/[0.08] rounded-full overflow-hidden">
                           <div
-                            className="h-full rounded transition-all duration-300"
+                            className="h-full rounded-full transition-all duration-300"
                             style={{
                               width: `${pct}%`,
                               backgroundColor: color,
@@ -710,33 +777,32 @@ export const DiagnosticPanel: React.FC<DiagnosticPanelProps> = ({
                     );
                   })}
                 </div>
-                {modelEv.abstention_reason &&
-                  modelEv.abstention_reason !== "confident_in_distribution" && (
-                    <p className="text-[10px] font-mono text-slate-400">
-                      {modelEv.abstention_reason}
-                    </p>
-                  )}
+                {friendlyReason && (
+                  <p className="text-xs text-zinc-400 leading-relaxed pt-1 border-t border-white/[0.06]">
+                    {friendlyReason}
+                  </p>
+                )}
               </div>
             ) : (
               <div
                 data-testid="diagnostic-abstention-banner"
-                className={`p-3 rounded border ${statusVis.border} ${statusVis.bg} flex flex-col gap-2 text-xs font-mono`}
+                className={`p-3.5 rounded-lg border ${statusVis.border} ${statusVis.bg} flex flex-col gap-2.5 text-xs`}
               >
-                <div className="flex items-center gap-2 font-bold text-slate-100">
+                <div className="flex items-center gap-2 font-semibold text-zinc-100">
                   {statusVis.icon}
                   <span>{statusVis.label}</span>
                 </div>
-                <p className="text-[11px] text-slate-300 leading-relaxed">
-                  {modelEv?.abstention_reason ||
+                <p className="text-zinc-300 leading-relaxed">
+                  {friendlyReason ||
                     "Measurement did not satisfy criteria for fault mechanism emission."}
                 </p>
                 {result.status === "WITHIN_BASELINE" && onForceEvaluateChange && (
                   <button
                     type="button"
                     onClick={() => onForceEvaluateChange(true)}
-                    className="self-start px-2.5 py-1 rounded bg-emerald-950/60 hover:bg-emerald-900/60 border border-emerald-600/60 text-emerald-200 text-[10px] font-semibold transition"
+                    className="self-start px-3 py-1.5 rounded-md bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/30 text-emerald-200 text-xs font-medium transition cursor-pointer"
                   >
-                    Force Reference Delta Comparison
+                    Force reference delta comparison
                   </button>
                 )}
               </div>
@@ -745,43 +811,44 @@ export const DiagnosticPanel: React.FC<DiagnosticPanelProps> = ({
         </div>
       )}
 
-      {/* SECTION C: DETERMINISTIC RECOMMENDED INSPECTION + SCOPE DISCLOSURE */}
+      {/* Recommended Physical Inspection + Scope Disclosure */}
       {result && (
-        <div className="p-3 bg-[#131B26]/80 border border-white/10 rounded flex flex-col gap-1.5 text-xs font-mono">
-          <div className="flex items-center gap-1.5 text-[11px] font-bold text-slate-200">
-            <Wrench className="w-3.5 h-3.5 text-[#22D3EE]" />
-            SECTION C · RECOMMENDED PHYSICAL INSPECTION
-          </div>
-          <p className="text-slate-200 leading-relaxed text-[11px]">
+        <div className="p-4 bg-[#161920]/70 border border-white/[0.08] rounded-xl flex flex-col gap-2 text-xs">
+          <h3 className="font-semibold text-zinc-100 flex items-center gap-2">
+            <Wrench className="w-3.5 h-3.5 text-sky-400 shrink-0" />
+            Recommended Physical Inspection
+          </h3>
+          <p className="text-zinc-200 leading-relaxed">
             {result.recommended_inspection}
           </p>
-          <p className="text-[10px] text-slate-400 leading-relaxed border-t border-white/5 pt-1.5 mt-0.5">
-            Scope Disclosure: {modelEv?.scope_disclosure}
+          <p className="text-[11px] text-zinc-400 leading-relaxed border-t border-white/[0.06] pt-2 mt-0.5">
+            <span className="font-medium text-zinc-300">Scope disclosure:</span>{" "}
+            {modelEv?.scope_disclosure}
           </p>
         </div>
       )}
 
-      {/* SECTION D: COLLAPSED BY DEFAULT OPTIONAL LOCAL OLLAMA Q&A */}
+      {/* Optional Local Ollama Triage Assistant (Collapsed by Default) */}
       {result && !compact && (
-        <div className="border border-white/10 rounded bg-[#090D14]">
+        <div className="border border-white/[0.08] rounded-xl bg-[#161920]/40 overflow-hidden">
           <button
             type="button"
             onClick={() => setIsCopilotOpen((prev) => !prev)}
-            className="w-full px-3 py-2 flex items-center justify-between text-[11px] font-mono text-slate-300 hover:text-white transition"
+            className="w-full px-4 py-2.5 flex items-center justify-between text-xs font-medium text-zinc-300 hover:text-white transition cursor-pointer"
           >
-            <span className="flex items-center gap-1.5">
-              <MessageSquare className="w-3.5 h-3.5 text-[#22D3EE]" />
-              SECTION D · OPTIONAL LOCAL OLLAMA TRIAGE Q&amp;A (STRICTLY EVIDENCE-GROUNDED)
+            <span className="flex items-center gap-2">
+              <MessageSquare className="w-3.5 h-3.5 text-sky-400" />
+              Ask AI assistant (optional local Ollama triage)
             </span>
             {isCopilotOpen ? (
-              <ChevronDown className="w-4 h-4 text-slate-400" />
+              <ChevronDown className="w-4 h-4 text-zinc-400" />
             ) : (
-              <ChevronRight className="w-4 h-4 text-slate-400" />
+              <ChevronRight className="w-4 h-4 text-zinc-400" />
             )}
           </button>
 
           {isCopilotOpen && (
-            <div className="p-3 border-t border-white/10 flex flex-col gap-2.5 text-xs font-mono">
+            <div className="p-4 border-t border-white/[0.08] flex flex-col gap-3 text-xs">
               <div className="flex flex-wrap gap-1.5">
                 {[
                   "Why does Δ1X/Δ2X support this ranking?",
@@ -795,7 +862,7 @@ export const DiagnosticPanel: React.FC<DiagnosticPanelProps> = ({
                       setCopilotQuestion(presetQ);
                       handleAskCopilot(presetQ);
                     }}
-                    className="px-2 py-0.5 rounded bg-white/5 hover:bg-white/10 border border-white/10 text-[10px] text-slate-300 transition"
+                    className="px-2.5 py-1 rounded-md bg-white/[0.04] hover:bg-white/[0.08] border border-white/[0.08] text-[11px] text-zinc-300 transition cursor-pointer"
                   >
                     {presetQ}
                   </button>
@@ -810,14 +877,14 @@ export const DiagnosticPanel: React.FC<DiagnosticPanelProps> = ({
                   onKeyDown={(e) => {
                     if (e.key === "Enter") handleAskCopilot();
                   }}
-                  placeholder="Ask local Ollama about this DiagnosticResult..."
-                  className="flex-1 bg-[#131B26] border border-white/15 rounded px-2.5 py-1.5 text-slate-100 text-xs"
+                  placeholder="Ask local Ollama about this diagnostic result..."
+                  className="flex-1 bg-[#111317] border border-white/[0.1] rounded-md px-3 py-1.5 text-zinc-100 text-xs"
                 />
                 <button
                   type="button"
                   disabled={copilotLoading}
                   onClick={() => handleAskCopilot()}
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded bg-[#22D3EE]/15 hover:bg-[#22D3EE]/25 border border-[#22D3EE]/40 text-[#22D3EE] font-semibold text-xs transition disabled:opacity-40"
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md bg-sky-500/15 hover:bg-sky-500/25 border border-sky-500/30 text-sky-300 font-medium text-xs transition disabled:opacity-40 cursor-pointer"
                 >
                   {copilotLoading ? (
                     <Loader2 className="w-3.5 h-3.5 animate-spin" />
@@ -829,20 +896,20 @@ export const DiagnosticPanel: React.FC<DiagnosticPanelProps> = ({
               </div>
 
               {copilotResponse && (
-                <div className="p-2.5 bg-[#131B26] border border-white/10 rounded text-[11px] flex flex-col gap-1">
+                <div className="p-3 bg-[#111317] border border-white/[0.08] rounded-lg text-xs flex flex-col gap-1.5">
                   <span
-                    className={`text-[10px] font-bold flex items-center gap-1 ${
+                    className={`text-[11px] font-medium flex items-center gap-1.5 ${
                       copilotResponse.available ? "text-emerald-400" : "text-amber-300"
                     }`}
                   >
-                    <Sparkles className="w-3 h-3" />
+                    <Sparkles className="w-3.5 h-3.5" />
                     {copilotResponse.available
-                      ? `OLLAMA (${copilotResponse.model})`
-                      : "LOCAL OLLAMA OFFLINE — DETERMINISTIC FALLBACK"}
+                      ? `Ollama (${copilotResponse.model})`
+                      : "Local Ollama offline — deterministic summary"}
                   </span>
-                  <pre className="whitespace-pre-wrap font-mono text-[11px] text-slate-200 leading-relaxed">
+                  <div className="whitespace-pre-wrap text-zinc-200 leading-relaxed">
                     {copilotResponse.answer}
-                  </pre>
+                  </div>
                 </div>
               )}
             </div>
@@ -850,128 +917,154 @@ export const DiagnosticPanel: React.FC<DiagnosticPanelProps> = ({
         </div>
       )}
 
-      {/* NATIVE TOP-LAYER MODAL: Model Card & Phase 2 Benchmarks */}
+      {/* Native Top-Layer Modal: Model Card & Validation Benchmarks */}
       <dialog
         ref={dialogRef}
         id={dialogId}
         aria-labelledby={titleId}
         onClose={() => setIsCardOpen(false)}
         {...({ closedby: "any" } as any)}
-        className="m-auto w-full max-w-2xl rounded-lg bg-[#0D121A] border border-white/15 p-5 text-slate-100 shadow-2xl"
+        className="m-auto w-full max-w-3xl rounded-xl bg-[#111317] border border-white/[0.12] p-6 text-zinc-100 shadow-2xl"
       >
-        <div className="flex items-start justify-between border-b border-white/10 pb-3 mb-4">
+        <div className="flex items-start justify-between border-b border-white/[0.08] pb-3.5 mb-4">
           <div>
-            <h1 id={titleId} className="text-base font-bold font-display text-white">
+            <h1 id={titleId} className="text-base font-semibold text-white">
               PhaseSight ML Model Card &amp; Validation Benchmarks
             </h1>
-            <p className="text-[11px] font-mono text-slate-400 mt-0.5">
-              Architecture: {selectedModelKey} · Artifact:{" "}
-              {modelCard?.artifact_size_kb != null
-                ? `${modelCard.artifact_size_kb.toFixed(0)} KB`
-                : "5,097 KB"}{" "}
-              · Loaded: {modelCard?.artifact_loaded === false ? "Fallback" : "Yes (100% Local CPU)"}
+            <p className="text-xs text-zinc-400 mt-1">
+              Architecture:{" "}
+              <span className="text-zinc-200 font-medium">{selectedModelKey}</span> · Artifact:{" "}
+              <span className="font-mono tabular-nums text-zinc-200">
+                {modelCard?.artifact_size_kb != null
+                  ? `${modelCard.artifact_size_kb.toFixed(0)} KB`
+                  : "5,097 KB"}
+              </span>{" "}
+              · Loaded:{" "}
+              <span className="text-zinc-200 font-medium">
+                {modelCard?.artifact_loaded === false ? "Rule fallback" : "Local CPU"}
+              </span>
             </p>
           </div>
           <button
             type="button"
             onClick={() => setIsCardOpen(false)}
             aria-label="Close model card modal"
-            className="p-1.5 rounded text-slate-400 hover:text-white hover:bg-white/10 transition"
+            className="p-1.5 rounded-md text-zinc-400 hover:text-white hover:bg-white/[0.08] transition cursor-pointer"
           >
             <X className="w-4 h-4" />
           </button>
         </div>
 
-        <div className="flex flex-col gap-3 text-xs font-mono">
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <div className="p-3 bg-[#131B26] border border-white/10 rounded">
-              <span className="text-[10px] text-slate-400 block">
-                EXP 2A · ZERO-SHOT CROSS-RIG (MAFAULDA → BRITO)
+        <div className="flex flex-col gap-3.5 text-xs">
+          {/* Top 3 Cross-Rig & 3rd Unseen Machine Cards */}
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+            <div className="p-3.5 bg-[#161920] border border-white/[0.08] rounded-lg">
+              <span className="text-[11px] text-zinc-400 block">
+                Exp 2A · MAFAULDA → Brito
               </span>
-              <span className="text-base font-bold text-emerald-400 tabular-nums">
+              <span className="font-mono text-base font-semibold text-emerald-400 tabular-nums mt-1 block">
                 {selMafToBritoRel
                   ? `${selMafToBritoRel.macro_f1.toFixed(3)} Macro-F1`
-                  : "0.999 Macro-F1"}{" "}
-                <span className="text-xs text-slate-300">(Baseline-Relative)</span>
+                  : "0.999 Macro-F1"}
               </span>
-              <span className="text-[11px] text-rose-300 block mt-1 tabular-nums">
+              <span className="text-[11px] text-rose-300/90 block mt-1 font-mono tabular-nums">
                 vs{" "}
                 {selMafToBritoStd
-                  ? `${selMafToBritoStd.macro_f1.toFixed(3)} Macro-F1`
-                  : "0.336 Macro-F1"}{" "}
-                Standalone (without baseline deltas)
+                  ? `${selMafToBritoStd.macro_f1.toFixed(3)}`
+                  : "0.336"}{" "}
+                standalone
               </span>
             </div>
 
-            <div className="p-3 bg-[#131B26] border border-white/10 rounded">
-              <span className="text-[10px] text-slate-400 block">
-                EXP 1C · BRITO V3 INSTALLATION LOOCV (n=5 RIGS/CLASS)
+            <div className="p-3.5 bg-[#161920] border border-white/[0.08] rounded-lg">
+              <span className="text-[11px] text-zinc-400 block">
+                Exp 1C · Brito V3 LOOCV
               </span>
-              <span className="text-base font-bold text-[#22D3EE] tabular-nums">
+              <span className="font-mono text-base font-semibold text-sky-300 tabular-nums mt-1 block">
                 {britoLoocv?.installation_macro_f1 != null
                   ? `${britoLoocv.installation_macro_f1.toFixed(3)} Inst-F1`
                   : "1.000 Inst-F1"}
               </span>
-              <span className="text-[11px] text-slate-300 block mt-1 tabular-nums">
-                Channel Macro-F1:{" "}
-                {britoLoocv?.macro_f1 != null ? britoLoocv.macro_f1.toFixed(3) : "0.855"} (5
-                physical tests held out)
+              <span className="text-[11px] text-zinc-300 block mt-1 font-mono tabular-nums">
+                Channel F1:{" "}
+                {britoLoocv?.macro_f1 != null ? britoLoocv.macro_f1.toFixed(3) : "0.855"} (n=5 rigs)
+              </span>
+            </div>
+
+            <div className="p-3.5 bg-[#161920] border border-sky-500/25 rounded-lg">
+              <span className="text-[11px] text-sky-300 font-medium block">
+                Exp 2C · 3rd Unseen Machine
+              </span>
+              <span className="font-mono text-base font-semibold text-white tabular-nums mt-1 block">
+                {qasim2x?.frozen_macro_f1 != null
+                  ? `${qasim2x.frozen_macro_f1.toFixed(3)} (2X) · ${(qasim4x?.frozen_macro_f1 ?? 0.987).toFixed(3)} (4X)`
+                  : "0.963 (2X) · 0.987 (4X)"}
+              </span>
+              <span className="text-[11px] text-zinc-300 block mt-1 font-mono tabular-nums">
+                Qasim 2026 · Run F1:{" "}
+                {qasim2x?.acquisition_run_macro_f1 != null
+                  ? qasim2x.acquisition_run_macro_f1.toFixed(3)
+                  : "1.000"}{" "}
+                (0 tuning)
               </span>
             </div>
           </div>
 
-          <div className="p-3 bg-[#131B26] border border-white/10 rounded flex flex-col gap-2">
-            <span className="text-[10px] text-amber-300 font-bold uppercase">
-              EXP 2B · ALL-TIER OOD PROGRESSION &amp; HONEST VISIBILITY LIMITS
+          {/* All-Tier OOD Progression */}
+          <div className="p-3.5 bg-[#161920] border border-white/[0.08] rounded-lg flex flex-col gap-2.5">
+            <span className="text-xs text-amber-300 font-medium">
+              Exp 2B · All-tier OOD abstention &amp; bandwidth limits
             </span>
-            <div className="grid grid-cols-3 gap-2 text-[11px] tabular-nums">
-              <div className="p-2 rounded bg-[#070A0F] border border-white/10">
-                <span className="text-[9px] text-slate-400 block">TIER_2X (≤3.3X)</span>
-                <strong className="text-amber-300 text-xs">
+            <div className="grid grid-cols-3 gap-2.5 text-xs">
+              <div className="p-2.5 rounded-md bg-[#09090b] border border-white/[0.08]">
+                <span className="text-[10px] text-zinc-400 block font-mono">TIER_2X (≤3.3X)</span>
+                <strong className="font-mono text-amber-300 text-sm tabular-nums block mt-0.5">
                   {oodT2x ? `${(oodT2x.bearing_ood_rejection_rate * 100).toFixed(1)}%` : "30.3%"}
                 </strong>
-                <span className="text-[10px] text-slate-400 block">Bearing OOD Caught</span>
+                <span className="text-[11px] text-zinc-400 block">Bearing OOD caught</span>
               </div>
-              <div className="p-2 rounded bg-[#070A0F] border border-white/10">
-                <span className="text-[9px] text-slate-400 block">TIER_3X (≤4.3X)</span>
-                <strong className="text-[#22D3EE] text-xs">
+              <div className="p-2.5 rounded-md bg-[#09090b] border border-white/[0.08]">
+                <span className="text-[10px] text-zinc-400 block font-mono">TIER_3X (≤4.3X)</span>
+                <strong className="font-mono text-sky-300 text-sm tabular-nums block mt-0.5">
                   {oodT3x ? `${(oodT3x.bearing_ood_rejection_rate * 100).toFixed(1)}%` : "38.6%"}
                 </strong>
-                <span className="text-[10px] text-slate-400 block">Bearing OOD Caught</span>
+                <span className="text-[11px] text-zinc-400 block">Bearing OOD caught</span>
               </div>
-              <div className="p-2 rounded bg-[#070A0F] border border-white/10">
-                <span className="text-[9px] text-slate-400 block">TIER_4X (&gt;4.3X)</span>
-                <strong className="text-emerald-300 text-xs">
+              <div className="p-2.5 rounded-md bg-[#09090b] border border-white/[0.08]">
+                <span className="text-[10px] text-zinc-400 block font-mono">TIER_4X (&gt;4.3X)</span>
+                <strong className="font-mono text-emerald-300 text-sm tabular-nums block mt-0.5">
                   {oodT4x ? `${(oodT4x.bearing_ood_rejection_rate * 100).toFixed(1)}%` : "47.2%"}
                 </strong>
-                <span className="text-[10px] text-slate-400 block">Bearing OOD Caught</span>
+                <span className="text-[11px] text-zinc-400 block">Bearing OOD caught</span>
               </div>
             </div>
-            <p className="text-[11px] text-slate-300 leading-relaxed tabular-nums">
-              TIER_2X ID retention:{" "}
-              <strong className="text-emerald-300">
+            <p className="text-xs text-zinc-300 leading-relaxed">
+              <span className="font-mono">TIER_2X</span> ID retention:{" "}
+              <strong className="font-mono text-emerald-300 tabular-nums font-medium">
                 {oodT2x ? `${(oodT2x.in_dist_retention_rate * 100).toFixed(1)}%` : "99.6%"}
               </strong>{" "}
               (accuracy{" "}
-              {oodT2x ? `${(oodT2x.retained_in_dist_accuracy * 100).toFixed(1)}%` : "100.0%"}).
-              Under TIER_2X (≤3.3X bandwidth), unseen looseness rejection is{" "}
-              <strong className="text-amber-300">
+              <span className="font-mono tabular-nums">
+                {oodT2x ? `${(oodT2x.retained_in_dist_accuracy * 100).toFixed(1)}%` : "100.0%"}
+              </span>
+              ). At <span className="font-mono">TIER_2X</span>, unseen looseness OOD capture is{" "}
+              <strong className="font-mono text-amber-300 tabular-nums font-medium">
                 {oodT2x?.unseen_looseness_rejection_rate != null
                   ? `${(oodT2x.unseen_looseness_rejection_rate * 100).toFixed(1)}%`
                   : "3.3%"}
               </strong>{" "}
-              (unlocked cleanly as 3rd fault class in TIER_3X/TIER_4X).
+              before unlocking looseness cleanly in <span className="font-mono">TIER_3X/4X</span>.
             </p>
           </div>
 
-          <div className="p-3 bg-black/40 border border-white/10 rounded text-[11px] text-slate-400 flex flex-col gap-1">
-            <span className="text-slate-200 font-semibold">KNOWN LIMITATIONS</span>
+          <div className="p-3.5 bg-[#09090b]/70 border border-white/[0.08] rounded-lg text-xs text-zinc-400 flex flex-col gap-1.5">
+            <span className="text-zinc-200 font-semibold">Known limitations</span>
             <ul className="list-disc pl-4 space-y-1">
               {(
                 modelCard?.limitations || [
                   "Brito et al. V3 contains n=5 physical test installations per fault class.",
-                  "Training PSDs originate from accelerometers converted to Velocity PSD; cross-domain transfer to optical cameras relies on baseline-relative dimensionless deltas.",
-                  "Camera-domain classification beyond accelerometer benchmarks is experimental pending multi-fault optical ground-truth validation.",
+                  "Training PSDs originate from accelerometers converted to Velocity PSD; cross-domain transfer relies on baseline-relative dimensionless deltas.",
+                  "Bearing faults fall outside camera Nyquist limits and are guarded via OOD entropy/margin and broadband gates.",
                 ]
               ).map((lim, i) => (
                 <li key={i}>{lim}</li>

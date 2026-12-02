@@ -121,8 +121,8 @@ export const OscilloscopeCanvas: React.FC<OscilloscopeCanvasProps> = ({
     ctx.save();
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
 
-    // Dark grid background
-    ctx.fillStyle = "#070A0F";
+    // Dark canvas background
+    ctx.fillStyle = "#09090b";
     ctx.fillRect(0, 0, w, h);
 
     const buf = isStatic ? samples : bufferRef.current;
@@ -183,8 +183,8 @@ export const OscilloscopeCanvas: React.FC<OscilloscopeCanvasProps> = ({
       ctx.lineTo(w, zeroY2);
       ctx.stroke();
 
-      // Draw X displacement trace (Cyan)
-      ctx.strokeStyle = "#22D3EE";
+      // Draw X displacement trace (Sky)
+      ctx.strokeStyle = "#38bdf8";
       ctx.lineWidth = 1.5;
       ctx.beginPath();
       for (let i = 0; i < n; i++) {
@@ -197,7 +197,7 @@ export const OscilloscopeCanvas: React.FC<OscilloscopeCanvasProps> = ({
       ctx.stroke();
 
       // Draw Y displacement trace (Amber)
-      ctx.strokeStyle = "#F59E0B";
+      ctx.strokeStyle = "#f59e0b";
       ctx.beginPath();
       for (let i = 0; i < n; i++) {
         const x = isStatic ? i * stepX : (maxSamples - n + i) * stepX;
@@ -210,11 +210,11 @@ export const OscilloscopeCanvas: React.FC<OscilloscopeCanvasProps> = ({
 
       // Labels
       ctx.font = "10px var(--font-mono)";
-      ctx.fillStyle = "#22D3EE";
+      ctx.fillStyle = "#38bdf8";
       ctx.textAlign = "left";
       ctx.fillText(`REL ΔX (±${maxAbs.toFixed(2)} px)`, 8, 14);
 
-      ctx.fillStyle = "#F59E0B";
+      ctx.fillStyle = "#f59e0b";
       ctx.fillText(`REL ΔY (±${maxAbs.toFixed(2)} px)`, 8, halfH + 14);
     } else {
       // Overlaid mode: Shared zero center
@@ -264,8 +264,8 @@ export const OscilloscopeCanvas: React.FC<OscilloscopeCanvasProps> = ({
         ctx.setLineDash([]);
       }
 
-      // Rel ΔX (Cyan)
-      ctx.strokeStyle = "#22D3EE";
+      // Rel ΔX (Sky)
+      ctx.strokeStyle = "#38bdf8";
       ctx.lineWidth = 1.75;
       ctx.beginPath();
       for (let i = 0; i < n; i++) {
@@ -343,68 +343,71 @@ export const OscilloscopeCanvas: React.FC<OscilloscopeCanvasProps> = ({
   const activeSample = hoverData || latestSample;
 
   return (
-    <div className="flex flex-col gap-1.5 p-3 bg-[#0D121A] border border-[rgba(255,255,255,0.08)] rounded">
-      {/* Control bar */}
-      <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
-        <div className="flex items-center gap-2">
-          <Activity className="w-3.5 h-3.5 text-[#22D3EE]" />
-          <span className="font-semibold text-slate-200">
-            DISPLACEMENT OSCILLOSCOPE
-          </span>
-          <span className="text-[10px] text-slate-500 font-mono">
-            {isStatic
-              ? `${samples.length} samples`
-              : `${bufferRef.current.length} / ${maxSamples} samples`}
+    <div className="flex flex-col gap-3 p-4 bg-[#111317] border border-white/[0.08] rounded-xl">
+      {/* Header bar */}
+      <div className="flex items-center justify-between gap-2 text-xs">
+        <div className="flex items-center gap-2 min-w-0">
+          <Activity className="w-3.5 h-3.5 text-sky-400 shrink-0" />
+          <span className="font-semibold text-zinc-100 truncate">
+            Displacement Oscilloscope
           </span>
         </div>
+        <span className="text-[11px] text-zinc-400 font-mono tabular-nums shrink-0">
+          {isStatic
+            ? `${samples.length} samples`
+            : `${bufferRef.current.length} / ${maxSamples}`}
+        </span>
+      </div>
 
-        <div className="flex items-center gap-2">
+      {/* Controls row */}
+      <div className="flex items-center justify-between gap-1.5 flex-nowrap overflow-x-auto text-[11px]">
+        <div className="flex items-center gap-1.5 shrink-0">
           {/* Overlaid vs Split */}
           <button
             type="button"
             onClick={() => setSplitMode(!splitMode)}
-            className={`px-2 py-0.5 rounded text-[11px] border font-mono transition ${
+            className={`px-2 py-0.5 rounded-md border transition cursor-pointer whitespace-nowrap ${
               splitMode
-                ? "bg-slate-700 text-white border-slate-500"
-                : "bg-white/5 text-slate-400 border-white/10 hover:bg-white/10"
+                ? "bg-zinc-700 text-white border-white/[0.16] font-medium"
+                : "bg-[#161920] text-zinc-300 border-white/[0.08] hover:border-white/[0.16]"
             }`}
           >
-            {splitMode ? "Dual Axis (Split)" : "Shared Axis"}
+            {splitMode ? "Split" : "Shared"}
           </button>
 
           {/* Show Raw Shake toggle */}
           <button
             type="button"
             onClick={() => setShowRawComponents(!showRawComponents)}
-            className={`flex items-center gap-1 px-2 py-0.5 rounded text-[11px] border font-mono transition ${
+            className={`flex items-center gap-1 px-2 py-0.5 rounded-md border transition cursor-pointer whitespace-nowrap ${
               showRawComponents
-                ? "bg-[#22D3EE]/20 text-[#22D3EE] border-[#22D3EE]/50"
-                : "bg-white/5 text-slate-400 border-white/10 hover:bg-white/10"
+                ? "bg-sky-500/15 text-sky-300 border-sky-500/30 font-medium"
+                : "bg-[#161920] text-zinc-300 border-white/[0.08] hover:border-white/[0.16]"
             }`}
             title="Demonstrate common-mode camera shake subtraction"
           >
             <Eye className="w-3 h-3" />
             Raw Shake
           </button>
+        </div>
 
-          {/* Scale mode */}
-          <div className="flex items-center gap-1 bg-[#131B26] border border-white/10 rounded px-1 py-0.5 text-[11px] font-mono">
-            <Sliders className="w-3 h-3 text-slate-400" />
-            {(["auto", "0.5", "1.0", "2.0"] as const).map((mode) => (
-              <button
-                key={mode}
-                type="button"
-                onClick={() => setScaleMode(mode)}
-                className={`px-1.5 py-0.5 rounded transition ${
-                  scaleMode === mode
-                    ? "bg-[#22D3EE] text-black font-semibold"
-                    : "text-slate-400 hover:text-white"
-                }`}
-              >
-                {mode === "auto" ? "Auto" : `±${mode}`}
-              </button>
-            ))}
-          </div>
+        {/* Scale mode */}
+        <div className="flex items-center gap-0.5 bg-[#161920] border border-white/[0.08] rounded-md p-0.5 shrink-0">
+          <Sliders className="w-3 h-3 text-zinc-400 mx-1" />
+          {(["auto", "0.5", "1.0", "2.0"] as const).map((mode) => (
+            <button
+              key={mode}
+              type="button"
+              onClick={() => setScaleMode(mode)}
+              className={`px-1.5 py-0.5 rounded font-mono text-[10px] tabular-nums transition cursor-pointer whitespace-nowrap ${
+                scaleMode === mode
+                  ? "bg-sky-500 text-slate-950 font-semibold"
+                  : "text-zinc-400 hover:text-zinc-100"
+              }`}
+            >
+              {mode === "auto" ? "Auto" : `±${mode}`}
+            </button>
+          ))}
         </div>
       </div>
 
@@ -412,22 +415,22 @@ export const OscilloscopeCanvas: React.FC<OscilloscopeCanvasProps> = ({
       {showRawComponents && shakeRmsStats && (
         <div
           data-testid="shake-cancellation-pill"
-          className="flex flex-wrap items-center justify-between gap-2 px-2.5 py-1 bg-emerald-950/30 border border-emerald-700/50 rounded text-[11px] font-mono"
+          className="flex flex-wrap items-center justify-between gap-2 px-3 py-1.5 bg-emerald-500/10 border border-emerald-500/20 rounded-lg text-[11px]"
         >
-          <span className="text-slate-300">
-            ANCHOR CANCELLATION (WINDOWED AC RMS):
+          <span className="text-zinc-300 font-medium">
+            Anchor cancellation (AC RMS)
           </span>
-          <div className="flex items-center gap-2">
-            <span className="text-slate-300 tabular-nums">
+          <div className="flex items-center gap-2 font-mono tabular-nums">
+            <span className="text-zinc-300">
               Raw Tgt RMS:{" "}
               <strong className="text-white">
                 {shakeRmsStats.rawTgtRms.toFixed(2)} px
               </strong>
             </span>
             <span className="text-emerald-400">→</span>
-            <span className="text-[#22D3EE] tabular-nums">
+            <span className="text-sky-300">
               Differential RMS:{" "}
-              <strong className="text-[#22D3EE]">
+              <strong className="text-sky-300">
                 {shakeRmsStats.relRms.toFixed(2)} px
               </strong>
             </span>
@@ -441,18 +444,18 @@ export const OscilloscopeCanvas: React.FC<OscilloscopeCanvasProps> = ({
         onMouseMove={handleMouseMove}
         onMouseLeave={() => setHoverData(null)}
         style={{ height: `${height}px` }}
-        className="relative w-full bg-[#070A0F] border border-[rgba(255,255,255,0.08)] rounded overflow-hidden cursor-crosshair"
+        className="relative w-full bg-[#09090b] border border-white/[0.08] rounded-lg overflow-hidden cursor-crosshair"
       >
         <canvas ref={canvasRef} className="w-full h-full" />
       </div>
 
       {/* Live cursor & response readout strip */}
-      <div className="flex flex-wrap items-center justify-between gap-3 px-2 py-1.5 bg-[#131B26] border border-[rgba(255,255,255,0.08)] rounded text-xs font-mono">
-        <div className="flex items-center gap-4">
+      <div className="flex flex-wrap items-center justify-between gap-2 px-2.5 py-1.5 bg-[#161920] border border-white/[0.08] rounded-lg text-[11px]">
+        <div className="flex items-center gap-3">
           <div className="flex items-center gap-1.5">
-            <span className="w-2 h-2 rounded-full bg-[#22D3EE]" />
-            <span className="text-slate-400">ΔX:</span>
-            <span className="text-[#22D3EE] font-semibold tabular-nums">
+            <span className="w-2 h-2 rounded-full bg-sky-400" />
+            <span className="text-zinc-400">ΔX</span>
+            <span className="font-mono text-sky-300 font-medium tabular-nums">
               {activeSample?.rel_dx_px != null && !isNaN(activeSample.rel_dx_px)
                 ? `${activeSample.rel_dx_px.toFixed(3)} px`
                 : "--"}
@@ -460,9 +463,9 @@ export const OscilloscopeCanvas: React.FC<OscilloscopeCanvasProps> = ({
           </div>
 
           <div className="flex items-center gap-1.5">
-            <span className="w-2 h-2 rounded-full bg-[#F59E0B]" />
-            <span className="text-slate-400">ΔY:</span>
-            <span className="text-[#F59E0B] font-semibold tabular-nums">
+            <span className="w-2 h-2 rounded-full bg-amber-400" />
+            <span className="text-zinc-400">ΔY</span>
+            <span className="font-mono text-amber-300 font-medium tabular-nums">
               {activeSample?.rel_dy_px != null && !isNaN(activeSample.rel_dy_px)
                 ? `${activeSample.rel_dy_px.toFixed(3)} px`
                 : "--"}
@@ -470,17 +473,16 @@ export const OscilloscopeCanvas: React.FC<OscilloscopeCanvasProps> = ({
           </div>
 
           {activeSample && activeSample.t != null && !isNaN(activeSample.t) && (
-            <div className="text-[11px] text-slate-500 tabular-nums">
+            <div className="font-mono text-[10px] text-zinc-500 tabular-nums">
               t={activeSample.t.toFixed(2)}s
             </div>
           )}
         </div>
 
-        {/* Phase correlation response bars: TGT CORR and ANC CORR */}
-        <div className="flex items-center gap-3 font-mono text-[11px]">
-          {/* TGT CORR */}
+        {/* Phase correlation response bars: Target and Anchor */}
+        <div className="flex items-center gap-3 text-[11px]">
           <div className="flex items-center gap-1.5">
-            <span className="text-[10px] text-slate-400">TGT CORR:</span>
+            <span className="text-[10px] text-zinc-400">Tgt</span>
             {(() => {
               const val =
                 typeof correlationResponse === "number" && !isNaN(correlationResponse)
@@ -494,10 +496,10 @@ export const OscilloscopeCanvas: React.FC<OscilloscopeCanvasProps> = ({
                 const isLow = val < 0.15;
                 return (
                   <>
-                    <div className="w-14 h-2 bg-slate-800 rounded-full overflow-hidden">
+                    <div className="w-10 h-1.5 bg-zinc-800 rounded-full overflow-hidden">
                       <div
                         className={`h-full transition-all duration-75 ${
-                          isLow ? "bg-rose-500" : "bg-[#22D3EE]"
+                          isLow ? "bg-rose-500" : "bg-sky-400"
                         }`}
                         style={{
                           width: `${Math.min(100, Math.max(0, val * 100))}%`,
@@ -505,8 +507,8 @@ export const OscilloscopeCanvas: React.FC<OscilloscopeCanvasProps> = ({
                       />
                     </div>
                     <span
-                      className={`tabular-nums ${
-                        isLow ? "text-rose-400 font-bold" : "text-slate-300"
+                      className={`font-mono text-[10px] tabular-nums ${
+                        isLow ? "text-rose-400 font-semibold" : "text-zinc-300"
                       }`}
                     >
                       {val.toFixed(2)}
@@ -514,13 +516,12 @@ export const OscilloscopeCanvas: React.FC<OscilloscopeCanvasProps> = ({
                   </>
                 );
               }
-              return <span className="text-slate-500">N/A</span>;
+              return <span className="text-zinc-500 font-mono text-[10px]">--</span>;
             })()}
           </div>
 
-          {/* ANC CORR */}
           <div className="flex items-center gap-1.5">
-            <span className="text-[10px] text-slate-400">ANC CORR:</span>
+            <span className="text-[10px] text-zinc-400">Anc</span>
             {(() => {
               const val =
                 typeof anchorCorrelationResponse === "number" && !isNaN(anchorCorrelationResponse)
@@ -534,10 +535,10 @@ export const OscilloscopeCanvas: React.FC<OscilloscopeCanvasProps> = ({
                 const isLow = val < 0.15;
                 return (
                   <>
-                    <div className="w-14 h-2 bg-slate-800 rounded-full overflow-hidden">
+                    <div className="w-10 h-1.5 bg-zinc-800 rounded-full overflow-hidden">
                       <div
                         className={`h-full transition-all duration-75 ${
-                          isLow ? "bg-rose-500" : "bg-[#F59E0B]"
+                          isLow ? "bg-rose-500" : "bg-amber-400"
                         }`}
                         style={{
                           width: `${Math.min(100, Math.max(0, val * 100))}%`,
@@ -545,8 +546,8 @@ export const OscilloscopeCanvas: React.FC<OscilloscopeCanvasProps> = ({
                       />
                     </div>
                     <span
-                      className={`tabular-nums ${
-                        isLow ? "text-rose-400 font-bold" : "text-slate-300"
+                      className={`font-mono text-[10px] tabular-nums ${
+                        isLow ? "text-rose-400 font-semibold" : "text-zinc-300"
                       }`}
                     >
                       {val.toFixed(2)}
@@ -554,7 +555,7 @@ export const OscilloscopeCanvas: React.FC<OscilloscopeCanvasProps> = ({
                   </>
                 );
               }
-              return <span className="text-slate-500">N/A</span>;
+              return <span className="text-zinc-500 font-mono text-[10px]">--</span>;
             })()}
           </div>
         </div>

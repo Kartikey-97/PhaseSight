@@ -69,8 +69,8 @@ export const OrbitPlot: React.FC<OrbitPlotProps> = ({
       if (!ctx) return;
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
 
-      // Background
-      ctx.fillStyle = "#070A0F";
+      // Clean dark zinc canvas background
+      ctx.fillStyle = "#09090b";
       ctx.fillRect(0, 0, width, height);
 
       const pad = 22;
@@ -99,23 +99,22 @@ export const OrbitPlot: React.FC<OrbitPlotProps> = ({
       ctx.setLineDash([]);
 
       // Axis labels & scale
-      ctx.fillStyle = "#64748B";
-      ctx.font = "10px 'IBM Plex Mono', monospace";
+      ctx.fillStyle = "#71717a";
+      ctx.font = "10px 'JetBrains Mono', monospace";
       ctx.textAlign = "right";
       ctx.fillText(`+ΔX ${stats.maxExtent.toFixed(2)} px`, width - 8, cy - 5);
       ctx.textAlign = "center";
-      ctx.fillText(`+ΔY`, cx, 13);
+      ctx.fillText("+ΔY", cx, 13);
 
       const { xs, ys, maxExtent } = stats;
       if (xs.length >= 2 && maxExtent > 0) {
         const scale = plotRadius / maxExtent;
         const totalSeg = xs.length - 1;
-        // Draw recent tail cleanly with progressive alpha fade
         const startIdx = Math.max(0, xs.length - 360);
         for (let i = startIdx + 1; i < xs.length; i++) {
           const progress = (i - startIdx) / Math.max(1, totalSeg - startIdx);
-          const alpha = 0.16 + 0.78 * progress;
-          ctx.strokeStyle = `rgba(34, 211, 238, ${alpha.toFixed(2)})`;
+          const alpha = 0.18 + 0.78 * progress;
+          ctx.strokeStyle = `rgba(56, 189, 248, ${alpha.toFixed(2)})`;
           ctx.lineWidth = progress > 0.7 ? 1.8 : 1.1;
           ctx.beginPath();
           ctx.moveTo(cx + xs[i - 1] * scale, cy - ys[i - 1] * scale);
@@ -126,12 +125,12 @@ export const OrbitPlot: React.FC<OrbitPlotProps> = ({
         // Latest sample marker
         const lx = cx + xs[xs.length - 1] * scale;
         const ly = cy - ys[ys.length - 1] * scale;
-        ctx.fillStyle = "#F59E0B";
+        ctx.fillStyle = "#f59e0b";
         ctx.beginPath();
         ctx.arc(lx, ly, 3.2, 0, Math.PI * 2);
         ctx.fill();
       } else {
-        ctx.fillStyle = "#64748B";
+        ctx.fillStyle = "#71717a";
         ctx.textAlign = "center";
         ctx.fillText("Awaiting 2D orbit samples", cx, cy + 4);
       }
@@ -146,25 +145,32 @@ export const OrbitPlot: React.FC<OrbitPlotProps> = ({
   return (
     <div
       data-testid="orbit-plot-card"
-      className="bg-[#0D121A] border border-[rgba(255,255,255,0.08)] rounded flex flex-col overflow-hidden"
+      className="bg-[#111317] border border-white/[0.08] rounded-xl p-4 flex flex-col gap-3"
     >
-      <div className="px-3 py-2 border-b border-white/5 flex items-center justify-between gap-2 text-[11px] font-mono">
-        <div className="flex items-center gap-1.5 text-slate-200 font-semibold">
-          <Compass className="w-3.5 h-3.5 text-[#22D3EE]" />
-          <span>2D ROTOR ORBIT (ΔX vs ΔY)</span>
+      <div className="flex items-center justify-between gap-2 text-xs">
+        <div className="flex items-center gap-2 text-zinc-100 font-semibold">
+          <Compass className="w-3.5 h-3.5 text-sky-400 shrink-0" />
+          <span>2D Rotor Orbit (ΔX vs ΔY)</span>
         </div>
-        <div className="flex items-center gap-2 text-[10px]">
-          <span className="text-slate-400 tabular-nums">
-            RMS Orbit: <strong className="text-[#22D3EE]">{stats.rmsRadius.toFixed(3)} px</strong>
+        <div className="flex items-center gap-2 text-[11px]">
+          <span className="text-zinc-400">
+            RMS:{" "}
+            <strong className="font-mono text-sky-300 tabular-nums font-medium">
+              {stats.rmsRadius.toFixed(3)} px
+            </strong>
           </span>
           {anisotropyRatio != null && Number.isFinite(anisotropyRatio) && (
-            <span className="px-1.5 py-0.5 rounded bg-white/5 border border-white/10 text-amber-300 tabular-nums">
-              XY Ratio {anisotropyRatio.toFixed(2)}×
+            <span className="px-1.5 py-0.5 rounded bg-amber-500/10 border border-amber-500/20 text-amber-300 font-mono text-[10px] tabular-nums">
+              {anisotropyRatio.toFixed(2)}×
             </span>
           )}
         </div>
       </div>
-      <div ref={containerRef} className="w-full relative">
+
+      <div
+        ref={containerRef}
+        className="w-full relative bg-[#09090b] border border-white/[0.08] rounded-lg overflow-hidden"
+      >
         <canvas ref={canvasRef} className="block w-full" />
       </div>
     </div>

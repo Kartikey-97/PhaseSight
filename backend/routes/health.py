@@ -27,10 +27,9 @@ def get_health(
     """Return system readiness, component versions, ML load status, and active session status."""
     info = storage.get_db_info()
     card = get_model_card_info()
-    demo_env = os.environ.get("PHASESIGHT_DEMO_MODE", "").strip().lower() in (
-        "1",
-        "true",
-        "yes",
+    demo_env = any(
+        os.environ.get(var, "").strip().lower() in ("1", "true", "yes")
+        for var in ("PHASESIGHT_HOSTED_DEMO", "PHASESIGHT_DEMO_MODE")
     )
     return HealthResponse(
         status="ok",

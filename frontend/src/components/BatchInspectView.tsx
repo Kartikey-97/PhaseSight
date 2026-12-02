@@ -32,9 +32,7 @@ import {
   Clock,
   ShieldCheck,
   ShieldAlert,
-  CheckCircle2,
   FileCheck,
-  Sliders,
   Loader2,
   Zap,
   Cpu,
@@ -163,42 +161,58 @@ export const BatchInspectView: React.FC<BatchInspectViewProps> = ({
     [selectedAssetId],
   );
 
-  // Load presets on mount
   useEffect(() => {
-    api
-      .getPresets()
-      .then((data) => {
-        setPresets(data);
-        if (data.length > 0 && !selectedPresetId) {
-          setSelectedPresetId(data[0].preset_id);
-        }
-      })
-      .catch((err) => console.error("Error loading presets:", err));
+    let cancelled = false;
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    const fetchPresets = () => {
+      api
+        .getPresets()
+        .then((data) => {
+          if (cancelled) return;
+          setPresets(data);
+          if (data.length > 0 && !selectedPresetId) {
+            setSelectedPresetId(data[0].preset_id);
+          }
+        })
+        .catch((err) => {
+          if (!cancelled) {
+            console.error("Waiting for backend presets:", err);
+            timer = setTimeout(fetchPresets, 3000);
+          }
+        });
+    };
+    fetchPresets();
+    return () => {
+      cancelled = true;
+      if (timer) clearTimeout(timer);
+    };
   }, []);
 
-  // Load video preview
-  const loadPreview = useCallback(async (presetId?: string, file?: File) => {
-    try {
-      setErrorMessage(null);
-      const res = await api.getPreview({ preset_id: presetId, file });
-      setPreviewData(res);
+  const loadPreview = useCallback(
+    async (presetId?: string, file?: File) => {
+      try {
+        setErrorMessage(null);
+        const res = await api.getPreview({ preset_id: presetId, file });
+        setPreviewData(res);
 
-      if (presetId) {
-        const curPreset = presets.find((p) => p.preset_id === presetId);
-        if (curPreset) {
-          if (curPreset.default_target_roi) setTargetRoi(curPreset.default_target_roi);
-          if (curPreset.default_anchor_roi) setAnchorRoi(curPreset.default_anchor_roi);
-          if (curPreset.recommended_fps_override) {
-            setFpsOverride(curPreset.recommended_fps_override);
-          } else {
-            setFpsOverride(null);
+        if (presetId) {
+          const curPreset = presets.find((p) => p.preset_id === presetId);
+          if (curPreset) {
+            if (curPreset.default_target_roi) setTargetRoi(curPreset.default_target_roi);
+            if (curPreset.default_anchor_roi) setAnchorRoi(curPreset.default_anchor_roi);
+            if (curPreset.recommended_fps_override) {
+              setFpsOverride(curPreset.recommended_fps_override);
+            } else {
+              setFpsOverride(null);
+            }
           }
         }
+      } catch (err: any) {
+        setErrorMessage(err.message || "Failed to load preview");
       }
-    } catch (err: any) {
-      setErrorMessage(err.message || "Failed to load preview");
-    }
-  }, [presets]);
+    },
+    [presets],
+  );
 
   useEffect(() => {
     if (!uploadedFile && selectedPresetId) {
@@ -206,7 +220,6 @@ export const BatchInspectView: React.FC<BatchInspectViewProps> = ({
     }
   }, [selectedPresetId, uploadedFile, loadPreview]);
 
-  // File upload handler
   const handleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (file) {
@@ -219,7 +232,6 @@ export const BatchInspectView: React.FC<BatchInspectViewProps> = ({
         setPreviewData(res);
         setSelectedPresetId("");
 
-        // Auto-clamp / initialize targetRoi and anchorRoi inside actual dimensions
         const fw = res.frame_width || res.width || 1280;
         const fh = res.frame_height || res.height || 720;
         const roiSize = fw < 400 || fh < 400 ? 64 : 96;
@@ -227,7 +239,7 @@ export const BatchInspectView: React.FC<BatchInspectViewProps> = ({
         const ancX = Math.max(10, Math.floor(fw * 0.2 - roiSize / 2));
         const tgtX = Math.min(
           fw - roiSize - 10,
-          Math.max(ancX + roiSize + 20, Math.floor(fw * 0.6 - roiSize / 2))
+          Math.max(ancX + roiSize + 20, Math.floor(fw * 0.6 - roiSize / 2)),
         );
         setAnchorRoi({ x: ancX, y: cy, width: roiSize, height: roiSize });
         setTargetRoi({ x: tgtX, y: cy, width: roiSize, height: roiSize });
@@ -245,7 +257,6 @@ export const BatchInspectView: React.FC<BatchInspectViewProps> = ({
     }
   };
 
-  // Run offline batch analysis
   const handleAnalyze = async () => {
     try {
       setIsAnalyzing(true);
@@ -254,8 +265,8 @@ export const BatchInspectView: React.FC<BatchInspectViewProps> = ({
 
       const res = await api.analyzeRun({
         file: undefined,
-        preset_id: uploadedFile ? undefined : (selectedPresetId || undefined),
-        upload_id: uploadedFile ? (previewData?.upload_id || undefined) : undefined,
+        preset_id: uploadedFile ? undefined : selectedPresetId || undefined,
+        upload_id: uploadedFile ? previewData?.upload_id || undefined : undefined,
         target_roi: targetRoi,
         anchor_roi: anchorRoi,
         asset_id: selectedAssetId || null,
@@ -281,7 +292,6 @@ export const BatchInspectView: React.FC<BatchInspectViewProps> = ({
     }
   };
 
-  // One-click flagship guided demo workflow
   const handleRunDemoPreset = async (presetId: DemoPresetId) => {
     try {
       setRunningDemoId(presetId);
@@ -337,7 +347,6 @@ export const BatchInspectView: React.FC<BatchInspectViewProps> = ({
 
   const curPreset = presets.find((p) => p.preset_id === selectedPresetId);
 
-  // Convert analysis result arrays to Oscilloscope samples format
   const traceSamples = React.useMemo(() => {
     const t = analysisResult?.arrays?.times_s || analysisResult?.arrays?.timestamps_s;
     const dx = analysisResult?.arrays?.rel_dx_px || analysisResult?.arrays?.relative_dx_px;
@@ -376,8 +385,8 @@ export const BatchInspectView: React.FC<BatchInspectViewProps> = ({
 
   const resultsSection = analysisResult ? (
     <>
-      {/* Full Duration Oscilloscope, Welch Spectrum, and 2D Rotor Orbit Plots */}
-      <div className="grid grid-cols-1 lg:grid-cols-3 gap-4 mt-1">
+      {/* Waveform, Spectrum & 2D Rotor Orbit */}
+      <div className="grid grid-cols-1 lg:grid-cols-3 gap-5">
         <OscilloscopeCanvas
           samples={traceSamples}
           maxSamples={traceSamples.length}
@@ -417,8 +426,8 @@ export const BatchInspectView: React.FC<BatchInspectViewProps> = ({
         />
       </div>
 
-      {/* Flagship Diagnostic Verdict + Quarantined Motion Magnification */}
-      <div className="grid grid-cols-1 xl:grid-cols-12 gap-4 items-start">
+      {/* Diagnostic Verdict + Quarantined Motion Magnifier */}
+      <div className="grid grid-cols-1 xl:grid-cols-12 gap-5 items-start">
         <div className="xl:col-span-7">
           <DiagnosticPanel
             result={diagnosticResult}
@@ -485,7 +494,7 @@ export const BatchInspectView: React.FC<BatchInspectViewProps> = ({
     <div className="flex flex-col gap-5">
       {/* Error banner */}
       {errorMessage && (
-        <div className="flex items-center justify-between p-3 bg-rose-950/40 border border-rose-800 rounded text-rose-300 text-xs font-mono">
+        <div className="flex items-center justify-between p-3.5 bg-rose-500/10 border border-rose-500/20 rounded-xl text-rose-300 text-xs">
           <div className="flex items-center gap-2">
             <AlertTriangle className="w-4 h-4 shrink-0" />
             <span>{errorMessage}</span>
@@ -493,45 +502,46 @@ export const BatchInspectView: React.FC<BatchInspectViewProps> = ({
           <button
             type="button"
             onClick={() => setErrorMessage(null)}
-            className="text-slate-400 hover:text-white"
+            className="text-zinc-400 hover:text-white cursor-pointer"
           >
             Dismiss
           </button>
         </div>
       )}
 
-      {/* 1-Click Guided Demo Presets Bar */}
-      <div
+      {/* Guided Screening Demos */}
+      <section
         data-testid="guided-demo-bar"
-        className="p-3.5 bg-gradient-to-r from-[#0D121A] via-[#101824] to-[#0D121A] border border-[#22D3EE]/25 rounded-lg flex flex-col gap-2.5"
+        className="p-5 bg-[#111317] border border-white/[0.08] rounded-xl flex flex-col gap-3.5"
       >
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-2">
-            <Zap className="w-4 h-4 text-[#22D3EE] shrink-0" />
-            <span className="text-xs font-display font-bold tracking-wider text-white uppercase">
-              1-Click Guided Screening Demos
-            </span>
+            <Zap className="w-4 h-4 text-sky-400 shrink-0" />
+            <h2 className="text-sm font-semibold text-white">
+              Guided screening demos
+            </h2>
           </div>
-          <span className="text-[10px] font-mono text-slate-400">
-            Auto-provisions healthy reference baseline, runs tracker + local SoftVotingEnsemble screening, and renders mode shapes
+          <span className="text-xs text-zinc-400">
+            Provisions healthy baseline, runs tracker + local{" "}
+            <span className="font-mono text-zinc-300">SoftVotingEnsemble</span>, and renders mode shapes
           </span>
         </div>
 
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-2.5">
-          {/* Case 1: Shaft Misalignment Fault */}
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-3.5">
+          {/* Case 1 */}
           <button
             type="button"
             data-testid="btn-demo-misalignment"
             disabled={runningDemoId !== null || isAnalyzing}
             onClick={() => handleRunDemoPreset("misalignment_fault")}
-            className={`text-left p-2.5 rounded border transition flex flex-col gap-1 disabled:opacity-50 ${
+            className={`text-left p-3.5 rounded-lg border transition flex flex-col gap-1.5 disabled:opacity-50 cursor-pointer ${
               activeDemoId === "misalignment_fault"
-                ? "bg-[#22D3EE]/12 border-[#22D3EE]/70"
-                : "bg-[#131B26] border-white/10 hover:border-[#22D3EE]/50 hover:bg-[#182230]"
+                ? "bg-sky-500/[0.08] border-sky-500/35"
+                : "bg-[#161920] border-white/[0.08] hover:border-white/[0.18] hover:bg-[#1c202a]"
             }`}
           >
             <div className="flex items-center justify-between gap-2">
-              <span className="text-xs font-mono font-bold text-[#22D3EE] flex items-center gap-1.5">
+              <span className="text-xs font-semibold text-sky-300 flex items-center gap-1.5">
                 {runningDemoId === "misalignment_fault" ? (
                   <Loader2 className="w-3.5 h-3.5 animate-spin" />
                 ) : (
@@ -539,29 +549,30 @@ export const BatchInspectView: React.FC<BatchInspectViewProps> = ({
                 )}
                 Case 1: Shaft Misalignment Fault
               </span>
-              <span className="px-1.5 py-0.5 rounded bg-[#22D3EE]/15 text-[#22D3EE] text-[9px] font-mono font-semibold">
-                +2X + 20x LOOP
+              <span className="px-2 py-0.5 rounded-full bg-sky-500/10 border border-sky-500/20 text-sky-300 text-[10px] font-medium whitespace-nowrap">
+                2X + 20x loop
               </span>
             </div>
-            <p className="text-[11px] font-sans text-slate-300 leading-snug">
-              Portable 60 FPS rig · Auto-links healthy 510 RPM baseline, flags +15.7 dB 2X jump &amp; renders 20x 2X WebP loop.
+            <p className="text-xs text-zinc-300 leading-relaxed">
+              Portable 60 FPS rig · Auto-links healthy 510 RPM baseline, flags{" "}
+              <span className="font-mono tabular-nums text-zinc-100">+15.7 dB</span> 2X jump &amp; renders WebP mode loop.
             </p>
           </button>
 
-          {/* Case 2: Camera-Shake Refusal */}
+          {/* Case 2 */}
           <button
             type="button"
             data-testid="btn-demo-camera-shake"
             disabled={runningDemoId !== null || isAnalyzing}
             onClick={() => handleRunDemoPreset("camera_shake_refusal")}
-            className={`text-left p-2.5 rounded border transition flex flex-col gap-1 disabled:opacity-50 ${
+            className={`text-left p-3.5 rounded-lg border transition flex flex-col gap-1.5 disabled:opacity-50 cursor-pointer ${
               activeDemoId === "camera_shake_refusal"
-                ? "bg-rose-950/35 border-rose-500/75"
-                : "bg-[#131B26] border-white/10 hover:border-rose-500/50 hover:bg-[#182230]"
+                ? "bg-rose-500/[0.08] border-rose-500/35"
+                : "bg-[#161920] border-white/[0.08] hover:border-white/[0.18] hover:bg-[#1c202a]"
             }`}
           >
             <div className="flex items-center justify-between gap-2">
-              <span className="text-xs font-mono font-bold text-rose-300 flex items-center gap-1.5">
+              <span className="text-xs font-semibold text-rose-300 flex items-center gap-1.5">
                 {runningDemoId === "camera_shake_refusal" ? (
                   <Loader2 className="w-3.5 h-3.5 animate-spin" />
                 ) : (
@@ -569,29 +580,29 @@ export const BatchInspectView: React.FC<BatchInspectViewProps> = ({
                 )}
                 Case 2: Camera-Shake Refusal
               </span>
-              <span className="px-1.5 py-0.5 rounded bg-rose-950/70 border border-rose-700/60 text-rose-300 text-[9px] font-mono font-semibold">
-                PHYSICS GATE
+              <span className="px-2 py-0.5 rounded-full bg-rose-500/10 border border-rose-500/20 text-rose-300 text-[10px] font-medium whitespace-nowrap">
+                Physics gate
               </span>
             </div>
-            <p className="text-[11px] font-sans text-slate-300 leading-snug">
+            <p className="text-xs text-zinc-300 leading-relaxed">
               Pure camera shake clip · Demonstrates anchor-contamination refusal with zero false fault alarms.
             </p>
           </button>
 
-          {/* Case 3: 500 FPS Industrial Rotor (1000 RPM) */}
+          {/* Case 3 */}
           <button
             type="button"
             data-testid="btn-demo-industrial-rotor"
             disabled={runningDemoId !== null || isAnalyzing || !hasIndustrialRotorDataset}
             onClick={() => handleRunDemoPreset("industrial_rotor_1000")}
-            className={`text-left p-2.5 rounded border transition flex flex-col gap-1 disabled:opacity-45 ${
+            className={`text-left p-3.5 rounded-lg border transition flex flex-col gap-1.5 disabled:opacity-45 cursor-pointer ${
               activeDemoId === "industrial_rotor_1000"
-                ? "bg-[#F59E0B]/12 border-[#F59E0B]/70"
-                : "bg-[#131B26] border-white/10 hover:border-[#F59E0B]/50 hover:bg-[#182230]"
+                ? "bg-amber-500/[0.08] border-amber-500/35"
+                : "bg-[#161920] border-white/[0.08] hover:border-white/[0.18] hover:bg-[#1c202a]"
             }`}
           >
             <div className="flex items-center justify-between gap-2">
-              <span className="text-xs font-mono font-bold text-amber-300 flex items-center gap-1.5">
+              <span className="text-xs font-semibold text-amber-300 flex items-center gap-1.5">
                 {runningDemoId === "industrial_rotor_1000" ? (
                   <Loader2 className="w-3.5 h-3.5 animate-spin" />
                 ) : (
@@ -599,45 +610,46 @@ export const BatchInspectView: React.FC<BatchInspectViewProps> = ({
                 )}
                 Case 3: 500 FPS Industrial Rotor
               </span>
-              <span className="px-1.5 py-0.5 rounded bg-amber-950/60 border border-amber-700/60 text-amber-300 text-[9px] font-mono font-semibold">
-                {hasIndustrialRotorDataset ? "TIER_4X · 500 FPS" : "DATASET ABSENT"}
+              <span className="px-2 py-0.5 rounded-full bg-amber-500/10 border border-amber-500/20 text-amber-300 font-mono text-[10px] font-medium whitespace-nowrap">
+                {hasIndustrialRotorDataset ? "TIER_4X · 500 FPS" : "Dataset absent"}
               </span>
             </div>
-            <p className="text-[11px] font-sans text-slate-300 leading-snug">
-              Kang 1000 RPM optical benchmark · Wide 225 Hz Nyquist floor with honest non-forced uncertainty abstention.
+            <p className="text-xs text-zinc-300 leading-relaxed">
+              Kang 1000 RPM optical benchmark · Wide{" "}
+              <span className="font-mono tabular-nums text-zinc-100">225 Hz</span> Nyquist ceiling with honest abstention.
             </p>
           </button>
         </div>
-      </div>
+      </section>
 
       {activeDemoId && resultsSection}
 
-      {/* Top Configuration Bar */}
-      <div className="p-4 bg-[#0D121A] border border-[rgba(255,255,255,0.08)] rounded flex flex-col gap-4">
-        <div className="flex items-center justify-between border-b border-white/5 pb-3">
+      {/* Top Configuration Card */}
+      <div className="p-5 bg-[#111317] border border-white/[0.08] rounded-xl flex flex-col gap-4">
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/[0.06] pb-3.5">
           <div className="flex items-center gap-2">
-            <Film className="w-4 h-4 text-[#22D3EE]" />
-            <h2 className="text-sm font-bold font-display text-white">
-              OFFLINE VIDEO BATCH & BENCHMARK INSPECTOR
+            <Film className="w-4 h-4 text-sky-400 shrink-0" />
+            <h2 className="text-sm font-semibold text-white">
+              Offline Video Batch &amp; Benchmark Inspector
             </h2>
           </div>
-          <span className="text-xs text-slate-400 font-mono">
+          <span className="text-xs text-zinc-400">
             High-speed optical inspection on recorded datasets
           </span>
         </div>
 
-        <div className="grid grid-cols-1 md:grid-cols-4 gap-4 text-xs font-mono">
+        <div className="grid grid-cols-1 md:grid-cols-4 gap-4 text-xs">
           {/* Preset Selector */}
           <div>
-            <label className="text-[10px] text-slate-400 block mb-1">
-              BENCHMARK DATASET PRESET
+            <label className="text-[11px] text-zinc-400 font-medium block mb-1.5">
+              Benchmark dataset preset
             </label>
             <select
               data-testid="batch-select-preset"
               disabled={isAnalyzing || uploadedFile !== null}
               value={selectedPresetId}
               onChange={(e) => setSelectedPresetId(e.target.value)}
-              className="w-full bg-[#131B26] border border-white/10 rounded px-2.5 py-1.5 text-slate-200"
+              className="w-full bg-[#161920] border border-white/[0.1] rounded-lg px-3 py-2 text-zinc-100"
             >
               {presets.map((p) => (
                 <option key={p.preset_id} value={p.preset_id}>
@@ -649,14 +661,14 @@ export const BatchInspectView: React.FC<BatchInspectViewProps> = ({
 
           {/* File Upload */}
           <div>
-            <label className="text-[10px] text-slate-400 block mb-1">
-              OR UPLOAD CUSTOM VIDEO (.MP4, .AVI)
+            <label className="text-[11px] text-zinc-400 font-medium block mb-1.5">
+              Upload custom video (.mp4, .avi)
             </label>
             <div className="flex items-center gap-2">
-              <label className="flex-1 flex items-center justify-center gap-2 px-3 py-1.5 bg-[#131B26] hover:bg-[#1A2433] border border-white/10 rounded cursor-pointer text-slate-300">
-                <Upload className="w-3.5 h-3.5 text-[#22D3EE]" />
+              <label className="flex-1 flex items-center justify-center gap-2 px-3 py-2 bg-[#161920] hover:bg-[#1c202a] border border-white/[0.1] rounded-lg cursor-pointer text-zinc-200 transition">
+                <Upload className="w-3.5 h-3.5 text-sky-400" />
                 <span className="truncate">
-                  {uploadedFile ? uploadedFile.name : "Choose File"}
+                  {uploadedFile ? uploadedFile.name : "Choose file"}
                 </span>
                 <input
                   type="file"
@@ -672,7 +684,7 @@ export const BatchInspectView: React.FC<BatchInspectViewProps> = ({
                     setUploadedFile(null);
                     loadPreview(selectedPresetId);
                   }}
-                  className="px-2 py-1.5 bg-white/5 hover:bg-white/10 border border-white/10 rounded text-slate-400"
+                  className="px-2.5 py-2 bg-white/[0.04] hover:bg-white/[0.08] border border-white/[0.1] rounded-lg text-zinc-300 cursor-pointer"
                 >
                   Clear
                 </button>
@@ -682,16 +694,16 @@ export const BatchInspectView: React.FC<BatchInspectViewProps> = ({
 
           {/* Target Asset Link */}
           <div>
-            <label className="text-[10px] text-slate-400 block mb-1">
-              LINK TO MACHINE ASSET
+            <label className="text-[11px] text-zinc-400 font-medium block mb-1.5">
+              Link to machine asset
             </label>
             <select
               data-testid="batch-select-asset"
               value={selectedAssetId}
               onChange={(e) => setSelectedAssetId(e.target.value)}
-              className="w-full bg-[#131B26] border border-white/10 rounded px-2.5 py-1.5 text-slate-200"
+              className="w-full bg-[#161920] border border-white/[0.1] rounded-lg px-3 py-2 text-zinc-100"
             >
-              <option value="">None (Unassigned run)</option>
+              <option value="">None (unassigned run)</option>
               {assets.map((a) => (
                 <option key={a.asset_id} value={a.asset_id}>
                   {a.name}
@@ -700,11 +712,11 @@ export const BatchInspectView: React.FC<BatchInspectViewProps> = ({
             </select>
           </div>
 
-          {/* Advanced analysis knobs: FPS override & nperseg */}
-          <div className="flex items-center gap-2">
+          {/* FPS Override & nperseg */}
+          <div className="flex items-center gap-2.5">
             <div className="flex-1">
-              <label className="text-[10px] text-slate-400 block mb-1">
-                FPS OVERRIDE
+              <label className="text-[11px] text-zinc-400 font-medium block mb-1.5">
+                FPS override
               </label>
               <input
                 type="number"
@@ -713,17 +725,17 @@ export const BatchInspectView: React.FC<BatchInspectViewProps> = ({
                 onChange={(e) =>
                   setFpsOverride(e.target.value ? Number(e.target.value) : null)
                 }
-                className="w-full bg-[#131B26] border border-white/10 rounded px-2 py-1.5 text-slate-200"
+                className="w-full bg-[#161920] border border-white/[0.1] rounded-lg px-2.5 py-2 text-zinc-100 font-mono tabular-nums"
               />
             </div>
             <div className="w-24">
-              <label className="text-[10px] text-slate-400 block mb-1">
-                NPERSEG
+              <label className="text-[11px] text-zinc-400 font-medium block mb-1.5">
+                Welch N
               </label>
               <select
                 value={nperseg}
                 onChange={(e) => setNperseg(Number(e.target.value))}
-                className="w-full bg-[#131B26] border border-white/10 rounded px-2 py-1.5 text-slate-200"
+                className="w-full bg-[#161920] border border-white/[0.1] rounded-lg px-2.5 py-2 text-zinc-100 font-mono tabular-nums"
               >
                 <option value={64}>64</option>
                 <option value={128}>128</option>
@@ -736,19 +748,19 @@ export const BatchInspectView: React.FC<BatchInspectViewProps> = ({
 
         {/* 500 FPS Mendeley explanation banner */}
         {curPreset?.recommended_fps_override === 500 && !uploadedFile && (
-          <div className="p-2.5 bg-amber-950/20 border border-amber-800/50 rounded text-amber-300 text-xs font-mono leading-tight flex items-start gap-2">
+          <div className="p-3 bg-amber-500/10 border border-amber-500/20 rounded-lg text-amber-300 text-xs leading-relaxed flex items-start gap-2">
             <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
             <span>
-              High-Speed Rotor Dataset: 1000/2000/3000 RPM AVIs advertise 100 FPS in the container header, but physical strobe capture was performed at 500 FPS. FPS override is set to 500.0 for accurate spectral scaling.
+              High-Speed Rotor Dataset: 1000/2000/3000 RPM AVIs advertise 100 FPS in the container header, while physical strobe capture ran at 500 FPS. Override is locked to 500.0 for accurate spectral scaling.
             </span>
           </div>
         )}
       </div>
 
-      {/* Viewport and Execution Section */}
+      {/* Viewport and Execution Grid */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
-        {/* Left Column: Canvas ROI setup */}
-        <div className="lg:col-span-7 flex flex-col gap-3">
+        {/* Left Column: ROI setup */}
+        <div className="lg:col-span-7 flex flex-col gap-3.5">
           <RoiInteractiveCanvas
             previewImageBase64={
               previewData?.preview_image_base64 ||
@@ -763,14 +775,14 @@ export const BatchInspectView: React.FC<BatchInspectViewProps> = ({
             onAnchorRoiChange={setAnchorRoi}
             scaleCalibration={scaleCalibration}
             onScaleCalibrationChange={handleScaleCalibrationChange}
-            presetId={uploadedFile ? null : (selectedPresetId || null)}
-            uploadId={uploadedFile ? (previewData?.upload_id || null) : null}
+            presetId={uploadedFile ? null : selectedPresetId || null}
+            uploadId={uploadedFile ? previewData?.upload_id || null : null}
             isStreaming={isAnalyzing}
           />
 
-          <div className="flex items-center justify-between pt-2">
+          <div className="flex items-center justify-between pt-1">
             {isUploading ? (
-              <div className="flex items-center gap-2 text-xs font-mono text-[#22D3EE]">
+              <div className="flex items-center gap-2 text-xs text-sky-300">
                 <Loader2 className="w-4 h-4 animate-spin" />
                 <span>Uploading &amp; decoding frame 0...</span>
               </div>
@@ -781,7 +793,7 @@ export const BatchInspectView: React.FC<BatchInspectViewProps> = ({
               type="button"
               disabled={isAnalyzing || isUploading || !previewData}
               onClick={handleAnalyze}
-              className="flex items-center gap-2 px-6 py-2.5 bg-[#22D3EE] hover:bg-[#22D3EE]/90 text-black font-semibold rounded font-mono text-xs transition disabled:opacity-40 shadow-lg shadow-[#22D3EE]/20"
+              className="flex items-center gap-2 px-5 py-2.5 bg-sky-500 hover:bg-sky-400 text-slate-950 font-semibold rounded-lg text-xs transition disabled:opacity-40 cursor-pointer"
             >
               {isAnalyzing ? (
                 <>
@@ -795,7 +807,7 @@ export const BatchInspectView: React.FC<BatchInspectViewProps> = ({
                 </>
               ) : (
                 <>
-                  <Play className="w-4 h-4 fill-black" />
+                  <Play className="w-4 h-4 fill-slate-950" />
                   Run Offline Inspection Analysis
                 </>
               )}
@@ -803,19 +815,19 @@ export const BatchInspectView: React.FC<BatchInspectViewProps> = ({
           </div>
         </div>
 
-        {/* Right Column: Execution results or prompt */}
+        {/* Right Column: Inspection Summary */}
         <div className="lg:col-span-5 flex flex-col gap-4">
           {analysisResult ? (
-            <div className="flex flex-col gap-4 animate-in fade-in duration-200">
+            <div className="flex flex-col gap-4">
               {/* Executive Metrics Header */}
-              <div className="p-3 bg-[#0D121A] border border-[rgba(255,255,255,0.08)] rounded flex flex-col gap-2">
-                <div className="flex items-center justify-between border-b border-white/5 pb-2">
-                  <div className="flex items-center gap-2 font-mono text-xs text-white">
-                    <FileCheck className="w-4 h-4 text-[#22D3EE]" />
-                    <span className="font-bold">INSPECTION SUMMARY</span>
+              <div className="p-4 bg-[#111317] border border-white/[0.08] rounded-xl flex flex-col gap-3">
+                <div className="flex items-center justify-between border-b border-white/[0.06] pb-2.5">
+                  <div className="flex items-center gap-2 text-xs text-white">
+                    <FileCheck className="w-4 h-4 text-sky-400" />
+                    <span className="font-semibold">Inspection Summary</span>
                   </div>
-                  <span className="text-[11px] font-mono text-slate-400">
-                    Run ID: {analysisResult.run_id}
+                  <span className="text-[11px] font-mono text-zinc-400 tabular-nums">
+                    {analysisResult.run_id}
                   </span>
                 </div>
                 {formatScaleBadge(
@@ -823,7 +835,7 @@ export const BatchInspectView: React.FC<BatchInspectViewProps> = ({
                     analysisResult.summary?.scale_calibration ??
                     scaleCalibration,
                 ) && (
-                  <div className="px-2 py-0.5 rounded bg-emerald-950/40 border border-emerald-700/60 text-emerald-300 text-[10px] font-mono w-fit">
+                  <div className="px-2.5 py-0.5 rounded-full bg-emerald-500/10 border border-emerald-500/20 text-emerald-300 text-[11px] font-mono w-fit">
                     {formatScaleBadge(
                       analysisResult.scale_calibration ??
                         analysisResult.summary?.scale_calibration ??
@@ -832,55 +844,54 @@ export const BatchInspectView: React.FC<BatchInspectViewProps> = ({
                   </div>
                 )}
 
-                <div className="grid grid-cols-3 gap-2 font-mono text-xs">
-                  <div className="p-2 bg-[#131B26] rounded">
-                    <span className="text-slate-400 text-[10px] block">FRAMES</span>
-                    <span className="font-bold text-white tabular-nums">
+                <div className="grid grid-cols-3 gap-2.5 text-xs">
+                  <div className="p-2.5 bg-[#161920] border border-white/[0.06] rounded-lg">
+                    <span className="text-zinc-400 text-[11px] block">Frames</span>
+                    <span className="font-mono font-semibold text-white tabular-nums mt-0.5 block">
                       {analysisResult.frames_analysed}
                     </span>
                   </div>
-                  <div className="p-2 bg-[#131B26] rounded">
-                    <span className="text-slate-400 text-[10px] block">SAMPLING FPS</span>
-                    <span className="font-bold text-[#22D3EE] tabular-nums">
+                  <div className="p-2.5 bg-[#161920] border border-white/[0.06] rounded-lg">
+                    <span className="text-zinc-400 text-[11px] block">Sampling FPS</span>
+                    <span className="font-mono font-semibold text-sky-300 tabular-nums mt-0.5 block">
                       {analysisResult.measured_fps != null ? `${analysisResult.measured_fps.toFixed(1)} Hz` : "--"}
                     </span>
                   </div>
-                  <div className="p-2 bg-[#131B26] rounded">
-                    <span className="text-slate-400 text-[10px] block">NYQUIST LIMIT</span>
-                    <span className="font-bold text-white tabular-nums">
+                  <div className="p-2.5 bg-[#161920] border border-white/[0.06] rounded-lg">
+                    <span className="text-zinc-400 text-[11px] block">Nyquist limit</span>
+                    <span className="font-mono font-semibold text-white tabular-nums mt-0.5 block">
                       {analysisResult.measured_fps != null ? `${(analysisResult.measured_fps / 2).toFixed(1)} Hz` : "--"}
                     </span>
                   </div>
                 </div>
               </div>
 
-              {/* X & Y Cards */}
-              <div className="grid grid-cols-2 gap-3">
-                {/* X Axis */}
-                <div className="p-3 bg-[#0D121A] border border-[#22D3EE]/30 rounded flex flex-col gap-1.5 font-mono text-xs">
+              {/* X & Y Axis Cards */}
+              <div className="grid grid-cols-2 gap-3.5">
+                <div className="p-4 bg-[#111317] border border-white/[0.08] rounded-xl flex flex-col gap-2 text-xs">
                   <div className="flex items-center justify-between">
-                    <span className="text-[#22D3EE] font-bold">X-AXIS</span>
+                    <span className="text-sky-300 font-semibold">X-Axis</span>
                     <span
-                      className={`px-1.5 py-0.5 rounded text-[9px] font-semibold border ${
+                      className={`px-2 py-0.5 rounded-full text-[10px] font-medium border ${
                         analysisResult.x_metrics?.signal_quality === "VALID"
-                          ? "bg-emerald-950/40 text-emerald-400 border-emerald-800"
-                          : "bg-rose-950/40 text-rose-400 border-rose-800"
+                          ? "bg-emerald-500/10 text-emerald-300 border-emerald-500/20"
+                          : "bg-rose-500/10 text-rose-300 border-rose-500/20"
                       }`}
                     >
                       {analysisResult.x_metrics?.signal_quality || "--"}
                     </span>
                   </div>
                   <div>
-                    <span className="text-[10px] text-slate-400 block">PEAK FREQ</span>
-                    <span className="text-base font-bold text-white tabular-nums">
+                    <span className="text-[11px] text-zinc-400 block">Peak frequency</span>
+                    <span className="font-mono text-base font-semibold text-white tabular-nums">
                       {analysisResult.x_metrics?.dominant_frequency_hz != null
                         ? `${analysisResult.x_metrics.dominant_frequency_hz.toFixed(2)} Hz`
                         : "--"}
                     </span>
                   </div>
-                  <div className="flex justify-between text-[11px] pt-1 border-t border-white/5">
-                    <span className="text-slate-400">RMS:</span>
-                    <span className="tabular-nums font-semibold">
+                  <div className="flex justify-between text-[11px] pt-1.5 border-t border-white/[0.06]">
+                    <span className="text-zinc-400">RMS</span>
+                    <span className="font-mono tabular-nums font-medium text-zinc-200">
                       {analysisResult.x_metrics?.rms_displacement_px != null
                         ? `${analysisResult.x_metrics.rms_displacement_px.toFixed(4)} px`
                         : "--"}
@@ -896,8 +907,8 @@ export const BatchInspectView: React.FC<BatchInspectViewProps> = ({
                     if (!physRms && !peakVel) return null;
                     return (
                       <div className="flex justify-between text-[10px] text-emerald-300">
-                        <span className="text-emerald-400/80">Physical:</span>
-                        <span className="tabular-nums">
+                        <span className="text-emerald-400/80">Physical</span>
+                        <span className="font-mono tabular-nums">
                           {physRms}
                           {peakVel ? ` · ${peakVel}` : ""}
                         </span>
@@ -905,8 +916,8 @@ export const BatchInspectView: React.FC<BatchInspectViewProps> = ({
                     );
                   })()}
                   <div className="flex justify-between text-[11px]">
-                    <span className="text-slate-400">Prominence:</span>
-                    <span className="tabular-nums">
+                    <span className="text-zinc-400">Prominence</span>
+                    <span className="font-mono tabular-nums text-zinc-200">
                       {analysisResult.x_metrics?.peak_to_median_db != null
                         ? `${analysisResult.x_metrics.peak_to_median_db.toFixed(1)} dB`
                         : "--"}
@@ -914,31 +925,30 @@ export const BatchInspectView: React.FC<BatchInspectViewProps> = ({
                   </div>
                 </div>
 
-                {/* Y Axis */}
-                <div className="p-3 bg-[#0D121A] border border-[#F59E0B]/30 rounded flex flex-col gap-1.5 font-mono text-xs">
+                <div className="p-4 bg-[#111317] border border-white/[0.08] rounded-xl flex flex-col gap-2 text-xs">
                   <div className="flex items-center justify-between">
-                    <span className="text-[#F59E0B] font-bold">Y-AXIS</span>
+                    <span className="text-amber-300 font-semibold">Y-Axis</span>
                     <span
-                      className={`px-1.5 py-0.5 rounded text-[9px] font-semibold border ${
+                      className={`px-2 py-0.5 rounded-full text-[10px] font-medium border ${
                         analysisResult.y_metrics?.signal_quality === "VALID"
-                          ? "bg-emerald-950/40 text-emerald-400 border-emerald-800"
-                          : "bg-rose-950/40 text-rose-400 border-rose-800"
+                          ? "bg-emerald-500/10 text-emerald-300 border-emerald-500/20"
+                          : "bg-rose-500/10 text-rose-300 border-rose-500/20"
                       }`}
                     >
                       {analysisResult.y_metrics?.signal_quality || "--"}
                     </span>
                   </div>
                   <div>
-                    <span className="text-[10px] text-slate-400 block">PEAK FREQ</span>
-                    <span className="text-base font-bold text-white tabular-nums">
+                    <span className="text-[11px] text-zinc-400 block">Peak frequency</span>
+                    <span className="font-mono text-base font-semibold text-white tabular-nums">
                       {analysisResult.y_metrics?.dominant_frequency_hz != null
                         ? `${analysisResult.y_metrics.dominant_frequency_hz.toFixed(2)} Hz`
                         : "--"}
                     </span>
                   </div>
-                  <div className="flex justify-between text-[11px] pt-1 border-t border-white/5">
-                    <span className="text-slate-400">RMS:</span>
-                    <span className="tabular-nums font-semibold">
+                  <div className="flex justify-between text-[11px] pt-1.5 border-t border-white/[0.06]">
+                    <span className="text-zinc-400">RMS</span>
+                    <span className="font-mono tabular-nums font-medium text-zinc-200">
                       {analysisResult.y_metrics?.rms_displacement_px != null
                         ? `${analysisResult.y_metrics.rms_displacement_px.toFixed(4)} px`
                         : "--"}
@@ -954,8 +964,8 @@ export const BatchInspectView: React.FC<BatchInspectViewProps> = ({
                     if (!physRms && !peakVel) return null;
                     return (
                       <div className="flex justify-between text-[10px] text-emerald-300">
-                        <span className="text-emerald-400/80">Physical:</span>
-                        <span className="tabular-nums">
+                        <span className="text-emerald-400/80">Physical</span>
+                        <span className="font-mono tabular-nums">
                           {physRms}
                           {peakVel ? ` · ${peakVel}` : ""}
                         </span>
@@ -963,8 +973,8 @@ export const BatchInspectView: React.FC<BatchInspectViewProps> = ({
                     );
                   })()}
                   <div className="flex justify-between text-[11px]">
-                    <span className="text-slate-400">Prominence:</span>
-                    <span className="tabular-nums">
+                    <span className="text-zinc-400">Prominence</span>
+                    <span className="font-mono tabular-nums text-zinc-200">
                       {analysisResult.y_metrics?.peak_to_median_db != null
                         ? `${analysisResult.y_metrics.peak_to_median_db.toFixed(1)} dB`
                         : "--"}
@@ -976,60 +986,59 @@ export const BatchInspectView: React.FC<BatchInspectViewProps> = ({
               {(analysisResult.scale_calibration ??
                 analysisResult.summary?.scale_calibration ??
                 scaleCalibration) && (
-                <p className="text-[10px] font-mono text-emerald-300/80 px-1">
+                <p className="text-[11px] text-emerald-300/80 px-1">
                   * {CALIBRATION_DISCLOSURE}.
                 </p>
               )}
 
-              {/* Baseline Assessment (if available) */}
+              {/* Baseline Assessment */}
               {analysisResult.baseline_assessment && (
                 <div
-                  className={`p-3 rounded border font-mono text-xs flex flex-col gap-1.5 ${
+                  className={`p-3.5 rounded-xl border text-xs flex items-center justify-between ${
                     analysisResult.baseline_assessment.overall_status === "NORMAL"
-                      ? "bg-emerald-950/20 border-emerald-800 text-emerald-300"
-                      : "bg-rose-950/20 border-rose-800 text-rose-300"
+                      ? "bg-emerald-500/10 border-emerald-500/20 text-emerald-300"
+                      : "bg-rose-500/10 border-rose-500/20 text-rose-300"
                   }`}
                 >
-                  <div className="flex items-center justify-between">
-                    <span className="font-bold flex items-center gap-1.5">
-                      <ShieldCheck className="w-4 h-4" />
-                      BASELINE: {analysisResult.baseline_assessment.overall_status}
-                    </span>
-                    <span>
-                      Max |Z| = {analysisResult.baseline_assessment.max_z_score != null
-                        ? analysisResult.baseline_assessment.max_z_score.toFixed(2)
-                        : "--"}
-                    </span>
-                  </div>
+                  <span className="font-semibold flex items-center gap-2">
+                    <ShieldCheck className="w-4 h-4" />
+                    Baseline: {analysisResult.baseline_assessment.overall_status}
+                  </span>
+                  <span className="font-mono tabular-nums">
+                    Max |Z| ={" "}
+                    {analysisResult.baseline_assessment.max_z_score != null
+                      ? analysisResult.baseline_assessment.max_z_score.toFixed(2)
+                      : "--"}
+                  </span>
                 </div>
               )}
 
               {/* Temporal Stability Audit */}
               {analysisResult.temporal_stability && (
-                <div className="p-3 bg-[#0D121A] border border-white/10 rounded font-mono text-xs flex items-center justify-between">
+                <div className="p-3.5 bg-[#111317] border border-white/[0.08] rounded-xl text-xs flex items-center justify-between">
                   <div className="flex items-center gap-2">
-                    <Clock className="w-4 h-4 text-slate-400" />
-                    <span className="text-slate-300">TIMEBASE:</span>
-                    <span className="font-semibold text-emerald-400">
+                    <Clock className="w-4 h-4 text-zinc-400" />
+                    <span className="text-zinc-300">Timebase</span>
+                    <span className="font-medium text-emerald-400">
                       {analysisResult.temporal_stability.status}
                     </span>
                   </div>
-                  <span className="text-slate-400 text-[11px]">
-                    Jitter:{" "}
-                    {(
-                      (analysisResult.temporal_stability.jitter_ratio ?? 0) * 100
-                    ).toFixed(2)}
-                    %
+                  <span className="font-mono text-zinc-400 text-[11px] tabular-nums">
+                    Jitter{" "}
+                    {((analysisResult.temporal_stability.jitter_ratio ?? 0) * 100).toFixed(2)}%
                   </span>
                 </div>
               )}
             </div>
           ) : (
-            <div className="p-8 bg-[#0D121A] border border-[rgba(255,255,255,0.08)] rounded flex flex-col items-center justify-center text-center text-slate-500 font-mono text-xs gap-2 min-h-[300px]">
-              <Film className="w-8 h-8 text-slate-600" />
-              <span>NO OFFLINE RUN EXECUTED</span>
-              <p className="text-[11px] text-slate-600 max-w-xs">
-                Adjust Target & Anchor ROIs on frame 0 and click "Run Offline Inspection Analysis" to process the entire video.
+            <div className="p-8 bg-[#111317] border border-white/[0.08] rounded-xl flex flex-col items-center justify-center text-center text-zinc-400 text-xs gap-2.5 min-h-[300px]">
+              <Film className="w-8 h-8 text-zinc-600" />
+              <span className="font-medium text-zinc-200 text-sm">
+                No offline run executed
+              </span>
+              <p className="text-xs text-zinc-500 max-w-xs leading-relaxed">
+                Adjust target &amp; anchor ROIs on frame 0 and click{" "}
+                <strong className="text-zinc-300">Run Offline Inspection Analysis</strong> to process the clip.
               </p>
             </div>
           )}

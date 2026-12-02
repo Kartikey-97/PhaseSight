@@ -45,6 +45,7 @@ All metrics below are directly measured on real open-access vibration benchmarks
 | **Exp 1C: Brito V3 Strict Physical-Rig LOOCV (`n=5` rigs/class, `TIER_3X`)** | `PhysicsRule`: `0.556` Inst-F1 (`0.618` ch F1) | `Baseline-Relative ΔOrder SoftVotingEnsemble` | **`1.000` Installation Macro-F1** (`0.855` channel Macro-F1) |
 | **Exp 2A: Zero-Shot Cross-Rig Transfer (`MAFAULDA -> Brito`, `TIER_2X`)** | `Standalone Ensemble`: `0.336` Macro-F1 | `Baseline-Relative ΔOrder SoftVotingEnsemble` | **`0.999` Macro-F1** (`+0.663` jump zero-shot; `Brito -> MAFAULDA: 0.774` Ensemble / `0.776` LGBM) |
 | **Exp 2B: OOD & ID Retention (`TIER_2X/3X/4X`)** | Always-emit classifier | Clipped `RobustScaler` + `kNN` + margin gate | **`99.6%` ID retention** (`100.0%` retained acc @ 2X); **`30.3% -> 38.6% -> 47.2%`** bearing OOD (`3.3%` looseness @ 2X) |
+| **Exp 2C: Cold 3rd Machine (`Qasim 2026`, `n=9,504`)** | `Standalone Ratio Rule`: `0.630` · `PhysicsRule`: `0.956` | **Frozen** `SoftVotingEnsemble` (`0` tuning) | **`0.963` (`TIER_2X`) / `0.983` (`3X`) / `0.987` (`4X`) Macro-F1**; **`1.000` run-level F1** across `600/900/1200 RPM` |
 | **Exp 3A: Real Optical Video Audit** (Kang 500 FPS + Portable MP4) | Un-gated forced prediction emitted `misalignment` on negative shifts | Pre-gates + positive-elevation + 2X check | **`9/9` `CONTAMINATED` rejected**, `portable/changed.mp4 -> misalignment (63.3%, 4.82 ms)`, `3000rpm-Unb3 Target_C -> unbalance (62.4%)` |
 
 ---
@@ -62,7 +63,7 @@ All metrics below are directly measured on real open-access vibration benchmarks
 - **Scientific Core (`phasesight/`):** Pure Python + NumPy + SciPy + OpenCV (`Guizar-Sicairos upsampled ZNCC`, Welch PSD, median/MAD z-score baselining, `phasesight/ml/features.py` & `inference.py`, SQLite + compressed `.npz` storage, 10-subcommand CLI).
 - **Training Pipeline (`tools/ml_audit/train_fault_ranker.py`, Google Colab Pro):** Deterministic shared feature extractor ingested full `MAFAULDA` (`50 kHz`) and `Brito V3` (`25 kHz` Mendeley `.npy` zip archives), exporting compressed `.joblib` + `model_card.json` under `models/`.
 - **Workstation & Mode-Shape Visualization (`phasesight/magnifier.py`, `backend/`, `frontend/`):** FastAPI REST + binary `<dIHHHHI` WebSocket server and Next.js 16 + Tailwind CSS Spectral Observatory UI with **1-Click Guided Screening Demos**, **Executive Verdict Hero Cards**, real-time HTML5 oscilloscope, SVG Welch spectrum, **2D `ΔX`/`ΔY` Rotor Orbit (`OrbitPlot`)**, strictly **quarantined AI-Guided Motion Magnification** (anchor-stabilized Laplacian-pyramid WebP loops), Model Card modal, printable light-theme reports, and optional local Ollama triage Q&A.
-- **DevOps & Verification:** Docker Compose (`Dockerfile.backend` + `Dockerfile.frontend`), Hugging Face Spaces + Vercel hosted demo deploy pack (`deploy/hf_space/`, `frontend/vercel.json`, `docs/HOSTED_DEMO_DEPLOY.md`), GitHub Actions CI (Python 3.12 & 3.13 + Node 20), and `170` automated `pytest` tests across 13 modules.
+- **DevOps & Verification:** Docker Compose (`Dockerfile.backend` + `Dockerfile.frontend`), Render Free (`Dockerfile.render`, `render.yaml`, `419.7 MB` peak RSS) + Hugging Face Spaces + Vercel hosted demo pack (`docs/HOSTED_DEMO_DEPLOY.md`), GitHub Actions CI (Python 3.12 & 3.13 + Node 20), and `171` automated `pytest` tests across 13 modules.
 
 ---
 
@@ -70,8 +71,8 @@ All metrics below are directly measured on real open-access vibration benchmarks
 
 PhaseSight originated as a deterministic optical displacement & Welch PSD screening toolkit for an earlier engineering round (Nov 2026). For **SLAY HACKS 2026 (Nov 29 – Dec 2, 2026)**, we built the entire AI diagnostics & visual mode-shape layer from the ground up:
 1. **Optical Physics Hardening (Exp 0A–0C):** Diagnosed 8-bit `cv2.phaseCorrelate` spurious `2X/3X` pixel-locking harmonics and replaced it with Guizar-Sicairos `upsampled_zncc`.
-2. **Transfer-Invariant ΔOrder ML (`phasesight/ml/`, Colab Pro):** Trained joint-tier `SoftVotingEnsemble` (`RBF-SVM` + `ShallowLightGBM`) across `MAFAULDA` + `Brito V3` (`0.999` cross-rig Macro-F1) with calibrated kNN OOD + physics pre-gates.
-3. **Quarantined Mode-Shape Visualizer & Flagship Workstation:** Engineered `phasesight/magnifier.py`, 1-Click Guided Demos (`misalignment_fault`, `camera_shake_refusal`, `industrial_rotor_1000`), Executive Verdict cards, and 2D rotor orbit plotting, verified by `170` automated `pytest` tests and Chromium E2E runs.
+2. **Transfer-Invariant ΔOrder ML (`phasesight/ml/`, Colab Pro + Cold Exp 2C):** Trained joint-tier `SoftVotingEnsemble` (`RBF-SVM` + `ShallowLightGBM`) across `MAFAULDA` + `Brito V3` (`0.999` cross-rig Macro-F1) and validated cold on `Qasim 2026` (`0.963` `TIER_2X` / `0.987` `TIER_4X` Macro-F1, `1.000` run-level F1, zero tuning).
+3. **Executive SaaS Workstation & Mode-Shape Visualizer:** Built `phasesight/magnifier.py`, 1-Click Guided Demos, clean Zinc/Sky executive SaaS UI (`Inter` + `JetBrains Mono`), 2D rotor orbit plotting, and Render Free + Vercel hosting (`171` `pytest` tests + Chromium E2E).
 
 ---
 
@@ -85,5 +86,4 @@ PhaseSight originated as a deterministic optical displacement & Welch PSD screen
 
 ## 7. What's Next
 
-- Run cold 3rd-machine external validation on Qasim & Almubarak (Sep 2026 cross-speed dataset, `25.6 kHz`, `600/900/1200 RPM`) alongside joint `MAFAULDA + Brito` `SoftVotingEnsemble` artifacts already shipped across `TIER_2X`/`TIER_3X`/`TIER_4X`.
-- Field validation pairing smartphone/machine-vision high-FPS video with a laser vibrometer on an active industrial pump train across deliberate imbalance and coupling misalignment trials.
+- Field validation pairing smartphone/machine-vision high-FPS video with a laser vibrometer on an active industrial pump train across deliberate imbalance, misalignment, and foundation looseness trials.
