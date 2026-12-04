@@ -304,4 +304,179 @@ export const api = {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(data),
     }),
+
+  // -------------------------------------------------------------------------
+  // PhaseSight V2 Multi-Sensor & Planar Calibration Endpoints (/api/...)
+  // -------------------------------------------------------------------------
+
+  calibrateIntrinsics: (data: {
+    calibration_id: string;
+    camera_id?: string;
+    asset_id?: string | null;
+    preset_id?: string | null;
+    upload_id?: string | null;
+    video_path?: string | null;
+    frame_paths?: string[] | null;
+    board_size?: [number, number];
+    square_size_mm: number;
+    max_views?: number;
+    min_valid_views?: number;
+    max_reprojection_rmse_px?: number;
+    fix_k3?: boolean;
+  }) =>
+    request<import("./types").IntrinsicsCalibrationResponseV2>(
+      "/api/calibrations/intrinsics",
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(data),
+      },
+    ),
+
+  calibratePlanar: (data: {
+    calibration_id: string;
+    asset_id?: string | null;
+    image_points_px: Array<[number, number]>;
+    world_points_mm: Array<[number, number]>;
+    intrinsics_id?: string | null;
+    max_reprojection_rmse_px?: number;
+    physical_scale_rel_unc?: number;
+    plane_label?: string;
+  }) =>
+    request<import("./types").PlanarCalibrationResponseV2>(
+      "/api/calibrations/planar",
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(data),
+      },
+    ),
+
+  listCalibrations: (assetId?: string | null) => {
+    const qs = assetId ? `?asset_id=${encodeURIComponent(assetId)}` : "";
+    return request<import("./types").StoredCalibrationV2[]>(
+      `/api/calibrations${qs}`,
+    );
+  },
+
+  getCalibration: (calibrationId: string) =>
+    request<import("./types").StoredCalibrationV2>(
+      `/api/calibrations/${encodeURIComponent(calibrationId)}`,
+    ),
+
+  previewMeshTexture: (data: {
+    preset_id?: string | null;
+    upload_id?: string | null;
+    video_path?: string | null;
+    image_base64?: string | null;
+    frame_index?: number;
+    sensors: Array<{
+      sensor_id: string;
+      bbox_xywh: [number, number, number, number];
+    }>;
+  }) =>
+    request<import("./types").TexturePreviewResponseV2>(
+      "/api/mesh/preview-texture",
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(data),
+      },
+    ),
+
+  runMeshInspection: (data: {
+    run_id?: string | null;
+    asset_id?: string | null;
+    preset_id?: string | null;
+    upload_id?: string | null;
+    video_path?: string | null;
+    sensors: import("./types").VirtualSensorSpecV2[];
+    calibration_id?: string | null;
+    calibration?: import("./types").CameraCalibrationV2 | null;
+    spatial_baseline_id?: string | null;
+    nominal_rpm?: number | null;
+    fps_override?: number | null;
+    nperseg?: number;
+    shutter_mode?: import("./types").ShutterModeV2;
+    exposure_us?: number | null;
+    row_readout_us?: number | null;
+    ods_frequencies_hz?: number[] | null;
+    auto_expand_subset?: boolean;
+    min_zncc?: number;
+    min_valid_frame_fraction?: number;
+    sensor_groups?: Record<string, string> | null;
+    force_evaluate?: boolean;
+  }) =>
+    request<import("./types").StoredMeshRunV2>("/api/runs/mesh", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(data),
+    }),
+
+  listMeshRuns: (params?: { asset_id?: string | null; limit?: number }) => {
+    const query = new URLSearchParams();
+    if (params?.asset_id) query.set("asset_id", params.asset_id);
+    if (params?.limit) query.set("limit", String(params.limit));
+    const qs = query.toString() ? `?${query.toString()}` : "";
+    return request<import("./types").StoredMeshRunV2[]>(`/api/runs/mesh${qs}`);
+  },
+
+  getMeshRun: (runId: string) =>
+    request<import("./types").StoredMeshRunV2>(
+      `/api/runs/mesh/${encodeURIComponent(runId)}`,
+    ),
+
+  getMeshOds: (
+    runId: string,
+    params?: {
+      freq_hz?: number | null;
+      reference_sensor_id?: string | null;
+      min_coherence?: number;
+    },
+  ) => {
+    const query = new URLSearchParams();
+    if (params?.freq_hz != null) query.set("freq_hz", String(params.freq_hz));
+    if (params?.reference_sensor_id) {
+      query.set("reference_sensor_id", params.reference_sensor_id);
+    }
+    if (params?.min_coherence != null) {
+      query.set("min_coherence", String(params.min_coherence));
+    }
+    const qs = query.toString() ? `?${query.toString()}` : "";
+    return request<import("./types").OdsQueryResponseV2>(
+      `/api/runs/mesh/${encodeURIComponent(runId)}/ods${qs}`,
+    );
+  },
+
+  createSpatialBaseline: (data: {
+    baseline_id?: string | null;
+    asset_id: string;
+    sensor_ids?: string[] | null;
+    reference_ods_by_freq?: Record<string, import("./types").OdsResultV2> | null;
+    run_id?: string | null;
+    mac_alert_threshold?: number;
+    amp_ratio_alert_threshold?: number;
+    notes?: string;
+  }) =>
+    request<import("./types").StoredSpatialBaselineV2>("/api/baselines/spatial", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(data),
+    }),
+
+  listSpatialBaselines: (assetId?: string | null) => {
+    const qs = assetId ? `?asset_id=${encodeURIComponent(assetId)}` : "";
+    return request<import("./types").StoredSpatialBaselineV2[]>(
+      `/api/baselines/spatial${qs}`,
+    );
+  },
 };
+
+export {
+  buildFocusedChannelTelemetry,
+  connectMeshProgressSocket,
+  downloadMeshAuditBundle,
+  fetchMeshDisplacementsFromBundle,
+  previewMeshTextureWithFile,
+  computeWelchSpectralMetrics,
+} from "./meshBundle";

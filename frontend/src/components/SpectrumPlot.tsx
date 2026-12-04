@@ -16,6 +16,9 @@ interface SpectrumPlotProps {
   overlayPsd?: number[];
   overlayLabel?: string;
   height?: number;
+  selectedFreqHz?: number | null;
+  onFrequencySelect?: (freqHz: number) => void;
+  clickablePeaks?: Array<{ freqHz: number; label: string }>;
 }
 
 export const SpectrumPlot: React.FC<SpectrumPlotProps> = ({
@@ -30,6 +33,9 @@ export const SpectrumPlot: React.FC<SpectrumPlotProps> = ({
   overlayPsd,
   overlayLabel,
   height = 240,
+  selectedFreqHz = null,
+  onFrequencySelect,
+  clickablePeaks,
 }) => {
   const effectiveBaselineFreqX = baselineFreqHz ?? baselineFreqX ?? null;
   const [useLogScale, setUseLogScale] = useState<boolean>(true);
@@ -646,6 +652,34 @@ export const SpectrumPlot: React.FC<SpectrumPlotProps> = ({
               </g>
             )}
 
+          {/* Selected ODS Query Marker */}
+          {selectedFreqHz != null &&
+            selectedFreqHz > 0 &&
+            nyquistHz != null &&
+            selectedFreqHz <= nyquistHz && (
+              <g data-testid="spectrum-selected-freq-marker">
+                <line
+                  x1={scaleX(selectedFreqHz)}
+                  y1={padding.top}
+                  x2={scaleX(selectedFreqHz)}
+                  y2={padding.top + innerH}
+                  stroke="#fb7185"
+                  strokeWidth="1.5"
+                  strokeDasharray="4 2"
+                />
+                <text
+                  x={Math.min(padding.left + innerW - 60, scaleX(selectedFreqHz) + 4)}
+                  y={padding.top + innerH - 22}
+                  fill="#fda4af"
+                  fontSize="8.5"
+                  fontWeight="bold"
+                  fontFamily="var(--font-mono)"
+                >
+                  ODS {selectedFreqHz.toFixed(2)} Hz
+                </text>
+              </g>
+            )}
+
           {/* Hover Crosshair */}
           {hoverCoord && (
             <g>
@@ -666,6 +700,33 @@ export const SpectrumPlot: React.FC<SpectrumPlotProps> = ({
                 strokeWidth="1.5"
               />
             </g>
+          )}
+
+          {/* Optional Click Layer for ODS Frequency Selection */}
+          {onFrequencySelect && nyquistHz != null && nyquistHz > 0 && (
+            <rect
+              data-testid="spectrum-click-layer"
+              x={padding.left}
+              y={padding.top}
+              width={innerW}
+              height={innerH}
+              fill="transparent"
+              className="cursor-pointer"
+              onClick={(e) => {
+                if (hoverCoord && hoverCoord.freq > 0) {
+                  onFrequencySelect(hoverCoord.freq);
+                  return;
+                }
+                const rect = e.currentTarget.getBoundingClientRect();
+                if (rect.width > 0) {
+                  const frac = Math.max(
+                    0.02,
+                    Math.min(0.98, (e.clientX - rect.left) / rect.width),
+                  );
+                  onFrequencySelect(frac * nyquistHz);
+                }
+              }}
+            />
           )}
         </svg>
 
@@ -707,6 +768,32 @@ export const SpectrumPlot: React.FC<SpectrumPlotProps> = ({
           <span>Usable 0.5–{usableMaxHz != null ? `${usableMaxHz.toFixed(1)} Hz` : "--"}</span>
         </div>
       </div>
+
+      {/* Accessible Clickable Peak Pills for ODS Query */}
+      {onFrequencySelect && clickablePeaks && clickablePeaks.length > 0 && (
+        <div className="flex flex-wrap items-center gap-1.5 text-[10px] font-mono">
+          <span className="text-zinc-400">Select ODS Peak:</span>
+          {clickablePeaks.map((pk, idx) => {
+            const active =
+              selectedFreqHz != null && Math.abs(selectedFreqHz - pk.freqHz) < 0.05;
+            return (
+              <button
+                key={`${pk.label}-${idx}`}
+                type="button"
+                data-testid={`spectrum-peak-btn-${idx}`}
+                onClick={() => onFrequencySelect(pk.freqHz)}
+                className={`px-2 py-0.5 rounded border cursor-pointer transition ${
+                  active
+                    ? "bg-rose-500/20 border-rose-400 text-rose-200"
+                    : "bg-[#161920] border-white/[0.1] text-zinc-300 hover:border-sky-400/50 hover:text-white"
+                }`}
+              >
+                {pk.label} ({pk.freqHz.toFixed(2)} Hz)
+              </button>
+            );
+          })}
+        </div>
+      )}
     </div>
   );
 };

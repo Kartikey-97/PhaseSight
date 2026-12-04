@@ -366,3 +366,299 @@ export interface HealthStatus {
   architecture?: string;
   hosted_demo_mode?: boolean;
 }
+
+// ---------------------------------------------------------------------------
+// PhaseSight V2 Types (Virtual Sensor Mesh, Planar Calibration, ODS, Diagnostics)
+// ---------------------------------------------------------------------------
+
+export type ShutterModeV2 = "GLOBAL" | "ROLLING" | "UNKNOWN";
+
+export interface AcquisitionMetadataV2 {
+  camera_id: string;
+  width: number;
+  height: number;
+  nominal_fps: number;
+  measured_fps: number;
+  timestamp_jitter_ratio: number;
+  dropped_frame_fraction: number;
+  shutter_mode: ShutterModeV2;
+  exposure_us?: number | null;
+  row_readout_us?: number | null;
+}
+
+export type CalibrationLevelV2 = "PIXEL_ONLY" | "SCALAR_LEGACY" | "PLANAR_CALIBRATED";
+
+export interface CameraCalibrationV2 {
+  calibration_id: string;
+  level: CalibrationLevelV2;
+  camera_matrix_k?: number[][] | null;
+  dist_coeffs?: number[] | null;
+  homography_px_to_mm?: number[][] | null;
+  scalar_mm_per_px?: number | null;
+  reprojection_rmse_px?: number | null;
+  physical_scale_rel_unc: number;
+  plane_label: string;
+}
+
+export interface StoredCalibrationV2 {
+  calibration_id: string;
+  asset_id: string | null;
+  level: CalibrationLevelV2;
+  calibration: CameraCalibrationV2;
+  created_at: string;
+}
+
+export interface PlanarCalibrationResponseV2 {
+  calibration: CameraCalibrationV2;
+  sample_jacobian_mm_per_px: number[][];
+  sample_scale_mm_per_px: number;
+  stored: StoredCalibrationV2;
+}
+
+export interface IntrinsicsCalibrationResponseV2 {
+  calibration: CameraCalibrationV2;
+  reprojection_rmse_px: number | null;
+  stored: StoredCalibrationV2;
+}
+
+export type SensorRoleV2 = "TARGET" | "STATIC_ANCHOR";
+export type TrackerAlgoV2 = "AUTO" | "ICGN_2D" | "DIRECTIONAL_1D" | "UPSAMPLED_ZNCC" | "PYRLK";
+export type DofModeV2 = "2D_FULL" | "1D_DIRECTIONAL" | "REJECTED";
+export type PlaneRelationV2 = "COPLANAR_VERIFIED" | "OFF_PLANE_KNOWN_DEPTH" | "UNKNOWN_DEPTH";
+
+export interface VirtualSensorSpecV2 {
+  sensor_id: string;
+  label: string;
+  role: SensorRoleV2;
+  asset_id: string;
+  bbox_xywh: [number, number, number, number];
+  ref_center_px: [number, number];
+  tracker_algo: TrackerAlgoV2;
+  dof_mode: DofModeV2;
+  valid_axis_unit?: [number, number] | null;
+  plane_relation: PlaneRelationV2;
+  depth_ratio_za_over_zt?: number | null;
+  physical_pos_mm?: [number, number] | null;
+  local_jacobian_mm_per_px?: number[][] | null;
+}
+
+export type TextureClassificationV2 =
+  | "ICGN_2D"
+  | "DIRECTIONAL_1D"
+  | "REJECTED_LOW_TEXTURE"
+  | "REJECTED_SATURATED";
+
+export interface TexturePreviewItemV2 {
+  sensor_id: string;
+  bbox_xywh: [number, number, number, number];
+  classification: TextureClassificationV2;
+  dof_mode: DofModeV2;
+  lambda_1: number;
+  lambda_2: number;
+  kappa: number;
+  sssig: number;
+  saturation_fraction: number;
+  e1: [number, number] | null;
+  e2: [number, number] | null;
+  unobservable_axis_reason: string | null;
+  tau_1d: number;
+  tau_2d: number;
+}
+
+export interface TexturePreviewResponseV2 {
+  frame_width: number;
+  frame_height: number;
+  sensors: TexturePreviewItemV2[];
+}
+
+export type CalibrationStateV2 = "CALIBRATED_PLANAR" | "CALIBRATED_SCALAR_LEGACY" | "PIXEL_ONLY";
+export type ValidityStateV2 = "VALID" | "DEGRADED" | "REJECTED";
+export type UncertaintyStateV2 =
+  | "EMPIRICALLY_VALIDATED"
+  | "MODEL_ESTIMATED_UNVALIDATED"
+  | "INSUFFICIENT_EVIDENCE";
+
+export interface FrequencyEnvelopeV2 {
+  f_min_hz: number;
+  f_max_hz: number;
+  nyquist_hz: number;
+  limiting_factor: "NYQUIST_GUARD" | "EXPOSURE_SINC" | "JITTER" | "ROLLING_SHUTTER_PHASE";
+  phase_f_max_hz: number | null;
+  exposure_attenuation_quantified: boolean;
+}
+
+export interface UncertaintyBudgetV2 {
+  u_tracking_px: number;
+  u_ego_residual_px: number;
+  u_parallax_px: number;
+  u_calibration_rel: number;
+  u_combined_disp_mm: number | null;
+  u_expanded_95_disp_mm: number | null;
+  k_factor: number;
+  dof_effective: number;
+}
+
+export interface MeasurementValidityV2 {
+  calibration_state: CalibrationStateV2;
+  validity_state: ValidityStateV2;
+  uncertainty_state: UncertaintyStateV2;
+  frequency_envelope: FrequencyEnvelopeV2;
+  permitted_analyses: string[];
+  reasons: string[];
+}
+
+export interface OdsResultV2 {
+  frequency_hz: number;
+  order_multiple: number | null;
+  reference_sensor_id: string;
+  sensor_ids: string[];
+  amplitudes: number[];
+  phases_deg: number[];
+  phase_unc_deg: (number | null)[];
+  coherences: number[];
+  valid_mask: boolean[];
+  baseline_mac: number | null;
+  amplitude_ratio_vs_baseline: number | null;
+}
+
+export interface OdsQueryResponseV2 {
+  run_id: string;
+  ods: OdsResultV2;
+  coherence_matrix: number[][];
+  df_hz: number;
+  enbw_hz: number;
+  n_segments_eff: number;
+  validity_state: ValidityStateV2 | null;
+}
+
+export interface PhysicalEvidenceItemV2 {
+  indicator_name: string;
+  value: number | null;
+  uncertainty: number | null;
+  unit: string;
+  interpretation: string;
+  supports: string[];
+  contradicts: string[];
+}
+
+export interface FaultHypothesisV2 {
+  hypothesis_id: string;
+  label: string;
+  confidence_tier: "LOW" | "MODERATE" | "HIGH";
+  supporting_evidence: string[];
+  contradicting_evidence: string[];
+  required_verification: string;
+}
+
+export interface SpatialPhysicsReportV2 {
+  status:
+    | "EVIDENCE_AVAILABLE"
+    | "HEALTHY_CONSISTENT"
+    | "INSUFFICIENT_MEASUREMENT_VALIDITY"
+    | "SINGLE_CHANNEL_LIMITED";
+  indicators: PhysicalEvidenceItemV2[];
+  hypotheses: FaultHypothesisV2[];
+  caveats: string[];
+}
+
+export interface TwoLayerDiagnosticResultV2 {
+  layer1_physics: SpatialPhysicsReportV2;
+  layer2_ml: (DiagnosticResult & {
+    provenance_tag?: string;
+    primary_sensor_id?: string | null;
+  }) | null;
+  validity_summary: MeasurementValidityV2 | Record<string, unknown>;
+}
+
+export interface SensorAxisSummaryV2 {
+  dominant_frequency_hz: number | null;
+  rms_displacement_px: number;
+  peak_to_median_db: number | null;
+  signal_quality: string;
+  rms_displacement_mm?: number;
+  rms_displacement_um?: number;
+}
+
+export interface MeshSensorSummaryEntryV2 {
+  spec: VirtualSensorSpecV2;
+  texture_score: TexturePreviewItemV2;
+  unobservable_axis_reason: string | null;
+  valid_frame_fraction: number;
+  max_invalid_gap_frames: number;
+  mean_valid_zncc: number;
+  contaminated_anchor: boolean;
+  spectrum_status: string;
+  x_axis: SensorAxisSummaryV2 | null;
+  y_axis: SensorAxisSummaryV2 | null;
+}
+
+export interface MeshRunSummaryV2 {
+  video?: string;
+  fps_used: number;
+  frames_analysed: number;
+  duration_s: number;
+  timestamp_source?: string;
+  acquisition_metadata: AcquisitionMetadataV2;
+  frequency_envelope: FrequencyEnvelopeV2;
+  temporal_stability: Record<string, unknown>;
+  calibration: CameraCalibrationV2 | null;
+  ego_motion: Record<string, unknown>;
+  measurement_validity: MeasurementValidityV2;
+  uncertainty_budgets: Record<string, UncertaintyBudgetV2>;
+  metrology_summary: Record<string, unknown>;
+  ods_units: "mm" | "px" | null;
+  ods_results: OdsResultV2[];
+  csd_summary: {
+    sensor_ids: string[];
+    df_hz: number;
+    enbw_hz: number;
+    n_segments_eff: number;
+    channel_valid: boolean[];
+  } | null;
+  target_sensor_ids: string[];
+  sensors: MeshSensorSummaryEntryV2[];
+}
+
+export interface StoredMeshRunV2 {
+  run_id: string;
+  asset_id: string | null;
+  calibration_id: string | null;
+  spatial_baseline_id: string | null;
+  schema_version: string;
+  timestamp: string;
+  video_path: string;
+  sensor_count: number;
+  validity: MeasurementValidityV2;
+  ods_results: OdsResultV2[];
+  diagnostics_v2: TwoLayerDiagnosticResultV2 | null;
+  summary: MeshRunSummaryV2;
+  npz_rel_path: string | null;
+}
+
+export interface SpatialBaselineV2 {
+  baseline_id: string;
+  asset_id: string;
+  sensor_ids: string[];
+  sensor_layout_hash: string;
+  reference_ods_by_freq: Record<string, OdsResultV2>;
+  mac_alert_threshold: number;
+  amp_ratio_alert_threshold: number;
+  notes: string;
+  created_at: string;
+}
+
+export interface StoredSpatialBaselineV2 {
+  baseline_id: string;
+  asset_id: string;
+  sensor_layout_hash: string;
+  spatial_baseline: SpatialBaselineV2;
+  created_at: string;
+}
+
+export interface MeshProgressEventV2 {
+  run_id: string;
+  stage: string;
+  frame_idx: number;
+  total_frames: number;
+  eta_s: number | null;
+}

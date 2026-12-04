@@ -7,6 +7,7 @@ import { openPrintableInspectionReport } from "@/lib/printReport";
 import { OscilloscopeCanvas } from "./OscilloscopeCanvas";
 import { SpectrumPlot } from "./SpectrumPlot";
 import { DiagnosticPanel, type ReferenceRunOption } from "./DiagnosticPanel";
+import { V2MeshHistorySection } from "./V2MeshHistorySection";
 import {
   Layers,
   Plus,
@@ -968,6 +969,19 @@ export const AssetsHistoryView: React.FC<AssetsHistoryViewProps> = ({
           </details>
         </div>
       )}
+
+      {/* V2 Virtual Sensor Mesh History & Audit Bundles */}
+      <V2MeshHistorySection
+        assetId={selectedAssetId || null}
+        assetName={currentAsset?.name || null}
+        nominalRpm={
+          currentAsset?.nominal_speed_rpm ??
+          currentAsset?.nominal_rpm ??
+          activeAsset?.nominal_speed_rpm ??
+          activeAsset?.nominal_rpm ??
+          null
+        }
+      />
 
       {/* Create Machine Asset Modal */}
       {showCreateModal && (
