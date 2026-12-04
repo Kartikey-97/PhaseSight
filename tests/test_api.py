@@ -734,3 +734,135 @@ def test_rtsp_stream_snapshot_and_session_lifecycle(client: TestClient):
     assert stop_data["run_id"] is not None
     assert stop_data["report"]["timebase_source"] == "rtsp_arrival_clock"
 
+
+def test_v2_calibration_mesh_ods_baseline_and_bundle_e2e(client: TestClient, tmp_path: Path):
+    """End-to-end V2 FastAPI workflow: planar cal (incl. 422), texture preview, mesh run, ODS query, spatial baseline, and ZIP bundle."""
+    import io
+    import zipfile
+    from phasesight.synthetic import generate_multipoint_ods_video
+
+    # 1. Register V1 asset to anchor V2 spatial baselines & mesh runs
+    asset_resp = client.post(
+        "/api/v1/assets",
+        json={
+            "name": "V2 Multi-Sensor Pump",
+            "nominal_speed_rpm": 510.0,
+            "target_roi": {"x": 80, "y": 120, "width": 41, "height": 41},
+            "anchor_roi": {"x": 280, "y": 240, "width": 41, "height": 41},
+            "expected_fps": 60.0,
+            "asset_id": "ast_v2_pump",
+        },
+    )
+    assert asset_resp.status_code == 201
+
+    # 2. Planar calibration: collinear points must return 422; non-collinear succeeds & persists
+    bad_cal = client.post(
+        "/api/calibrations/planar",
+        json={
+            "calibration_id": "cal_bad_collinear",
+            "asset_id": "ast_v2_pump",
+            "image_points_px": [[100.0, 100.0], [200.0, 100.0], [300.0, 100.0], [400.0, 100.0]],
+            "world_points_mm": [[0.0, 0.0], [50.0, 0.0], [50.0, 50.0], [0.0, 50.0]],
+        },
+    )
+    assert bad_cal.status_code == 422
+
+    good_cal = client.post(
+        "/api/calibrations/planar",
+        json={
+            "calibration_id": "cal_v2_planar",
+            "asset_id": "ast_v2_pump",
+            "image_points_px": [[40.0, 40.0], [600.0, 40.0], [600.0, 320.0], [40.0, 320.0]],
+            "world_points_mm": [[10.0, 10.0], [150.0, 10.0], [150.0, 80.0], [10.0, 80.0]],
+        },
+    )
+    assert good_cal.status_code == 200
+    cal_payload = good_cal.json()
+    assert cal_payload["calibration"]["level"] == "PLANAR_CALIBRATED"
+    assert cal_payload["sample_scale_mm_per_px"] == pytest.approx(0.25, rel=1e-2)
+    assert client.get("/api/calibrations/cal_v2_planar").status_code == 200
+    assert len(client.get("/api/calibrations").json()) == 1
+
+    # 3. Synthesize a 4-target + 1-anchor MP4 video long enough for n_segments_eff >= 4 Welch averages
+    mp4_path = tmp_path / "api_v2_mesh.mp4"
+    scene = generate_multipoint_ods_video(
+        mode_weights=(1.0, 0.4, -0.4, -1.0),
+        fps=60.0,
+        duration_s=2.5,
+        frequency_hz=8.5,
+        base_amplitude_px=0.5,
+        include_static_anchor=True,
+        output_path=mp4_path,
+    )
+
+    # 4. Structure-tensor texture preview before running tracking
+    preview_resp = client.post(
+        "/api/mesh/preview-texture",
+        json={
+            "video_path": str(mp4_path),
+            "sensors": [
+                {"sensor_id": sp.sensor_id, "bbox_xywh": list(sp.bbox_xywh)}
+                for sp in scene.sensors
+            ],
+        },
+    )
+    assert preview_resp.status_code == 200
+    prev_data = preview_resp.json()
+    assert len(prev_data["sensors"]) == len(scene.sensors)
+    assert prev_data["sensors"][0]["classification"] == "ICGN_2D"
+
+    # 5. Execute V2 streaming mesh analysis + Layer 1/2 diagnostics
+    run_resp = client.post(
+        "/api/runs/mesh",
+        json={
+            "asset_id": "ast_v2_pump",
+            "video_path": str(mp4_path),
+            "sensors": [sp.to_dict() for sp in scene.sensors],
+            "calibration_id": "cal_v2_planar",
+            "nominal_rpm": 510.0,
+            "fps_override": 60.0,
+            "nperseg": 32,
+            "shutter_mode": "GLOBAL",
+            "exposure_us": 500.0,
+            "ods_frequencies_hz": [8.5],
+        },
+    )
+    assert run_resp.status_code == 200
+    run_data = run_resp.json()
+    run_id = run_data["run_id"]
+    assert run_data["validity"]["validity_state"] == "VALID"
+    assert len(run_data["ods_results"]) == 1
+    assert run_data["diagnostics_v2"]["layer1_physics"]["status"] in (
+        "EVIDENCE_AVAILABLE",
+        "HEALTHY_CONSISTENT",
+    )
+    assert client.get(f"/api/runs/mesh/{run_id}").status_code == 200
+    assert len(client.get("/api/runs/mesh").json()) == 1
+
+    # 6. Register healthy SpatialBaseline from run_id and re-query cursor ODS
+    sb_resp = client.post(
+        "/api/baselines/spatial",
+        json={
+            "baseline_id": "sb_v2_api",
+            "asset_id": "ast_v2_pump",
+            "run_id": run_id,
+        },
+    )
+    assert sb_resp.status_code == 200
+    assert len(client.get("/api/baselines/spatial").json()) == 1
+
+    ods_resp = client.get(f"/api/runs/mesh/{run_id}/ods?freq_hz=8.5")
+    assert ods_resp.status_code == 200
+    ods_q = ods_resp.json()
+    assert ods_q["validity_state"] == "VALID"
+    assert len(ods_q["coherence_matrix"]) == 4
+
+    # 7. Export standalone reproducible audit bundle ZIP
+    zip_resp = client.get(f"/api/runs/mesh/{run_id}/export-bundle")
+    assert zip_resp.status_code == 200
+    assert "application/zip" in zip_resp.headers["content-type"]
+    with zipfile.ZipFile(io.BytesIO(zip_resp.content), "r") as zf:
+        assert {"manifest.json", "displacements.csv"}.issubset(set(zf.namelist()))
+        manifest = json.loads(zf.read("manifest.json").decode("utf-8"))
+        assert manifest["run_id"] == run_id
+

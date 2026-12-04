@@ -4,7 +4,8 @@ import csv
 import json
 from dataclasses import asdict, replace
 from pathlib import Path
-from typing import Any, Literal, Mapping, Sequence
+import time
+from typing import Any, Callable, Literal, Mapping, Sequence
 
 import cv2
 import matplotlib
@@ -383,6 +384,7 @@ def analyse_video_mesh(
     ods_frequencies_hz: Sequence[float] | None = None,
     baseline_ods_by_freq: Mapping[float, OdsResult] | None = None,
     analysis_axis: Literal["dominant", "x", "y"] = "dominant",
+    progress_callback: Callable[[str, int, int, float | None], None] | None = None,
 ) -> dict[str, Any]:
     """Stream video frame-by-frame to track M independent virtual sensors simultaneously."""
     from .capture import (
@@ -449,6 +451,10 @@ def analyse_video_mesh(
     backend_pts_reliable = initial_pts_ok and not is_override
     prev_t = 0.0
     index = 1
+    total_est = max(1, int(round(cap.get(cv2.CAP_PROP_FRAME_COUNT) or 0)))
+    stream_t0 = time.perf_counter()
+    if progress_callback is not None:
+        progress_callback("tracking", 1, total_est, None)
     try:
         while True:
             ok, frame = cap.read()
@@ -469,6 +475,11 @@ def analyse_video_mesh(
             prev_t = t_s
             mesh.process_frame(frame, t_s)
             index += 1
+            if progress_callback is not None and (index % 15 == 0 or index == total_est):
+                elapsed = max(time.perf_counter() - stream_t0, 1e-6)
+                rem = max(0, total_est - index)
+                eta = (rem * elapsed / float(index)) if total_est > index else 0.0
+                progress_callback("tracking", index, max(total_est, index), eta)
     finally:
         cap.release()
 

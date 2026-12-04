@@ -1,0 +1,435 @@
+"""PhaseSight V2 virtual sensor mesh preview, batch execution, ODS query, spatial baselines, and audit bundles."""
+
+from __future__ import annotations
+
+import base64
+from pathlib import Path
+from typing import Any
+import uuid
+
+import cv2
+import numpy as np
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from fastapi.responses import StreamingResponse
+
+from backend.deps import get_manager, get_storage
+from backend.manager import MonitoringManager
+from backend.presets import resolve_video_path
+from backend.schemas import (
+    MeshRunRequest,
+    MeshTexturePreviewRequest,
+    SpatialBaselineCreateRequest,
+    sanitize_json,
+)
+from backend.ws import publish_mesh_progress
+from phasesight.baseline import SpatialBaseline
+from phasesight.diagnostics import run_two_layer_diagnostics
+from phasesight.metrology.validity import MeasurementValidity
+from phasesight.modal import extract_ods
+from phasesight.storage import StorageManager, csd_from_mesh_arrays, mesh_arrays_from_result
+from phasesight.video import analyse_video_mesh
+from phasesight.virtual_sensors import (
+    CameraCalibration,
+    OdsResult,
+    VirtualSensorSpec,
+    score_patch_texture,
+)
+
+router = APIRouter(tags=["mesh"])
+
+
+def _resolve_mesh_video_source(
+    preset_id: str | None,
+    upload_id: str | None,
+    video_path: str | None,
+    uploads_dir: Path,
+) -> Path:
+    if video_path:
+        p = Path(video_path)
+        if not p.is_file():
+            raise HTTPException(status_code=400, detail=f"Video file not found: {video_path}")
+        return p.resolve()
+    try:
+        return resolve_video_path(preset_id, upload_id, uploads_dir)
+    except FileNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+def _load_frame_from_request(req: MeshTexturePreviewRequest, uploads_dir: Path) -> np.ndarray:
+    if req.image_base64:
+        raw_b64 = req.image_base64.split(",")[-1]
+        try:
+            buf = np.frombuffer(base64.b64decode(raw_b64), dtype=np.uint8)
+        except Exception as exc:
+            raise HTTPException(status_code=400, detail=f"Invalid base64 image: {exc}")
+        img = cv2.imdecode(buf, cv2.IMREAD_GRAYSCALE)
+        if img is None:
+            raise HTTPException(status_code=400, detail="Could not decode base64 image")
+        return img
+
+    v_path = _resolve_mesh_video_source(req.preset_id, req.upload_id, req.video_path, uploads_dir)
+    cap = cv2.VideoCapture(str(v_path))
+    if not cap.isOpened():
+        raise HTTPException(status_code=400, detail=f"Could not open video: {v_path}")
+    try:
+        if req.frame_index > 0:
+            cap.set(cv2.CAP_PROP_POS_FRAMES, float(req.frame_index))
+        ok, frame = cap.read()
+        if not ok or frame is None:
+            raise HTTPException(status_code=400, detail=f"Could not read frame {req.frame_index}")
+        return cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY) if frame.ndim == 3 else frame
+    finally:
+        cap.release()
+
+
+@router.post("/mesh/preview-texture")
+async def preview_mesh_texture(
+    request: Request,
+    manager: MonitoringManager = Depends(get_manager),
+) -> dict[str, Any]:
+    """Evaluate 2x2 structure tensor (ICGN_2D / DIRECTIONAL_1D / REJECTED) on candidate sensor ROIs."""
+    content_type = request.headers.get("content-type", "")
+    uploaded_bytes: bytes | None = None
+    if "application/json" in content_type or not content_type:
+        body = await request.json()
+        parsed = MeshTexturePreviewRequest.model_validate(body)
+    else:
+        import json as _json
+
+        form = await request.form()
+        raw_sensors = form.get("sensors")
+        if isinstance(raw_sensors, str):
+            sensors_payload = _json.loads(raw_sensors)
+        else:
+            sensors_payload = []
+        raw_file = form.get("file")
+        if raw_file is not None and hasattr(raw_file, "read"):
+            uploaded_bytes = await raw_file.read()
+        parsed = MeshTexturePreviewRequest(
+            preset_id=str(form["preset_id"]) if form.get("preset_id") else None,
+            upload_id=str(form["upload_id"]) if form.get("upload_id") else None,
+            video_path=str(form["video_path"]) if form.get("video_path") else None,
+            image_base64=str(form["image_base64"]) if form.get("image_base64") else None,
+            frame_index=int(form.get("frame_index") or 0),
+            sensors=sensors_payload,
+        )
+
+    if uploaded_bytes is not None:
+        arr = np.frombuffer(uploaded_bytes, dtype=np.uint8)
+        gray = cv2.imdecode(arr, cv2.IMREAD_GRAYSCALE)
+        if gray is None:
+            raise HTTPException(status_code=400, detail="Could not decode uploaded image")
+    else:
+        gray = _load_frame_from_request(parsed, manager.uploads_dir)
+    h_img, w_img = gray.shape[:2]
+
+    results: list[dict[str, Any]] = []
+    for cand in parsed.sensors:
+        x, y, w, h = cand.bbox_xywh
+        if x < 0 or y < 0 or x + w > w_img or y + h > h_img or w < 5 or h < 5:
+            raise HTTPException(
+                status_code=422,
+                detail=f"Candidate sensor '{cand.sensor_id}' bbox {cand.bbox_xywh} is out of bounds ({w_img}x{h_img})",
+            )
+        patch = gray[y : y + h, x : x + w]
+        score = score_patch_texture(patch)
+        results.append(
+            {
+                "sensor_id": cand.sensor_id,
+                "bbox_xywh": [x, y, w, h],
+                **score.to_dict(),
+            }
+        )
+
+    return sanitize_json({"frame_width": int(w_img), "frame_height": int(h_img), "sensors": results})
+
+
+@router.post("/runs/mesh")
+def run_mesh_analysis(
+    request: MeshRunRequest,
+    storage: StorageManager = Depends(get_storage),
+    manager: MonitoringManager = Depends(get_manager),
+) -> dict[str, Any]:
+    """Execute streaming V2 multi-sensor mesh analysis + two-layer diagnostics and persist to V2 DB + NPZ."""
+    if request.asset_id and storage.get_asset(request.asset_id) is None:
+        raise HTTPException(status_code=404, detail=f"Asset '{request.asset_id}' not found")
+
+    v_path = _resolve_mesh_video_source(
+        request.preset_id, request.upload_id, request.video_path, manager.uploads_dir
+    )
+    run_id = request.run_id or f"mesh_{uuid.uuid4().hex[:10]}"
+
+    cal: CameraCalibration | None = None
+    cal_id = request.calibration_id
+    if request.calibration is not None:
+        cal = CameraCalibration.from_dict(request.calibration.model_dump())
+        cal_id = cal.calibration_id
+        if storage.get_calibration(cal.calibration_id) is None:
+            storage.save_calibration(cal, asset_id=request.asset_id)
+    elif request.calibration_id:
+        rec = storage.get_calibration(request.calibration_id)
+        if rec is None:
+            raise HTTPException(
+                status_code=404, detail=f"Calibration '{request.calibration_id}' not found"
+            )
+        cal = rec.calibration
+
+    spatial_baseline: SpatialBaseline | None = None
+    if request.spatial_baseline_id:
+        sb_rec = storage.get_spatial_baseline(request.spatial_baseline_id)
+        if sb_rec is None:
+            raise HTTPException(
+                status_code=404,
+                detail=f"SpatialBaseline '{request.spatial_baseline_id}' not found",
+            )
+        spatial_baseline = sb_rec.spatial_baseline
+
+    try:
+        sensors = [VirtualSensorSpec.from_dict(s.model_dump()) for s in request.sensors]
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc))
+
+    nominal_rpm = request.nominal_rpm
+    if nominal_rpm is None and request.asset_id:
+        asset = storage.get_asset(request.asset_id)
+        if asset is not None:
+            nominal_rpm = asset.nominal_speed_rpm
+
+    def _progress_cb(stage: str, frame_idx: int, total_frames: int, eta_s: float | None) -> None:
+        publish_mesh_progress(run_id, stage, frame_idx, total_frames, eta_s)
+
+    try:
+        mesh_res = analyse_video_mesh(
+            v_path,
+            sensors,
+            fps_override=request.fps_override,
+            nperseg=request.nperseg,
+            auto_expand_subset=request.auto_expand_subset,
+            min_zncc=request.min_zncc,
+            min_valid_frame_fraction=request.min_valid_frame_fraction,
+            shutter_mode=request.shutter_mode,
+            exposure_us=request.exposure_us,
+            row_readout_us=request.row_readout_us,
+            calibration=cal,
+            ods_frequencies_hz=request.ods_frequencies_hz,
+            progress_callback=_progress_cb,
+        )
+    except Exception as exc:
+        publish_mesh_progress(run_id, "failed", 0, 0, None)
+        raise HTTPException(status_code=400, detail=f"Mesh analysis failed: {exc}")
+
+    diag_v2 = run_two_layer_diagnostics(
+        mesh_res,
+        spatial_baseline=spatial_baseline,
+        nominal_rpm=nominal_rpm,
+        sensor_groups=request.sensor_groups,
+        force_evaluate=request.force_evaluate,
+    )
+    diag_dict = diag_v2.to_dict()
+
+    arrays = mesh_arrays_from_result(mesh_res)
+    stored = storage.save_mesh_run(
+        summary=mesh_res,
+        arrays=arrays,
+        asset_id=request.asset_id,
+        calibration_id=cal_id,
+        spatial_baseline_id=request.spatial_baseline_id,
+        diagnostics_v2=diag_dict,
+        run_id=run_id,
+    )
+    publish_mesh_progress(
+        run_id, "completed", int(mesh_res["frames_analysed"]), int(mesh_res["frames_analysed"]), 0.0
+    )
+
+    return sanitize_json(
+        {
+            **stored.to_dict(),
+            "diagnostics_v2": diag_dict,
+        }
+    )
+
+
+@router.get("/runs/mesh")
+def list_mesh_runs(
+    asset_id: str | None = Query(default=None),
+    limit: int = Query(default=50, ge=1, le=500),
+    storage: StorageManager = Depends(get_storage),
+) -> list[dict[str, Any]]:
+    """List persisted V2 mesh runs."""
+    return sanitize_json(
+        [rec.to_dict() for rec in storage.list_mesh_runs(asset_id=asset_id, limit=limit)]
+    )
+
+
+@router.get("/runs/mesh/{run_id}")
+def get_mesh_run(
+    run_id: str,
+    storage: StorageManager = Depends(get_storage),
+) -> dict[str, Any]:
+    """Retrieve full persisted V2 mesh run metadata, validity, ODS, and diagnostics."""
+    rec = storage.get_mesh_run(run_id)
+    if rec is None:
+        raise HTTPException(status_code=404, detail=f"Mesh run '{run_id}' not found")
+    return sanitize_json(rec.to_dict())
+
+
+@router.get("/runs/mesh/{run_id}/ods")
+def get_mesh_run_ods(
+    run_id: str,
+    freq_hz: float | None = Query(default=None, gt=0),
+    reference_sensor_id: str | None = Query(default=None),
+    min_coherence: float = Query(default=0.70, ge=0.0, le=1.0),
+    storage: StorageManager = Depends(get_storage),
+) -> dict[str, Any]:
+    """Evaluate ODS, coherence matrix slice, and baseline MAC at any frequency from NPZ v2 CSD."""
+    rec = storage.get_mesh_run(run_id)
+    if rec is None:
+        raise HTTPException(status_code=404, detail=f"Mesh run '{run_id}' not found")
+    if not rec.npz_rel_path:
+        raise HTTPException(status_code=400, detail=f"Mesh run '{run_id}' has no NPZ array artifact")
+
+    arrays = storage.load_mesh_arrays(rec.npz_rel_path)
+    csd = csd_from_mesh_arrays(arrays)
+    if csd is None:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Mesh run '{run_id}' contains fewer than 2 target channels or no stored CSD matrix",
+        )
+
+    validity = MeasurementValidity.from_dict(rec.validity) if rec.validity else None
+    target_freq = freq_hz
+    if target_freq is None:
+        if rec.ods_results:
+            target_freq = float(rec.ods_results[0]["frequency_hz"])
+        else:
+            sum_psd = np.sum(csd.psd_matrix[1:], axis=1)
+            target_freq = float(csd.freqs_hz[1 + int(np.argmax(sum_psd))])
+
+    base_ods: OdsResult | None = None
+    if rec.spatial_baseline_id:
+        sb_rec = storage.get_spatial_baseline(rec.spatial_baseline_id)
+        if sb_rec is not None:
+            cand = min(
+                sb_rec.spatial_baseline.reference_ods_by_freq.values(),
+                key=lambda o: abs(o.frequency_hz - target_freq),
+            )
+            if abs(cand.frequency_hz - target_freq) <= 2.0:
+                base_ods = cand
+
+    try:
+        ods = extract_ods(
+            csd,
+            target_freq,
+            validity=validity,
+            reference_sensor_id=reference_sensor_id,
+            min_coherence=min_coherence,
+            baseline_ods=base_ods,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc))
+
+    bin_idx = 1 + int(np.argmin(np.abs(csd.freqs_hz[1:] - target_freq)))
+    return sanitize_json(
+        {
+            "run_id": run_id,
+            "ods": ods.to_dict(),
+            "coherence_matrix": csd.coherence_matrix[bin_idx].tolist(),
+            "df_hz": csd.df_hz,
+            "enbw_hz": csd.enbw_hz,
+            "n_segments_eff": csd.n_segments_eff,
+            "validity_state": validity.validity_state if validity is not None else None,
+        }
+    )
+
+
+@router.get("/runs/mesh/{run_id}/export-bundle")
+def export_mesh_run_bundle(
+    run_id: str,
+    storage: StorageManager = Depends(get_storage),
+) -> StreamingResponse:
+    """Export and stream a reproducible V2 audit ZIP (manifest.json + displacements.csv)."""
+    rec = storage.get_mesh_run(run_id)
+    if rec is None:
+        raise HTTPException(status_code=404, detail=f"Mesh run '{run_id}' not found")
+
+    bundle_path = storage.resolve_path(f"evidence/{run_id}_audit_bundle.zip")
+    storage.export_mesh_audit_bundle(run_id, bundle_path)
+    zip_bytes = bundle_path.read_bytes()
+    return StreamingResponse(
+        iter([zip_bytes]),
+        media_type="application/zip",
+        headers={
+            "Content-Disposition": f'attachment; filename="{run_id}_audit_bundle.zip"',
+        },
+    )
+
+
+@router.post("/baselines/spatial")
+def create_spatial_baseline(
+    request: SpatialBaselineCreateRequest,
+    storage: StorageManager = Depends(get_storage),
+) -> dict[str, Any]:
+    """Save a healthy multi-point SpatialBaseline from explicit ODS dicts or a stored mesh run."""
+    if storage.get_asset(request.asset_id) is None:
+        raise HTTPException(
+            status_code=404,
+            detail=f"Asset '{request.asset_id}' not found; create asset before registering SpatialBaseline",
+        )
+
+    baseline_id = request.baseline_id or f"sb_{uuid.uuid4().hex[:10]}"
+    refs: dict[str, OdsResult] = {}
+    sensor_ids: list[str] = list(request.sensor_ids) if request.sensor_ids else []
+
+    if request.reference_ods_by_freq:
+        for k, ods_schema in request.reference_ods_by_freq.items():
+            ods_obj = OdsResult.from_dict(ods_schema.model_dump())
+            refs[str(k)] = ods_obj
+            if not sensor_ids:
+                sensor_ids = list(ods_obj.sensor_ids)
+    elif request.run_id:
+        run_rec = storage.get_mesh_run(request.run_id)
+        if run_rec is None:
+            raise HTTPException(status_code=404, detail=f"Mesh run '{request.run_id}' not found")
+        if not run_rec.ods_results:
+            raise HTTPException(
+                status_code=400, detail=f"Mesh run '{request.run_id}' has no ODS results"
+            )
+        for ods_dict in run_rec.ods_results:
+            ods_obj = OdsResult.from_dict(ods_dict)
+            refs[f"{ods_obj.frequency_hz:.2f}"] = ods_obj
+            if not sensor_ids:
+                sensor_ids = list(ods_obj.sensor_ids)
+    else:
+        raise HTTPException(
+            status_code=422,
+            detail="Provide either 'reference_ods_by_freq' or a source 'run_id'",
+        )
+
+    try:
+        sb = SpatialBaseline(
+            baseline_id=baseline_id,
+            asset_id=request.asset_id,
+            sensor_ids=sensor_ids,
+            reference_ods_by_freq=refs,
+            mac_alert_threshold=request.mac_alert_threshold,
+            amp_ratio_alert_threshold=request.amp_ratio_alert_threshold,
+            notes=request.notes,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc))
+
+    stored = storage.save_spatial_baseline(sb)
+    return sanitize_json(stored.to_dict())
+
+
+@router.get("/baselines/spatial")
+def list_spatial_baselines(
+    asset_id: str | None = Query(default=None),
+    storage: StorageManager = Depends(get_storage),
+) -> list[dict[str, Any]]:
+    """List persisted V2 SpatialBaselines optionally filtered by asset_id."""
+    return sanitize_json(
+        [rec.to_dict() for rec in storage.list_spatial_baselines(asset_id=asset_id)]
+    )

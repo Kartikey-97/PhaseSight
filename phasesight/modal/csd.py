@@ -166,59 +166,84 @@ def compute_csd_matrix(
     csd_matrix = np.einsum("mkf,nkf->fmn", x_spec, np.conj(x_spec)) * (
         scale[:, None, None] / float(k_segments)
     )
-    # Symmetrize numerically to enforce exact Hermitian equality against float roundoff
-    csd_matrix = 0.5 * (csd_matrix + np.conj(np.swapaxes(csd_matrix, 1, 2)))
-    diag_idx = np.arange(n_channels)
-    csd_matrix[:, diag_idx, diag_idx] = csd_matrix[:, diag_idx, diag_idx].real + 0.0j
-
-    psd_matrix = np.maximum(csd_matrix[:, diag_idx, diag_idx].real, 0.0)
-
-    denom = psd_matrix[:, :, None] * psd_matrix[:, None, :]
-    mag_sq = np.abs(csd_matrix) ** 2
-    coherence_matrix = np.where(
-        denom > 1e-30,
-        mag_sq / np.maximum(denom, 1e-30),
-        0.0,
+    return complete_csd_result_from_matrix(
+        freqs_hz=freqs_hz,
+        sensor_ids=clean_ids,
+        csd_matrix=csd_matrix,
+        n_segments_eff=float(n_segments_eff),
+        df_hz=float(df_hz),
+        enbw_hz=float(enbw_hz),
+        channel_valid=channel_valid,
+        min_coherence=min_coherence,
     )
+
+
+def complete_csd_result_from_matrix(
+    *,
+    freqs_hz: np.ndarray,
+    sensor_ids: Sequence[str],
+    csd_matrix: np.ndarray,
+    n_segments_eff: float,
+    df_hz: float,
+    enbw_hz: float,
+    channel_valid: Sequence[bool] | None = None,
+    min_coherence: float = 0.70,
+) -> CrossSpectralResult:
+    """Reconstruct PSD, coherence, phase, and Bendat-Piersol phase uncertainty from Hermitian CSD."""
+    freqs_arr = np.asarray(freqs_hz, dtype=np.float64)
+    n_freqs = len(freqs_arr)
+    clean_ids = [str(s) for s in sensor_ids]
+    n_channels = len(clean_ids)
+    valid_flags = list(channel_valid) if channel_valid is not None else [True] * n_channels
+
+    csd_clean = np.asarray(csd_matrix, dtype=np.complex128).copy()
+    csd_clean = 0.5 * (csd_clean + np.conj(np.swapaxes(csd_clean, 1, 2)))
+    diag_idx = np.arange(n_channels)
+    csd_clean[:, diag_idx, diag_idx] = csd_clean[:, diag_idx, diag_idx].real + 0.0j
+
+    psd_matrix = np.maximum(csd_clean[:, diag_idx, diag_idx].real, 0.0)
+    denom = psd_matrix[:, :, None] * psd_matrix[:, None, :]
+    mag_sq = np.abs(csd_clean) ** 2
+    coherence_matrix = np.where(denom > 1e-30, mag_sq / np.maximum(denom, 1e-30), 0.0)
     coherence_matrix = np.clip(coherence_matrix, 0.0, 1.0)
     for i in range(n_channels):
-        active_i = psd_matrix[:, i] > 1e-30 if channel_valid[i] else np.zeros(n_freqs, dtype=bool)
+        active_i = psd_matrix[:, i] > 1e-30 if valid_flags[i] else np.zeros(n_freqs, dtype=bool)
         coherence_matrix[:, i, i] = np.where(active_i, 1.0, 0.0)
 
     phase_deg_matrix = np.full((n_freqs, n_channels, n_channels), np.nan, dtype=np.float64)
     phase_unc_deg_matrix = np.full((n_freqs, n_channels, n_channels), np.nan, dtype=np.float64)
 
-    if n_segments_eff >= 4.0:
+    if float(n_segments_eff) >= 4.0:
         valid_pair = np.zeros((n_freqs, n_channels, n_channels), dtype=bool)
         for i in range(n_channels):
-            if not channel_valid[i]:
+            if not valid_flags[i]:
                 continue
             for j in range(n_channels):
-                if not channel_valid[j]:
+                if not valid_flags[j]:
                     continue
                 valid_pair[:, i, j] = (denom[:, i, j] > 1e-30) & (
                     coherence_matrix[:, i, j] >= float(min_coherence)
                 )
 
-        raw_phase_deg = np.rad2deg(np.angle(csd_matrix))
+        raw_phase_deg = np.rad2deg(np.angle(csd_clean))
         phase_deg_matrix = np.where(valid_pair, raw_phase_deg, np.nan)
 
         safe_g2 = np.where(valid_pair, np.clip(coherence_matrix, float(min_coherence), 1.0), 1.0)
         sigma_phi_rad = np.sqrt(np.maximum(1.0 - safe_g2, 0.0)) / (
-            np.sqrt(safe_g2) * math.sqrt(2.0 * n_segments_eff)
+            np.sqrt(safe_g2) * math.sqrt(2.0 * float(n_segments_eff))
         )
         phase_unc_deg_matrix = np.where(valid_pair, np.rad2deg(sigma_phi_rad), np.nan)
 
         for i in range(n_channels):
-            if channel_valid[i]:
+            if valid_flags[i]:
                 active_i = psd_matrix[:, i] > 1e-30
                 phase_deg_matrix[active_i, i, i] = 0.0
                 phase_unc_deg_matrix[active_i, i, i] = 0.0
 
     return CrossSpectralResult(
-        freqs_hz=freqs_hz,
+        freqs_hz=freqs_arr,
         sensor_ids=clean_ids,
-        csd_matrix=csd_matrix,
+        csd_matrix=csd_clean,
         psd_matrix=psd_matrix,
         coherence_matrix=coherence_matrix,
         phase_deg_matrix=phase_deg_matrix,
@@ -226,5 +251,5 @@ def compute_csd_matrix(
         n_segments_eff=float(n_segments_eff),
         df_hz=float(df_hz),
         enbw_hz=float(enbw_hz),
-        channel_valid=channel_valid,
+        channel_valid=valid_flags,
     )

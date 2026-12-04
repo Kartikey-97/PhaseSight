@@ -304,3 +304,139 @@ class DiagnosticsMagnifyPresetRequest(BaseModel):
 
 class AnalyzeDemoPresetRequest(BaseModel):
     preset_id: Literal["misalignment_fault", "camera_shake_refusal", "industrial_rotor_1000"]
+
+
+# ---------------------------------------------------------------------------
+# PhaseSight V2 Schemas (Calibration, Virtual Sensor Mesh, ODS, Spatial Baseline)
+# ---------------------------------------------------------------------------
+
+
+class AcquisitionMetadataSchema(BaseModel):
+    camera_id: str = Field(..., min_length=1)
+    width: int = Field(..., ge=1)
+    height: int = Field(..., ge=1)
+    nominal_fps: float = Field(..., gt=0)
+    measured_fps: float = Field(..., gt=0)
+    timestamp_jitter_ratio: float = Field(..., ge=0)
+    dropped_frame_fraction: float = Field(..., ge=0, le=1)
+    shutter_mode: Literal["GLOBAL", "ROLLING", "UNKNOWN"]
+    exposure_us: float | None = Field(default=None, gt=0)
+    row_readout_us: float | None = Field(default=None, gt=0)
+
+
+class CameraCalibrationSchema(BaseModel):
+    calibration_id: str = Field(..., min_length=1)
+    level: Literal["PIXEL_ONLY", "SCALAR_LEGACY", "PLANAR_CALIBRATED"]
+    camera_matrix_k: list[list[float]] | None = None
+    dist_coeffs: list[float] | None = None
+    homography_px_to_mm: list[list[float]] | None = None
+    scalar_mm_per_px: float | None = Field(default=None, gt=0)
+    reprojection_rmse_px: float | None = Field(default=None, ge=0)
+    physical_scale_rel_unc: float = Field(default=0.01, ge=0)
+    plane_label: str = "primary_machine_plane"
+
+
+class VirtualSensorSpecSchema(BaseModel):
+    sensor_id: str = Field(..., min_length=1)
+    label: str = Field(..., min_length=1)
+    role: Literal["TARGET", "STATIC_ANCHOR"]
+    asset_id: str = "default_asset"
+    bbox_xywh: tuple[int, int, int, int]
+    ref_center_px: tuple[float, float]
+    tracker_algo: Literal["AUTO", "ICGN_2D", "DIRECTIONAL_1D", "UPSAMPLED_ZNCC", "PYRLK"] = "AUTO"
+    dof_mode: Literal["2D_FULL", "1D_DIRECTIONAL", "REJECTED"] = "2D_FULL"
+    valid_axis_unit: tuple[float, float] | None = None
+    plane_relation: Literal["COPLANAR_VERIFIED", "OFF_PLANE_KNOWN_DEPTH", "UNKNOWN_DEPTH"] = "UNKNOWN_DEPTH"
+    depth_ratio_za_over_zt: float | None = Field(default=None, gt=0)
+    physical_pos_mm: tuple[float, float] | None = None
+    local_jacobian_mm_per_px: list[list[float]] | None = None
+
+
+class OdsResultSchema(BaseModel):
+    frequency_hz: float = Field(..., gt=0)
+    order_multiple: float | None = Field(default=None, gt=0)
+    reference_sensor_id: str = Field(..., min_length=1)
+    sensor_ids: list[str]
+    amplitudes: list[float]
+    phases_deg: list[float]
+    phase_unc_deg: list[float | None]
+    coherences: list[float]
+    valid_mask: list[bool]
+    baseline_mac: float | None = Field(default=None, ge=0, le=1)
+    amplitude_ratio_vs_baseline: float | None = Field(default=None, ge=0)
+
+
+class IntrinsicsCalibrationRequest(BaseModel):
+    calibration_id: str = Field(..., min_length=1)
+    camera_id: str = "default_camera"
+    asset_id: str | None = None
+    preset_id: str | None = None
+    upload_id: str | None = None
+    video_path: str | None = None
+    frame_paths: list[str] | None = None
+    board_size: tuple[int, int] = (7, 5)
+    square_size_mm: float = Field(..., gt=0)
+    max_views: int = Field(default=20, ge=3, le=60)
+    min_valid_views: int = Field(default=3, ge=1)
+    max_reprojection_rmse_px: float = Field(default=1.5, gt=0)
+    fix_k3: bool = True
+
+
+class PlanarCalibrationRequest(BaseModel):
+    calibration_id: str = Field(..., min_length=1)
+    asset_id: str | None = None
+    image_points_px: list[tuple[float, float]] = Field(..., min_length=4)
+    world_points_mm: list[tuple[float, float]] = Field(..., min_length=4)
+    intrinsics_id: str | None = None
+    max_reprojection_rmse_px: float = Field(default=1.5, gt=0)
+    physical_scale_rel_unc: float = Field(default=0.01, ge=0)
+    plane_label: str = "primary_machine_plane"
+
+
+class CandidateTextureRoiSchema(BaseModel):
+    sensor_id: str = Field(..., min_length=1)
+    bbox_xywh: tuple[int, int, int, int]
+
+
+class MeshTexturePreviewRequest(BaseModel):
+    preset_id: str | None = None
+    upload_id: str | None = None
+    video_path: str | None = None
+    image_base64: str | None = None
+    frame_index: int = Field(default=0, ge=0)
+    sensors: list[CandidateTextureRoiSchema] = Field(..., min_length=1)
+
+
+class MeshRunRequest(BaseModel):
+    run_id: str | None = None
+    asset_id: str | None = None
+    preset_id: str | None = None
+    upload_id: str | None = None
+    video_path: str | None = None
+    sensors: list[VirtualSensorSpecSchema] = Field(..., min_length=1)
+    calibration_id: str | None = None
+    calibration: CameraCalibrationSchema | None = None
+    spatial_baseline_id: str | None = None
+    nominal_rpm: float | None = Field(default=None, gt=0)
+    fps_override: float | None = Field(default=None, gt=0)
+    nperseg: int = Field(default=256, ge=16)
+    shutter_mode: Literal["GLOBAL", "ROLLING", "UNKNOWN"] = "UNKNOWN"
+    exposure_us: float | None = Field(default=None, gt=0)
+    row_readout_us: float | None = Field(default=None, gt=0)
+    ods_frequencies_hz: list[float] | None = None
+    auto_expand_subset: bool = True
+    min_zncc: float = Field(default=0.85, ge=0.0, le=1.0)
+    min_valid_frame_fraction: float = Field(default=0.5, ge=0.0, le=1.0)
+    sensor_groups: dict[str, str] | None = None
+    force_evaluate: bool = False
+
+
+class SpatialBaselineCreateRequest(BaseModel):
+    baseline_id: str | None = None
+    asset_id: str = Field(..., min_length=1)
+    sensor_ids: list[str] | None = None
+    reference_ods_by_freq: dict[str, OdsResultSchema] | None = None
+    run_id: str | None = None
+    mac_alert_threshold: float = Field(default=0.85, gt=0.0, le=1.0)
+    amp_ratio_alert_threshold: float = Field(default=1.5, gt=0.0)
+    notes: str = ""

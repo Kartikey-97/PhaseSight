@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import asyncio
+from collections import deque
 import struct
+import threading
 from typing import Any
 
 import numpy as np
@@ -14,6 +16,66 @@ from backend.manager import MonitoringManager
 from backend.schemas import sanitize_json
 
 router = APIRouter(prefix="/ws/v1/sessions", tags=["websockets"])
+mesh_ws_router = APIRouter(prefix="/ws/v1/mesh", tags=["websockets"])
+
+_MESH_PROGRESS_LOCK = threading.Lock()
+_MESH_PROGRESS_EVENTS: dict[str, deque[dict[str, Any]]] = {}
+
+
+def publish_mesh_progress(
+    run_id: str,
+    stage: str,
+    frame_idx: int,
+    total_frames: int,
+    eta_s: float | None = None,
+) -> None:
+    """Record a mesh batch analysis progress event for connected WebSocket observers."""
+    event = sanitize_json(
+        {
+            "run_id": run_id,
+            "stage": stage,
+            "frame_idx": int(frame_idx),
+            "total_frames": int(total_frames),
+            "eta_s": float(eta_s) if eta_s is not None else None,
+        }
+    )
+    with _MESH_PROGRESS_LOCK:
+        buf = _MESH_PROGRESS_EVENTS.setdefault(run_id, deque(maxlen=64))
+        buf.append(event)
+
+
+def drain_mesh_progress(run_id: str) -> list[dict[str, Any]]:
+    """Drain queued progress updates for one mesh run."""
+    with _MESH_PROGRESS_LOCK:
+        buf = _MESH_PROGRESS_EVENTS.get(run_id)
+        if not buf:
+            return []
+        items = list(buf)
+        buf.clear()
+        return items
+
+
+@mesh_ws_router.websocket("/{run_id}/progress")
+async def websocket_mesh_progress(websocket: WebSocket, run_id: str) -> None:
+    """Stream progress events for background/active V2 mesh batch runs."""
+    await websocket.accept()
+    try:
+        while True:
+            items = drain_mesh_progress(run_id)
+            for item in items:
+                await websocket.send_json(item)
+                if item.get("stage") in ("completed", "failed"):
+                    return
+            await asyncio.sleep(0.05)
+    except WebSocketDisconnect:
+        pass
+    except Exception:
+        pass
+    finally:
+        try:
+            await websocket.close()
+        except Exception:
+            pass
 
 HEADER_FORMAT = "<dIHHHHI"
 HEADER_SIZE = struct.calcsize(HEADER_FORMAT)  # 24 bytes

@@ -8,27 +8,33 @@ spectral arrays.
 
 from __future__ import annotations
 
+import csv
 import datetime
 from dataclasses import asdict, dataclass, field
+import io
 import json
+import math
 import os
 from pathlib import Path
 import shutil
 import sqlite3
 import tempfile
 import threading
-from typing import Any
+from typing import Any, Mapping, Sequence
 import uuid
+import zipfile
 
 import numpy as np
 
 from phasesight.baseline import (
     BaselineEvaluation,
     BaselineRecord,
+    SpatialBaseline,
     deserialize_baseline,
     serialize_baseline,
 )
 from phasesight.tracker import ROI
+from phasesight.virtual_sensors.models import CameraCalibration, OdsResult
 
 # Valid status values for runs and review events
 VALID_RUN_STATUSES = ("Normal", "Review", "Low confidence", "Unassessed")
@@ -38,6 +44,30 @@ VALID_REVIEW_STATUSES = ("Normal", "Review", "Low confidence")
 def _utc_now_iso() -> str:
     """Return current UTC timestamp in ISO 8601 format."""
     return datetime.datetime.now(datetime.timezone.utc).isoformat()
+
+
+def _json_safe(obj: Any) -> Any:
+    """Recursively convert NumPy objects and non-finite floats into strict RFC 8259 JSON primitives."""
+    if obj is None or isinstance(obj, (bool, str)):
+        return obj
+    if isinstance(obj, (int, np.integer)):
+        return int(obj)
+    if isinstance(obj, (float, np.floating)):
+        val = float(obj)
+        return val if math.isfinite(val) else None
+    if isinstance(obj, np.ndarray):
+        return [_json_safe(x) for x in obj.tolist()]
+    if isinstance(obj, Mapping):
+        return {str(k): _json_safe(v) for k, v in obj.items()}
+    if isinstance(obj, (list, tuple, set)):
+        return [_json_safe(x) for x in obj]
+    if hasattr(obj, "to_dict") and callable(obj.to_dict):
+        return _json_safe(obj.to_dict())
+    return str(obj)
+
+
+def _dumps_strict_json(payload: Any, *, indent: int | None = None) -> str:
+    return json.dumps(_json_safe(payload), indent=indent, allow_nan=False)
 
 
 # ---------------------------------------------------------------------------
@@ -336,6 +366,214 @@ class RunArrays:
             )
 
 
+def detect_npz_format_version(filepath: str | Path) -> int:
+    """Inspect compressed NPZ archive format version, defaulting missing key to V1."""
+    path = Path(filepath)
+    if not path.is_file():
+        raise FileNotFoundError(f"NPZ file not found: {path}")
+    with np.load(path) as data:
+        if "format_version" in data:
+            return int(np.asarray(data["format_version"]).item())
+        return 1
+
+
+@dataclass
+class MeshRunArrays:
+    """Versioned NPZ (format_version=2) storage container for sparse mesh & CSD arrays."""
+
+    timestamps_s: np.ndarray  # (T,) float64
+    sensor_ids: list[str]  # (M,)
+    raw_px: np.ndarray  # (M, T, 2) float32
+    ego_comp_px: np.ndarray  # (M_target, T, 2) float32
+    disp_mm: np.ndarray | None = None  # (M_target, T, 2) float32
+    zncc_quality: np.ndarray | None = None  # (M, T) float32
+    valid_frame_mask: np.ndarray | None = None  # (M, T) bool
+    freqs_hz: np.ndarray | None = None  # (F,) float32
+    csd_real: np.ndarray | None = None  # (F, M_target, M_target) float32
+    csd_imag: np.ndarray | None = None  # (F, M_target, M_target) float32
+    csd_sensor_ids: list[str] | None = None
+    df_hz: float | None = None
+    enbw_hz: float | None = None
+    n_segments_eff: float | None = None
+    channel_valid: list[bool] | None = None
+    format_version: int = 2
+
+    def save_npz(self, filepath: str | Path) -> None:
+        """Persist V2 mesh displacement & optional CSD arrays with format_version=2."""
+        path = Path(filepath)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        m_count = len(self.sensor_ids)
+        t_count = len(self.timestamps_s)
+
+        zncc = (
+            np.asarray(self.zncc_quality, dtype=np.float32)
+            if self.zncc_quality is not None
+            else np.ones((m_count, t_count), dtype=np.float32)
+        )
+        valid_mask = (
+            np.asarray(self.valid_frame_mask, dtype=bool)
+            if self.valid_frame_mask is not None
+            else np.ones((m_count, t_count), dtype=bool)
+        )
+        raw = np.asarray(self.raw_px, dtype=np.float32)
+        ego = np.asarray(self.ego_comp_px, dtype=np.float32)
+        disp = (
+            np.asarray(self.disp_mm, dtype=np.float32)
+            if self.disp_mm is not None
+            else np.full_like(ego, np.nan, dtype=np.float32)
+        )
+
+        payload: dict[str, np.ndarray] = {
+            "format_version": np.int32(2),
+            "timestamps_s": np.asarray(self.timestamps_s, dtype=np.float64),
+            "sensor_ids": np.asarray([str(s) for s in self.sensor_ids], dtype=str),
+            "raw_px": raw,
+            "ego_comp_px": ego,
+            "disp_mm": disp,
+            "zncc_quality": zncc,
+            "valid_frame_mask": valid_mask,
+        }
+        if self.freqs_hz is not None:
+            payload["freqs_hz"] = np.asarray(self.freqs_hz, dtype=np.float32)
+        if self.csd_real is not None and self.csd_imag is not None:
+            payload["csd_real"] = np.asarray(self.csd_real, dtype=np.float32)
+            payload["csd_imag"] = np.asarray(self.csd_imag, dtype=np.float32)
+        if self.csd_sensor_ids is not None:
+            payload["csd_sensor_ids"] = np.asarray(
+                [str(s) for s in self.csd_sensor_ids], dtype=str
+            )
+        if self.df_hz is not None:
+            payload["df_hz"] = np.float64(self.df_hz)
+        if self.enbw_hz is not None:
+            payload["enbw_hz"] = np.float64(self.enbw_hz)
+        if self.n_segments_eff is not None:
+            payload["n_segments_eff"] = np.float64(self.n_segments_eff)
+        if self.channel_valid is not None:
+            payload["channel_valid"] = np.asarray(self.channel_valid, dtype=bool)
+
+        np.savez_compressed(path, **payload)
+
+    @classmethod
+    def load_npz(cls, filepath: str | Path) -> MeshRunArrays:
+        """Load V2 MeshRunArrays from compressed NPZ archive."""
+        path = Path(filepath)
+        if not path.is_file():
+            raise FileNotFoundError(f"Mesh run arrays file not found: {path}")
+
+        with np.load(path, allow_pickle=False) as data:
+            ver = int(np.asarray(data["format_version"]).item()) if "format_version" in data else 1
+            if ver < 2:
+                raise ValueError(f"Expected NPZ format_version >= 2, got {ver} in {path}")
+            disp_raw = data["disp_mm"] if "disp_mm" in data else None
+            disp_mm = None if (disp_raw is None or np.all(np.isnan(disp_raw))) else np.asarray(disp_raw, dtype=np.float32)
+            return cls(
+                timestamps_s=np.asarray(data["timestamps_s"], dtype=np.float64),
+                sensor_ids=[str(s) for s in data["sensor_ids"].tolist()],
+                raw_px=np.asarray(data["raw_px"], dtype=np.float32),
+                ego_comp_px=np.asarray(data["ego_comp_px"], dtype=np.float32),
+                disp_mm=disp_mm,
+                zncc_quality=np.asarray(data["zncc_quality"], dtype=np.float32),
+                valid_frame_mask=np.asarray(data["valid_frame_mask"], dtype=bool),
+                freqs_hz=np.asarray(data["freqs_hz"], dtype=np.float32) if "freqs_hz" in data else None,
+                csd_real=np.asarray(data["csd_real"], dtype=np.float32) if "csd_real" in data else None,
+                csd_imag=np.asarray(data["csd_imag"], dtype=np.float32) if "csd_imag" in data else None,
+                csd_sensor_ids=(
+                    [str(s) for s in data["csd_sensor_ids"].tolist()]
+                    if "csd_sensor_ids" in data
+                    else None
+                ),
+                df_hz=float(np.asarray(data["df_hz"]).item()) if "df_hz" in data else None,
+                enbw_hz=float(np.asarray(data["enbw_hz"]).item()) if "enbw_hz" in data else None,
+                n_segments_eff=(
+                    float(np.asarray(data["n_segments_eff"]).item())
+                    if "n_segments_eff" in data
+                    else None
+                ),
+                channel_valid=(
+                    [bool(v) for v in data["channel_valid"].tolist()]
+                    if "channel_valid" in data
+                    else None
+                ),
+                format_version=ver,
+            )
+
+
+@dataclass(frozen=True)
+class StoredCalibration:
+    """Persisted V2 CameraCalibration record."""
+
+    calibration_id: str
+    asset_id: str | None
+    level: str
+    calibration: CameraCalibration
+    created_at: str = field(default_factory=_utc_now_iso)
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "calibration_id": self.calibration_id,
+            "asset_id": self.asset_id,
+            "level": self.level,
+            "calibration": self.calibration.to_dict(),
+            "created_at": self.created_at,
+        }
+
+
+@dataclass(frozen=True)
+class StoredMeshRun:
+    """Persisted V2 multi-point mesh analysis run record."""
+
+    run_id: str
+    asset_id: str | None
+    calibration_id: str | None
+    spatial_baseline_id: str | None
+    schema_version: str
+    timestamp: str
+    video_path: str
+    sensor_count: int
+    validity: dict[str, Any]
+    ods_results: list[dict[str, Any]]
+    diagnostics_v2: dict[str, Any] | None
+    summary: dict[str, Any]
+    npz_rel_path: str | None = None
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "run_id": self.run_id,
+            "asset_id": self.asset_id,
+            "calibration_id": self.calibration_id,
+            "spatial_baseline_id": self.spatial_baseline_id,
+            "schema_version": self.schema_version,
+            "timestamp": self.timestamp,
+            "video_path": self.video_path,
+            "sensor_count": self.sensor_count,
+            "validity": dict(self.validity),
+            "ods_results": list(self.ods_results),
+            "diagnostics_v2": dict(self.diagnostics_v2) if self.diagnostics_v2 is not None else None,
+            "summary": dict(self.summary),
+            "npz_rel_path": self.npz_rel_path,
+        }
+
+
+@dataclass(frozen=True)
+class StoredSpatialBaseline:
+    """Persisted V2 multi-point SpatialBaseline record."""
+
+    baseline_id: str
+    asset_id: str
+    sensor_layout_hash: str
+    spatial_baseline: SpatialBaseline
+    created_at: str = field(default_factory=_utc_now_iso)
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "baseline_id": self.baseline_id,
+            "asset_id": self.asset_id,
+            "sensor_layout_hash": self.sensor_layout_hash,
+            "spatial_baseline": self.spatial_baseline.to_dict(),
+            "created_at": self.created_at,
+        }
+
+
 # ---------------------------------------------------------------------------
 # Database Initialization & Pragmas
 # ---------------------------------------------------------------------------
@@ -432,6 +670,53 @@ def init_schema(conn: sqlite3.Connection) -> None:
             CREATE INDEX IF NOT EXISTS idx_review_events_status ON review_events(status);
 
             PRAGMA user_version = 1;
+            """
+        )
+        conn.commit()
+        current_version = 1
+
+    if current_version < 2:
+        cur.executescript(
+            """
+            CREATE TABLE IF NOT EXISTS calibrations (
+                calibration_id TEXT PRIMARY KEY,
+                asset_id TEXT REFERENCES assets(asset_id) ON DELETE SET NULL,
+                level TEXT NOT NULL,
+                payload_json TEXT NOT NULL,
+                created_at TEXT NOT NULL
+            );
+
+            CREATE TABLE IF NOT EXISTS mesh_runs (
+                run_id TEXT PRIMARY KEY,
+                asset_id TEXT REFERENCES assets(asset_id) ON DELETE SET NULL,
+                calibration_id TEXT REFERENCES calibrations(calibration_id) ON DELETE SET NULL,
+                spatial_baseline_id TEXT,
+                schema_version TEXT NOT NULL DEFAULT '2.0',
+                timestamp TEXT NOT NULL,
+                video_path TEXT NOT NULL,
+                sensor_count INTEGER NOT NULL,
+                validity_json TEXT NOT NULL,
+                ods_json TEXT NOT NULL,
+                diagnostics_v2_json TEXT,
+                summary_json TEXT NOT NULL,
+                npz_rel_path TEXT
+            );
+
+            CREATE TABLE IF NOT EXISTS spatial_baselines (
+                baseline_id TEXT PRIMARY KEY,
+                asset_id TEXT NOT NULL REFERENCES assets(asset_id) ON DELETE CASCADE,
+                sensor_layout_hash TEXT NOT NULL,
+                payload_json TEXT NOT NULL,
+                created_at TEXT NOT NULL
+            );
+
+            CREATE INDEX IF NOT EXISTS idx_calibrations_asset_id ON calibrations(asset_id);
+            CREATE INDEX IF NOT EXISTS idx_mesh_runs_asset_id ON mesh_runs(asset_id);
+            CREATE INDEX IF NOT EXISTS idx_mesh_runs_timestamp ON mesh_runs(timestamp DESC);
+            CREATE INDEX IF NOT EXISTS idx_spatial_baselines_asset_id ON spatial_baselines(asset_id);
+            CREATE INDEX IF NOT EXISTS idx_spatial_baselines_hash ON spatial_baselines(sensor_layout_hash);
+
+            PRAGMA user_version = 2;
             """
         )
         conn.commit()
@@ -1585,3 +1870,533 @@ class StorageManager:
                 pass
 
         return True
+
+    # -----------------------------------------------------------------------
+    # V2 Mesh NPZ, Calibrations, Mesh Runs, Spatial Baselines, and Audit ZIP
+    # -----------------------------------------------------------------------
+
+    def save_mesh_arrays(self, run_id: str, arrays: MeshRunArrays) -> str:
+        """Save V2 MeshRunArrays to compressed NPZ under npz/runs/{run_id}_mesh.npz."""
+        rel_posix = f"npz/runs/{run_id}_mesh.npz"
+        abs_path = self.resolve_path(rel_posix)
+        arrays.save_npz(abs_path)
+        return rel_posix
+
+    def load_mesh_arrays(self, run_id_or_rel_path: str) -> MeshRunArrays:
+        """Load V2 MeshRunArrays given run_id or relative NPZ path."""
+        if not run_id_or_rel_path.endswith(".npz"):
+            rel_posix = f"npz/runs/{run_id_or_rel_path}_mesh.npz"
+        else:
+            rel_posix = run_id_or_rel_path
+        abs_path = self.resolve_path(rel_posix)
+        return MeshRunArrays.load_npz(abs_path)
+
+    def save_calibration(
+        self,
+        calibration: CameraCalibration,
+        *,
+        asset_id: str | None = None,
+        created_at: str | None = None,
+    ) -> StoredCalibration:
+        """Persist or update a V2 CameraCalibration record."""
+        now = created_at or _utc_now_iso()
+        payload = _dumps_strict_json(calibration.to_dict())
+        with self._lock:
+            self._conn.execute(
+                """
+                INSERT INTO calibrations (calibration_id, asset_id, level, payload_json, created_at)
+                VALUES (?, ?, ?, ?, ?)
+                ON CONFLICT(calibration_id) DO UPDATE SET
+                    asset_id = excluded.asset_id,
+                    level = excluded.level,
+                    payload_json = excluded.payload_json,
+                    created_at = excluded.created_at;
+                """,
+                (calibration.calibration_id, asset_id, calibration.level, payload, now),
+            )
+            self._conn.commit()
+        return StoredCalibration(
+            calibration_id=calibration.calibration_id,
+            asset_id=asset_id,
+            level=calibration.level,
+            calibration=calibration,
+            created_at=now,
+        )
+
+    def get_calibration(self, calibration_id: str) -> StoredCalibration | None:
+        """Fetch persisted V2 calibration by ID."""
+        with self._lock:
+            cur = self._conn.cursor()
+            cur.execute(
+                """
+                SELECT calibration_id, asset_id, level, payload_json, created_at
+                FROM calibrations WHERE calibration_id = ?;
+                """,
+                (calibration_id,),
+            )
+            row = cur.fetchone()
+            if not row:
+                return None
+            return StoredCalibration(
+                calibration_id=row["calibration_id"],
+                asset_id=row["asset_id"],
+                level=row["level"],
+                calibration=CameraCalibration.from_dict(json.loads(row["payload_json"])),
+                created_at=row["created_at"],
+            )
+
+    def list_calibrations(self, asset_id: str | None = None) -> list[StoredCalibration]:
+        """List persisted V2 calibrations optionally filtered by asset_id."""
+        with self._lock:
+            cur = self._conn.cursor()
+            if asset_id is not None:
+                cur.execute(
+                    """
+                    SELECT calibration_id, asset_id, level, payload_json, created_at
+                    FROM calibrations WHERE asset_id = ? ORDER BY created_at DESC;
+                    """,
+                    (asset_id,),
+                )
+            else:
+                cur.execute(
+                    """
+                    SELECT calibration_id, asset_id, level, payload_json, created_at
+                    FROM calibrations ORDER BY created_at DESC;
+                    """
+                )
+            rows = cur.fetchall()
+        return [
+            StoredCalibration(
+                calibration_id=r["calibration_id"],
+                asset_id=r["asset_id"],
+                level=r["level"],
+                calibration=CameraCalibration.from_dict(json.loads(r["payload_json"])),
+                created_at=r["created_at"],
+            )
+            for r in rows
+        ]
+
+    def save_spatial_baseline(
+        self,
+        spatial_baseline: SpatialBaseline,
+        *,
+        created_at: str | None = None,
+    ) -> StoredSpatialBaseline:
+        """Persist or update a V2 SpatialBaseline linked to an asset."""
+        now = created_at or spatial_baseline.created_at or _utc_now_iso()
+        layout_hash = spatial_baseline.sensor_layout_hash
+        payload = _dumps_strict_json(spatial_baseline.to_dict())
+        with self._lock:
+            self._conn.execute(
+                """
+                INSERT INTO spatial_baselines (baseline_id, asset_id, sensor_layout_hash, payload_json, created_at)
+                VALUES (?, ?, ?, ?, ?)
+                ON CONFLICT(baseline_id) DO UPDATE SET
+                    asset_id = excluded.asset_id,
+                    sensor_layout_hash = excluded.sensor_layout_hash,
+                    payload_json = excluded.payload_json,
+                    created_at = excluded.created_at;
+                """,
+                (
+                    spatial_baseline.baseline_id,
+                    spatial_baseline.asset_id,
+                    layout_hash,
+                    payload,
+                    now,
+                ),
+            )
+            self._conn.commit()
+        return StoredSpatialBaseline(
+            baseline_id=spatial_baseline.baseline_id,
+            asset_id=spatial_baseline.asset_id,
+            sensor_layout_hash=layout_hash,
+            spatial_baseline=spatial_baseline,
+            created_at=now,
+        )
+
+    def get_spatial_baseline(self, baseline_id: str) -> StoredSpatialBaseline | None:
+        """Fetch a persisted V2 SpatialBaseline by ID."""
+        with self._lock:
+            cur = self._conn.cursor()
+            cur.execute(
+                """
+                SELECT baseline_id, asset_id, sensor_layout_hash, payload_json, created_at
+                FROM spatial_baselines WHERE baseline_id = ?;
+                """,
+                (baseline_id,),
+            )
+            row = cur.fetchone()
+            if not row:
+                return None
+            return StoredSpatialBaseline(
+                baseline_id=row["baseline_id"],
+                asset_id=row["asset_id"],
+                sensor_layout_hash=row["sensor_layout_hash"],
+                spatial_baseline=SpatialBaseline.from_dict(json.loads(row["payload_json"])),
+                created_at=row["created_at"],
+            )
+
+    def list_spatial_baselines(self, asset_id: str | None = None) -> list[StoredSpatialBaseline]:
+        """List persisted V2 SpatialBaselines optionally filtered by asset_id."""
+        with self._lock:
+            cur = self._conn.cursor()
+            if asset_id is not None:
+                cur.execute(
+                    """
+                    SELECT baseline_id, asset_id, sensor_layout_hash, payload_json, created_at
+                    FROM spatial_baselines WHERE asset_id = ? ORDER BY created_at DESC;
+                    """,
+                    (asset_id,),
+                )
+            else:
+                cur.execute(
+                    """
+                    SELECT baseline_id, asset_id, sensor_layout_hash, payload_json, created_at
+                    FROM spatial_baselines ORDER BY created_at DESC;
+                    """
+                )
+            rows = cur.fetchall()
+        return [
+            StoredSpatialBaseline(
+                baseline_id=r["baseline_id"],
+                asset_id=r["asset_id"],
+                sensor_layout_hash=r["sensor_layout_hash"],
+                spatial_baseline=SpatialBaseline.from_dict(json.loads(r["payload_json"])),
+                created_at=r["created_at"],
+            )
+            for r in rows
+        ]
+
+    def save_mesh_run(
+        self,
+        *,
+        summary: Mapping[str, Any],
+        arrays: MeshRunArrays | None = None,
+        asset_id: str | None = None,
+        calibration_id: str | None = None,
+        spatial_baseline_id: str | None = None,
+        diagnostics_v2: Mapping[str, Any] | None = None,
+        run_id: str | None = None,
+        timestamp: str | None = None,
+    ) -> StoredMeshRun:
+        """Persist a V2 mesh analysis run (metadata JSONs + NPZ v2 arrays)."""
+        assigned_id = run_id or f"mesh_{uuid.uuid4().hex[:10]}"
+        ts_iso = timestamp or _utc_now_iso()
+        non_json_keys = {"timeseries", "ego_compensated_px", "disp_mm", "csd"}
+        clean_summary = _json_safe({k: v for k, v in summary.items() if k not in non_json_keys})
+
+        validity_dict = _json_safe(clean_summary.get("measurement_validity") or {})
+        ods_list = _json_safe(clean_summary.get("ods_results") or [])
+        diag_dict = _json_safe(dict(diagnostics_v2)) if diagnostics_v2 is not None else None
+        sensors_list = clean_summary.get("sensors") or []
+        sensor_count = len(sensors_list)
+        video_path = str(clean_summary.get("video") or "")
+
+        if calibration_id is None:
+            cal_obj = clean_summary.get("calibration")
+            if isinstance(cal_obj, Mapping) and cal_obj.get("calibration_id"):
+                cand_cid = str(cal_obj["calibration_id"])
+                if self.get_calibration(cand_cid) is not None:
+                    calibration_id = cand_cid
+        elif self.get_calibration(calibration_id) is None:
+            cal_obj = clean_summary.get("calibration")
+            if isinstance(cal_obj, Mapping) and str(cal_obj.get("calibration_id") or "") == calibration_id:
+                self.save_calibration(CameraCalibration.from_dict(cal_obj), asset_id=asset_id)
+            else:
+                calibration_id = None
+
+        npz_rel_path: str | None = None
+        if arrays is not None:
+            npz_rel_path = self.save_mesh_arrays(assigned_id, arrays)
+
+        with self._lock:
+            self._conn.execute(
+                """
+                INSERT INTO mesh_runs (
+                    run_id, asset_id, calibration_id, spatial_baseline_id, schema_version,
+                    timestamp, video_path, sensor_count, validity_json, ods_json,
+                    diagnostics_v2_json, summary_json, npz_rel_path
+                ) VALUES (?, ?, ?, ?, '2.0', ?, ?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT(run_id) DO UPDATE SET
+                    asset_id = excluded.asset_id,
+                    calibration_id = excluded.calibration_id,
+                    spatial_baseline_id = excluded.spatial_baseline_id,
+                    timestamp = excluded.timestamp,
+                    video_path = excluded.video_path,
+                    sensor_count = excluded.sensor_count,
+                    validity_json = excluded.validity_json,
+                    ods_json = excluded.ods_json,
+                    diagnostics_v2_json = excluded.diagnostics_v2_json,
+                    summary_json = excluded.summary_json,
+                    npz_rel_path = excluded.npz_rel_path;
+                """,
+                (
+                    assigned_id,
+                    asset_id,
+                    calibration_id,
+                    spatial_baseline_id,
+                    ts_iso,
+                    video_path,
+                    int(sensor_count),
+                    _dumps_strict_json(validity_dict),
+                    _dumps_strict_json(ods_list),
+                    _dumps_strict_json(diag_dict) if diag_dict is not None else None,
+                    _dumps_strict_json(clean_summary),
+                    npz_rel_path,
+                ),
+            )
+            self._conn.commit()
+
+        return StoredMeshRun(
+            run_id=assigned_id,
+            asset_id=asset_id,
+            calibration_id=calibration_id,
+            spatial_baseline_id=spatial_baseline_id,
+            schema_version="2.0",
+            timestamp=ts_iso,
+            video_path=video_path,
+            sensor_count=int(sensor_count),
+            validity=validity_dict,
+            ods_results=ods_list,
+            diagnostics_v2=diag_dict,
+            summary=clean_summary,
+            npz_rel_path=npz_rel_path,
+        )
+
+    def get_mesh_run(self, run_id: str) -> StoredMeshRun | None:
+        """Fetch a persisted V2 mesh run by ID."""
+        with self._lock:
+            cur = self._conn.cursor()
+            cur.execute(
+                """
+                SELECT run_id, asset_id, calibration_id, spatial_baseline_id, schema_version,
+                       timestamp, video_path, sensor_count, validity_json, ods_json,
+                       diagnostics_v2_json, summary_json, npz_rel_path
+                FROM mesh_runs WHERE run_id = ?;
+                """,
+                (run_id,),
+            )
+            row = cur.fetchone()
+            if not row:
+                return None
+            return StoredMeshRun(
+                run_id=row["run_id"],
+                asset_id=row["asset_id"],
+                calibration_id=row["calibration_id"],
+                spatial_baseline_id=row["spatial_baseline_id"],
+                schema_version=row["schema_version"],
+                timestamp=row["timestamp"],
+                video_path=row["video_path"],
+                sensor_count=int(row["sensor_count"]),
+                validity=json.loads(row["validity_json"]),
+                ods_results=json.loads(row["ods_json"]),
+                diagnostics_v2=(
+                    json.loads(row["diagnostics_v2_json"])
+                    if row["diagnostics_v2_json"]
+                    else None
+                ),
+                summary=json.loads(row["summary_json"]),
+                npz_rel_path=row["npz_rel_path"],
+            )
+
+    def list_mesh_runs(
+        self, asset_id: str | None = None, limit: int = 100
+    ) -> list[StoredMeshRun]:
+        """List persisted V2 mesh runs optionally filtered by asset_id."""
+        with self._lock:
+            cur = self._conn.cursor()
+            if asset_id is not None:
+                cur.execute(
+                    """
+                    SELECT run_id, asset_id, calibration_id, spatial_baseline_id, schema_version,
+                           timestamp, video_path, sensor_count, validity_json, ods_json,
+                           diagnostics_v2_json, summary_json, npz_rel_path
+                    FROM mesh_runs WHERE asset_id = ? ORDER BY timestamp DESC LIMIT ?;
+                    """,
+                    (asset_id, int(limit)),
+                )
+            else:
+                cur.execute(
+                    """
+                    SELECT run_id, asset_id, calibration_id, spatial_baseline_id, schema_version,
+                           timestamp, video_path, sensor_count, validity_json, ods_json,
+                           diagnostics_v2_json, summary_json, npz_rel_path
+                    FROM mesh_runs ORDER BY timestamp DESC LIMIT ?;
+                    """,
+                    (int(limit),),
+                )
+            rows = cur.fetchall()
+        return [
+            StoredMeshRun(
+                run_id=r["run_id"],
+                asset_id=r["asset_id"],
+                calibration_id=r["calibration_id"],
+                spatial_baseline_id=r["spatial_baseline_id"],
+                schema_version=r["schema_version"],
+                timestamp=r["timestamp"],
+                video_path=r["video_path"],
+                sensor_count=int(r["sensor_count"]),
+                validity=json.loads(r["validity_json"]),
+                ods_results=json.loads(r["ods_json"]),
+                diagnostics_v2=(
+                    json.loads(r["diagnostics_v2_json"]) if r["diagnostics_v2_json"] else None
+                ),
+                summary=json.loads(r["summary_json"]),
+                npz_rel_path=r["npz_rel_path"],
+            )
+            for r in rows
+        ]
+
+    def export_mesh_audit_bundle(self, run_id: str, dest_zip_path: str | Path) -> Path:
+        """Export manifest.json + displacements.csv into a standalone audit ZIP archive."""
+        run = self.get_mesh_run(run_id)
+        if run is None:
+            raise FileNotFoundError(f"Mesh run '{run_id}' not found")
+
+        arrays: MeshRunArrays | None = None
+        if run.npz_rel_path:
+            arrays = self.load_mesh_arrays(run.npz_rel_path)
+
+        manifest = {
+            "schema_version": run.schema_version,
+            "run_id": run.run_id,
+            "asset_id": run.asset_id,
+            "calibration_id": run.calibration_id,
+            "spatial_baseline_id": run.spatial_baseline_id,
+            "timestamp": run.timestamp,
+            "video_path": run.video_path,
+            "acquisition_metadata": run.summary.get("acquisition_metadata"),
+            "calibration": run.summary.get("calibration"),
+            "frequency_envelope": run.summary.get("frequency_envelope"),
+            "temporal_stability": run.summary.get("temporal_stability"),
+            "sensors": run.summary.get("sensors"),
+            "validity": run.validity,
+            "uncertainty_budgets": run.summary.get("uncertainty_budgets"),
+            "metrology_summary": run.summary.get("metrology_summary"),
+            "ods_results": run.ods_results,
+            "diagnostics_v2": run.diagnostics_v2,
+        }
+
+        csv_buf = io.StringIO()
+        writer = csv.writer(csv_buf)
+        if arrays is not None:
+            all_sids = list(arrays.sensor_ids)
+            target_sids = list(arrays.csd_sensor_ids) if arrays.csd_sensor_ids else list(
+                run.summary.get("target_sensor_ids") or all_sids[: arrays.ego_comp_px.shape[0]]
+            )
+            target_idx = {sid: idx for idx, sid in enumerate(target_sids)}
+
+            headers = ["frame_idx", "timestamp_s"]
+            for sid in all_sids:
+                headers.extend(
+                    [
+                        f"{sid}_raw_dx_px",
+                        f"{sid}_raw_dy_px",
+                        f"{sid}_zncc",
+                        f"{sid}_valid",
+                    ]
+                )
+                if sid in target_idx:
+                    headers.extend([f"{sid}_ego_comp_dx_px", f"{sid}_ego_comp_dy_px"])
+                    if arrays.disp_mm is not None:
+                        headers.extend([f"{sid}_disp_dx_mm", f"{sid}_disp_dy_mm"])
+            writer.writerow(headers)
+
+            n_frames = len(arrays.timestamps_s)
+            for k in range(n_frames):
+                row_vals: list[Any] = [k, float(arrays.timestamps_s[k])]
+                for m, sid in enumerate(all_sids):
+                    row_vals.extend(
+                        [
+                            float(arrays.raw_px[m, k, 0]),
+                            float(arrays.raw_px[m, k, 1]),
+                            float(arrays.zncc_quality[m, k]) if arrays.zncc_quality is not None else 1.0,
+                            bool(arrays.valid_frame_mask[m, k]) if arrays.valid_frame_mask is not None else True,
+                        ]
+                    )
+                    if sid in target_idx:
+                        ti = target_idx[sid]
+                        row_vals.extend(
+                            [
+                                float(arrays.ego_comp_px[ti, k, 0]),
+                                float(arrays.ego_comp_px[ti, k, 1]),
+                            ]
+                        )
+                        if arrays.disp_mm is not None:
+                            row_vals.extend(
+                                [
+                                    float(arrays.disp_mm[ti, k, 0]),
+                                    float(arrays.disp_mm[ti, k, 1]),
+                                ]
+                            )
+                writer.writerow(row_vals)
+        else:
+            writer.writerow(["frame_idx", "timestamp_s"])
+
+        out_zip = Path(dest_zip_path)
+        out_zip.parent.mkdir(parents=True, exist_ok=True)
+        with zipfile.ZipFile(out_zip, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+            zf.writestr("manifest.json", _dumps_strict_json(manifest, indent=2))
+            zf.writestr("displacements.csv", csv_buf.getvalue())
+
+        return out_zip
+
+
+# Alias referenced in V2 specification alongside StorageManager
+PhaseSightStore = StorageManager
+
+
+def mesh_arrays_from_result(mesh_result: Mapping[str, Any]) -> MeshRunArrays:
+    """Convert an analyse_video_mesh() output dictionary into a NPZ v2 MeshRunArrays container."""
+    ts = mesh_result["timeseries"]
+    ego_comp = mesh_result.get("ego_compensated_px")
+    if ego_comp is None:
+        ego_comp = np.zeros_like(ts.raw_px, dtype=np.float32)
+    disp_mm = mesh_result.get("disp_mm")
+    csd = mesh_result.get("csd")
+    return MeshRunArrays(
+        timestamps_s=np.asarray(ts.timestamps_s, dtype=np.float64),
+        sensor_ids=list(ts.sensor_ids),
+        raw_px=np.asarray(ts.raw_px, dtype=np.float32),
+        ego_comp_px=np.asarray(ego_comp, dtype=np.float32),
+        disp_mm=np.asarray(disp_mm, dtype=np.float32) if disp_mm is not None else None,
+        zncc_quality=np.asarray(ts.zncc, dtype=np.float32),
+        valid_frame_mask=np.asarray(ts.valid_mask, dtype=bool),
+        freqs_hz=np.asarray(csd.freqs_hz, dtype=np.float32) if csd is not None else None,
+        csd_real=np.asarray(csd.csd_matrix.real, dtype=np.float32) if csd is not None else None,
+        csd_imag=np.asarray(csd.csd_matrix.imag, dtype=np.float32) if csd is not None else None,
+        csd_sensor_ids=list(csd.sensor_ids) if csd is not None else None,
+        df_hz=float(csd.df_hz) if csd is not None else None,
+        enbw_hz=float(csd.enbw_hz) if csd is not None else None,
+        n_segments_eff=float(csd.n_segments_eff) if csd is not None else None,
+        channel_valid=list(csd.channel_valid) if csd is not None else None,
+    )
+
+
+def csd_from_mesh_arrays(arrays: MeshRunArrays):
+    """Reconstruct CrossSpectralResult from stored NPZ v2 csd_real/csd_imag matrices."""
+    if (
+        arrays.freqs_hz is None
+        or arrays.csd_real is None
+        or arrays.csd_imag is None
+        or arrays.csd_sensor_ids is None
+    ):
+        return None
+    from phasesight.modal.csd import complete_csd_result_from_matrix
+
+    csd_complex = arrays.csd_real.astype(np.float64) + 1j * arrays.csd_imag.astype(np.float64)
+    freqs = arrays.freqs_hz.astype(np.float64)
+    df_hz = float(arrays.df_hz) if arrays.df_hz is not None else (
+        float(freqs[1] - freqs[0]) if len(freqs) > 1 else 1.0
+    )
+    enbw_hz = float(arrays.enbw_hz) if arrays.enbw_hz is not None else 1.5 * df_hz
+    n_eff = float(arrays.n_segments_eff) if arrays.n_segments_eff is not None else 8.0
+    return complete_csd_result_from_matrix(
+        freqs_hz=freqs,
+        sensor_ids=arrays.csd_sensor_ids,
+        csd_matrix=csd_complex,
+        n_segments_eff=n_eff,
+        df_hz=df_hz,
+        enbw_hz=enbw_hz,
+        channel_valid=arrays.channel_valid,
+    )

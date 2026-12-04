@@ -570,14 +570,250 @@ def test_thread_concurrency_safety():
 
 
 def test_schema_migration_idempotence(storage_memory: StorageManager):
-    """PERSIST-06: Calling init_schema multiple times maintains user_version = 1."""
+    """PERSIST-06: Calling init_schema multiple times maintains latest user_version = 2."""
     conn = storage_memory._conn
     init_schema(conn)
     init_schema(conn)
 
     cur = conn.cursor()
     cur.execute("PRAGMA user_version;")
-    assert cur.fetchone()[0] == 1
+    assert cur.fetchone()[0] == 2
+
+
+def test_v1_to_v2_migration_and_v2_roundtrip(tmp_path: Path, sample_baseline_record: BaselineRecord, sample_run_arrays: RunArrays):
+    """Build a V1 user_version=1 DB+NPZ, migrate additively to V2, verify V1 integrity + V2 CRUD + audit ZIP."""
+    import json
+    import zipfile
+    from phasesight.baseline import SpatialBaseline
+    from phasesight.calibration import fit_planar_homography
+    from phasesight.storage import (
+        MeshRunArrays,
+        PhaseSightStore,
+        csd_from_mesh_arrays,
+        detect_npz_format_version,
+    )
+    from phasesight.virtual_sensors import OdsResult
+
+    v1_root = tmp_path / "legacy_v1_store"
+    db_file = v1_root / "phasesight.db"
+    v1_root.mkdir(parents=True, exist_ok=True)
+    (v1_root / "npz" / "runs").mkdir(parents=True, exist_ok=True)
+
+    # 1. Construct a strict V1 SQLite DB (user_version = 1) BEFORE opening StorageManager
+    conn = create_connection(db_file)
+    conn.executescript(
+        """
+        CREATE TABLE assets (
+            asset_id TEXT PRIMARY KEY,
+            name TEXT NOT NULL,
+            description TEXT NOT NULL DEFAULT '',
+            nominal_speed_rpm REAL,
+            target_roi_json TEXT NOT NULL,
+            anchor_roi_json TEXT NOT NULL,
+            expected_fps REAL NOT NULL CHECK (expected_fps > 0),
+            scale_calibration_json TEXT,
+            created_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL
+        );
+        CREATE TABLE baselines (
+            baseline_id TEXT PRIMARY KEY,
+            asset_id TEXT NOT NULL REFERENCES assets(asset_id) ON DELETE CASCADE,
+            created_at TEXT NOT NULL,
+            run_count INTEGER NOT NULL CHECK (run_count >= 1),
+            camera_settings_json TEXT NOT NULL DEFAULT '{}',
+            baseline_record_json TEXT NOT NULL,
+            npz_rel_path TEXT,
+            notes TEXT NOT NULL DEFAULT '',
+            version TEXT NOT NULL DEFAULT '1.0'
+        );
+        CREATE TABLE inspection_runs (
+            run_id TEXT PRIMARY KEY,
+            asset_id TEXT NOT NULL REFERENCES assets(asset_id) ON DELETE CASCADE,
+            baseline_id TEXT REFERENCES baselines(baseline_id) ON DELETE SET NULL,
+            timestamp TEXT NOT NULL,
+            video_path TEXT NOT NULL,
+            measured_fps REAL NOT NULL CHECK (measured_fps > 0),
+            duration_s REAL NOT NULL CHECK (duration_s >= 0),
+            frames_analysed INTEGER NOT NULL CHECK (frames_analysed >= 0),
+            valid_patch_ratio REAL NOT NULL DEFAULT 1.0,
+            npz_rel_path TEXT,
+            summary_json TEXT NOT NULL,
+            status TEXT NOT NULL DEFAULT 'Unassessed'
+        );
+        CREATE TABLE review_events (
+            event_id TEXT PRIMARY KEY,
+            run_id TEXT NOT NULL REFERENCES inspection_runs(run_id) ON DELETE CASCADE,
+            status TEXT NOT NULL CHECK (status IN ('Normal', 'Review', 'Low confidence')),
+            triggered_features_json TEXT NOT NULL DEFAULT '[]',
+            operator_note TEXT NOT NULL DEFAULT '',
+            evidence_image_rel_path TEXT,
+            evaluation_json TEXT,
+            created_at TEXT NOT NULL,
+            operator_id TEXT NOT NULL DEFAULT 'operator'
+        );
+        INSERT INTO assets VALUES (
+            'ast_test', 'Legacy Pump', 'V1 pump', 1800.0,
+            '{"x":360,"y":110,"width":160,"height":160}',
+            '{"x":60,"y":100,"width":160,"height":160}',
+            60.0, NULL, '2026-11-01T00:00:00Z', '2026-11-01T00:00:00Z'
+        );
+        """
+    )
+    conn.execute(
+        "INSERT INTO baselines VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?);",
+        (
+            sample_baseline_record.baseline_id,
+            "ast_test",
+            sample_baseline_record.created_at,
+            3,
+            "{}",
+            sample_baseline_record.to_json(),
+            None,
+            "V1 baseline",
+            "1.0",
+        ),
+    )
+    v1_npz_path = v1_root / "npz" / "runs" / "run_v1_001.npz"
+    sample_run_arrays.save_npz(v1_npz_path)
+    assert detect_npz_format_version(v1_npz_path) == 1
+
+    conn.execute(
+        "INSERT INTO inspection_runs VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);",
+        (
+            "run_v1_001",
+            "ast_test",
+            sample_baseline_record.baseline_id,
+            "2026-11-01T00:05:00Z",
+            "legacy.mp4",
+            60.0,
+            10.0,
+            600,
+            1.0,
+            "npz/runs/run_v1_001.npz",
+            json.dumps({"video": "legacy.mp4", "fps_used": 60.0}),
+            "Normal",
+        ),
+    )
+    conn.execute("PRAGMA user_version = 1;")
+    conn.commit()
+    conn.close()
+
+    # 2. Reopen with V2 PhaseSightStore (StorageManager) -> migrates additively to user_version = 2
+    sm = PhaseSightStore(storage_root=v1_root, db_path=db_file)
+    try:
+        info = sm.get_db_info()
+        assert info["schema_version"] == 2
+        assert info["asset_count"] == 1
+        assert info["baseline_count"] == 1
+        assert info["run_count"] == 1
+
+        # Verify V1 rows + V1 NPZ read identically
+        v1_asset = sm.get_asset("ast_test")
+        assert v1_asset is not None and v1_asset.name == "Legacy Pump"
+        v1_run = sm.get_inspection_run("run_v1_001")
+        assert v1_run is not None and v1_run.status == "Normal"
+        loaded_v1_arr = sm.load_run_arrays("run_v1_001")
+        assert np.allclose(loaded_v1_arr.relative_dx_px, sample_run_arrays.relative_dx_px)
+
+        # 3. Persist & round-trip V2 CameraCalibration, SpatialBaseline, NPZ v2, MeshRun, and Audit ZIP
+        cal = fit_planar_homography(
+            np.array([[40.0, 40.0], [400.0, 40.0], [400.0, 300.0], [40.0, 300.0]]),
+            np.array([[10.0, 10.0], [100.0, 10.0], [100.0, 75.0], [10.0, 75.0]]),
+            calibration_id="cal_v2_01",
+        )
+        saved_cal = sm.save_calibration(cal, asset_id="ast_test")
+        assert saved_cal.calibration == cal
+        assert sm.get_calibration("cal_v2_01").calibration == cal
+        assert len(sm.list_calibrations("ast_test")) == 1
+
+        ref_ods = OdsResult(
+            frequency_hz=20.0,
+            order_multiple=1.0,
+            reference_sensor_id="s0",
+            sensor_ids=["s0", "s1"],
+            amplitudes=[0.12, 0.10],
+            phases_deg=[0.0, 12.0],
+            phase_unc_deg=[0.0, 1.5],
+            coherences=[1.0, 0.96],
+            valid_mask=[True, True],
+        )
+        sb = SpatialBaseline(
+            baseline_id="sb_v2_01",
+            asset_id="ast_test",
+            sensor_ids=["s0", "s1"],
+            reference_ods_by_freq={"20.00": ref_ods},
+        )
+        saved_sb = sm.save_spatial_baseline(sb)
+        assert saved_sb.sensor_layout_hash == sb.sensor_layout_hash
+        assert sm.get_spatial_baseline("sb_v2_01").spatial_baseline == sb
+        assert len(sm.list_spatial_baselines("ast_test")) == 1
+
+        t_arr = np.arange(120, dtype=np.float64) / 60.0
+        freqs_arr = np.linspace(0.0, 30.0, 33, dtype=np.float32)
+        csd_re = np.zeros((33, 2, 2), dtype=np.float32)
+        csd_re[:, 0, 0] = 0.02
+        csd_re[:, 1, 1] = 0.015
+        csd_re[22, 0, 1] = 0.014
+        csd_re[22, 1, 0] = 0.014
+        csd_im = np.zeros((33, 2, 2), dtype=np.float32)
+        mesh_arr = MeshRunArrays(
+            timestamps_s=t_arr,
+            sensor_ids=["s0", "s1"],
+            raw_px=np.zeros((2, 120, 2), dtype=np.float32),
+            ego_comp_px=np.ones((2, 120, 2), dtype=np.float32) * 0.2,
+            disp_mm=np.ones((2, 120, 2), dtype=np.float32) * 0.05,
+            zncc_quality=np.full((2, 120), 0.99, dtype=np.float32),
+            valid_frame_mask=np.ones((2, 120), dtype=bool),
+            freqs_hz=freqs_arr,
+            csd_real=csd_re,
+            csd_imag=csd_im,
+            csd_sensor_ids=["s0", "s1"],
+            df_hz=float(freqs_arr[1] - freqs_arr[0]),
+            enbw_hz=float(1.5 * (freqs_arr[1] - freqs_arr[0])),
+            n_segments_eff=8.5,
+            channel_valid=[True, True],
+        )
+        saved_run = sm.save_mesh_run(
+            run_id="mesh_v2_001",
+            asset_id="ast_test",
+            calibration_id="cal_v2_01",
+            spatial_baseline_id="sb_v2_01",
+            arrays=mesh_arr,
+            diagnostics_v2={"layer1_physics": {"status": "HEALTHY_CONSISTENT"}},
+            summary={
+                "video": "mesh.mp4",
+                "fps_used": 60.0,
+                "calibration": cal.to_dict(),
+                "measurement_validity": {"validity_state": "VALID"},
+                "ods_results": [ref_ods.to_dict()],
+                "sensors": [{"spec": {"sensor_id": "s0"}}, {"spec": {"sensor_id": "s1"}}],
+                "target_sensor_ids": ["s0", "s1"],
+            },
+        )
+        assert saved_run.npz_rel_path is not None
+        assert detect_npz_format_version(sm.resolve_path(saved_run.npz_rel_path)) == 2
+        reloaded = sm.load_mesh_arrays("mesh_v2_001")
+        assert reloaded.format_version == 2
+        assert reloaded.sensor_ids == ["s0", "s1"]
+        assert csd_from_mesh_arrays(reloaded) is not None
+        assert sm.get_mesh_run("mesh_v2_001") is not None
+        assert len(sm.list_mesh_runs("ast_test")) == 1
+
+        # Audit bundle export
+        zip_path = tmp_path / "audit_bundle.zip"
+        sm.export_mesh_audit_bundle("mesh_v2_001", zip_path)
+        assert zip_path.is_file()
+        with zipfile.ZipFile(zip_path, "r") as zf:
+            names = set(zf.namelist())
+            assert {"manifest.json", "displacements.csv"}.issubset(names)
+            manifest = json.loads(zf.read("manifest.json").decode("utf-8"))
+            assert manifest["run_id"] == "mesh_v2_001"
+            assert manifest["validity"]["validity_state"] == "VALID"
+            csv_lines = zf.read("displacements.csv").decode("utf-8").splitlines()
+            assert len(csv_lines) == 121  # header + 120 frames
+            assert "s0_disp_dx_mm" in csv_lines[0]
+    finally:
+        sm.close()
 
 
 def test_path_traversal_prevention(storage_memory: StorageManager):
