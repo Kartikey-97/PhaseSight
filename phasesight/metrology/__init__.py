@@ -1,5 +1,18 @@
 """Metrology validity gates, frequency envelopes, and uncertainty contracts."""
 
+from .coverage import CoverageReport, compute_coverage_report
+from .uncertainty import (
+    STANDARD_GRAVITY_MM_S2,
+    DerivedKinematicsResult,
+    ExposureCorrectionResult,
+    RatioUncertaintyResult,
+    apply_exposure_sinc_correction,
+    estimate_tracking_noise_floor_px,
+    evaluate_mesh_metrology,
+    propagate_acceleration_uncertainty,
+    propagate_amplitude_ratio_uncertainty,
+    propagate_velocity_uncertainty,
+)
 from .validity import (
     CROSS_PHASE,
     ML_DIAGNOSTICS,
@@ -41,7 +54,12 @@ from .validity import (
 
 __all__ = [
     "CROSS_PHASE",
+    "CoverageReport",
+    "DerivedKinematicsResult",
+    "ExposureCorrectionResult",
+    "FrequencyEnvelope",
     "ML_DIAGNOSTICS",
+    "MeasurementValidity",
     "ODS",
     "OMA_FDD",
     "PERMITTED_ANALYSES",
@@ -69,11 +87,18 @@ __all__ = [
     "REASON_UNOBSERVABLE_APERTURE",
     "REASON_UNQUANTIFIED_PERSPECTIVE",
     "REJECTION_AND_DEGRADATION_REASONS",
+    "RatioUncertaintyResult",
+    "STANDARD_GRAVITY_MM_S2",
+    "UncertaintyBudget",
     "VALID_CALIBRATION_STATES",
     "VALID_LIMITING_FACTORS",
     "VALID_UNCERTAINTY_STATES",
     "VALID_VALIDITY_STATES",
-    "FrequencyEnvelope",
-    "MeasurementValidity",
-    "UncertaintyBudget",
+    "apply_exposure_sinc_correction",
+    "compute_coverage_report",
+    "estimate_tracking_noise_floor_px",
+    "evaluate_mesh_metrology",
+    "propagate_acceleration_uncertainty",
+    "propagate_amplitude_ratio_uncertainty",
+    "propagate_velocity_uncertainty",
 ]

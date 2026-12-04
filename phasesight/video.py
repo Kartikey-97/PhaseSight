@@ -4,7 +4,7 @@ import csv
 import json
 from dataclasses import asdict, replace
 from pathlib import Path
-from typing import Any, Literal, Sequence
+from typing import Any, Literal, Mapping, Sequence
 
 import cv2
 import matplotlib
@@ -21,9 +21,12 @@ from .analysis import (
 from .calibration.jacobian import transform_displacement_px_to_mm, try_compute_local_jacobian
 from .calibration.planar import project_px_to_mm
 from .ego_motion.compensator import compensate_ego_motion
+from .metrology.uncertainty import evaluate_mesh_metrology
+from .modal.csd import CrossSpectralResult, compute_csd_matrix
+from .modal.ods import extract_ods
 from .tracker import PhaseCorrelationTracker, ROI
 from .virtual_sensors.mesh import VirtualSensorMeshTracker
-from .virtual_sensors.models import CameraCalibration, VirtualSensorSpec
+from .virtual_sensors.models import CameraCalibration, OdsResult, VirtualSensorSpec
 
 
 def parse_roi(value: str) -> ROI:
@@ -377,6 +380,9 @@ def analyse_video_mesh(
     exposure_us: float | None = None,
     row_readout_us: float | None = None,
     calibration: CameraCalibration | None = None,
+    ods_frequencies_hz: Sequence[float] | None = None,
+    baseline_ods_by_freq: Mapping[float, OdsResult] | None = None,
+    analysis_axis: Literal["dominant", "x", "y"] = "dominant",
 ) -> dict[str, Any]:
     """Stream video frame-by-frame to track M independent virtual sensors simultaneously."""
     from .capture import (
@@ -668,6 +674,129 @@ def analyse_video_mesh(
             }
         )
 
+    detected_freqs: list[float] = []
+    for s_info in sensor_summaries:
+        if s_info["spec"]["role"] != "TARGET":
+            continue
+        for ax_key in ("x_axis", "y_axis"):
+            ax_data = s_info.get(ax_key)
+            if isinstance(ax_data, dict) and ax_data.get("signal_quality") == "VALID":
+                f_dom = ax_data.get("dominant_frequency_hz")
+                if f_dom is not None and np.isfinite(f_dom) and float(f_dom) > 0.0:
+                    detected_freqs.append(float(f_dom))
+    if ods_frequencies_hz:
+        for fq in ods_frequencies_hz:
+            if fq is not None and np.isfinite(fq) and float(fq) > 0.0:
+                detected_freqs.append(float(fq))
+
+    # Build target multichannel scalar signals for CSD / ODS when >= 2 targets exist
+    csd_res: CrossSpectralResult | None = None
+    ods_units: Literal["mm", "px"] | None = None
+    if len(target_sensor_ids) >= 2 and n_frames >= 32 and stability.status != "REJECTED_UNSTABLE":
+        use_mm = (
+            disp_mm_targets is not None
+            and calibration is not None
+            and calibration.level != "PIXEL_ONLY"
+            and ego_res.parallax_assessment.status != "REJECTED_PARALLAX"
+        )
+        source_arr = disp_mm_targets if use_mm else ego_res.compensated_px
+        ods_units = "mm" if use_mm else "px"
+        assert source_arr is not None
+
+        if analysis_axis == "x":
+            axis_col = 0
+        elif analysis_axis == "y":
+            axis_col = 1
+        else:
+            x_pow = 0.0
+            y_pow = 0.0
+            for t_i in range(len(target_sensor_ids)):
+                vm_t = np.all(np.isfinite(source_arr[t_i]), axis=1)
+                if np.any(vm_t):
+                    cx = source_arr[t_i, vm_t, 0] - np.mean(source_arr[t_i, vm_t, 0])
+                    cy = source_arr[t_i, vm_t, 1] - np.mean(source_arr[t_i, vm_t, 1])
+                    x_pow += float(np.mean(cx * cx))
+                    y_pow += float(np.mean(cy * cy))
+            axis_col = 1 if y_pow > x_pow else 0
+
+        spec_by_id = {sp.sensor_id: (idx, sp) for idx, sp in enumerate(mesh.sensors)}
+        signal_mat = np.full((len(target_sensor_ids), n_frames), np.nan, dtype=np.float64)
+        mask_mat = np.zeros((len(target_sensor_ids), n_frames), dtype=bool)
+        for ti, sid in enumerate(target_sensor_ids):
+            m_idx, sp = spec_by_id[sid]
+            if sp.dof_mode == "REJECTED":
+                continue
+            trace_2d = source_arr[ti]
+            valid_t = ts.valid_mask[m_idx] & np.all(np.isfinite(trace_2d), axis=1)
+            if sp.dof_mode == "1D_DIRECTIONAL" and sp.valid_axis_unit is not None:
+                ux, uy = sp.valid_axis_unit
+                scalar = trace_2d[:, 0] * float(ux) + trace_2d[:, 1] * float(uy)
+            else:
+                scalar = trace_2d[:, axis_col]
+            signal_mat[ti] = scalar
+            mask_mat[ti] = valid_t
+
+        try:
+            csd_res = compute_csd_matrix(
+                signal_mat,
+                fs_hz=fps,
+                sensor_ids=target_sensor_ids,
+                nperseg=min(int(nperseg), n_frames),
+                axis_valid_mask=mask_mat,
+            )
+        except ValueError:
+            csd_res = None
+
+    validity, uncertainty_budgets, metrology_summary = evaluate_mesh_metrology(
+        acq_meta,
+        freq_env,
+        mesh.sensors,
+        timeseries=ts,
+        ego_motion=ego_res,
+        calibration=calibration,
+        compensated_px=ego_res.compensated_px,
+        disp_mm=disp_mm_targets,
+        target_frequencies_hz=detected_freqs,
+        texture_scores=mesh.texture_scores,
+        min_valid_frame_fraction=min_valid_frame_fraction,
+        n_segments_eff=csd_res.n_segments_eff if csd_res is not None else None,
+    )
+
+    ods_results: list[OdsResult] = []
+    if csd_res is not None and validity.validity_state != "REJECTED":
+        query_freqs: list[float] = []
+        if ods_frequencies_hz:
+            query_freqs = [
+                float(f)
+                for f in ods_frequencies_hz
+                if f is not None and np.isfinite(f) and 0.0 < float(f) < 0.5 * fps
+            ]
+        elif detected_freqs:
+            query_freqs = [float(np.median(detected_freqs))]
+        else:
+            band = (csd_res.freqs_hz >= freq_env.f_min_hz) & (csd_res.freqs_hz <= freq_env.f_max_hz)
+            if np.any(band):
+                sum_psd = np.sum(csd_res.psd_matrix, axis=1)
+                band_idx = np.flatnonzero(band)
+                pk = int(band_idx[np.argmax(sum_psd[band_idx])])
+                if csd_res.freqs_hz[pk] > 0.0:
+                    query_freqs = [float(csd_res.freqs_hz[pk])]
+
+        for fq in query_freqs:
+            base_ods = None
+            if baseline_ods_by_freq:
+                best_k = min(baseline_ods_by_freq.keys(), key=lambda k: abs(float(k) - fq))
+                if abs(float(best_k) - fq) <= max(csd_res.df_hz * 2.0, 1.0):
+                    base_ods = baseline_ods_by_freq[best_k]
+            ods_results.append(
+                extract_ods(
+                    csd_res,
+                    fq,
+                    validity=validity,
+                    baseline_ods=base_ods,
+                )
+            )
+
     result: dict[str, Any] = {
         "video": str(video_path),
         "fps_used": fps,
@@ -679,18 +808,35 @@ def analyse_video_mesh(
         "temporal_stability": stability.to_dict(),
         "calibration": calibration.to_dict() if calibration is not None else None,
         "ego_motion": ego_res.to_dict(include_arrays=False),
+        "measurement_validity": validity.to_dict(),
+        "uncertainty_budgets": {sid: b.to_dict() for sid, b in uncertainty_budgets.items()},
+        "metrology_summary": metrology_summary,
+        "ods_units": ods_units,
+        "ods_results": [ods.to_dict() for ods in ods_results],
+        "csd_summary": (
+            {
+                "sensor_ids": list(csd_res.sensor_ids),
+                "df_hz": float(csd_res.df_hz),
+                "enbw_hz": float(csd_res.enbw_hz),
+                "n_segments_eff": float(csd_res.n_segments_eff),
+                "channel_valid": list(csd_res.channel_valid),
+            }
+            if csd_res is not None
+            else None
+        ),
         "target_sensor_ids": target_sensor_ids,
         "sensors": sensor_summaries,
         "timeseries": ts,
         "ego_compensated_px": ego_res.compensated_px,
         "disp_mm": disp_mm_targets,
+        "csd": csd_res,
     }
 
     if output_dir is not None:
         out_path = Path(output_dir)
         out_path.mkdir(parents=True, exist_ok=True)
         summary_file = out_path / f"{video_path.stem}_mesh_summary.json"
-        non_json_keys = {"timeseries", "ego_compensated_px", "disp_mm"}
+        non_json_keys = {"timeseries", "ego_compensated_px", "disp_mm", "csd"}
         serializable = {k: v for k, v in result.items() if k not in non_json_keys}
         summary_file.write_text(json.dumps(serializable, indent=2), encoding="utf-8")
         result["summary_json_path"] = str(summary_file)

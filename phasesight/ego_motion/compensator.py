@@ -499,6 +499,30 @@ def compensate_ego_motion(
         if tgt_sq:
             tgt_comp_rms = float(np.sqrt(np.mean(tgt_sq)))
 
+    # Linear explained variance R^2 between ego_predicted and compensated residuals (catches far-wall parallax)
+    ego_residual_r2: float | None = None
+    shake_gate = 0.05
+    if (
+        n_targets > 0
+        and anchor_rms_px > shake_gate
+        and tgt_comp_rms is not None
+        and tgt_comp_rms > shake_gate
+    ):
+        max_r2 = 0.0
+        for ti in range(n_targets):
+            for axis in (0, 1):
+                vm_ax = np.isfinite(ego_pred[ti, :, axis]) & np.isfinite(compensated[ti, :, axis])
+                if int(np.sum(vm_ax)) < 4:
+                    continue
+                e_vals = ego_pred[ti, vm_ax, axis]
+                c_vals = compensated[ti, vm_ax, axis]
+                if float(np.std(e_vals)) <= 0.5 * shake_gate or float(np.std(c_vals)) <= 0.5 * shake_gate:
+                    continue
+                corr = float(np.corrcoef(e_vals, c_vals)[0, 1])
+                if math.isfinite(corr):
+                    max_r2 = max(max_r2, corr * corr)
+        ego_residual_r2 = max_r2
+
     loao_rmse_px = _compute_loao_rmse(
         used_anchors, ref_centers, disp_undist, valid_mask, allow_homography=allow_homography
     )
@@ -507,6 +531,8 @@ def compensate_ego_motion(
         used_specs,
         anchor_rms_px=anchor_rms_px,
         target_compensated_rms_px=tgt_comp_rms,
+        ego_residual_r2=ego_residual_r2,
+        shake_threshold_px=shake_gate,
     )
 
     return EgoMotionResult(

@@ -22,6 +22,53 @@ class SpectrumResult:
     sample_count: int
 
 
+def compute_window_enbw_hz(fs_hz: float, window_vals: np.ndarray) -> float:
+    """Compute Equivalent Noise Bandwidth (Hz) for a window vector at sampling rate fs_hz."""
+    w = np.asarray(window_vals, dtype=np.float64)
+    if fs_hz <= 0.0 or not math.isfinite(fs_hz):
+        raise ValueError(f"fs_hz must be finite and > 0, got {fs_hz}")
+    if w.ndim != 1 or w.size == 0:
+        raise ValueError("window_vals must be a non-empty 1D array")
+    sum_w = float(np.sum(w))
+    sum_w2 = float(np.sum(w * w))
+    if abs(sum_w) <= 1e-18 or sum_w2 <= 0.0:
+        raise ValueError("window_vals has zero sum or zero energy")
+    return float(fs_hz * sum_w2 / (sum_w * sum_w))
+
+
+def compute_welch_effective_segments(
+    n_samples: int,
+    nperseg: int,
+    noverlap: int,
+    window_vals: np.ndarray,
+) -> tuple[int, float]:
+    """Return (n_segments, effective_independent_segments) for mean-averaged overlapped Welch."""
+    if nperseg <= 0 or n_samples < nperseg:
+        raise ValueError(f"Require n_samples ({n_samples}) >= nperseg ({nperseg}) > 0")
+    step = nperseg - noverlap
+    if step <= 0:
+        raise ValueError(f"noverlap ({noverlap}) must be strictly less than nperseg ({nperseg})")
+
+    k_seg = 1 + (n_samples - nperseg) // step
+    w = np.asarray(window_vals, dtype=np.float64)
+    w_energy = float(np.sum(w * w))
+    if w_energy <= 0.0:
+        raise ValueError("window_vals must have positive energy")
+
+    if k_seg <= 1:
+        return k_seg, float(k_seg)
+
+    corr_sum = 0.0
+    max_lag = min(k_seg - 1, (nperseg - 1) // step)
+    for lag in range(1, max_lag + 1):
+        shift = lag * step
+        rho = float(np.sum(w[:-shift] * w[shift:]) / w_energy)
+        corr_sum += ((k_seg - lag) / float(k_seg)) * (rho * rho)
+
+    n_eff = float(k_seg) / (1.0 + 2.0 * corr_sum)
+    return k_seg, n_eff
+
+
 def resolve_mm_per_px(scale_calibration: dict[str, Any] | None) -> float | None:
     """Extract a validated positive mm_per_px scale factor from a calibration payload."""
     if not isinstance(scale_calibration, dict):

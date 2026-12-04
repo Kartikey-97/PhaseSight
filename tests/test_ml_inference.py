@@ -600,3 +600,86 @@ def test_broadband_dominant_margin_accepts_textbook_2x_misalignment():
     assert res_mis.model_evidence["candidate_mechanisms"][0]["mechanism"] == "misalignment"
 
 
+def test_v2_metrology_pre_gate_blocks_ml_even_with_force_evaluate(monkeypatch: pytest.MonkeyPatch):
+    """REJECTED MeasurementValidity unconditionally blocks ML even on clean faults with force_evaluate=True."""
+    from phasesight.metrology import (
+        ML_DIAGNOSTICS,
+        PIXEL_SPECTRUM,
+        REASON_PARALLAX_EXCEEDS_SNR,
+        FrequencyEnvelope,
+        MeasurementValidity,
+    )
+    import phasesight.ml.inference as ml_inf
+
+    freqs = np.linspace(0.5, 120.0, 513)
+    base = _make_psd(freqs, 20.0, a1=1.0, a2=0.05, a3=0.02, a4=0.01)
+    unbal = _make_psd(freqs, 20.0, a1=16.0, a2=0.05, a3=0.02, a4=0.01)
+
+    def _forbid_model_load(*args, **kwargs):
+        raise AssertionError("ML ranker must NOT be loaded or invoked when MeasurementValidity blocks ML_DIAGNOSTICS")
+
+    monkeypatch.setattr(ml_inf, "load_fault_ranker", _forbid_model_load)
+
+    env_rej = FrequencyEnvelope(
+        f_min_hz=0.5,
+        f_max_hz=80.0,
+        nyquist_hz=100.0,
+        limiting_factor="NYQUIST_GUARD",
+        phase_f_max_hz=80.0,
+        exposure_attenuation_quantified=True,
+    )
+    rejected_val = MeasurementValidity(
+        calibration_state="CALIBRATED_PLANAR",
+        validity_state="REJECTED",
+        uncertainty_state="MODEL_ESTIMATED_UNVALIDATED",
+        frequency_envelope=env_rej,
+        permitted_analyses=[PIXEL_SPECTRUM],
+        reasons=[REASON_PARALLAX_EXCEEDS_SNR],
+    )
+
+    res_rej = diagnose_spectrum_pair(
+        freqs=freqs,
+        psd=unbal,
+        baseline_freqs=freqs,
+        baseline_psd=base,
+        nominal_rpm=1200.0,
+        f_usable_hz=80.0,
+        force_evaluate=True,
+        validity=rejected_val,
+    )
+    assert res_rej.status == STATUS_MEASUREMENT_REJECTED
+    assert res_rej.model_evidence["candidate_mechanisms"] == []
+    assert res_rej.model_evidence["abstention_label"] == STATUS_MEASUREMENT_REJECTED
+    assert REASON_PARALLAX_EXCEEDS_SNR in res_rej.model_evidence["abstention_reason"]
+
+    # Also verify valid MeasurementValidity caps f_usable_hz via frequency_envelope.f_max_hz
+    monkeypatch.undo()
+    env_tight = FrequencyEnvelope(
+        f_min_hz=0.5,
+        f_max_hz=50.0,  # 1800 RPM -> 30 Hz 1X -> TIER_2X requires 2.3 * 30 = 69 Hz!
+        nyquist_hz=120.0,
+        limiting_factor="EXPOSURE_SINC",
+        phase_f_max_hz=50.0,
+        exposure_attenuation_quantified=True,
+    )
+    tight_val = MeasurementValidity(
+        calibration_state="CALIBRATED_PLANAR",
+        validity_state="VALID",
+        uncertainty_state="MODEL_ESTIMATED_UNVALIDATED",
+        frequency_envelope=env_tight,
+        permitted_analyses=[PIXEL_SPECTRUM, ML_DIAGNOSTICS],
+        reasons=[],
+    )
+    res_capped = diagnose_spectrum_pair(
+        freqs=freqs,
+        psd=_make_psd(freqs, 30.0, a1=16.0, a2=0.05, a3=0.02),
+        baseline_freqs=freqs,
+        baseline_psd=_make_psd(freqs, 30.0, a1=1.0, a2=0.05, a3=0.02),
+        nominal_rpm=1800.0,
+        f_usable_hz=100.0,  # would mistakenly pass without envelope cap
+        validity=tight_val,
+    )
+    assert res_capped.status == STATUS_OUTSIDE_ENVELOPE
+    assert res_capped.physical_evidence["f_usable_hz"] == pytest.approx(50.0)
+
+

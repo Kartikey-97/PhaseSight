@@ -213,3 +213,97 @@ def test_v2_parallax_trap_negative_control():
     assert res.anchor_rms_px > 0.05
     assert res.parallax_assessment.status == "REJECTED_PARALLAX"
     assert res.parallax_assessment.u_parallax_px > 0.10
+
+
+def test_v2_rolling_shutter_phase_trap_negative_control(tmp_path):
+    """V2 Negative Control: Rolling shutter (30 us/row, 400 px span, 20 Hz) strips CROSS_PHASE and ODS."""
+    import math
+    import cv2
+    import numpy as np
+    from scipy import ndimage as ndi
+    from phasesight.calibration import fit_planar_homography
+    from phasesight.metrology import CROSS_PHASE, ODS, REASON_ROLLING_SHUTTER_PHASE_GATED
+    from phasesight.synthetic import _make_textured_patch, write_video
+    from phasesight.video import analyse_video_mesh
+    from phasesight.virtual_sensors import VirtualSensorSpec
+
+    width, height = 320, 560
+    fps = 120.0
+    duration_s = 1.5
+    n_frames = int(round(fps * duration_s))
+    row_readout_us = 30.0
+    freq_hz = 20.0
+    rng = np.random.default_rng(77)
+
+    # Top target center y=80, bottom target center y=480 -> vertical span = 400 px
+    block_size = 71
+    subset_size = 41
+    off = (block_size - subset_size) // 2
+    y_centers = (80, 480)
+    cx = 160
+    textures = [_make_textured_patch(rng, block_size, block_size) for _ in y_centers]
+    sensors = []
+    for idx, cy in enumerate(y_centers):
+        sx = cx - subset_size // 2
+        sy = cy - subset_size // 2
+        sensors.append(
+            VirtualSensorSpec(
+                sensor_id=f"rs_target_{idx}",
+                label=f"RS Target {idx}",
+                role="TARGET",
+                asset_id="rs_asset",
+                bbox_xywh=(sx, sy, subset_size, subset_size),
+                ref_center_px=(float(cx), float(cy)),
+                plane_relation="COPLANAR_VERIFIED",
+            )
+        )
+
+    bg = np.full((height, width), 120.0, dtype=np.float32)
+    frames = []
+    for k in range(n_frames):
+        t_frame = k / fps
+        canvas = bg.copy()
+        for idx, cy in enumerate(y_centers):
+            # Rolling shutter samples row cy at t_frame + cy * row_readout_us * 1e-6 (~86.4 deg phantom lag!)
+            t_local = t_frame + cy * row_readout_us * 1e-6
+            dx = 0.6 * math.sin(2.0 * math.pi * freq_hz * t_local)
+            bx0 = cx - block_size // 2
+            by0 = cy - block_size // 2
+            warped = ndi.shift(textures[idx], (0.0, dx), order=3, mode="reflect", prefilter=True)
+            canvas[by0 : by0 + block_size, bx0 : bx0 + block_size] = warped
+        canvas += rng.normal(0.0, 0.1, canvas.shape).astype(np.float32)
+        frames.append(cv2.cvtColor(np.clip(canvas, 0, 255).astype(np.uint8), cv2.COLOR_GRAY2BGR))
+
+    mp4_path = tmp_path / "rolling_shutter_trap.mp4"
+    write_video(mp4_path, np.stack(frames), int(fps))
+
+    cal = fit_planar_homography(
+        np.array([[40.0, 40.0], [280.0, 40.0], [280.0, 520.0], [40.0, 520.0]]),
+        np.array([[10.0, 10.0], [70.0, 10.0], [70.0, 130.0], [10.0, 130.0]]),
+        calibration_id="cal_rs_trap",
+    )
+    report = analyse_video_mesh(
+        mp4_path,
+        sensors,
+        output_dir=tmp_path / "rs_out",
+        fps_override=fps,
+        shutter_mode="ROLLING",
+        exposure_us=500.0,
+        row_readout_us=row_readout_us,
+        calibration=cal,
+        ods_frequencies_hz=[freq_hz],
+    )
+
+    validity = report["measurement_validity"]
+    assert validity["frequency_envelope"]["phase_f_max_hz"] < 2.0
+    assert CROSS_PHASE not in validity["permitted_analyses"]
+    assert ODS not in validity["permitted_analyses"]
+    assert REASON_ROLLING_SHUTTER_PHASE_GATED in validity["reasons"]
+
+    # Non-reference ODS channel phase must be strictly masked (no 86 deg phantom leakage)
+    ods = report["ods_results"][0]
+    ref_idx = ods["sensor_ids"].index(ods["reference_sensor_id"])
+    non_ref_idx = 1 - ref_idx
+    assert ods["valid_mask"][non_ref_idx] is False
+    assert ods["phase_unc_deg"][non_ref_idx] is None
+    assert ods["phases_deg"][non_ref_idx] == 0.0

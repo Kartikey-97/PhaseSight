@@ -64,6 +64,7 @@ def assess_parallax(
     anchor_rms_px: float,
     target_compensated_rms_px: float | None = None,
     *,
+    ego_residual_r2: float | None = None,
     shake_threshold_px: float = 0.05,
     default_depth_uncertainty_beta: float = 0.5,
 ) -> ParallaxAssessment:
@@ -87,15 +88,30 @@ def assess_parallax(
                 f"UNKNOWN_DEPTH anchors ({ids}) active under camera motion ({rms:.3f} px RMS > {shake_threshold_px:.2f} px); "
                 f"propagated Type B parallax uncertainty u_parallax={u_parallax:.3f} px."
             )
-            if (
-                target_compensated_rms_px is not None
-                and math.isfinite(target_compensated_rms_px)
-                and u_parallax > 0.5 * max(float(target_compensated_rms_px), 1e-12)
-            ):
-                reasons.append(
-                    f"Estimated parallax uncertainty ({u_parallax:.3f} px) exceeds 50% of compensated target RMS "
-                    f"({float(target_compensated_rms_px):.3f} px)."
-                )
+            has_tgt_rms = target_compensated_rms_px is not None and math.isfinite(
+                target_compensated_rms_px
+            )
+            u_parallax_exceeded = bool(
+                has_tgt_rms and u_parallax > 0.5 * max(float(target_compensated_rms_px), 1e-12)
+            )
+            r2_exceeded = bool(
+                has_tgt_rms
+                and float(target_compensated_rms_px) > float(shake_threshold_px)
+                and ego_residual_r2 is not None
+                and math.isfinite(ego_residual_r2)
+                and float(ego_residual_r2) >= 0.35
+            )
+            if u_parallax_exceeded or r2_exceeded:
+                if u_parallax_exceeded:
+                    reasons.append(
+                        f"Estimated parallax uncertainty ({u_parallax:.3f} px) exceeds 50% of compensated target RMS "
+                        f"({float(target_compensated_rms_px):.3f} px)."
+                    )
+                if r2_exceeded:
+                    reasons.append(
+                        f"Compensated target residual correlates with ego-motion estimate "
+                        f"(R^2={float(ego_residual_r2):.3f} >= 0.35), indicating uncompensated depth parallax."
+                    )
                 return ParallaxAssessment(
                     status="REJECTED_PARALLAX",
                     u_parallax_px=u_parallax,

@@ -246,3 +246,97 @@ def test_real_portable_data_evaluation():
     eval_null = evaluate_run_against_baseline(null_run, base, axis="x")
     assert eval_null.status == "Low confidence"
     assert eval_null.confidence_passed is False
+
+
+def test_spatial_baseline_roundtrip_and_shape_deviation():
+    """SpatialBaseline serializes cleanly and separates NORMAL, AMPLITUDE_GROWTH, SPATIAL_SHAPE_SHIFT, INSUFFICIENT_COHERENCE."""
+    from phasesight.baseline import SpatialBaseline, compare_ods_to_spatial_baseline
+    from phasesight.virtual_sensors import OdsResult
+
+    base_ods = OdsResult(
+        frequency_hz=20.0,
+        order_multiple=1.0,
+        reference_sensor_id="s0",
+        sensor_ids=["s0", "s1", "s2", "s3"],
+        amplitudes=[0.20, 0.16, 0.12, 0.08],
+        phases_deg=[0.0, 5.0, 175.0, 180.0],
+        phase_unc_deg=[0.0, 1.0, 1.2, 1.0],
+        coherences=[1.0, 0.98, 0.97, 0.98],
+        valid_mask=[True, True, True, True],
+    )
+    sb = SpatialBaseline(
+        baseline_id="sb_pump01",
+        asset_id="pump_01",
+        sensor_ids=["s0", "s1", "s2", "s3"],
+        reference_ods_by_freq={"20.00": base_ods},
+        mac_alert_threshold=0.85,
+        amp_ratio_alert_threshold=1.5,
+    )
+    rebuilt = SpatialBaseline.from_json(sb.to_json())
+    assert rebuilt == sb
+    assert len(rebuilt.sensor_layout_hash) == 16
+
+    # 1. Normal small drift
+    cur_norm = OdsResult(
+        frequency_hz=20.1,
+        order_multiple=1.0,
+        reference_sensor_id="s0",
+        sensor_ids=["s0", "s1", "s2", "s3"],
+        amplitudes=[0.22, 0.17, 0.13, 0.09],
+        phases_deg=[0.0, 6.0, 174.0, 179.0],
+        phase_unc_deg=[0.0, 1.0, 1.2, 1.0],
+        coherences=[1.0, 0.97, 0.96, 0.97],
+        valid_mask=[True, True, True, True],
+    )
+    cmp_norm = compare_ods_to_spatial_baseline(cur_norm, rebuilt)
+    assert cmp_norm.status == "NORMAL"
+    assert cmp_norm.mac is not None and cmp_norm.mac > 0.99
+
+    # 2. Uniform 2.0x amplitude growth with preserved mode shape
+    cur_amp = OdsResult(
+        frequency_hz=20.0,
+        order_multiple=1.0,
+        reference_sensor_id="s0",
+        sensor_ids=["s0", "s1", "s2", "s3"],
+        amplitudes=[0.40, 0.32, 0.24, 0.16],
+        phases_deg=[0.0, 5.0, 175.0, 180.0],
+        phase_unc_deg=[0.0, 1.0, 1.2, 1.0],
+        coherences=[1.0, 0.99, 0.98, 0.99],
+        valid_mask=[True, True, True, True],
+    )
+    cmp_amp = compare_ods_to_spatial_baseline(cur_amp, rebuilt)
+    assert cmp_amp.status == "AMPLITUDE_GROWTH"
+    assert cmp_amp.amplitude_ratio == pytest.approx(2.0, rel=1e-4)
+    assert cmp_amp.mac == pytest.approx(1.0, abs=1e-4)
+
+    # 3. Structural looseness phase flip on bearing s1 & s3 -> SPATIAL_SHAPE_SHIFT
+    cur_flip = OdsResult(
+        frequency_hz=20.0,
+        order_multiple=1.0,
+        reference_sensor_id="s0",
+        sensor_ids=["s0", "s1", "s2", "s3"],
+        amplitudes=[0.20, 0.25, 0.12, 0.22],
+        phases_deg=[0.0, -175.0, 175.0, 0.0],
+        phase_unc_deg=[0.0, 1.5, 1.2, 1.5],
+        coherences=[1.0, 0.95, 0.95, 0.94],
+        valid_mask=[True, True, True, True],
+    )
+    cmp_flip = compare_ods_to_spatial_baseline(cur_flip, rebuilt)
+    assert cmp_flip.status == "SPATIAL_SHAPE_SHIFT"
+    assert cmp_flip.mac is not None and cmp_flip.mac < 0.85
+    assert abs(abs(cmp_flip.phase_shifts_deg["s1"]) - 180.0) < 1e-6
+
+    # 4. Incoherent channels (< 2 valid sensors) -> INSUFFICIENT_COHERENCE
+    cur_incoh = OdsResult(
+        frequency_hz=20.0,
+        order_multiple=1.0,
+        reference_sensor_id="s0",
+        sensor_ids=["s0", "s1", "s2", "s3"],
+        amplitudes=[0.20, 0.01, 0.01, 0.01],
+        phases_deg=[0.0, 0.0, 0.0, 0.0],
+        phase_unc_deg=[0.0, None, None, None],
+        coherences=[1.0, 0.20, 0.15, 0.10],
+        valid_mask=[True, False, False, False],
+    )
+    cmp_incoh = compare_ods_to_spatial_baseline(cur_incoh, rebuilt)
+    assert cmp_incoh.status == "INSUFFICIENT_COHERENCE"

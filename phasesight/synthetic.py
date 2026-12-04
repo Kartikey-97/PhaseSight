@@ -537,6 +537,7 @@ def generate_camera_shake_mesh_scene(
     translation_amp_px: tuple[float, float] = (0.8, 0.5),
     target_vib_amp_px: float = 0.25,
     target_vib_freq_hz: float = 15.0,
+    parallax_depth_scale: float = 0.72,
     width: int = 640,
     height: int = 360,
     noise_sigma_px: float = 0.004,
@@ -616,8 +617,7 @@ def generate_camera_shake_mesh_scene(
 
         # Anchors (indices 2..5)
         for ai, (cx, cy) in enumerate(anchor_centers):
-            # In parallax_trap mode, background anchors sit at ~1.39x target depth -> ~0.72x lateral shift
-            d_scale = 0.72 if mode == "parallax_trap" else 1.0
+            d_scale = float(parallax_depth_scale) if mode == "parallax_trap" else 1.0
             ex, ey = _ego_at(cx, cy, depth_scale=d_scale)
             contam_x = 0.0
             contam_y = 0.0

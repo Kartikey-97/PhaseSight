@@ -149,5 +149,21 @@ def test_off_plane_known_depth_bounds_parallax():
     )
 
 
+@pytest.mark.parametrize("d_scale", [0.35, 0.50])
+def test_far_anchor_unknown_depth_closes_r2_loophole(d_scale: float):
+    """Far-wall UNKNOWN_DEPTH anchors (d_scale <= 0.5) trigger REJECTED_PARALLAX via residual R^2."""
+    scene = generate_camera_shake_mesh_scene(
+        mode="parallax_trap",
+        roll_deg=0.0,
+        translation_amp_px=(1.0, 0.4),
+        target_vib_amp_px=0.0,
+        parallax_depth_scale=d_scale,
+    )
+    res = compensate_ego_motion(scene.timeseries, scene.sensors)
+    assert res.anchor_rms_px > 0.05
+    assert res.parallax_assessment.status == "REJECTED_PARALLAX"
+    assert any("R^2" in r for r in res.parallax_assessment.reasons)
+
+
 def res_rms_expected(anchor_rms_px: float) -> float:
     return anchor_rms_px / float(np.sqrt(3.0))
