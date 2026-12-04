@@ -168,3 +168,48 @@ def test_cli_validate_legacy_flag(tmp_path):
     data = json.loads(json_out.read_text(encoding="utf-8"))
     assert isinstance(data, list)
     assert len(data) == 4
+
+
+def test_v2_coplanar_4anchor_camera_shake_negative_control():
+    """V2 Negative Control: 4 co-planar anchors cancel translation + 0.3-deg roll cleanly."""
+    from phasesight.analysis import analyse_displacement, classify_signal_quality
+    from phasesight.ego_motion import compensate_ego_motion
+    from phasesight.synthetic import generate_camera_shake_mesh_scene
+
+    scene = generate_camera_shake_mesh_scene(
+        mode="clean_coplanar",
+        roll_deg=0.3,
+        translation_amp_px=(0.9, 0.6),
+        target_vib_amp_px=0.0,
+    )
+    res = compensate_ego_motion(scene.timeseries, scene.sensors)
+    assert res.tier_used == "TIER3_HOMOGRAPHY"
+    assert res.parallax_assessment.status == "OK_COPLANAR"
+
+    import numpy as np
+
+    raw_rms = float(np.sqrt(np.mean(np.sum(scene.timeseries.raw_px[0] ** 2, axis=1))))
+    comp_rms = float(np.sqrt(np.mean(np.sum(res.compensated_px[0] ** 2, axis=1))))
+    assert comp_rms <= 0.05 * raw_rms
+
+    spec_x = analyse_displacement(scene.timestamps_s, res.compensated_px[0, :, 0], min_frequency_hz=0.5)
+    spec_y = analyse_displacement(scene.timestamps_s, res.compensated_px[0, :, 1], min_frequency_hz=0.5)
+    assert classify_signal_quality(spec_x) == "LOW_SIGNAL"
+    assert classify_signal_quality(spec_y) == "LOW_SIGNAL"
+
+
+def test_v2_parallax_trap_negative_control():
+    """V2 Negative Control: UNKNOWN_DEPTH off-plane anchors under shake trigger REJECTED_PARALLAX."""
+    from phasesight.ego_motion import compensate_ego_motion
+    from phasesight.synthetic import generate_camera_shake_mesh_scene
+
+    scene = generate_camera_shake_mesh_scene(
+        mode="parallax_trap",
+        roll_deg=0.0,
+        translation_amp_px=(1.0, 0.5),
+        target_vib_amp_px=0.0,
+    )
+    res = compensate_ego_motion(scene.timeseries, scene.sensors)
+    assert res.anchor_rms_px > 0.05
+    assert res.parallax_assessment.status == "REJECTED_PARALLAX"
+    assert res.parallax_assessment.u_parallax_px > 0.10

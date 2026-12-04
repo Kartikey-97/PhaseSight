@@ -1,0 +1,153 @@
+"""Tests for multi-anchor ego-motion compensation, contaminated anchors, and parallax gating."""
+
+from __future__ import annotations
+
+import json
+
+import numpy as np
+import pytest
+
+from phasesight.ego_motion import compensate_ego_motion
+from phasesight.synthetic import generate_camera_shake_mesh_scene
+from phasesight.virtual_sensors.models import VirtualSensorSpec
+
+
+def _rms_2d(arr: np.ndarray) -> float:
+    valid = np.all(np.isfinite(arr), axis=1)
+    centered = arr[valid] - np.mean(arr[valid], axis=0)
+    return float(np.sqrt(np.mean(np.sum(centered ** 2, axis=1))))
+
+
+def test_tier3_homography_attenuates_roll_and_beats_tier1():
+    """Tier 3 4-anchor homography cuts roll+translation shake >= 90% and beats Tier 1 >= 50%."""
+    scene = generate_camera_shake_mesh_scene(
+        mode="clean_coplanar",
+        roll_deg=0.3,
+        translation_amp_px=(0.8, 0.5),
+        target_vib_amp_px=0.0,
+    )
+
+    res_t3 = compensate_ego_motion(scene.timeseries, scene.sensors)
+    assert res_t3.tier_used == "TIER3_HOMOGRAPHY"
+    assert len(res_t3.used_anchor_ids) == 4
+    assert res_t3.contaminated_anchor_ids == []
+    assert res_t3.parallax_assessment.status == "OK_COPLANAR"
+    assert res_t3.parallax_assessment.u_parallax_px == 0.0
+    assert res_t3.loao_rmse_px is not None and res_t3.loao_rmse_px < 0.03
+
+    # Tier 1 with only 1 anchor
+    raw_t0 = np.asarray(scene.timeseries.raw_px[0], dtype=np.float64)
+    uncomp_rms = _rms_2d(raw_t0)
+    comp_t3_rms = _rms_2d(res_t3.compensated_px[0])
+
+    # Single-anchor comparison (only target_0, target_1, anchor_0)
+    single_anchor_specs = scene.sensors[:3]
+    ts_single = scene.timeseries
+    from dataclasses import replace
+
+    ts_1 = replace(
+        ts_single,
+        sensor_ids=ts_single.sensor_ids[:3],
+        roles=ts_single.roles[:3],
+        raw_px=ts_single.raw_px[:3],
+        zncc=ts_single.zncc[:3],
+        valid_mask=ts_single.valid_mask[:3],
+        dof_mode=ts_single.dof_mode[:3],
+        valid_axis=ts_single.valid_axis[:3],
+        texture_scores=ts_single.texture_scores[:3],
+        resolved_bboxes_xywh=ts_single.resolved_bboxes_xywh[:3],
+        unobservable_axis_reasons=ts_single.unobservable_axis_reasons[:3],
+    )
+    res_t1 = compensate_ego_motion(ts_1, single_anchor_specs)
+    assert res_t1.tier_used == "TIER1_TRANSLATION"
+    assert res_t1.loao_rmse_px is None
+    comp_t1_rms = _rms_2d(res_t1.compensated_px[0])
+
+    assert comp_t3_rms <= 0.10 * uncomp_rms  # >= 90% attenuation
+    assert comp_t3_rms <= 0.50 * comp_t1_rms  # beats Tier 1 by >= 50%
+
+    # JSON serialization works cleanly
+    payload = json.loads(json.dumps(res_t3.to_dict()))
+    assert payload["tier_used"] == "TIER3_HOMOGRAPHY"
+
+
+def test_contaminated_anchor_exclusion_under_1x_target_coupling():
+    """1X-coherent vibrating anchor is flagged and excluded without corrupting targets."""
+    scene = generate_camera_shake_mesh_scene(
+        mode="contaminated_anchor",
+        roll_deg=0.3,
+        translation_amp_px=(0.8, 0.5),
+        target_vib_amp_px=0.35,
+        target_vib_freq_hz=15.0,
+    )
+    res = compensate_ego_motion(scene.timeseries, scene.sensors)
+
+    assert "anchor_3" in res.contaminated_anchor_ids
+    assert "anchor_3" not in res.used_anchor_ids
+    assert len(res.used_anchor_ids) == 3
+    assert res.tier_used == "TIER2_SIMILARITY"
+
+    # Target vibration recovery remains accurate after anchor_3 exclusion
+    err = res.compensated_px[0] - scene.structural_truth_px[0]
+    rmse = float(np.sqrt(np.mean(np.sum(err ** 2, axis=1))))
+    assert rmse < 0.03
+
+
+def test_parallax_trap_flags_unknown_depth_anchors():
+    """UNKNOWN_DEPTH anchors under camera shake trigger DEGRADED or REJECTED parallax."""
+    # Case 1: static targets under off-plane camera shake -> residual parallax dominates -> REJECTED_PARALLAX
+    scene_static = generate_camera_shake_mesh_scene(
+        mode="parallax_trap",
+        roll_deg=0.0,
+        translation_amp_px=(1.0, 0.4),
+        target_vib_amp_px=0.0,
+    )
+    res_rej = compensate_ego_motion(scene_static.timeseries, scene_static.sensors)
+    assert res_rej.anchor_rms_px > 0.05
+    assert res_rej.parallax_assessment.status == "REJECTED_PARALLAX"
+    assert res_rej.parallax_assessment.u_parallax_px == pytest.approx(
+        0.5 * res_rej.anchor_rms_px / np.sqrt(3.0), rel=1e-4
+    )
+
+    # Case 2: large true target vibration -> DEGRADED_PARALLAX_UNVERIFIED (never OK_COPLANAR)
+    scene_large = generate_camera_shake_mesh_scene(
+        mode="parallax_trap",
+        roll_deg=0.0,
+        translation_amp_px=(0.6, 0.2),
+        target_vib_amp_px=2.0,
+    )
+    res_deg = compensate_ego_motion(scene_large.timeseries, scene_large.sensors)
+    assert res_deg.parallax_assessment.status == "DEGRADED_PARALLAX_UNVERIFIED"
+    assert res_deg.parallax_assessment.u_parallax_px > 0.0
+
+
+def test_off_plane_known_depth_bounds_parallax():
+    """OFF_PLANE_KNOWN_DEPTH anchors compute deterministic Type B bound from |Za/Zt - 1|."""
+    scene = generate_camera_shake_mesh_scene(
+        mode="clean_coplanar",
+        roll_deg=0.0,
+        translation_amp_px=(0.8, 0.0),
+        target_vib_amp_px=2.0,
+    )
+    updated_specs = [
+        VirtualSensorSpec(
+            sensor_id=s.sensor_id,
+            label=s.label,
+            role=s.role,
+            asset_id=s.asset_id,
+            bbox_xywh=s.bbox_xywh,
+            ref_center_px=s.ref_center_px,
+            plane_relation="OFF_PLANE_KNOWN_DEPTH" if s.role == "STATIC_ANCHOR" else "COPLANAR_VERIFIED",
+            depth_ratio_za_over_zt=1.25 if s.role == "STATIC_ANCHOR" else None,
+        )
+        for s in scene.sensors
+    ]
+    res = compensate_ego_motion(scene.timeseries, updated_specs)
+    assert res.parallax_assessment.status == "BOUNDED_OFF_PLANE"
+    assert res.parallax_assessment.u_parallax_px == pytest.approx(
+        0.25 * res_rms_expected(res.anchor_rms_px), rel=1e-4
+    )
+
+
+def res_rms_expected(anchor_rms_px: float) -> float:
+    return anchor_rms_px / float(np.sqrt(3.0))

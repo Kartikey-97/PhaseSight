@@ -1,0 +1,521 @@
+"""Tiered multi-anchor ego-motion compensation, contaminated-anchor exclusion, and LOAO residual."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+import math
+from typing import Any, Literal, Sequence
+
+import cv2
+import numpy as np
+from scipy import signal
+
+from phasesight.calibration.intrinsics import undistort_points_px
+from phasesight.ego_motion.parallax import ParallaxAssessment, assess_parallax
+from phasesight.virtual_sensors.mesh import VirtualSensorTimeSeries
+from phasesight.virtual_sensors.models import CameraCalibration, VirtualSensorSpec
+
+
+EgoMotionTier = Literal[
+    "NONE",
+    "TIER1_TRANSLATION",
+    "TIER2_SIMILARITY",
+    "TIER3_HOMOGRAPHY",
+]
+
+
+@dataclass(frozen=True)
+class EgoMotionResult:
+    """Result of tiered multi-anchor ego-motion compensation on target virtual sensors."""
+
+    tier_used: EgoMotionTier
+    compensated_px: np.ndarray  # (M_target, T, 2) float64
+    ego_predicted_px: np.ndarray  # (M_target, T, 2) float64
+    anchor_rms_px: float
+    loao_rmse_px: float | None
+    contaminated_anchor_ids: list[str]
+    used_anchor_ids: list[str]
+    parallax_assessment: ParallaxAssessment
+
+    def to_dict(self, *, include_arrays: bool = False) -> dict[str, Any]:
+        """Serialize ego-motion result summary (and optionally arrays) to JSON-safe dict."""
+        payload: dict[str, Any] = {
+            "tier_used": self.tier_used,
+            "anchor_rms_px": float(self.anchor_rms_px),
+            "loao_rmse_px": float(self.loao_rmse_px) if self.loao_rmse_px is not None else None,
+            "contaminated_anchor_ids": list(self.contaminated_anchor_ids),
+            "used_anchor_ids": list(self.used_anchor_ids),
+            "parallax_assessment": self.parallax_assessment.to_dict(),
+        }
+        if include_arrays:
+            payload["compensated_px"] = self.compensated_px.tolist()
+            payload["ego_predicted_px"] = self.ego_predicted_px.tolist()
+        return payload
+
+
+def _is_non_collinear_points(pts: np.ndarray) -> bool:
+    """Return True if >= 4 2D points are non-collinear and span meaningful 2D area."""
+    if len(pts) < 4:
+        return False
+    centered = pts - np.mean(pts, axis=0)
+    _, svals, _ = np.linalg.svd(centered, full_matrices=False)
+    s1 = float(svals[0])
+    s2 = float(svals[1]) if len(svals) > 1 else 0.0
+    return s1 > 1e-6 and s2 >= 2.0 and (s2 / s1) >= 1e-3
+
+
+def _fit_similarity_huber(
+    ref_pts: np.ndarray,
+    cur_pts: np.ndarray,
+    query_pts: np.ndarray,
+    *,
+    max_irls_iters: int = 5,
+) -> np.ndarray:
+    """Fit 4-DOF 2D similarity (translation + roll + scale) via Huber IRLS."""
+    n = len(ref_pts)
+    if n == 0 or len(query_pts) == 0:
+        return np.zeros((len(query_pts), 2), dtype=np.float64)
+    if n == 1:
+        disp = cur_pts[0] - ref_pts[0]
+        return np.tile(disp, (len(query_pts), 1))
+
+    a_mat = np.empty((2 * n, 4), dtype=np.float64)
+    b_vec = np.empty(2 * n, dtype=np.float64)
+    for i in range(n):
+        u, v = ref_pts[i]
+        up, vp = cur_pts[i]
+        a_mat[2 * i] = (u, -v, 1.0, 0.0)
+        a_mat[2 * i + 1] = (v, u, 0.0, 1.0)
+        b_vec[2 * i] = up
+        b_vec[2 * i + 1] = vp
+
+    params, *_ = np.linalg.lstsq(a_mat, b_vec, rcond=None)
+    if n >= 3:
+        weights = np.ones(n, dtype=np.float64)
+        for _ in range(max_irls_iters):
+            pred = a_mat @ params
+            res_xy = (b_vec - pred).reshape(n, 2)
+            norms = np.linalg.norm(res_xy, axis=1)
+            mad = float(np.median(norms))
+            delta = 1.345 * max(1.4826 * mad, 0.02)
+            new_weights = np.where(norms <= delta, 1.0, delta / np.maximum(norms, 1e-12))
+            if np.allclose(new_weights, weights, rtol=1e-3, atol=1e-4):
+                break
+            weights = new_weights
+            sqrt_w = np.repeat(np.sqrt(weights), 2)[:, None]
+            params, *_ = np.linalg.lstsq(a_mat * sqrt_w, b_vec * sqrt_w[:, 0], rcond=None)
+
+    a_s, b_s, tx_s, ty_s = params
+    q_u = query_pts[:, 0]
+    q_v = query_pts[:, 1]
+    pred_u = a_s * q_u - b_s * q_v + tx_s
+    pred_v = b_s * q_u + a_s * q_v + ty_s
+    return np.column_stack([pred_u - q_u, pred_v - q_v])
+
+
+def _fit_homography_robust(
+    ref_pts: np.ndarray,
+    cur_pts: np.ndarray,
+    query_pts: np.ndarray,
+) -> np.ndarray:
+    """Fit 8-DOF planar homography via RANSAC + LM (falling back to Similarity if degenerate)."""
+    if len(query_pts) == 0:
+        return np.zeros((0, 2), dtype=np.float64)
+    if len(ref_pts) < 4 or not _is_non_collinear_points(ref_pts):
+        return _fit_similarity_huber(ref_pts, cur_pts, query_pts)
+
+    method = 0 if len(ref_pts) == 4 else cv2.RANSAC
+    h_mat, mask = cv2.findHomography(
+        ref_pts.astype(np.float64),
+        cur_pts.astype(np.float64),
+        method=method,
+        ransacReprojThreshold=0.75,
+    )
+    if h_mat is None or h_mat.shape != (3, 3) or not np.all(np.isfinite(h_mat)):
+        return _fit_similarity_huber(ref_pts, cur_pts, query_pts)
+    if abs(float(np.linalg.det(h_mat))) <= 1e-12:
+        return _fit_similarity_huber(ref_pts, cur_pts, query_pts)
+
+    # If >4 anchors and RANSAC rejected outliers, refit clean least-squares homography on inliers
+    if mask is not None and len(ref_pts) > 4:
+        inliers = mask.reshape(-1) > 0
+        if int(np.sum(inliers)) >= 4 and _is_non_collinear_points(ref_pts[inliers]):
+            h_refined, _ = cv2.findHomography(
+                ref_pts[inliers].astype(np.float64),
+                cur_pts[inliers].astype(np.float64),
+                method=0,
+            )
+            if (
+                h_refined is not None
+                and np.all(np.isfinite(h_refined))
+                and abs(float(np.linalg.det(h_refined))) > 1e-12
+            ):
+                h_mat = h_refined
+
+    hom = np.column_stack([query_pts, np.ones(len(query_pts), dtype=np.float64)]) @ h_mat.T
+    w = hom[:, 2]
+    if np.any(np.abs(w) <= 1e-9) or (np.any(w > 0.0) and np.any(w < 0.0)):
+        return _fit_similarity_huber(ref_pts, cur_pts, query_pts)
+
+    pred_q = hom[:, :2] / w[:, None]
+    return pred_q - query_pts
+
+
+def _predict_ego_motion_frame(
+    ref_pts: np.ndarray,
+    disp_pts: np.ndarray,
+    query_pts: np.ndarray,
+    *,
+    allow_homography: bool = True,
+) -> np.ndarray:
+    """Predict ego displacement at query_pts from valid anchor displacements on one frame."""
+    k = len(ref_pts)
+    if k == 0 or len(query_pts) == 0:
+        return np.zeros((len(query_pts), 2), dtype=np.float64)
+    if k == 1:
+        return np.tile(disp_pts[0], (len(query_pts), 1))
+    cur_pts = ref_pts + disp_pts
+    if k >= 4 and allow_homography and _is_non_collinear_points(ref_pts):
+        return _fit_homography_robust(ref_pts, cur_pts, query_pts)
+    return _fit_similarity_huber(ref_pts, cur_pts, query_pts)
+
+
+def _interpolate_invalid_for_spectral(values: np.ndarray, mask: np.ndarray) -> np.ndarray:
+    arr = np.asarray(values, dtype=np.float64).copy()
+    if np.all(mask):
+        return arr
+    valid_idx = np.flatnonzero(mask)
+    if len(valid_idx) == 0:
+        return np.zeros_like(arr)
+    return np.interp(np.arange(len(arr)), valid_idx, arr[valid_idx])
+
+
+def _max_dominant_target_coherence(
+    residual_xy: np.ndarray,
+    target_comp_xy: np.ndarray,
+    timestamps_s: np.ndarray,
+) -> float:
+    """Compute max coherence between anchor LOAO residual and target vibration at target peak bins."""
+    n = len(timestamps_s)
+    if n < 8 or len(target_comp_xy) == 0:
+        return 0.0
+
+    dt = np.diff(timestamps_s)
+    med_dt = float(np.median(dt)) if len(dt) > 0 else 0.0
+    fs = (1.0 / med_dt) if med_dt > 0.0 else 30.0
+
+    max_coh = 0.0
+    if n < 24:
+        for t_idx in range(len(target_comp_xy)):
+            for axis in (0, 1):
+                a_sig = signal.detrend(residual_xy[:, axis], type="linear")
+                b_sig = signal.detrend(target_comp_xy[t_idx, :, axis], type="linear")
+                if np.std(a_sig) <= 1e-9 or np.std(b_sig) <= 1e-9:
+                    continue
+                corr = float(np.corrcoef(a_sig, b_sig)[0, 1])
+                if math.isfinite(corr):
+                    max_coh = max(max_coh, corr * corr)
+        return max_coh
+
+    nperseg = min(128, max(16, n // 3))
+    for t_idx in range(len(target_comp_xy)):
+        for axis in (0, 1):
+            a_sig = signal.detrend(residual_xy[:, axis], type="linear")
+            b_sig = signal.detrend(target_comp_xy[t_idx, :, axis], type="linear")
+            if np.std(a_sig) <= 1e-7 or np.std(b_sig) <= 1e-7:
+                continue
+            freqs, psd_b = signal.welch(
+                b_sig, fs=fs, nperseg=nperseg, noverlap=nperseg // 2, detrend="constant"
+            )
+            _, coh = signal.coherence(
+                a_sig, b_sig, fs=fs, nperseg=nperseg, noverlap=nperseg // 2, detrend="constant"
+            )
+            band = (freqs >= 0.5) & (freqs <= 0.45 * fs)
+            if not np.any(band):
+                band = freqs > 0.0
+            if not np.any(band):
+                continue
+            psd_band = psd_b[band]
+            max_psd = float(np.max(psd_band))
+            if max_psd <= 1e-18:
+                continue
+            dom_mask = band & (psd_b >= 0.25 * float(np.max(psd_b[band])))
+            if np.any(dom_mask):
+                cand = float(np.max(coh[dom_mask]))
+                if math.isfinite(cand):
+                    max_coh = max(max_coh, cand)
+    return max_coh
+
+
+def _detect_contaminated_anchors(
+    active_anchor_indices: list[int],
+    anchor_ids: list[str],
+    ref_centers: np.ndarray,
+    disp_undist: np.ndarray,
+    valid_mask: np.ndarray,
+    target_indices: list[int],
+    timestamps_s: np.ndarray,
+    *,
+    coherence_thresh: float,
+    disagreement_ratio: float,
+) -> tuple[list[int], list[str]]:
+    """Iteratively exclude static anchors exhibiting target-coherent motion while disagreeing with peers."""
+    remaining = list(active_anchor_indices)
+    contaminated_ids: list[str] = []
+    n_frames = len(timestamps_s)
+
+    while len(remaining) >= 3 and len(target_indices) >= 1:
+        loao_res_series: dict[int, np.ndarray] = {}
+        loao_rms: dict[int, float] = {}
+
+        for hold_idx in remaining:
+            peers = [j for j in remaining if j != hold_idx]
+            res_arr = np.full((n_frames, 2), np.nan, dtype=np.float64)
+            for k in range(n_frames):
+                if not valid_mask[hold_idx, k]:
+                    continue
+                valid_peers = [j for j in peers if valid_mask[j, k]]
+                if len(valid_peers) < 2:
+                    continue
+                pred = _predict_ego_motion_frame(
+                    ref_centers[valid_peers],
+                    disp_undist[valid_peers, k, :],
+                    ref_centers[[hold_idx]],
+                    allow_homography=False,
+                )[0]
+                res_arr[k] = disp_undist[hold_idx, k, :] - pred
+
+            valid_k = np.all(np.isfinite(res_arr), axis=1)
+            if int(np.sum(valid_k)) < 8:
+                loao_rms[hold_idx] = 0.0
+                loao_res_series[hold_idx] = np.zeros((n_frames, 2), dtype=np.float64)
+            else:
+                loao_rms[hold_idx] = float(
+                    np.sqrt(np.mean(np.sum(res_arr[valid_k] ** 2, axis=1)))
+                )
+                filled = np.column_stack(
+                    [
+                        _interpolate_invalid_for_spectral(res_arr[:, 0], valid_k),
+                        _interpolate_invalid_for_spectral(res_arr[:, 1], valid_k),
+                    ]
+                )
+                loao_res_series[hold_idx] = filled
+
+        # Check candidate with largest LOAO residual
+        worst_idx = max(remaining, key=lambda idx: loao_rms[idx])
+        other_rms = [loao_rms[j] for j in remaining if j != worst_idx]
+        med_other = float(np.median(other_rms)) if other_rms else 0.0
+        if loao_rms[worst_idx] <= max(0.05, disagreement_ratio * max(med_other, 0.01)):
+            break
+
+        # Build clean-peer compensated target trace (using peers != worst_idx) to isolate target motion
+        peers = [j for j in remaining if j != worst_idx]
+        tgt_comp = np.zeros((len(target_indices), n_frames, 2), dtype=np.float64)
+        for ti, t_idx in enumerate(target_indices):
+            t_series = np.full((n_frames, 2), np.nan, dtype=np.float64)
+            for k in range(n_frames):
+                if not valid_mask[t_idx, k]:
+                    continue
+                valid_peers = [j for j in peers if valid_mask[j, k]]
+                if len(valid_peers) == 0:
+                    continue
+                ego_t = _predict_ego_motion_frame(
+                    ref_centers[valid_peers],
+                    disp_undist[valid_peers, k, :],
+                    ref_centers[[t_idx]],
+                    allow_homography=False,
+                )[0]
+                t_series[k] = disp_undist[t_idx, k, :] - ego_t
+            t_valid = np.all(np.isfinite(t_series), axis=1)
+            tgt_comp[ti, :, 0] = _interpolate_invalid_for_spectral(t_series[:, 0], t_valid)
+            tgt_comp[ti, :, 1] = _interpolate_invalid_for_spectral(t_series[:, 1], t_valid)
+
+        coh = _max_dominant_target_coherence(loao_res_series[worst_idx], tgt_comp, timestamps_s)
+        if coh > float(coherence_thresh):
+            contaminated_ids.append(anchor_ids[worst_idx])
+            remaining.remove(worst_idx)
+        else:
+            break
+
+    return remaining, contaminated_ids
+
+
+def _compute_loao_rmse(
+    used_indices: list[int],
+    ref_centers: np.ndarray,
+    disp_undist: np.ndarray,
+    valid_mask: np.ndarray,
+    allow_homography: bool,
+) -> float | None:
+    """Compute Leave-One-Anchor-Out cross-validation RMSE across used anchors."""
+    if len(used_indices) < 3:
+        return None
+
+    n_frames = disp_undist.shape[1]
+    sq_errors: list[float] = []
+    for k in range(n_frames):
+        valid_u = [j for j in used_indices if valid_mask[j, k]]
+        if len(valid_u) < 3:
+            continue
+        for hold in valid_u:
+            train = [j for j in valid_u if j != hold]
+            pred = _predict_ego_motion_frame(
+                ref_centers[train],
+                disp_undist[train, k, :],
+                ref_centers[[hold]],
+                allow_homography=(allow_homography and len(train) >= 4),
+            )[0]
+            err = disp_undist[hold, k, :] - pred
+            sq_errors.append(float(err[0] * err[0] + err[1] * err[1]))
+
+    if not sq_errors:
+        return None
+    return float(np.sqrt(np.mean(sq_errors)))
+
+
+def compensate_ego_motion(
+    timeseries: VirtualSensorTimeSeries,
+    sensors: Sequence[VirtualSensorSpec],
+    *,
+    calibration: CameraCalibration | None = None,
+    contamination_coherence_thresh: float = 0.5,
+    contamination_disagreement_ratio: float = 2.0,
+    min_valid_fraction: float = 0.5,
+) -> EgoMotionResult:
+    """Compensate camera ego-motion across target virtual sensors using static anchors."""
+    spec_by_id = {s.sensor_id: s for s in sensors}
+    ordered_specs: list[VirtualSensorSpec] = []
+    for sid in timeseries.sensor_ids:
+        if sid not in spec_by_id:
+            raise ValueError(f"Sensor '{sid}' from timeseries missing in sensors sequence")
+        ordered_specs.append(spec_by_id[sid])
+
+    n_sensors, n_frames, _ = timeseries.raw_px.shape
+    raw_f64 = np.asarray(timeseries.raw_px, dtype=np.float64)
+    valid_mask = np.asarray(timeseries.valid_mask, dtype=bool)
+    ref_centers_raw = np.asarray([s.ref_center_px for s in ordered_specs], dtype=np.float64)
+
+    # Undistort sensor centers and frame displacements once via cv2.undistortPoints(..., P=K)
+    has_intrinsics = (
+        calibration is not None
+        and calibration.camera_matrix_k is not None
+        and calibration.dist_coeffs is not None
+    )
+    if has_intrinsics:
+        ref_centers = undistort_points_px(ref_centers_raw, calibration)
+        disp_undist = np.full_like(raw_f64, np.nan)
+        for m in range(n_sensors):
+            m_valid = valid_mask[m] & np.all(np.isfinite(raw_f64[m]), axis=1)
+            if np.any(m_valid):
+                abs_pts = ref_centers_raw[m][None, :] + raw_f64[m, m_valid, :]
+                undist_abs = undistort_points_px(abs_pts, calibration)
+                disp_undist[m, m_valid, :] = undist_abs - ref_centers[m][None, :]
+    else:
+        ref_centers = ref_centers_raw.copy()
+        disp_undist = raw_f64.copy()
+
+    target_indices = [i for i, s in enumerate(ordered_specs) if s.role == "TARGET"]
+    anchor_indices = [i for i, s in enumerate(ordered_specs) if s.role == "STATIC_ANCHOR"]
+
+    # Keep only 2D-capable static anchors meeting minimum valid frame coverage
+    active_anchors: list[int] = []
+    for i in anchor_indices:
+        valid_frac = float(np.mean(valid_mask[i])) if n_frames > 0 else 0.0
+        if timeseries.dof_mode[i] == "2D_FULL" and valid_frac >= float(min_valid_fraction):
+            active_anchors.append(i)
+
+    used_anchors, contaminated_ids = _detect_contaminated_anchors(
+        active_anchors,
+        timeseries.sensor_ids,
+        ref_centers,
+        disp_undist,
+        valid_mask,
+        target_indices,
+        np.asarray(timeseries.timestamps_s, dtype=np.float64),
+        coherence_thresh=contamination_coherence_thresh,
+        disagreement_ratio=contamination_disagreement_ratio,
+    )
+
+    n_used = len(used_anchors)
+    if n_used == 0:
+        tier_used: EgoMotionTier = "NONE"
+    elif n_used == 1:
+        tier_used = "TIER1_TRANSLATION"
+    elif n_used < 4 or not _is_non_collinear_points(ref_centers[used_anchors]):
+        tier_used = "TIER2_SIMILARITY"
+    else:
+        tier_used = "TIER3_HOMOGRAPHY"
+
+    allow_homography = tier_used == "TIER3_HOMOGRAPHY"
+    n_targets = len(target_indices)
+    compensated = np.full((n_targets, n_frames, 2), np.nan, dtype=np.float64)
+    ego_pred = np.full((n_targets, n_frames, 2), np.nan, dtype=np.float64)
+
+    if n_targets > 0:
+        tgt_refs = ref_centers[target_indices]
+        for k in range(n_frames):
+            if n_used == 0:
+                pred_k = np.zeros((n_targets, 2), dtype=np.float64)
+                valid_ego = True
+            else:
+                valid_u = [j for j in used_anchors if valid_mask[j, k]]
+                if not valid_u:
+                    valid_ego = False
+                    pred_k = np.full((n_targets, 2), np.nan, dtype=np.float64)
+                else:
+                    valid_ego = True
+                    pred_k = _predict_ego_motion_frame(
+                        ref_centers[valid_u],
+                        disp_undist[valid_u, k, :],
+                        tgt_refs,
+                        allow_homography=allow_homography,
+                    )
+
+            for ti, t_idx in enumerate(target_indices):
+                if valid_ego and valid_mask[t_idx, k] and np.all(np.isfinite(disp_undist[t_idx, k])):
+                    ego_pred[ti, k, :] = pred_k[ti]
+                    compensated[ti, k, :] = disp_undist[t_idx, k, :] - pred_k[ti]
+
+    # Anchor RMS magnitude across used anchors and valid frames
+    if n_used > 0:
+        anc_sq: list[float] = []
+        for j in used_anchors:
+            vm = valid_mask[j] & np.all(np.isfinite(disp_undist[j]), axis=1)
+            if np.any(vm):
+                anc_sq.extend(np.sum(disp_undist[j, vm, :] ** 2, axis=1).tolist())
+        anchor_rms_px = float(np.sqrt(np.mean(anc_sq))) if anc_sq else 0.0
+    else:
+        anchor_rms_px = 0.0
+
+    # Target compensated RMS (demean per target so static offset doesn't mask vibration/noise)
+    tgt_comp_rms: float | None = None
+    if n_targets > 0:
+        tgt_sq: list[float] = []
+        for ti in range(n_targets):
+            vm = np.all(np.isfinite(compensated[ti]), axis=1)
+            if np.any(vm):
+                centered = compensated[ti, vm, :] - np.mean(compensated[ti, vm, :], axis=0)
+                tgt_sq.extend(np.sum(centered ** 2, axis=1).tolist())
+        if tgt_sq:
+            tgt_comp_rms = float(np.sqrt(np.mean(tgt_sq)))
+
+    loao_rmse_px = _compute_loao_rmse(
+        used_anchors, ref_centers, disp_undist, valid_mask, allow_homography=allow_homography
+    )
+    used_specs = [ordered_specs[j] for j in used_anchors]
+    parallax = assess_parallax(
+        used_specs,
+        anchor_rms_px=anchor_rms_px,
+        target_compensated_rms_px=tgt_comp_rms,
+    )
+
+    return EgoMotionResult(
+        tier_used=tier_used,
+        compensated_px=compensated,
+        ego_predicted_px=ego_pred,
+        anchor_rms_px=anchor_rms_px,
+        loao_rmse_px=loao_rmse_px,
+        contaminated_anchor_ids=contaminated_ids,
+        used_anchor_ids=[ordered_specs[j].sensor_id for j in used_anchors],
+        parallax_assessment=parallax,
+    )

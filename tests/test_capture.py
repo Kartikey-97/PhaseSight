@@ -12,12 +12,15 @@ from phasesight.capture import (
     CaptureResult,
     CaptureStabilityReport,
     MockVideoCapture,
+    acquisition_metadata_from_stability,
     calculate_timestamp_stability,
     capture_live_clip,
+    compute_frequency_envelope,
     evaluate_timing_stability,
     grab_preview_frame,
     open_capture_source,
 )
+from phasesight.virtual_sensors.models import AcquisitionMetadata
 
 
 def test_stability_report_stable():
@@ -248,3 +251,212 @@ def test_cli_capture_subcommand_mock(tmp_path: Path):
     assert out_mp4.is_file()
     assert out_mp4.stat().st_size > 0
     assert out_json.is_file()
+
+
+def test_frequency_envelope_522fps_never_reaches_250hz():
+    """522 FPS global-shutter capture must cap f_max_hz <= 219.24 Hz, never 250 Hz."""
+    meta = AcquisitionMetadata(
+        camera_id="ov9281_highspeed",
+        width=640,
+        height=400,
+        nominal_fps=522.0,
+        measured_fps=522.0,
+        timestamp_jitter_ratio=0.005,
+        dropped_frame_fraction=0.0,
+        shutter_mode="GLOBAL",
+    )
+    env = compute_frequency_envelope(meta, window_duration_s=2.0, max_vertical_sensor_span_px=300.0)
+
+    assert env.nyquist_hz == pytest.approx(261.0)
+    assert env.f_max_hz <= 219.24
+    assert env.f_max_hz < 250.0
+    assert env.f_max_hz == pytest.approx(0.42 * 522.0)
+    assert env.f_min_hz == pytest.approx(1.5)
+    assert env.limiting_factor == "NYQUIST_GUARD"
+    assert env.exposure_attenuation_quantified is False
+    assert env.phase_f_max_hz == pytest.approx(env.f_max_hz)
+
+
+def test_frequency_envelope_exposure_sinc_ceiling():
+    """10 ms exposure caps usable bandwidth at 44.3 Hz via exposure sinc -3 dB rule."""
+    meta_slow_exp = AcquisitionMetadata(
+        camera_id="cam_exp_10ms",
+        width=1280,
+        height=720,
+        nominal_fps=522.0,
+        measured_fps=522.0,
+        timestamp_jitter_ratio=0.005,
+        dropped_frame_fraction=0.0,
+        shutter_mode="GLOBAL",
+        exposure_us=10_000.0,
+    )
+    env_slow = compute_frequency_envelope(meta_slow_exp, window_duration_s=3.0)
+    assert env_slow.f_max_hz == pytest.approx(44.3)
+    assert env_slow.limiting_factor == "EXPOSURE_SINC"
+    assert env_slow.exposure_attenuation_quantified is True
+
+    # Short 1 ms exposure -> f_exp = 443 Hz > 219.24 Hz, so Nyquist guard wins
+    meta_fast_exp = AcquisitionMetadata(
+        camera_id="cam_exp_1ms",
+        width=1280,
+        height=720,
+        nominal_fps=522.0,
+        measured_fps=522.0,
+        timestamp_jitter_ratio=0.005,
+        dropped_frame_fraction=0.0,
+        shutter_mode="GLOBAL",
+        exposure_us=1_000.0,
+    )
+    env_fast = compute_frequency_envelope(meta_fast_exp, window_duration_s=3.0)
+    assert env_fast.f_max_hz <= 219.24
+    assert env_fast.limiting_factor == "NYQUIST_GUARD"
+    assert env_fast.exposure_attenuation_quantified is True
+
+
+def test_frequency_envelope_rolling_shutter_phase_ceiling():
+    """Rolling shutter with 27.8 us row readout and 500 px span caps phase near 1.0 Hz."""
+    meta_rs = AcquisitionMetadata(
+        camera_id="webcam_rs",
+        width=1920,
+        height=1080,
+        nominal_fps=60.0,
+        measured_fps=60.0,
+        timestamp_jitter_ratio=0.005,
+        dropped_frame_fraction=0.0,
+        shutter_mode="ROLLING",
+        exposure_us=500.0,
+        row_readout_us=27.8,
+    )
+    env_rs = compute_frequency_envelope(
+        meta_rs,
+        window_duration_s=4.0,
+        max_vertical_sensor_span_px=500.0,
+        phase_tol_deg=5.0,
+    )
+    assert env_rs.f_max_hz == pytest.approx(0.42 * 60.0)
+    assert env_rs.phase_f_max_hz is not None
+    assert env_rs.phase_f_max_hz == pytest.approx(0.9992, abs=0.01)
+
+    # Zero vertical span means no cross-row skew
+    env_same_row = compute_frequency_envelope(meta_rs, window_duration_s=4.0, max_vertical_sensor_span_px=0.0)
+    assert env_same_row.phase_f_max_hz == pytest.approx(env_same_row.f_max_hz)
+
+    # Missing row_readout_us leaves cross-row phase unquantified
+    meta_rs_unquant = AcquisitionMetadata(
+        camera_id="webcam_rs_unknown_trow",
+        width=1920,
+        height=1080,
+        nominal_fps=60.0,
+        measured_fps=60.0,
+        timestamp_jitter_ratio=0.005,
+        dropped_frame_fraction=0.0,
+        shutter_mode="ROLLING",
+        row_readout_us=None,
+    )
+    env_unquant = compute_frequency_envelope(
+        meta_rs_unquant, window_duration_s=4.0, max_vertical_sensor_span_px=500.0
+    )
+    assert env_unquant.phase_f_max_hz is None
+
+    # UNKNOWN shutter with vertical separation also masks cross-channel phase
+    meta_unknown = AcquisitionMetadata(
+        camera_id="unknown_shutter",
+        width=1920,
+        height=1080,
+        nominal_fps=60.0,
+        measured_fps=60.0,
+        timestamp_jitter_ratio=0.005,
+        dropped_frame_fraction=0.0,
+        shutter_mode="UNKNOWN",
+    )
+    env_unknown = compute_frequency_envelope(
+        meta_unknown, window_duration_s=4.0, max_vertical_sensor_span_px=200.0
+    )
+    assert env_unknown.phase_f_max_hz is None
+
+
+def test_frequency_envelope_jitter_and_dropped_frame_gates():
+    """Moderate jitter or >2% drops mask phase; severe jitter sets limiting_factor='JITTER'."""
+    meta_mod_jit = AcquisitionMetadata(
+        camera_id="cam_mod_jit",
+        width=640,
+        height=360,
+        nominal_fps=60.0,
+        measured_fps=60.0,
+        timestamp_jitter_ratio=0.08,
+        dropped_frame_fraction=0.0,
+        shutter_mode="GLOBAL",
+    )
+    env_mod = compute_frequency_envelope(meta_mod_jit, window_duration_s=2.0)
+    assert env_mod.phase_f_max_hz is None
+    assert env_mod.limiting_factor == "NYQUIST_GUARD"
+
+    meta_drops = AcquisitionMetadata(
+        camera_id="cam_drops",
+        width=640,
+        height=360,
+        nominal_fps=60.0,
+        measured_fps=60.0,
+        timestamp_jitter_ratio=0.01,
+        dropped_frame_fraction=0.03,
+        shutter_mode="GLOBAL",
+    )
+    env_drops = compute_frequency_envelope(meta_drops, window_duration_s=2.0)
+    assert env_drops.phase_f_max_hz is None
+
+    meta_sev_jit = AcquisitionMetadata(
+        camera_id="cam_sev_jit",
+        width=640,
+        height=360,
+        nominal_fps=60.0,
+        measured_fps=60.0,
+        timestamp_jitter_ratio=0.20,
+        dropped_frame_fraction=0.0,
+        shutter_mode="GLOBAL",
+    )
+    env_sev = compute_frequency_envelope(meta_sev_jit, window_duration_s=2.0)
+    assert env_sev.phase_f_max_hz is None
+    assert env_sev.limiting_factor == "JITTER"
+
+
+def test_acquisition_metadata_from_stability_bridge():
+    """acquisition_metadata_from_stability bridges both measured and ASSUMED_UNIFORM reports."""
+    t = np.linspace(0.0, 2.0, 121)
+    stable_report = calculate_timestamp_stability(t, nominal_fps=60.0)
+    meta = acquisition_metadata_from_stability(
+        stable_report,
+        camera_id="bridge_cam",
+        width=1280,
+        height=720,
+        shutter_mode="GLOBAL",
+        exposure_us=2_000.0,
+    )
+    assert meta.camera_id == "bridge_cam"
+    assert meta.measured_fps == pytest.approx(60.0, rel=1e-3)
+    assert meta.dropped_frame_fraction == pytest.approx(0.0)
+    assert meta.timestamp_jitter_ratio < 0.01
+    env = compute_frequency_envelope(meta, window_duration_s=stable_report.duration_s)
+    assert env.f_max_hz == pytest.approx(0.42 * meta.measured_fps)
+
+    # ASSUMED_UNIFORM report has NaN jitter and None dropped_frames_count -> bridged safely to 0.0
+    assumed = CaptureStabilityReport(
+        total_frames=120,
+        duration_s=2.0,
+        nominal_fps=60.0,
+        measured_fps=60.0,
+        median_dt_s=1.0 / 60.0,
+        mean_dt_s=1.0 / 60.0,
+        std_dt_s=float("nan"),
+        min_dt_s=1.0 / 60.0,
+        max_dt_s=1.0 / 60.0,
+        jitter_ratio=float("nan"),
+        robust_jitter_ratio=float("nan"),
+        dropped_frames_count=None,
+        dropped_frame_indices=[],
+        large_gap_count=0,
+        status="ASSUMED_UNIFORM",
+        status_reasons=["explicit fps override"],
+    )
+    meta_assumed = acquisition_metadata_from_stability(assumed)
+    assert meta_assumed.timestamp_jitter_ratio == 0.0
+    assert meta_assumed.dropped_frame_fraction == 0.0

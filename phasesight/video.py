@@ -2,8 +2,9 @@ from __future__ import annotations
 
 import csv
 import json
-from dataclasses import asdict
+from dataclasses import asdict, replace
 from pathlib import Path
+from typing import Any, Literal, Sequence
 
 import cv2
 import matplotlib
@@ -17,7 +18,12 @@ from .analysis import (
     compute_calibrated_axis_metrics,
     is_anchor_contaminated,
 )
+from .calibration.jacobian import transform_displacement_px_to_mm, try_compute_local_jacobian
+from .calibration.planar import project_px_to_mm
+from .ego_motion.compensator import compensate_ego_motion
 from .tracker import PhaseCorrelationTracker, ROI
+from .virtual_sensors.mesh import VirtualSensorMeshTracker
+from .virtual_sensors.models import CameraCalibration, VirtualSensorSpec
 
 
 def parse_roi(value: str) -> ROI:
@@ -326,3 +332,367 @@ def analyse_video(
     summary_path.write_text(json.dumps(summary, indent=2), encoding="utf-8")
     summary["outputs"]["summary"] = str(summary_path)
     return summary
+
+
+def _max_false_run(valid_mask: np.ndarray) -> int:
+    """Return length of longest contiguous False run in a 1D boolean mask."""
+    max_run = 0
+    cur_run = 0
+    for flag in valid_mask:
+        if not bool(flag):
+            cur_run += 1
+            if cur_run > max_run:
+                max_run = cur_run
+        else:
+            cur_run = 0
+    return max_run
+
+
+def _interpolate_short_gaps(values: np.ndarray, valid_mask: np.ndarray) -> np.ndarray:
+    """Linearly interpolate short (<= 3 frame) invalid gaps for spectral evaluation only."""
+    arr = np.asarray(values, dtype=np.float64).copy()
+    if np.all(valid_mask):
+        return arr
+    valid_idx = np.flatnonzero(valid_mask)
+    if len(valid_idx) == 0:
+        return arr
+    all_idx = np.arange(len(arr))
+    return np.interp(all_idx, valid_idx, arr[valid_idx])
+
+
+def analyse_video_mesh(
+    video_path: str | Path,
+    sensors: Sequence[VirtualSensorSpec],
+    output_dir: str | Path | None = None,
+    *,
+    fps_override: float | None = None,
+    min_frequency_hz: float = 0.5,
+    max_frequency_hz: float | None = None,
+    nperseg: int = 256,
+    auto_expand_subset: bool = True,
+    min_zncc: float = 0.85,
+    min_valid_frame_fraction: float = 0.5,
+    camera_id: str = "video_file",
+    shutter_mode: Literal["GLOBAL", "ROLLING", "UNKNOWN"] = "UNKNOWN",
+    exposure_us: float | None = None,
+    row_readout_us: float | None = None,
+    calibration: CameraCalibration | None = None,
+) -> dict[str, Any]:
+    """Stream video frame-by-frame to track M independent virtual sensors simultaneously."""
+    from .capture import (
+        CaptureStabilityReport,
+        acquisition_metadata_from_stability,
+        calculate_timestamp_stability,
+        compute_frequency_envelope,
+    )
+
+    if not sensors:
+        raise ValueError("analyse_video_mesh requires at least one VirtualSensorSpec")
+
+    video_path = Path(video_path)
+    cap = cv2.VideoCapture(str(video_path))
+    if not cap.isOpened():
+        raise RuntimeError(f"Could not open video: {video_path}")
+
+    if fps_override is not None:
+        try:
+            fps_val = float(fps_override)
+        except (TypeError, ValueError):
+            cap.release()
+            raise ValueError(
+                f"Invalid explicit FPS override: {fps_override}. Must be a finite positive number."
+            )
+        if not np.isfinite(fps_val) or fps_val <= 0:
+            cap.release()
+            raise ValueError(
+                f"Invalid explicit FPS override: {fps_override}. Must be a finite positive number."
+            )
+        fps = fps_val
+        is_override = True
+    else:
+        fps = float(cap.get(cv2.CAP_PROP_FPS) or 0.0)
+        if not np.isfinite(fps) or fps <= 0 or fps > 1000:
+            cap.release()
+            raise ValueError("Could not determine a valid FPS; pass --fps explicitly")
+        is_override = False
+
+    first_ok, first_frame = cap.read()
+    if not first_ok or first_frame is None:
+        cap.release()
+        raise RuntimeError("Video contains no readable frames")
+
+    frame_height, frame_width = int(first_frame.shape[0]), int(first_frame.shape[1])
+    first_pts_msec = cap.get(cv2.CAP_PROP_POS_MSEC)
+    initial_pts_ok = (
+        first_pts_msec is not None
+        and np.isfinite(first_pts_msec)
+        and float(first_pts_msec) >= 0.0
+    )
+    first_pts_val = float(first_pts_msec) if initial_pts_ok else 0.0
+
+    mesh = VirtualSensorMeshTracker(
+        first_frame,
+        list(sensors),
+        auto_expand_subset=auto_expand_subset,
+        min_zncc=min_zncc,
+    )
+    mesh.process_frame(first_frame, 0.0)
+    # Drop full first_frame reference immediately before streaming remaining frames
+    del first_frame
+
+    backend_pts_reliable = initial_pts_ok and not is_override
+    prev_t = 0.0
+    index = 1
+    try:
+        while True:
+            ok, frame = cap.read()
+            if not ok or frame is None:
+                break
+            if is_override:
+                t_s = index / fps
+            else:
+                pos_msec = cap.get(cv2.CAP_PROP_POS_MSEC)
+                if backend_pts_reliable and pos_msec is not None and np.isfinite(pos_msec):
+                    t_s = (float(pos_msec) - first_pts_val) / 1000.0
+                    if t_s <= prev_t and pos_msec == first_pts_val:
+                        backend_pts_reliable = False
+                        t_s = index / fps
+                else:
+                    t_s = index / fps
+
+            prev_t = t_s
+            mesh.process_frame(frame, t_s)
+            index += 1
+    finally:
+        cap.release()
+
+    ts = mesh.to_timeseries()
+    n_frames = len(ts.timestamps_s)
+    if n_frames < 2:
+        raise RuntimeError("Video is too short: need at least 2 frames")
+
+    if is_override:
+        timestamps = np.asarray([i / fps for i in range(n_frames)], dtype=np.float64)
+        timestamp_source = "explicit_fps_override"
+    elif not backend_pts_reliable:
+        timestamps = np.asarray([i / fps for i in range(n_frames)], dtype=np.float64)
+        timestamp_source = "inferred_cfr_fallback"
+    else:
+        timestamps = ts.timestamps_s
+        timestamp_source = "container_pts"
+
+    ts = replace(ts, timestamps_s=timestamps)
+    duration_s = float(timestamps[-1] - timestamps[0])
+
+    if is_override or n_frames < 32:
+        stability = CaptureStabilityReport(
+            total_frames=n_frames,
+            duration_s=duration_s,
+            nominal_fps=float(fps),
+            measured_fps=float(fps),
+            median_dt_s=float(1.0 / fps),
+            mean_dt_s=float(1.0 / fps),
+            std_dt_s=float("nan"),
+            min_dt_s=float(1.0 / fps),
+            max_dt_s=float(1.0 / fps),
+            jitter_ratio=float("nan"),
+            robust_jitter_ratio=float("nan"),
+            dropped_frames_count=None,
+            dropped_frame_indices=[],
+            large_gap_count=0,
+            status="ASSUMED_UNIFORM",
+            status_reasons=(
+                ["Short video (< 32 frames); timing stability inferred from nominal FPS."]
+                if n_frames < 32
+                else ["Timestamps synthesized from explicit FPS override."]
+            ),
+        )
+    else:
+        stability = calculate_timestamp_stability(timestamps, nominal_fps=fps)
+
+    acq_meta = acquisition_metadata_from_stability(
+        stability,
+        camera_id=camera_id,
+        width=frame_width,
+        height=frame_height,
+        shutter_mode=shutter_mode,
+        exposure_us=exposure_us,
+        row_readout_us=row_readout_us,
+    )
+    y_centers = [s.ref_center_px[1] for s in mesh.sensors]
+    max_span_y = float(max(y_centers) - min(y_centers)) if len(y_centers) >= 2 else 0.0
+    freq_env = compute_frequency_envelope(
+        acq_meta,
+        window_duration_s=max(duration_s, 1.0 / fps),
+        max_vertical_sensor_span_px=max_span_y,
+    )
+
+    ego_res = compensate_ego_motion(ts, mesh.sensors, calibration=calibration)
+    target_pos_by_sensor: dict[str, int] = {}
+    target_sensor_ids: list[str] = []
+    for spec in mesh.sensors:
+        if spec.role == "TARGET":
+            target_pos_by_sensor[spec.sensor_id] = len(target_sensor_ids)
+            target_sensor_ids.append(spec.sensor_id)
+
+    has_physical_cal = calibration is not None and calibration.level in (
+        "PLANAR_CALIBRATED",
+        "SCALAR_LEGACY",
+    )
+    disp_mm_targets: np.ndarray | None = (
+        np.full((len(target_sensor_ids), n_frames, 2), np.nan, dtype=np.float64)
+        if has_physical_cal and target_sensor_ids
+        else None
+    )
+
+    sensor_summaries: list[dict[str, Any]] = []
+    for m, spec in enumerate(mesh.sensors):
+        mask = ts.valid_mask[m]
+        valid_fraction = float(np.mean(mask))
+        max_gap = _max_false_run(mask)
+        mean_zncc = float(np.mean(ts.zncc[m, mask])) if np.any(mask) else 0.0
+
+        spec_for_summary = spec
+        if has_physical_cal and calibration is not None:
+            phys_pos = project_px_to_mm(spec.ref_center_px, calibration)
+            j_geom = try_compute_local_jacobian(spec.ref_center_px, calibration)
+            spec_for_summary = replace(
+                spec,
+                physical_pos_mm=(float(phys_pos[0]), float(phys_pos[1])),
+                local_jacobian_mm_per_px=j_geom.tolist() if j_geom is not None else None,
+            )
+
+        # Use ego-motion-compensated displacement for TARGET sensors, raw displacement for anchors
+        t_idx = target_pos_by_sensor.get(spec.sensor_id)
+        if t_idx is not None:
+            active_trace_px = ego_res.compensated_px[t_idx]
+            active_mask = mask & np.all(np.isfinite(active_trace_px), axis=1)
+            active_valid_fraction = float(np.mean(active_mask))
+            active_max_gap = _max_false_run(active_mask)
+            if disp_mm_targets is not None and calibration is not None:
+                valid_rows = np.all(np.isfinite(active_trace_px), axis=1)
+                if np.any(valid_rows):
+                    mapped_mm, _ = transform_displacement_px_to_mm(
+                        active_trace_px[valid_rows], spec.ref_center_px, calibration
+                    )
+                    disp_mm_targets[t_idx, valid_rows, :] = mapped_mm
+        else:
+            active_trace_px = np.asarray(ts.raw_px[m], dtype=np.float64)
+            active_mask = mask
+            active_valid_fraction = valid_fraction
+            active_max_gap = max_gap
+
+        x_axis_summary: dict[str, Any] | None = None
+        y_axis_summary: dict[str, Any] | None = None
+        if spec.dof_mode == "REJECTED":
+            spectrum_status = mesh.texture_scores[m].classification
+        elif n_frames < 32:
+            spectrum_status = "SHORT_CLIP_NO_WELCH"
+        elif active_valid_fraction < min_valid_frame_fraction or int(np.sum(active_mask)) < 32:
+            spectrum_status = "INSUFFICIENT_VALID_FRAMES"
+        elif active_max_gap > 3:
+            spectrum_status = "OCCLUDED_GAPS_EXCEED_3_FRAMES"
+        else:
+            spectrum_status = "VALID" if active_valid_fraction == 1.0 else "INTERPOLATED_SHORT_GAPS"
+            dx_series = _interpolate_short_gaps(active_trace_px[:, 0], active_mask)
+            x_res = analyse_displacement(
+                timestamps,
+                dx_series,
+                min_frequency_hz=min_frequency_hz,
+                max_frequency_hz=max_frequency_hz,
+                nperseg=nperseg,
+                max_tolerated_gap_ratio=2.5 if is_override else 1.5,
+            )
+            x_qual = classify_signal_quality(x_res, mean_phase_response=mean_zncc)
+            x_axis_summary = {
+                "dominant_frequency_hz": x_res.dominant_frequency_hz,
+                "rms_displacement_px": x_res.rms_px,
+                "peak_to_median_db": x_res.peak_to_median_db,
+                "signal_quality": x_qual,
+            }
+            if t_idx is not None and disp_mm_targets is not None:
+                dx_mm_series = _interpolate_short_gaps(disp_mm_targets[t_idx, :, 0], active_mask)
+                x_mm_res = analyse_displacement(
+                    timestamps,
+                    dx_mm_series,
+                    min_frequency_hz=min_frequency_hz,
+                    max_frequency_hz=max_frequency_hz,
+                    nperseg=nperseg,
+                    max_tolerated_gap_ratio=2.5 if is_override else 1.5,
+                )
+                x_axis_summary["rms_displacement_mm"] = float(x_mm_res.rms_px)
+                x_axis_summary["rms_displacement_um"] = float(x_mm_res.rms_px * 1000.0)
+
+            if spec.dof_mode == "2D_FULL":
+                dy_series = _interpolate_short_gaps(active_trace_px[:, 1], active_mask)
+                y_res = analyse_displacement(
+                    timestamps,
+                    dy_series,
+                    min_frequency_hz=min_frequency_hz,
+                    max_frequency_hz=max_frequency_hz,
+                    nperseg=nperseg,
+                    max_tolerated_gap_ratio=2.5 if is_override else 1.5,
+                )
+                y_qual = classify_signal_quality(y_res, mean_phase_response=mean_zncc)
+                y_axis_summary = {
+                    "dominant_frequency_hz": y_res.dominant_frequency_hz,
+                    "rms_displacement_px": y_res.rms_px,
+                    "peak_to_median_db": y_res.peak_to_median_db,
+                    "signal_quality": y_qual,
+                }
+                if t_idx is not None and disp_mm_targets is not None:
+                    dy_mm_series = _interpolate_short_gaps(disp_mm_targets[t_idx, :, 1], active_mask)
+                    y_mm_res = analyse_displacement(
+                        timestamps,
+                        dy_mm_series,
+                        min_frequency_hz=min_frequency_hz,
+                        max_frequency_hz=max_frequency_hz,
+                        nperseg=nperseg,
+                        max_tolerated_gap_ratio=2.5 if is_override else 1.5,
+                    )
+                    y_axis_summary["rms_displacement_mm"] = float(y_mm_res.rms_px)
+                    y_axis_summary["rms_displacement_um"] = float(y_mm_res.rms_px * 1000.0)
+
+        sensor_summaries.append(
+            {
+                "spec": spec_for_summary.to_dict(),
+                "texture_score": mesh.texture_scores[m].to_dict(),
+                "unobservable_axis_reason": ts.unobservable_axis_reasons[m],
+                "valid_frame_fraction": valid_fraction,
+                "max_invalid_gap_frames": max_gap,
+                "mean_valid_zncc": mean_zncc,
+                "contaminated_anchor": spec.sensor_id in ego_res.contaminated_anchor_ids,
+                "spectrum_status": spectrum_status,
+                "x_axis": x_axis_summary,
+                "y_axis": y_axis_summary,
+            }
+        )
+
+    result: dict[str, Any] = {
+        "video": str(video_path),
+        "fps_used": fps,
+        "frames_analysed": n_frames,
+        "duration_s": duration_s,
+        "timestamp_source": timestamp_source,
+        "acquisition_metadata": acq_meta.to_dict(),
+        "frequency_envelope": freq_env.to_dict(),
+        "temporal_stability": stability.to_dict(),
+        "calibration": calibration.to_dict() if calibration is not None else None,
+        "ego_motion": ego_res.to_dict(include_arrays=False),
+        "target_sensor_ids": target_sensor_ids,
+        "sensors": sensor_summaries,
+        "timeseries": ts,
+        "ego_compensated_px": ego_res.compensated_px,
+        "disp_mm": disp_mm_targets,
+    }
+
+    if output_dir is not None:
+        out_path = Path(output_dir)
+        out_path.mkdir(parents=True, exist_ok=True)
+        summary_file = out_path / f"{video_path.stem}_mesh_summary.json"
+        non_json_keys = {"timeseries", "ego_compensated_px", "disp_mm"}
+        serializable = {k: v for k, v in result.items() if k not in non_json_keys}
+        summary_file.write_text(json.dumps(serializable, indent=2), encoding="utf-8")
+        result["summary_json_path"] = str(summary_file)
+
+    return result
