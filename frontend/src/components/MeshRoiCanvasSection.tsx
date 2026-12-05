@@ -320,6 +320,7 @@ export const MeshRoiCanvasSection: React.FC<MeshRoiCanvasSectionProps> = ({
         className="relative w-full bg-[#070A0F] border border-white/[0.1] rounded overflow-hidden select-none cursor-crosshair"
       >
         {previewImageBase64 ? (
+          // eslint-disable-next-line @next/next/no-img-element
           <img
             src={
               previewImageBase64.startsWith("data:")

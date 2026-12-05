@@ -245,3 +245,68 @@ def test_optional_upsampled_zncc_and_pyrlk_modes():
     assert math.isnan(zncc_tr.track(occluded).dx_px)
     assert pyrlk_tr.track(occluded).valid is False
     assert math.isnan(pyrlk_tr.track(occluded).dx_px)
+
+
+def test_directional_1d_vertical_edge_video_routes_to_y_axis(tmp_path):
+    """Vertical-normal (e1 ~ [0, +/-1]) 1D_DIRECTIONAL edge in analyse_video_mesh reports full y_axis RMS."""
+    from phasesight.video import analyse_video_mesh
+
+    scene = generate_directional_edge_scene(
+        edge_angle_deg=90.0,
+        normal_amplitude_px=0.6,
+        tangent_amplitude_px=0.0,
+        frequency_hz=8.5,
+        fps=60.0,
+        noise_sigma=0.2,
+        duration_s=2.0,
+    )
+    h, w = scene.frames[0].shape[:2]
+    mp4 = tmp_path / "vert_1d.mp4"
+    writer = cv2.VideoWriter(str(mp4), cv2.VideoWriter_fourcc(*"mp4v"), 60.0, (w, h))
+    for fr in scene.frames:
+        u8 = np.clip(fr, 0, 255).astype(np.uint8)
+        writer.write(u8 if u8.ndim == 3 else cv2.cvtColor(u8, cv2.COLOR_GRAY2BGR))
+    writer.release()
+
+    report = analyse_video_mesh(
+        mp4,
+        [scene.sensor],
+        fps_override=60.0,
+        nperseg=64,
+        min_zncc=0.75,
+        shutter_mode="GLOBAL",
+    )
+    s_info = report["sensors"][0]
+    assert s_info["spec"]["dof_mode"] == "1D_DIRECTIONAL"
+    assert s_info["x_axis"] is None
+    assert s_info["y_axis"] is not None
+    assert s_info["y_axis"]["signal_quality"] == "VALID"
+    assert abs(s_info["y_axis"]["dominant_frequency_hz"] - 8.5) <= 1.0
+    assert s_info["y_axis"]["rms_displacement_px"] == pytest.approx(0.6 / np.sqrt(2.0), abs=0.08)
+
+
+def test_icgn_default_max_iters_converges_on_portable_noise():
+    """Default max_iters=25 converges cleanly on noisy H.264 texture where 12 iters fell short."""
+    from pathlib import Path
+
+    assert ICGNDICTracker(_make_textured_frame(120, 120), (30, 30, 32, 32)).max_iters >= 25
+    baseline = Path("data/portable/baseline.mp4")
+    if not baseline.is_file():
+        pytest.skip("data/portable/baseline.mp4 missing")
+    cap = cv2.VideoCapture(str(baseline))
+    ok, f0 = cap.read()
+    assert ok and f0 is not None
+    g0 = cv2.cvtColor(f0, cv2.COLOR_BGR2GRAY)
+    tr = ICGNDICTracker(g0, (360, 110, 80, 80), min_zncc=0.75)
+    valid_count = 0
+    total = 0
+    while total < 180:
+        ok, fr = cap.read()
+        if not ok:
+            break
+        total += 1
+        if tr.track(cv2.cvtColor(fr, cv2.COLOR_BGR2GRAY)).valid:
+            valid_count += 1
+    cap.release()
+    assert total == 180
+    assert valid_count / total >= 0.98

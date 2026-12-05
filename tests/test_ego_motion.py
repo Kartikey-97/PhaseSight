@@ -167,3 +167,75 @@ def test_far_anchor_unknown_depth_closes_r2_loophole(d_scale: float):
 
 def res_rms_expected(anchor_rms_px: float) -> float:
     return anchor_rms_px / float(np.sqrt(3.0))
+
+
+def test_directional_1d_target_no_orthogonal_ego_leak_and_no_false_r2():
+    """1D_DIRECTIONAL target must project ego compensation onto e1 without leaking -ego_perp -> R^2=1."""
+    from dataclasses import replace
+    from phasesight.virtual_sensors.models import VirtualSensorSpec
+
+    # Build a synthetic camera shake scene (2Dshake + independent Y vibration on target_0)
+    fps = 60.0
+    n_frames = 180
+    t = np.arange(n_frames, dtype=np.float64) / fps
+    # Anchor shake primarily in X (and some Y at 3.5 Hz)
+    ego_x = 0.25 * np.sin(2.0 * np.pi * 3.5 * t)
+    ego_y = 0.08 * np.cos(2.0 * np.pi * 3.5 * t)
+    # Target 0 is 1D_DIRECTIONAL vertical normal e1=(0, -1), vibrating at 16.0 Hz independently
+    tgt_vib_y = 0.35 * np.sin(2.0 * np.pi * 16.0 * t)
+
+    sensors = [
+        VirtualSensorSpec(
+            sensor_id="t_vert",
+            label="Vertical 1D Target",
+            role="TARGET",
+            asset_id="test",
+            bbox_xywh=(100, 100, 48, 48),
+            ref_center_px=(124.0, 124.0),
+            dof_mode="1D_DIRECTIONAL",
+            valid_axis_unit=(0.0, -1.0),
+            plane_relation="COPLANAR_VERIFIED",
+        ),
+        VirtualSensorSpec(
+            sensor_id="a_unk",
+            label="Unknown Depth Anchor",
+            role="STATIC_ANCHOR",
+            asset_id="test",
+            bbox_xywh=(20, 20, 48, 48),
+            ref_center_px=(44.0, 44.0),
+            dof_mode="2D_FULL",
+            plane_relation="UNKNOWN_DEPTH",
+        ),
+    ]
+    from phasesight.virtual_sensors.mesh import VirtualSensorTimeSeries
+
+    raw_px = np.zeros((2, n_frames, 2), dtype=np.float32)
+    # Directional 1D raw output is s * e1 = [0, raw_y]
+    raw_px[0, :, 0] = 0.0
+    raw_px[0, :, 1] = (tgt_vib_y + ego_y).astype(np.float32)
+    raw_px[1, :, 0] = ego_x.astype(np.float32)
+    raw_px[1, :, 1] = ego_y.astype(np.float32)
+
+    ts = VirtualSensorTimeSeries(
+        timestamps_s=t,
+        sensor_ids=["t_vert", "a_unk"],
+        roles=["TARGET", "STATIC_ANCHOR"],
+        raw_px=raw_px,
+        zncc=np.full((2, n_frames), 0.99, dtype=np.float32),
+        valid_mask=np.ones((2, n_frames), dtype=bool),
+        dof_mode=["1D_DIRECTIONAL", "2D_FULL"],
+        valid_axis=[(0.0, -1.0), None],
+        texture_scores=[],
+        resolved_bboxes_xywh=[(100, 100, 48, 48), (20, 20, 48, 48)],
+        unobservable_axis_reasons=["UNOBSERVABLE_APERTURE", None],
+    )
+    res = compensate_ego_motion(ts, sensors)
+    # Orthogonal X component must remain strictly 0 (not -ego_x)
+    assert float(np.max(np.abs(res.compensated_px[0, :, 0]))) == pytest.approx(0.0, abs=1e-9)
+    # Vertical Y component recovers pure 16 Hz target vibration cleanly
+    assert np.sqrt(np.mean(res.compensated_px[0, :, 1] ** 2)) == pytest.approx(
+        0.35 / np.sqrt(2.0), abs=0.02
+    )
+    # Must NOT hit spurious R^2=1.000 REJECTED_PARALLAX from orthogonal -ego_x
+    assert res.parallax_assessment.status == "DEGRADED_PARALLAX_UNVERIFIED"
+    _ = replace

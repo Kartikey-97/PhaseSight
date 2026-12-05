@@ -412,10 +412,11 @@ export const V2MeshInspectWorkspace: React.FC<V2MeshInspectWorkspaceProps> = ({
         label: o.order_multiple != null ? `${o.order_multiple.toFixed(1)}X` : "ODS Peak",
       });
     }
-    if (out.length === 0 && focusedSummary?.x_axis?.dominant_frequency_hz) {
+    const fallbackAx = focusedSummary?.x_axis ?? focusedSummary?.y_axis;
+    if (out.length === 0 && fallbackAx?.dominant_frequency_hz) {
       out.push({
-        freqHz: focusedSummary.x_axis.dominant_frequency_hz,
-        label: "X Peak",
+        freqHz: fallbackAx.dominant_frequency_hz,
+        label: focusedSummary?.x_axis ? "X Peak" : "Y Peak",
       });
     }
     return out;

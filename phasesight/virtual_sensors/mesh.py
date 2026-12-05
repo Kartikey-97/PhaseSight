@@ -53,7 +53,7 @@ class VirtualSensorMeshTracker:
         *,
         auto_expand_subset: bool = True,
         min_zncc: float = 0.85,
-        max_iters: int = 10,
+        max_iters: int = 25,
         convergence_tol_px: float = 1e-4,
         coarse_search_radius_px: int = 16,
         upsample_factor: int = 100,

@@ -451,6 +451,16 @@ def compensate_ego_motion(
     compensated = np.full((n_targets, n_frames, 2), np.nan, dtype=np.float64)
     ego_pred = np.full((n_targets, n_frames, 2), np.nan, dtype=np.float64)
 
+    target_axis_units: list[np.ndarray | None] = []
+    for t_idx in target_indices:
+        sp = ordered_specs[t_idx]
+        if sp.dof_mode == "1D_DIRECTIONAL" and sp.valid_axis_unit is not None:
+            ax = np.asarray(sp.valid_axis_unit, dtype=np.float64)
+            nrm = float(np.linalg.norm(ax))
+            target_axis_units.append(ax / nrm if nrm > 1e-9 else None)
+        else:
+            target_axis_units.append(None)
+
     if n_targets > 0:
         tgt_refs = ref_centers[target_indices]
         for k in range(n_frames):
@@ -474,7 +484,13 @@ def compensate_ego_motion(
             for ti, t_idx in enumerate(target_indices):
                 if valid_ego and valid_mask[t_idx, k] and np.all(np.isfinite(disp_undist[t_idx, k])):
                     ego_pred[ti, k, :] = pred_k[ti]
-                    compensated[ti, k, :] = disp_undist[t_idx, k, :] - pred_k[ti]
+                    e1 = target_axis_units[ti]
+                    if e1 is not None:
+                        # Project along the observable 1D normal so unobservable -ego_perp never leaks in
+                        comp_s = float(np.dot(disp_undist[t_idx, k, :] - pred_k[ti], e1))
+                        compensated[ti, k, :] = comp_s * e1
+                    else:
+                        compensated[ti, k, :] = disp_undist[t_idx, k, :] - pred_k[ti]
 
     # Anchor RMS magnitude across used anchors and valid frames
     if n_used > 0:
@@ -510,6 +526,22 @@ def compensate_ego_motion(
     ):
         max_r2 = 0.0
         for ti in range(n_targets):
+            e1 = target_axis_units[ti]
+            if e1 is not None:
+                vm_1d = np.all(np.isfinite(ego_pred[ti]), axis=1) & np.all(
+                    np.isfinite(compensated[ti]), axis=1
+                )
+                if int(np.sum(vm_1d)) < 4:
+                    continue
+                e_vals = ego_pred[ti, vm_1d, :] @ e1
+                c_vals = compensated[ti, vm_1d, :] @ e1
+                if float(np.std(e_vals)) <= 0.5 * shake_gate or float(np.std(c_vals)) <= 0.5 * shake_gate:
+                    continue
+                corr = float(np.corrcoef(e_vals, c_vals)[0, 1])
+                if math.isfinite(corr):
+                    max_r2 = max(max_r2, corr * corr)
+                continue
+
             for axis in (0, 1):
                 vm_ax = np.isfinite(ego_pred[ti, :, axis]) & np.isfinite(compensated[ti, :, axis])
                 if int(np.sum(vm_ax)) < 4:

@@ -1,0 +1,2318 @@
+{
+  "generated_at": "2026-12-05T04:59:31.497102+00:00",
+  "kang_rotor_500fps": {
+    "runs": [
+      {
+        "condition": "1000rpm-Unb1",
+        "rpm": 1000.0,
+        "nominal_1x_hz": 16.667,
+        "df_hz": 3.906,
+        "n_segments_eff": 5.734513274336283,
+        "validity": {
+          "calibration_state": "PIXEL_ONLY",
+          "validity_state": "DEGRADED",
+          "uncertainty_state": "MODEL_ESTIMATED_UNVALIDATED",
+          "frequency_envelope": {
+            "f_min_hz": 3.006012024048096,
+            "f_max_hz": 210.0,
+            "nyquist_hz": 250.0,
+            "limiting_factor": "NYQUIST_GUARD",
+            "phase_f_max_hz": 210.0,
+            "exposure_attenuation_quantified": false
+          },
+          "permitted_analyses": [
+            "PIXEL_SPECTRUM",
+            "CROSS_PHASE",
+            "ODS",
+            "OMA_FDD",
+            "ML_DIAGNOSTICS"
+          ],
+          "reasons": [
+            "PIXEL_ONLY_UNCALIBRATED",
+            "EXPOSURE_UNQUANTIFIED",
+            "UNOBSERVABLE_APERTURE"
+          ]
+        },
+        "ego_motion": {
+          "tier_used": "TIER1_TRANSLATION",
+          "anchor_rms_px": 0.027241306248047582,
+          "loao_rmse_px": null,
+          "contaminated_anchor_ids": [],
+          "used_anchor_ids": [
+            "A1_base_center"
+          ],
+          "parallax_assessment": {
+            "status": "BOUNDED_OFF_PLANE",
+            "u_parallax_px": 0.007863887747693653,
+            "reasons": [
+              "UNKNOWN_DEPTH anchors (A1_base_center) have unverified co-planarity, though camera shake is <= 0.05 px RMS."
+            ]
+          }
+        },
+        "ods": {
+          "frequency_hz": 15.625,
+          "order_multiple": null,
+          "reference_sensor_id": "T1_span1_mid",
+          "sensor_ids": [
+            "T4_span1_left",
+            "T1_span1_mid",
+            "T2_span2_mid",
+            "T3_span2_right"
+          ],
+          "amplitudes": [
+            0.026801054539663433,
+            0.04121411647971856,
+            0.037806937554651,
+            0.035144317762922414
+          ],
+          "phases_deg": [
+            21.343803403886195,
+            0.0,
+            -169.09595251211485,
+            10.383127874579934
+          ],
+          "phase_unc_deg": [
+            0.7655738244403588,
+            0.0,
+            0.38732565290970955,
+            0.4971300118252644
+          ],
+          "coherences": [
+            0.9979565356180712,
+            1.0,
+            0.9994761508397083,
+            0.9991373265306854
+          ],
+          "valid_mask": [
+            true,
+            true,
+            true,
+            true
+          ],
+          "baseline_mac": null,
+          "amplitude_ratio_vs_baseline": null
+        },
+        "layer1_status": "EVIDENCE_AVAILABLE",
+        "layer1_hypotheses": [
+          {
+            "hypothesis_id": "shaft_misalignment",
+            "label": "Shaft Misalignment / Coupling Change Consistent",
+            "confidence_tier": "MODERATE",
+            "supporting_evidence": [
+              "2X prominence 27.8 dB with elevated 2X/1X ratio (+0.0 dB)"
+            ],
+            "contradicting_evidence": [],
+            "required_verification": "Check laser shaft parallel/angular alignment, coupling insert wear, and thermal growth offsets."
+          }
+        ],
+        "layer2_status": "OUTSIDE_ENVELOPE",
+        "sensors": [
+          {
+            "sensor_id": "T4_span1_left",
+            "role": "TARGET",
+            "classification": "ICGN_2D",
+            "dof_mode": "2D_FULL",
+            "valid_frame_fraction": 1.0,
+            "mean_valid_zncc": 0.9962,
+            "contaminated_anchor": false,
+            "spectrum_status": "VALID",
+            "optical_peak_hz": 33.326,
+            "optical_rms_px": 0.06871,
+            "sensor_1x_hz": 16.692,
+            "sensor_rms_mm": 0.02998,
+            "sensor_saturated": false,
+            "freq_err_hz": 16.634,
+            "within_1_welch_bin": false
+          },
+          {
+            "sensor_id": "T1_span1_mid",
+            "role": "TARGET",
+            "classification": "ICGN_2D",
+            "dof_mode": "2D_FULL",
+            "valid_frame_fraction": 1.0,
+            "mean_valid_zncc": 0.9845,
+            "contaminated_anchor": false,
+            "spectrum_status": "VALID",
+            "optical_peak_hz": 16.821,
+            "optical_rms_px": 0.07136,
+            "sensor_1x_hz": 16.692,
+            "sensor_rms_mm": 0.04485,
+            "sensor_saturated": false,
+            "freq_err_hz": 0.128,
+            "within_1_welch_bin": true
+          },
+          {
+            "sensor_id": "T2_span2_mid",
+            "role": "TARGET",
+            "classification": "DIRECTIONAL_1D",
+            "dof_mode": "1D_DIRECTIONAL",
+            "valid_frame_fraction": 1.0,
+            "mean_valid_zncc": 0.9911,
+            "contaminated_anchor": false,
+            "spectrum_status": "VALID",
+            "optical_peak_hz": 16.842,
+            "optical_rms_px": 0.05836,
+            "sensor_1x_hz": 16.692,
+            "sensor_rms_mm": 0.04269,
+            "sensor_saturated": false,
+            "freq_err_hz": 0.15,
+            "within_1_welch_bin": true
+          },
+          {
+            "sensor_id": "T3_span2_right",
+            "role": "TARGET",
+            "classification": "ICGN_2D",
+            "dof_mode": "2D_FULL",
+            "valid_frame_fraction": 1.0,
+            "mean_valid_zncc": 0.9923,
+            "contaminated_anchor": false,
+            "spectrum_status": "VALID",
+            "optical_peak_hz": 16.686,
+            "optical_rms_px": 0.09136,
+            "sensor_1x_hz": 16.692,
+            "sensor_rms_mm": 0.02112,
+            "sensor_saturated": false,
+            "freq_err_hz": 0.006,
+            "within_1_welch_bin": true
+          },
+          {
+            "sensor_id": "A1_base_center",
+            "role": "STATIC_ANCHOR",
+            "classification": "ICGN_2D",
+            "dof_mode": "2D_FULL",
+            "valid_frame_fraction": 1.0,
+            "mean_valid_zncc": 0.9954,
+            "contaminated_anchor": false,
+            "spectrum_status": "VALID",
+            "optical_peak_hz": 33.05,
+            "optical_rms_px": 0.01425,
+            "sensor_1x_hz": null,
+            "sensor_rms_mm": null,
+            "sensor_saturated": false,
+            "freq_err_hz": null,
+            "within_1_welch_bin": false
+          },
+          {
+            "sensor_id": "A3_pedestal2",
+            "role": "STATIC_ANCHOR",
+            "classification": "DIRECTIONAL_1D",
+            "dof_mode": "1D_DIRECTIONAL",
+            "valid_frame_fraction": 0.864,
+            "mean_valid_zncc": 0.9781,
+            "contaminated_anchor": false,
+            "spectrum_status": "INTERPOLATED_SHORT_GAPS",
+            "optical_peak_hz": 16.769,
+            "optical_rms_px": 0.05994,
+            "sensor_1x_hz": null,
+            "sensor_rms_mm": null,
+            "sensor_saturated": false,
+            "freq_err_hz": null,
+            "within_1_welch_bin": false
+          }
+        ]
+      },
+      {
+        "condition": "1000rpm-Unb2",
+        "rpm": 1000.0,
+        "nominal_1x_hz": 16.667,
+        "df_hz": 3.906,
+        "n_segments_eff": 5.734513274336283,
+        "validity": {
+          "calibration_state": "PIXEL_ONLY",
+          "validity_state": "DEGRADED",
+          "uncertainty_state": "MODEL_ESTIMATED_UNVALIDATED",
+          "frequency_envelope": {
+            "f_min_hz": 3.006012024048096,
+            "f_max_hz": 210.0,
+            "nyquist_hz": 250.0,
+            "limiting_factor": "NYQUIST_GUARD",
+            "phase_f_max_hz": 210.0,
+            "exposure_attenuation_quantified": false
+          },
+          "permitted_analyses": [
+            "PIXEL_SPECTRUM",
+            "CROSS_PHASE",
+            "ODS",
+            "OMA_FDD",
+            "ML_DIAGNOSTICS"
+          ],
+          "reasons": [
+            "PIXEL_ONLY_UNCALIBRATED",
+            "EXPOSURE_UNQUANTIFIED",
+            "UNOBSERVABLE_APERTURE",
+            "REJECTED_LOW_TEXTURE"
+          ]
+        },
+        "ego_motion": {
+          "tier_used": "TIER1_TRANSLATION",
+          "anchor_rms_px": 0.010876312934804703,
+          "loao_rmse_px": null,
+          "contaminated_anchor_ids": [],
+          "used_anchor_ids": [
+            "A1_base_center"
+          ],
+          "parallax_assessment": {
+            "status": "BOUNDED_OFF_PLANE",
+            "u_parallax_px": 0.0031397211003500523,
+            "reasons": [
+              "UNKNOWN_DEPTH anchors (A1_base_center) have unverified co-planarity, though camera shake is <= 0.05 px RMS."
+            ]
+          }
+        },
+        "ods": {
+          "frequency_hz": 15.625,
+          "order_multiple": null,
+          "reference_sensor_id": "T4_span1_left",
+          "sensor_ids": [
+            "T4_span1_left",
+            "T1_span1_mid",
+            "T2_span2_mid",
+            "T3_span2_right"
+          ],
+          "amplitudes": [
+            0.021773565985490823,
+            0.0011555779299298997,
+            0.0,
+            0.0
+          ],
+          "phases_deg": [
+            0.0,
+            0.0,
+            0.0,
+            0.0
+          ],
+          "phase_unc_deg": [
+            0.0,
+            null,
+            null,
+            null
+          ],
+          "coherences": [
+            1.0,
+            0.07600016741236715,
+            0.0,
+            0.0
+          ],
+          "valid_mask": [
+            true,
+            false,
+            false,
+            false
+          ],
+          "baseline_mac": null,
+          "amplitude_ratio_vs_baseline": null
+        },
+        "layer1_status": "HEALTHY_CONSISTENT",
+        "layer1_hypotheses": [],
+        "layer2_status": "OUTSIDE_ENVELOPE",
+        "sensors": [
+          {
+            "sensor_id": "T4_span1_left",
+            "role": "TARGET",
+            "classification": "DIRECTIONAL_1D",
+            "dof_mode": "1D_DIRECTIONAL",
+            "valid_frame_fraction": 1.0,
+            "mean_valid_zncc": 0.9977,
+            "contaminated_anchor": false,
+            "spectrum_status": "VALID",
+            "optical_peak_hz": 16.989,
+            "optical_rms_px": 0.02893,
+            "sensor_1x_hz": 16.667,
+            "sensor_rms_mm": 0.03296,
+            "sensor_saturated": false,
+            "freq_err_hz": 0.322,
+            "within_1_welch_bin": true
+          },
+          {
+            "sensor_id": "T1_span1_mid",
+            "role": "TARGET",
+            "classification": "ICGN_2D",
+            "dof_mode": "2D_FULL",
+            "valid_frame_fraction": 1.0,
+            "mean_valid_zncc": 0.9969,
+            "contaminated_anchor": false,
+            "spectrum_status": "VALID",
+            "optical_peak_hz": 7.733,
+            "optical_rms_px": 0.00617,
+            "sensor_1x_hz": 16.667,
+            "sensor_rms_mm": 0.04961,
+            "sensor_saturated": false,
+            "freq_err_hz": 8.933,
+            "within_1_welch_bin": false
+          },
+          {
+            "sensor_id": "T2_span2_mid",
+            "role": "TARGET",
+            "classification": "REJECTED_LOW_TEXTURE",
+            "dof_mode": "REJECTED",
+            "valid_frame_fraction": 0.0,
+            "mean_valid_zncc": 0.0,
+            "contaminated_anchor": false,
+            "spectrum_status": "REJECTED_LOW_TEXTURE",
+            "optical_peak_hz": null,
+            "optical_rms_px": 0.0,
+            "sensor_1x_hz": 16.667,
+            "sensor_rms_mm": 0.04741,
+            "sensor_saturated": false,
+            "freq_err_hz": null,
+            "within_1_welch_bin": false
+          },
+          {
+            "sensor_id": "T3_span2_right",
+            "role": "TARGET",
+            "classification": "REJECTED_LOW_TEXTURE",
+            "dof_mode": "REJECTED",
+            "valid_frame_fraction": 0.0,
+            "mean_valid_zncc": 0.0,
+            "contaminated_anchor": false,
+            "spectrum_status": "REJECTED_LOW_TEXTURE",
+            "optical_peak_hz": null,
+            "optical_rms_px": 0.0,
+            "sensor_1x_hz": 16.667,
+            "sensor_rms_mm": 0.02291,
+            "sensor_saturated": false,
+            "freq_err_hz": null,
+            "within_1_welch_bin": false
+          },
+          {
+            "sensor_id": "A1_base_center",
+            "role": "STATIC_ANCHOR",
+            "classification": "ICGN_2D",
+            "dof_mode": "2D_FULL",
+            "valid_frame_fraction": 1.0,
+            "mean_valid_zncc": 0.9963,
+            "contaminated_anchor": false,
+            "spectrum_status": "VALID",
+            "optical_peak_hz": 33.35,
+            "optical_rms_px": 0.00766,
+            "sensor_1x_hz": null,
+            "sensor_rms_mm": null,
+            "sensor_saturated": false,
+            "freq_err_hz": null,
+            "within_1_welch_bin": false
+          },
+          {
+            "sensor_id": "A3_pedestal2",
+            "role": "STATIC_ANCHOR",
+            "classification": "REJECTED_LOW_TEXTURE",
+            "dof_mode": "REJECTED",
+            "valid_frame_fraction": 0.0,
+            "mean_valid_zncc": 0.0,
+            "contaminated_anchor": false,
+            "spectrum_status": "REJECTED_LOW_TEXTURE",
+            "optical_peak_hz": null,
+            "optical_rms_px": 0.0,
+            "sensor_1x_hz": null,
+            "sensor_rms_mm": null,
+            "sensor_saturated": false,
+            "freq_err_hz": null,
+            "within_1_welch_bin": false
+          }
+        ]
+      },
+      {
+        "condition": "1000rpm-Unb3",
+        "rpm": 1000.0,
+        "nominal_1x_hz": 16.667,
+        "df_hz": 3.906,
+        "n_segments_eff": 5.734513274336283,
+        "validity": {
+          "calibration_state": "PIXEL_ONLY",
+          "validity_state": "DEGRADED",
+          "uncertainty_state": "MODEL_ESTIMATED_UNVALIDATED",
+          "frequency_envelope": {
+            "f_min_hz": 3.006012024048096,
+            "f_max_hz": 210.0,
+            "nyquist_hz": 250.0,
+            "limiting_factor": "NYQUIST_GUARD",
+            "phase_f_max_hz": 210.0,
+            "exposure_attenuation_quantified": false
+          },
+          "permitted_analyses": [
+            "PIXEL_SPECTRUM",
+            "CROSS_PHASE",
+            "ODS",
+            "OMA_FDD",
+            "ML_DIAGNOSTICS"
+          ],
+          "reasons": [
+            "PIXEL_ONLY_UNCALIBRATED",
+            "EXPOSURE_UNQUANTIFIED",
+            "UNOBSERVABLE_APERTURE"
+          ]
+        },
+        "ego_motion": {
+          "tier_used": "TIER1_TRANSLATION",
+          "anchor_rms_px": 0.018479087163711157,
+          "loao_rmse_px": null,
+          "contaminated_anchor_ids": [],
+          "used_anchor_ids": [
+            "A1_base_center"
+          ],
+          "parallax_assessment": {
+            "status": "BOUNDED_OFF_PLANE",
+            "u_parallax_px": 0.005334452974173598,
+            "reasons": [
+              "UNKNOWN_DEPTH anchors (A1_base_center) have unverified co-planarity, though camera shake is <= 0.05 px RMS."
+            ]
+          }
+        },
+        "ods": {
+          "frequency_hz": 15.625,
+          "order_multiple": null,
+          "reference_sensor_id": "T1_span1_mid",
+          "sensor_ids": [
+            "T4_span1_left",
+            "T1_span1_mid",
+            "T2_span2_mid",
+            "T3_span2_right"
+          ],
+          "amplitudes": [
+            0.04005226271448378,
+            0.04154933038077487,
+            0.03341743284323901,
+            0.03558182655726427
+          ],
+          "phases_deg": [
+            18.559075246688646,
+            0.0,
+            -165.99986512953492,
+            12.296515531443994
+          ],
+          "phase_unc_deg": [
+            0.2986092973369836,
+            0.0,
+            0.3099403943081204,
+            0.3759495430610655
+          ],
+          "coherences": [
+            0.9996885755734852,
+            1.0,
+            0.9996645004626511,
+            0.9995064558376472
+          ],
+          "valid_mask": [
+            true,
+            true,
+            true,
+            true
+          ],
+          "baseline_mac": null,
+          "amplitude_ratio_vs_baseline": null
+        },
+        "layer1_status": "EVIDENCE_AVAILABLE",
+        "layer1_hypotheses": [
+          {
+            "hypothesis_id": "shaft_misalignment",
+            "label": "Shaft Misalignment / Coupling Change Consistent",
+            "confidence_tier": "MODERATE",
+            "supporting_evidence": [
+              "2X prominence 28.5 dB with elevated 2X/1X ratio (+3.1 dB)"
+            ],
+            "contradicting_evidence": [],
+            "required_verification": "Check laser shaft parallel/angular alignment, coupling insert wear, and thermal growth offsets."
+          }
+        ],
+        "layer2_status": "OUTSIDE_ENVELOPE",
+        "sensors": [
+          {
+            "sensor_id": "T4_span1_left",
+            "role": "TARGET",
+            "classification": "ICGN_2D",
+            "dof_mode": "2D_FULL",
+            "valid_frame_fraction": 1.0,
+            "mean_valid_zncc": 0.9962,
+            "contaminated_anchor": false,
+            "spectrum_status": "VALID",
+            "optical_peak_hz": 33.331,
+            "optical_rms_px": 0.08447,
+            "sensor_1x_hz": 16.647,
+            "sensor_rms_mm": 0.03071,
+            "sensor_saturated": false,
+            "freq_err_hz": 16.684,
+            "within_1_welch_bin": false
+          },
+          {
+            "sensor_id": "T1_span1_mid",
+            "role": "TARGET",
+            "classification": "ICGN_2D",
+            "dof_mode": "2D_FULL",
+            "valid_frame_fraction": 1.0,
+            "mean_valid_zncc": 0.9768,
+            "contaminated_anchor": false,
+            "spectrum_status": "VALID",
+            "optical_peak_hz": 16.753,
+            "optical_rms_px": 0.06813,
+            "sensor_1x_hz": 16.647,
+            "sensor_rms_mm": 0.05003,
+            "sensor_saturated": false,
+            "freq_err_hz": 0.106,
+            "within_1_welch_bin": true
+          },
+          {
+            "sensor_id": "T2_span2_mid",
+            "role": "TARGET",
+            "classification": "DIRECTIONAL_1D",
+            "dof_mode": "1D_DIRECTIONAL",
+            "valid_frame_fraction": 1.0,
+            "mean_valid_zncc": 0.9766,
+            "contaminated_anchor": false,
+            "spectrum_status": "VALID",
+            "optical_peak_hz": 33.361,
+            "optical_rms_px": 0.05628,
+            "sensor_1x_hz": 16.647,
+            "sensor_rms_mm": 0.04396,
+            "sensor_saturated": false,
+            "freq_err_hz": 16.714,
+            "within_1_welch_bin": false
+          },
+          {
+            "sensor_id": "T3_span2_right",
+            "role": "TARGET",
+            "classification": "ICGN_2D",
+            "dof_mode": "2D_FULL",
+            "valid_frame_fraction": 1.0,
+            "mean_valid_zncc": 0.9922,
+            "contaminated_anchor": false,
+            "spectrum_status": "VALID",
+            "optical_peak_hz": 16.63,
+            "optical_rms_px": 0.08735,
+            "sensor_1x_hz": 16.647,
+            "sensor_rms_mm": 0.0216,
+            "sensor_saturated": false,
+            "freq_err_hz": 0.017,
+            "within_1_welch_bin": true
+          },
+          {
+            "sensor_id": "A1_base_center",
+            "role": "STATIC_ANCHOR",
+            "classification": "ICGN_2D",
+            "dof_mode": "2D_FULL",
+            "valid_frame_fraction": 1.0,
+            "mean_valid_zncc": 0.9961,
+            "contaminated_anchor": false,
+            "spectrum_status": "VALID",
+            "optical_peak_hz": 33.572,
+            "optical_rms_px": 0.01183,
+            "sensor_1x_hz": null,
+            "sensor_rms_mm": null,
+            "sensor_saturated": false,
+            "freq_err_hz": null,
+            "within_1_welch_bin": false
+          },
+          {
+            "sensor_id": "A3_pedestal2",
+            "role": "STATIC_ANCHOR",
+            "classification": "DIRECTIONAL_1D",
+            "dof_mode": "1D_DIRECTIONAL",
+            "valid_frame_fraction": 0.932,
+            "mean_valid_zncc": 0.9684,
+            "contaminated_anchor": false,
+            "spectrum_status": "INTERPOLATED_SHORT_GAPS",
+            "optical_peak_hz": 99.953,
+            "optical_rms_px": 0.13758,
+            "sensor_1x_hz": null,
+            "sensor_rms_mm": null,
+            "sensor_saturated": false,
+            "freq_err_hz": null,
+            "within_1_welch_bin": false
+          }
+        ]
+      },
+      {
+        "condition": "2000rpm-Unb1",
+        "rpm": 2000.0,
+        "nominal_1x_hz": 33.333,
+        "df_hz": 3.906,
+        "n_segments_eff": 5.734513274336283,
+        "validity": {
+          "calibration_state": "PIXEL_ONLY",
+          "validity_state": "REJECTED",
+          "uncertainty_state": "MODEL_ESTIMATED_UNVALIDATED",
+          "frequency_envelope": {
+            "f_min_hz": 3.006012024048096,
+            "f_max_hz": 210.0,
+            "nyquist_hz": 250.0,
+            "limiting_factor": "NYQUIST_GUARD",
+            "phase_f_max_hz": 210.0,
+            "exposure_attenuation_quantified": false
+          },
+          "permitted_analyses": [
+            "PIXEL_SPECTRUM"
+          ],
+          "reasons": [
+            "PIXEL_ONLY_UNCALIBRATED",
+            "EXPOSURE_UNQUANTIFIED",
+            "PARALLAX_EXCEEDS_SNR",
+            "UNOBSERVABLE_APERTURE"
+          ]
+        },
+        "ego_motion": {
+          "tier_used": "TIER1_TRANSLATION",
+          "anchor_rms_px": 0.14434100594404095,
+          "loao_rmse_px": null,
+          "contaminated_anchor_ids": [],
+          "used_anchor_ids": [
+            "A1_base_center"
+          ],
+          "parallax_assessment": {
+            "status": "REJECTED_PARALLAX",
+            "u_parallax_px": 0.04166765931844671,
+            "reasons": [
+              "UNKNOWN_DEPTH anchors (A1_base_center) active under camera motion (0.144 px RMS > 0.05 px); propagated Type B parallax uncertainty u_parallax=0.042 px.",
+              "Compensated target residual correlates with ego-motion estimate (R^2=0.826 >= 0.35), indicating uncompensated depth parallax."
+            ]
+          }
+        },
+        "ods": null,
+        "layer1_status": "INSUFFICIENT_MEASUREMENT_VALIDITY",
+        "layer1_hypotheses": [],
+        "layer2_status": "MEASUREMENT_REJECTED",
+        "sensors": [
+          {
+            "sensor_id": "T4_span1_left",
+            "role": "TARGET",
+            "classification": "ICGN_2D",
+            "dof_mode": "2D_FULL",
+            "valid_frame_fraction": 1.0,
+            "mean_valid_zncc": 0.995,
+            "contaminated_anchor": false,
+            "spectrum_status": "VALID",
+            "optical_peak_hz": 33.297,
+            "optical_rms_px": 0.45303,
+            "sensor_1x_hz": 33.3,
+            "sensor_rms_mm": 0.19993,
+            "sensor_saturated": false,
+            "freq_err_hz": 0.003,
+            "within_1_welch_bin": true
+          },
+          {
+            "sensor_id": "T1_span1_mid",
+            "role": "TARGET",
+            "classification": "ICGN_2D",
+            "dof_mode": "2D_FULL",
+            "valid_frame_fraction": 1.0,
+            "mean_valid_zncc": 0.9833,
+            "contaminated_anchor": false,
+            "spectrum_status": "VALID",
+            "optical_peak_hz": 33.298,
+            "optical_rms_px": 0.42229,
+            "sensor_1x_hz": 33.3,
+            "sensor_rms_mm": 0.23591,
+            "sensor_saturated": false,
+            "freq_err_hz": 0.002,
+            "within_1_welch_bin": true
+          },
+          {
+            "sensor_id": "T2_span2_mid",
+            "role": "TARGET",
+            "classification": "DIRECTIONAL_1D",
+            "dof_mode": "1D_DIRECTIONAL",
+            "valid_frame_fraction": 1.0,
+            "mean_valid_zncc": 0.9886,
+            "contaminated_anchor": false,
+            "spectrum_status": "VALID",
+            "optical_peak_hz": 33.3,
+            "optical_rms_px": 0.39903,
+            "sensor_1x_hz": 33.3,
+            "sensor_rms_mm": 0.18961,
+            "sensor_saturated": false,
+            "freq_err_hz": 0.0,
+            "within_1_welch_bin": true
+          },
+          {
+            "sensor_id": "T3_span2_right",
+            "role": "TARGET",
+            "classification": "ICGN_2D",
+            "dof_mode": "2D_FULL",
+            "valid_frame_fraction": 1.0,
+            "mean_valid_zncc": 0.991,
+            "contaminated_anchor": false,
+            "spectrum_status": "VALID",
+            "optical_peak_hz": 33.295,
+            "optical_rms_px": 0.35951,
+            "sensor_1x_hz": 33.3,
+            "sensor_rms_mm": 0.12947,
+            "sensor_saturated": false,
+            "freq_err_hz": 0.005,
+            "within_1_welch_bin": true
+          },
+          {
+            "sensor_id": "A1_base_center",
+            "role": "STATIC_ANCHOR",
+            "classification": "ICGN_2D",
+            "dof_mode": "2D_FULL",
+            "valid_frame_fraction": 1.0,
+            "mean_valid_zncc": 0.9947,
+            "contaminated_anchor": false,
+            "spectrum_status": "VALID",
+            "optical_peak_hz": 33.321,
+            "optical_rms_px": 0.08027,
+            "sensor_1x_hz": null,
+            "sensor_rms_mm": null,
+            "sensor_saturated": false,
+            "freq_err_hz": null,
+            "within_1_welch_bin": false
+          },
+          {
+            "sensor_id": "A3_pedestal2",
+            "role": "STATIC_ANCHOR",
+            "classification": "DIRECTIONAL_1D",
+            "dof_mode": "1D_DIRECTIONAL",
+            "valid_frame_fraction": 0.934,
+            "mean_valid_zncc": 0.9704,
+            "contaminated_anchor": false,
+            "spectrum_status": "INTERPOLATED_SHORT_GAPS",
+            "optical_peak_hz": 33.306,
+            "optical_rms_px": 0.20908,
+            "sensor_1x_hz": null,
+            "sensor_rms_mm": null,
+            "sensor_saturated": false,
+            "freq_err_hz": null,
+            "within_1_welch_bin": false
+          }
+        ]
+      },
+      {
+        "condition": "2000rpm-Unb2",
+        "rpm": 2000.0,
+        "nominal_1x_hz": 33.333,
+        "df_hz": 3.906,
+        "n_segments_eff": 5.734513274336283,
+        "validity": {
+          "calibration_state": "PIXEL_ONLY",
+          "validity_state": "DEGRADED",
+          "uncertainty_state": "MODEL_ESTIMATED_UNVALIDATED",
+          "frequency_envelope": {
+            "f_min_hz": 3.006012024048096,
+            "f_max_hz": 210.0,
+            "nyquist_hz": 250.0,
+            "limiting_factor": "NYQUIST_GUARD",
+            "phase_f_max_hz": 210.0,
+            "exposure_attenuation_quantified": false
+          },
+          "permitted_analyses": [
+            "PIXEL_SPECTRUM",
+            "CROSS_PHASE",
+            "ODS",
+            "OMA_FDD",
+            "ML_DIAGNOSTICS"
+          ],
+          "reasons": [
+            "PIXEL_ONLY_UNCALIBRATED",
+            "EXPOSURE_UNQUANTIFIED",
+            "DEGRADED_PARALLAX_UNVERIFIED",
+            "UNOBSERVABLE_APERTURE",
+            "REJECTED_LOW_TEXTURE"
+          ]
+        },
+        "ego_motion": {
+          "tier_used": "TIER1_TRANSLATION",
+          "anchor_rms_px": 0.11803626601066246,
+          "loao_rmse_px": null,
+          "contaminated_anchor_ids": [],
+          "used_anchor_ids": [
+            "A1_base_center"
+          ],
+          "parallax_assessment": {
+            "status": "DEGRADED_PARALLAX_UNVERIFIED",
+            "u_parallax_px": 0.034074134977697124,
+            "reasons": [
+              "UNKNOWN_DEPTH anchors (A1_base_center) active under camera motion (0.118 px RMS > 0.05 px); propagated Type B parallax uncertainty u_parallax=0.034 px."
+            ]
+          }
+        },
+        "ods": {
+          "frequency_hz": 35.15625,
+          "order_multiple": null,
+          "reference_sensor_id": "T4_span1_left",
+          "sensor_ids": [
+            "T4_span1_left",
+            "T1_span1_mid",
+            "T2_span2_mid",
+            "T3_span2_right"
+          ],
+          "amplitudes": [
+            0.10990626282876709,
+            0.0020267226014058816,
+            0.0,
+            0.0
+          ],
+          "phases_deg": [
+            0.0,
+            -172.7383646156147,
+            0.0,
+            0.0
+          ],
+          "phase_unc_deg": [
+            0.0,
+            8.449854435904307,
+            null,
+            null
+          ],
+          "coherences": [
+            1.0,
+            0.8003535383630754,
+            0.0,
+            0.0
+          ],
+          "valid_mask": [
+            true,
+            true,
+            false,
+            false
+          ],
+          "baseline_mac": null,
+          "amplitude_ratio_vs_baseline": null
+        },
+        "layer1_status": "EVIDENCE_AVAILABLE",
+        "layer1_hypotheses": [
+          {
+            "hypothesis_id": "mass_unbalance",
+            "label": "Rotor Mass Unbalance Increase Consistent",
+            "confidence_tier": "MODERATE",
+            "supporting_evidence": [
+              "Dominant 1X spectral prominence (39.5 dB) without strong higher harmonics"
+            ],
+            "contradicting_evidence": [],
+            "required_verification": "Verify rotor cleanliness/buildup, keyway seating, and balance trim weights across operating speed."
+          }
+        ],
+        "layer2_status": "OUTSIDE_ENVELOPE",
+        "sensors": [
+          {
+            "sensor_id": "T4_span1_left",
+            "role": "TARGET",
+            "classification": "DIRECTIONAL_1D",
+            "dof_mode": "1D_DIRECTIONAL",
+            "valid_frame_fraction": 1.0,
+            "mean_valid_zncc": 0.9977,
+            "contaminated_anchor": false,
+            "spectrum_status": "VALID",
+            "optical_peak_hz": 33.31,
+            "optical_rms_px": 0.1275,
+            "sensor_1x_hz": 33.321,
+            "sensor_rms_mm": 0.28673,
+            "sensor_saturated": false,
+            "freq_err_hz": 0.011,
+            "within_1_welch_bin": true
+          },
+          {
+            "sensor_id": "T1_span1_mid",
+            "role": "TARGET",
+            "classification": "ICGN_2D",
+            "dof_mode": "2D_FULL",
+            "valid_frame_fraction": 1.0,
+            "mean_valid_zncc": 0.9964,
+            "contaminated_anchor": false,
+            "spectrum_status": "VALID",
+            "optical_peak_hz": 31.982,
+            "optical_rms_px": 0.00866,
+            "sensor_1x_hz": 33.321,
+            "sensor_rms_mm": 0.36847,
+            "sensor_saturated": false,
+            "freq_err_hz": 1.339,
+            "within_1_welch_bin": true
+          },
+          {
+            "sensor_id": "T2_span2_mid",
+            "role": "TARGET",
+            "classification": "REJECTED_LOW_TEXTURE",
+            "dof_mode": "REJECTED",
+            "valid_frame_fraction": 0.0,
+            "mean_valid_zncc": 0.0,
+            "contaminated_anchor": false,
+            "spectrum_status": "REJECTED_LOW_TEXTURE",
+            "optical_peak_hz": null,
+            "optical_rms_px": 0.0,
+            "sensor_1x_hz": 33.321,
+            "sensor_rms_mm": 0.33372,
+            "sensor_saturated": false,
+            "freq_err_hz": null,
+            "within_1_welch_bin": false
+          },
+          {
+            "sensor_id": "T3_span2_right",
+            "role": "TARGET",
+            "classification": "REJECTED_LOW_TEXTURE",
+            "dof_mode": "REJECTED",
+            "valid_frame_fraction": 0.0,
+            "mean_valid_zncc": 0.0,
+            "contaminated_anchor": false,
+            "spectrum_status": "REJECTED_LOW_TEXTURE",
+            "optical_peak_hz": null,
+            "optical_rms_px": 0.0,
+            "sensor_1x_hz": 33.321,
+            "sensor_rms_mm": 0.16782,
+            "sensor_saturated": false,
+            "freq_err_hz": null,
+            "within_1_welch_bin": false
+          },
+          {
+            "sensor_id": "A1_base_center",
+            "role": "STATIC_ANCHOR",
+            "classification": "ICGN_2D",
+            "dof_mode": "2D_FULL",
+            "valid_frame_fraction": 1.0,
+            "mean_valid_zncc": 0.9963,
+            "contaminated_anchor": false,
+            "spectrum_status": "VALID",
+            "optical_peak_hz": 33.322,
+            "optical_rms_px": 0.07186,
+            "sensor_1x_hz": null,
+            "sensor_rms_mm": null,
+            "sensor_saturated": false,
+            "freq_err_hz": null,
+            "within_1_welch_bin": false
+          },
+          {
+            "sensor_id": "A3_pedestal2",
+            "role": "STATIC_ANCHOR",
+            "classification": "REJECTED_LOW_TEXTURE",
+            "dof_mode": "REJECTED",
+            "valid_frame_fraction": 0.0,
+            "mean_valid_zncc": 0.0,
+            "contaminated_anchor": false,
+            "spectrum_status": "REJECTED_LOW_TEXTURE",
+            "optical_peak_hz": null,
+            "optical_rms_px": 0.0,
+            "sensor_1x_hz": null,
+            "sensor_rms_mm": null,
+            "sensor_saturated": false,
+            "freq_err_hz": null,
+            "within_1_welch_bin": false
+          }
+        ]
+      },
+      {
+        "condition": "2000rpm-Unb3",
+        "rpm": 2000.0,
+        "nominal_1x_hz": 33.333,
+        "df_hz": 3.906,
+        "n_segments_eff": 5.734513274336283,
+        "validity": {
+          "calibration_state": "PIXEL_ONLY",
+          "validity_state": "REJECTED",
+          "uncertainty_state": "MODEL_ESTIMATED_UNVALIDATED",
+          "frequency_envelope": {
+            "f_min_hz": 3.006012024048096,
+            "f_max_hz": 210.0,
+            "nyquist_hz": 250.0,
+            "limiting_factor": "NYQUIST_GUARD",
+            "phase_f_max_hz": 210.0,
+            "exposure_attenuation_quantified": false
+          },
+          "permitted_analyses": [
+            "PIXEL_SPECTRUM"
+          ],
+          "reasons": [
+            "PIXEL_ONLY_UNCALIBRATED",
+            "EXPOSURE_UNQUANTIFIED",
+            "PARALLAX_EXCEEDS_SNR",
+            "UNOBSERVABLE_APERTURE"
+          ]
+        },
+        "ego_motion": {
+          "tier_used": "TIER1_TRANSLATION",
+          "anchor_rms_px": 0.08778075475808357,
+          "loao_rmse_px": null,
+          "contaminated_anchor_ids": [],
+          "used_anchor_ids": [
+            "A1_base_center"
+          ],
+          "parallax_assessment": {
+            "status": "REJECTED_PARALLAX",
+            "u_parallax_px": 0.02534012119462404,
+            "reasons": [
+              "UNKNOWN_DEPTH anchors (A1_base_center) active under camera motion (0.088 px RMS > 0.05 px); propagated Type B parallax uncertainty u_parallax=0.025 px.",
+              "Compensated target residual correlates with ego-motion estimate (R^2=0.893 >= 0.35), indicating uncompensated depth parallax."
+            ]
+          }
+        },
+        "ods": null,
+        "layer1_status": "INSUFFICIENT_MEASUREMENT_VALIDITY",
+        "layer1_hypotheses": [],
+        "layer2_status": "MEASUREMENT_REJECTED",
+        "sensors": [
+          {
+            "sensor_id": "T4_span1_left",
+            "role": "TARGET",
+            "classification": "DIRECTIONAL_1D",
+            "dof_mode": "1D_DIRECTIONAL",
+            "valid_frame_fraction": 1.0,
+            "mean_valid_zncc": 0.9952,
+            "contaminated_anchor": false,
+            "spectrum_status": "VALID",
+            "optical_peak_hz": 33.317,
+            "optical_rms_px": 0.51228,
+            "sensor_1x_hz": 33.308,
+            "sensor_rms_mm": 0.25021,
+            "sensor_saturated": false,
+            "freq_err_hz": 0.01,
+            "within_1_welch_bin": true
+          },
+          {
+            "sensor_id": "T1_span1_mid",
+            "role": "TARGET",
+            "classification": "ICGN_2D",
+            "dof_mode": "2D_FULL",
+            "valid_frame_fraction": 1.0,
+            "mean_valid_zncc": 0.9818,
+            "contaminated_anchor": false,
+            "spectrum_status": "VALID",
+            "optical_peak_hz": 33.315,
+            "optical_rms_px": 0.50388,
+            "sensor_1x_hz": 33.308,
+            "sensor_rms_mm": 0.23475,
+            "sensor_saturated": false,
+            "freq_err_hz": 0.007,
+            "within_1_welch_bin": true
+          },
+          {
+            "sensor_id": "T2_span2_mid",
+            "role": "TARGET",
+            "classification": "DIRECTIONAL_1D",
+            "dof_mode": "1D_DIRECTIONAL",
+            "valid_frame_fraction": 1.0,
+            "mean_valid_zncc": 0.9929,
+            "contaminated_anchor": false,
+            "spectrum_status": "VALID",
+            "optical_peak_hz": 33.316,
+            "optical_rms_px": 0.49503,
+            "sensor_1x_hz": 33.308,
+            "sensor_rms_mm": 0.22449,
+            "sensor_saturated": false,
+            "freq_err_hz": 0.008,
+            "within_1_welch_bin": true
+          },
+          {
+            "sensor_id": "T3_span2_right",
+            "role": "TARGET",
+            "classification": "ICGN_2D",
+            "dof_mode": "2D_FULL",
+            "valid_frame_fraction": 1.0,
+            "mean_valid_zncc": 0.9922,
+            "contaminated_anchor": false,
+            "spectrum_status": "VALID",
+            "optical_peak_hz": 33.318,
+            "optical_rms_px": 0.4187,
+            "sensor_1x_hz": 33.308,
+            "sensor_rms_mm": 0.15735,
+            "sensor_saturated": false,
+            "freq_err_hz": 0.01,
+            "within_1_welch_bin": true
+          },
+          {
+            "sensor_id": "A1_base_center",
+            "role": "STATIC_ANCHOR",
+            "classification": "ICGN_2D",
+            "dof_mode": "2D_FULL",
+            "valid_frame_fraction": 1.0,
+            "mean_valid_zncc": 0.9957,
+            "contaminated_anchor": false,
+            "spectrum_status": "VALID",
+            "optical_peak_hz": 33.323,
+            "optical_rms_px": 0.08634,
+            "sensor_1x_hz": null,
+            "sensor_rms_mm": null,
+            "sensor_saturated": false,
+            "freq_err_hz": null,
+            "within_1_welch_bin": false
+          },
+          {
+            "sensor_id": "A3_pedestal2",
+            "role": "STATIC_ANCHOR",
+            "classification": "DIRECTIONAL_1D",
+            "dof_mode": "1D_DIRECTIONAL",
+            "valid_frame_fraction": 0.964,
+            "mean_valid_zncc": 0.9701,
+            "contaminated_anchor": false,
+            "spectrum_status": "INTERPOLATED_SHORT_GAPS",
+            "optical_peak_hz": 33.314,
+            "optical_rms_px": 0.27805,
+            "sensor_1x_hz": null,
+            "sensor_rms_mm": null,
+            "sensor_saturated": false,
+            "freq_err_hz": null,
+            "within_1_welch_bin": false
+          }
+        ]
+      },
+      {
+        "condition": "3000rpm-Unb1",
+        "rpm": 3000.0,
+        "nominal_1x_hz": 50.0,
+        "df_hz": 3.906,
+        "n_segments_eff": 5.734513274336283,
+        "validity": {
+          "calibration_state": "PIXEL_ONLY",
+          "validity_state": "DEGRADED",
+          "uncertainty_state": "MODEL_ESTIMATED_UNVALIDATED",
+          "frequency_envelope": {
+            "f_min_hz": 3.006012024048096,
+            "f_max_hz": 210.0,
+            "nyquist_hz": 250.0,
+            "limiting_factor": "NYQUIST_GUARD",
+            "phase_f_max_hz": 210.0,
+            "exposure_attenuation_quantified": false
+          },
+          "permitted_analyses": [
+            "PIXEL_SPECTRUM",
+            "CROSS_PHASE",
+            "ODS",
+            "OMA_FDD",
+            "ML_DIAGNOSTICS"
+          ],
+          "reasons": [
+            "PIXEL_ONLY_UNCALIBRATED",
+            "EXPOSURE_UNQUANTIFIED",
+            "UNOBSERVABLE_APERTURE"
+          ]
+        },
+        "ego_motion": {
+          "tier_used": "TIER1_TRANSLATION",
+          "anchor_rms_px": 0.044763754827929596,
+          "loao_rmse_px": null,
+          "contaminated_anchor_ids": [],
+          "used_anchor_ids": [
+            "A1_base_center"
+          ],
+          "parallax_assessment": {
+            "status": "BOUNDED_OFF_PLANE",
+            "u_parallax_px": 0.012922182949921781,
+            "reasons": [
+              "UNKNOWN_DEPTH anchors (A1_base_center) have unverified co-planarity, though camera shake is <= 0.05 px RMS."
+            ]
+          }
+        },
+        "ods": {
+          "frequency_hz": 50.78125,
+          "order_multiple": null,
+          "reference_sensor_id": "T4_span1_left",
+          "sensor_ids": [
+            "T4_span1_left",
+            "T1_span1_mid",
+            "T2_span2_mid",
+            "T3_span2_right"
+          ],
+          "amplitudes": [
+            0.058466221901692234,
+            0.05467773971241319,
+            0.028409820816009942,
+            0.027731432193488174
+          ],
+          "phases_deg": [
+            0.0,
+            14.29965877554441,
+            -177.20918888591711,
+            3.0872174423884844
+          ],
+          "phase_unc_deg": [
+            0.0,
+            0.14685835267817948,
+            0.3054249962274802,
+            0.20777067930609325
+          ],
+          "coherences": [
+            1.0,
+            0.9999246564853436,
+            0.9996742016112873,
+            0.9998492059107303
+          ],
+          "valid_mask": [
+            true,
+            true,
+            true,
+            true
+          ],
+          "baseline_mac": null,
+          "amplitude_ratio_vs_baseline": null
+        },
+        "layer1_status": "EVIDENCE_AVAILABLE",
+        "layer1_hypotheses": [
+          {
+            "hypothesis_id": "mass_unbalance",
+            "label": "Rotor Mass Unbalance Increase Consistent",
+            "confidence_tier": "MODERATE",
+            "supporting_evidence": [
+              "Dominant 1X spectral prominence (34.5 dB) without strong higher harmonics"
+            ],
+            "contradicting_evidence": [],
+            "required_verification": "Verify rotor cleanliness/buildup, keyway seating, and balance trim weights across operating speed."
+          }
+        ],
+        "layer2_status": "OUTSIDE_ENVELOPE",
+        "sensors": [
+          {
+            "sensor_id": "T4_span1_left",
+            "role": "TARGET",
+            "classification": "ICGN_2D",
+            "dof_mode": "2D_FULL",
+            "valid_frame_fraction": 1.0,
+            "mean_valid_zncc": 0.9961,
+            "contaminated_anchor": false,
+            "spectrum_status": "VALID",
+            "optical_peak_hz": 49.959,
+            "optical_rms_px": 0.06477,
+            "sensor_1x_hz": 50.0,
+            "sensor_rms_mm": 0.02746,
+            "sensor_saturated": false,
+            "freq_err_hz": 0.041,
+            "within_1_welch_bin": true
+          },
+          {
+            "sensor_id": "T1_span1_mid",
+            "role": "TARGET",
+            "classification": "ICGN_2D",
+            "dof_mode": "2D_FULL",
+            "valid_frame_fraction": 1.0,
+            "mean_valid_zncc": 0.9878,
+            "contaminated_anchor": false,
+            "spectrum_status": "VALID",
+            "optical_peak_hz": 49.984,
+            "optical_rms_px": 0.06402,
+            "sensor_1x_hz": 50.0,
+            "sensor_rms_mm": 0.02378,
+            "sensor_saturated": false,
+            "freq_err_hz": 0.016,
+            "within_1_welch_bin": true
+          },
+          {
+            "sensor_id": "T2_span2_mid",
+            "role": "TARGET",
+            "classification": "DIRECTIONAL_1D",
+            "dof_mode": "1D_DIRECTIONAL",
+            "valid_frame_fraction": 1.0,
+            "mean_valid_zncc": 0.9932,
+            "contaminated_anchor": false,
+            "spectrum_status": "VALID",
+            "optical_peak_hz": 50.01,
+            "optical_rms_px": 0.03251,
+            "sensor_1x_hz": 50.0,
+            "sensor_rms_mm": 0.03118,
+            "sensor_saturated": false,
+            "freq_err_hz": 0.01,
+            "within_1_welch_bin": true
+          },
+          {
+            "sensor_id": "T3_span2_right",
+            "role": "TARGET",
+            "classification": "ICGN_2D",
+            "dof_mode": "2D_FULL",
+            "valid_frame_fraction": 1.0,
+            "mean_valid_zncc": 0.9913,
+            "contaminated_anchor": false,
+            "spectrum_status": "VALID",
+            "optical_peak_hz": 49.935,
+            "optical_rms_px": 0.0544,
+            "sensor_1x_hz": 50.0,
+            "sensor_rms_mm": 0.03463,
+            "sensor_saturated": false,
+            "freq_err_hz": 0.065,
+            "within_1_welch_bin": true
+          },
+          {
+            "sensor_id": "A1_base_center",
+            "role": "STATIC_ANCHOR",
+            "classification": "ICGN_2D",
+            "dof_mode": "2D_FULL",
+            "valid_frame_fraction": 1.0,
+            "mean_valid_zncc": 0.9959,
+            "contaminated_anchor": false,
+            "spectrum_status": "VALID",
+            "optical_peak_hz": 4.471,
+            "optical_rms_px": 0.01046,
+            "sensor_1x_hz": null,
+            "sensor_rms_mm": null,
+            "sensor_saturated": false,
+            "freq_err_hz": null,
+            "within_1_welch_bin": false
+          },
+          {
+            "sensor_id": "A3_pedestal2",
+            "role": "STATIC_ANCHOR",
+            "classification": "DIRECTIONAL_1D",
+            "dof_mode": "1D_DIRECTIONAL",
+            "valid_frame_fraction": 0.774,
+            "mean_valid_zncc": 0.9024,
+            "contaminated_anchor": false,
+            "spectrum_status": "INTERPOLATED_SHORT_GAPS",
+            "optical_peak_hz": 200.086,
+            "optical_rms_px": 0.03973,
+            "sensor_1x_hz": null,
+            "sensor_rms_mm": null,
+            "sensor_saturated": false,
+            "freq_err_hz": null,
+            "within_1_welch_bin": false
+          }
+        ]
+      },
+      {
+        "condition": "3000rpm-Unb2",
+        "rpm": 3000.0,
+        "nominal_1x_hz": 50.0,
+        "df_hz": 3.906,
+        "n_segments_eff": 5.734513274336283,
+        "validity": {
+          "calibration_state": "PIXEL_ONLY",
+          "validity_state": "DEGRADED",
+          "uncertainty_state": "MODEL_ESTIMATED_UNVALIDATED",
+          "frequency_envelope": {
+            "f_min_hz": 3.006012024048096,
+            "f_max_hz": 210.0,
+            "nyquist_hz": 250.0,
+            "limiting_factor": "NYQUIST_GUARD",
+            "phase_f_max_hz": 210.0,
+            "exposure_attenuation_quantified": false
+          },
+          "permitted_analyses": [
+            "PIXEL_SPECTRUM",
+            "CROSS_PHASE",
+            "ODS",
+            "OMA_FDD",
+            "ML_DIAGNOSTICS"
+          ],
+          "reasons": [
+            "PIXEL_ONLY_UNCALIBRATED",
+            "EXPOSURE_UNQUANTIFIED",
+            "UNOBSERVABLE_APERTURE",
+            "REJECTED_LOW_TEXTURE"
+          ]
+        },
+        "ego_motion": {
+          "tier_used": "TIER1_TRANSLATION",
+          "anchor_rms_px": 0.008768067787303475,
+          "loao_rmse_px": null,
+          "contaminated_anchor_ids": [],
+          "used_anchor_ids": [
+            "A1_base_center"
+          ],
+          "parallax_assessment": {
+            "status": "BOUNDED_OFF_PLANE",
+            "u_parallax_px": 0.002531123148636274,
+            "reasons": [
+              "UNKNOWN_DEPTH anchors (A1_base_center) have unverified co-planarity, though camera shake is <= 0.05 px RMS."
+            ]
+          }
+        },
+        "ods": {
+          "frequency_hz": 50.78125,
+          "order_multiple": null,
+          "reference_sensor_id": "T4_span1_left",
+          "sensor_ids": [
+            "T4_span1_left",
+            "T1_span1_mid",
+            "T2_span2_mid",
+            "T3_span2_right"
+          ],
+          "amplitudes": [
+            0.010570856128038916,
+            0.002745226047057221,
+            0.0,
+            0.0
+          ],
+          "phases_deg": [
+            0.0,
+            101.7750040464665,
+            0.0,
+            0.0
+          ],
+          "phase_unc_deg": [
+            0.0,
+            4.4847081127425446,
+            null,
+            null
+          ],
+          "coherences": [
+            1.0,
+            0.9343465370848127,
+            0.0,
+            0.0
+          ],
+          "valid_mask": [
+            true,
+            true,
+            false,
+            false
+          ],
+          "baseline_mac": null,
+          "amplitude_ratio_vs_baseline": null
+        },
+        "layer1_status": "EVIDENCE_AVAILABLE",
+        "layer1_hypotheses": [
+          {
+            "hypothesis_id": "mass_unbalance",
+            "label": "Rotor Mass Unbalance Increase Consistent",
+            "confidence_tier": "MODERATE",
+            "supporting_evidence": [
+              "Dominant 1X spectral prominence (20.8 dB) without strong higher harmonics"
+            ],
+            "contradicting_evidence": [],
+            "required_verification": "Verify rotor cleanliness/buildup, keyway seating, and balance trim weights across operating speed."
+          }
+        ],
+        "layer2_status": "OUTSIDE_ENVELOPE",
+        "sensors": [
+          {
+            "sensor_id": "T4_span1_left",
+            "role": "TARGET",
+            "classification": "DIRECTIONAL_1D",
+            "dof_mode": "1D_DIRECTIONAL",
+            "valid_frame_fraction": 1.0,
+            "mean_valid_zncc": 0.9982,
+            "contaminated_anchor": false,
+            "spectrum_status": "VALID",
+            "optical_peak_hz": 49.948,
+            "optical_rms_px": 0.01524,
+            "sensor_1x_hz": 50.0,
+            "sensor_rms_mm": 0.03335,
+            "sensor_saturated": false,
+            "freq_err_hz": 0.052,
+            "within_1_welch_bin": true
+          },
+          {
+            "sensor_id": "T1_span1_mid",
+            "role": "TARGET",
+            "classification": "ICGN_2D",
+            "dof_mode": "2D_FULL",
+            "valid_frame_fraction": 1.0,
+            "mean_valid_zncc": 0.9968,
+            "contaminated_anchor": false,
+            "spectrum_status": "VALID",
+            "optical_peak_hz": 18.64,
+            "optical_rms_px": 0.0076,
+            "sensor_1x_hz": 50.0,
+            "sensor_rms_mm": 0.03181,
+            "sensor_saturated": false,
+            "freq_err_hz": 31.36,
+            "within_1_welch_bin": false
+          },
+          {
+            "sensor_id": "T2_span2_mid",
+            "role": "TARGET",
+            "classification": "REJECTED_LOW_TEXTURE",
+            "dof_mode": "REJECTED",
+            "valid_frame_fraction": 0.0,
+            "mean_valid_zncc": 0.0,
+            "contaminated_anchor": false,
+            "spectrum_status": "REJECTED_LOW_TEXTURE",
+            "optical_peak_hz": null,
+            "optical_rms_px": 0.0,
+            "sensor_1x_hz": 50.0,
+            "sensor_rms_mm": 0.04564,
+            "sensor_saturated": false,
+            "freq_err_hz": null,
+            "within_1_welch_bin": false
+          },
+          {
+            "sensor_id": "T3_span2_right",
+            "role": "TARGET",
+            "classification": "REJECTED_LOW_TEXTURE",
+            "dof_mode": "REJECTED",
+            "valid_frame_fraction": 0.0,
+            "mean_valid_zncc": 0.0,
+            "contaminated_anchor": false,
+            "spectrum_status": "REJECTED_LOW_TEXTURE",
+            "optical_peak_hz": null,
+            "optical_rms_px": 0.0,
+            "sensor_1x_hz": 50.0,
+            "sensor_rms_mm": 0.01786,
+            "sensor_saturated": false,
+            "freq_err_hz": null,
+            "within_1_welch_bin": false
+          },
+          {
+            "sensor_id": "A1_base_center",
+            "role": "STATIC_ANCHOR",
+            "classification": "ICGN_2D",
+            "dof_mode": "2D_FULL",
+            "valid_frame_fraction": 1.0,
+            "mean_valid_zncc": 0.9964,
+            "contaminated_anchor": false,
+            "spectrum_status": "VALID",
+            "optical_peak_hz": 49.999,
+            "optical_rms_px": 0.00599,
+            "sensor_1x_hz": null,
+            "sensor_rms_mm": null,
+            "sensor_saturated": false,
+            "freq_err_hz": null,
+            "within_1_welch_bin": false
+          },
+          {
+            "sensor_id": "A3_pedestal2",
+            "role": "STATIC_ANCHOR",
+            "classification": "REJECTED_LOW_TEXTURE",
+            "dof_mode": "REJECTED",
+            "valid_frame_fraction": 0.0,
+            "mean_valid_zncc": 0.0,
+            "contaminated_anchor": false,
+            "spectrum_status": "REJECTED_LOW_TEXTURE",
+            "optical_peak_hz": null,
+            "optical_rms_px": 0.0,
+            "sensor_1x_hz": null,
+            "sensor_rms_mm": null,
+            "sensor_saturated": false,
+            "freq_err_hz": null,
+            "within_1_welch_bin": false
+          }
+        ]
+      },
+      {
+        "condition": "3000rpm-Unb3",
+        "rpm": 3000.0,
+        "nominal_1x_hz": 50.0,
+        "df_hz": 3.906,
+        "n_segments_eff": 5.734513274336283,
+        "validity": {
+          "calibration_state": "PIXEL_ONLY",
+          "validity_state": "DEGRADED",
+          "uncertainty_state": "MODEL_ESTIMATED_UNVALIDATED",
+          "frequency_envelope": {
+            "f_min_hz": 3.006012024048096,
+            "f_max_hz": 210.0,
+            "nyquist_hz": 250.0,
+            "limiting_factor": "NYQUIST_GUARD",
+            "phase_f_max_hz": 210.0,
+            "exposure_attenuation_quantified": false
+          },
+          "permitted_analyses": [
+            "PIXEL_SPECTRUM",
+            "CROSS_PHASE",
+            "ODS",
+            "OMA_FDD",
+            "ML_DIAGNOSTICS"
+          ],
+          "reasons": [
+            "PIXEL_ONLY_UNCALIBRATED",
+            "EXPOSURE_UNQUANTIFIED",
+            "UNOBSERVABLE_APERTURE"
+          ]
+        },
+        "ego_motion": {
+          "tier_used": "TIER1_TRANSLATION",
+          "anchor_rms_px": 0.02654882980653811,
+          "loao_rmse_px": null,
+          "contaminated_anchor_ids": [],
+          "used_anchor_ids": [
+            "A1_base_center"
+          ],
+          "parallax_assessment": {
+            "status": "BOUNDED_OFF_PLANE",
+            "u_parallax_px": 0.007663987017737169,
+            "reasons": [
+              "UNKNOWN_DEPTH anchors (A1_base_center) have unverified co-planarity, though camera shake is <= 0.05 px RMS."
+            ]
+          }
+        },
+        "ods": {
+          "frequency_hz": 50.78125,
+          "order_multiple": null,
+          "reference_sensor_id": "T1_span1_mid",
+          "sensor_ids": [
+            "T4_span1_left",
+            "T1_span1_mid",
+            "T2_span2_mid",
+            "T3_span2_right"
+          ],
+          "amplitudes": [
+            0.09892736399485146,
+            0.08935917803603663,
+            0.055577061515245586,
+            0.04531493538297563
+          ],
+          "phases_deg": [
+            172.20862723880842,
+            0.0,
+            178.4921180487385,
+            0.2846909409814725
+          ],
+          "phase_unc_deg": [
+            0.1549988434932757,
+            0.0,
+            0.21452932423314156,
+            0.30891499170570097
+          ],
+          "coherences": [
+            0.9999160729886433,
+            1.0,
+            0.9998392374823875,
+            0.9996667159760761
+          ],
+          "valid_mask": [
+            true,
+            true,
+            true,
+            true
+          ],
+          "baseline_mac": null,
+          "amplitude_ratio_vs_baseline": null
+        },
+        "layer1_status": "EVIDENCE_AVAILABLE",
+        "layer1_hypotheses": [
+          {
+            "hypothesis_id": "mass_unbalance",
+            "label": "Rotor Mass Unbalance Increase Consistent",
+            "confidence_tier": "MODERATE",
+            "supporting_evidence": [
+              "Dominant 1X spectral prominence (40.6 dB) without strong higher harmonics"
+            ],
+            "contradicting_evidence": [],
+            "required_verification": "Verify rotor cleanliness/buildup, keyway seating, and balance trim weights across operating speed."
+          }
+        ],
+        "layer2_status": "OUTSIDE_ENVELOPE",
+        "sensors": [
+          {
+            "sensor_id": "T4_span1_left",
+            "role": "TARGET",
+            "classification": "DIRECTIONAL_1D",
+            "dof_mode": "1D_DIRECTIONAL",
+            "valid_frame_fraction": 1.0,
+            "mean_valid_zncc": 0.9959,
+            "contaminated_anchor": false,
+            "spectrum_status": "VALID",
+            "optical_peak_hz": 49.943,
+            "optical_rms_px": 0.10278,
+            "sensor_1x_hz": 50.0,
+            "sensor_rms_mm": 0.03967,
+            "sensor_saturated": false,
+            "freq_err_hz": 0.057,
+            "within_1_welch_bin": true
+          },
+          {
+            "sensor_id": "T1_span1_mid",
+            "role": "TARGET",
+            "classification": "ICGN_2D",
+            "dof_mode": "2D_FULL",
+            "valid_frame_fraction": 1.0,
+            "mean_valid_zncc": 0.9885,
+            "contaminated_anchor": false,
+            "spectrum_status": "VALID",
+            "optical_peak_hz": 49.936,
+            "optical_rms_px": 0.09302,
+            "sensor_1x_hz": 50.0,
+            "sensor_rms_mm": 0.03898,
+            "sensor_saturated": false,
+            "freq_err_hz": 0.064,
+            "within_1_welch_bin": true
+          },
+          {
+            "sensor_id": "T2_span2_mid",
+            "role": "TARGET",
+            "classification": "DIRECTIONAL_1D",
+            "dof_mode": "1D_DIRECTIONAL",
+            "valid_frame_fraction": 1.0,
+            "mean_valid_zncc": 0.9913,
+            "contaminated_anchor": false,
+            "spectrum_status": "VALID",
+            "optical_peak_hz": 49.936,
+            "optical_rms_px": 0.05838,
+            "sensor_1x_hz": 50.0,
+            "sensor_rms_mm": 0.05053,
+            "sensor_saturated": false,
+            "freq_err_hz": 0.064,
+            "within_1_welch_bin": true
+          },
+          {
+            "sensor_id": "T3_span2_right",
+            "role": "TARGET",
+            "classification": "ICGN_2D",
+            "dof_mode": "2D_FULL",
+            "valid_frame_fraction": 1.0,
+            "mean_valid_zncc": 0.9929,
+            "contaminated_anchor": false,
+            "spectrum_status": "VALID",
+            "optical_peak_hz": 49.938,
+            "optical_rms_px": 0.06286,
+            "sensor_1x_hz": 50.0,
+            "sensor_rms_mm": 0.03932,
+            "sensor_saturated": false,
+            "freq_err_hz": 0.062,
+            "within_1_welch_bin": true
+          },
+          {
+            "sensor_id": "A1_base_center",
+            "role": "STATIC_ANCHOR",
+            "classification": "ICGN_2D",
+            "dof_mode": "2D_FULL",
+            "valid_frame_fraction": 1.0,
+            "mean_valid_zncc": 0.9959,
+            "contaminated_anchor": false,
+            "spectrum_status": "VALID",
+            "optical_peak_hz": 6.595,
+            "optical_rms_px": 0.00913,
+            "sensor_1x_hz": null,
+            "sensor_rms_mm": null,
+            "sensor_saturated": false,
+            "freq_err_hz": null,
+            "within_1_welch_bin": false
+          },
+          {
+            "sensor_id": "A3_pedestal2",
+            "role": "STATIC_ANCHOR",
+            "classification": "DIRECTIONAL_1D",
+            "dof_mode": "1D_DIRECTIONAL",
+            "valid_frame_fraction": 1.0,
+            "mean_valid_zncc": 0.9819,
+            "contaminated_anchor": false,
+            "spectrum_status": "VALID",
+            "optical_peak_hz": 200.048,
+            "optical_rms_px": 0.0556,
+            "sensor_1x_hz": null,
+            "sensor_rms_mm": null,
+            "sensor_saturated": false,
+            "freq_err_hz": null,
+            "within_1_welch_bin": false
+          }
+        ]
+      }
+    ],
+    "speed_groups": [
+      {
+        "speed": "1000rpm",
+        "mac_unb1_vs_unb2": 0.0,
+        "mac_unb1_vs_unb3": 0.9662,
+        "t1_optical_rms_px": [
+          0.07136,
+          0.00617,
+          0.06813
+        ],
+        "ch2_sensor_rms_mm": [
+          0.04485,
+          0.04961,
+          0.05003
+        ],
+        "optical_unb1_lt_unb2_lt_unb3": false,
+        "sensor_unb1_lt_unb2_lt_unb3": true
+      },
+      {
+        "speed": "2000rpm",
+        "mac_unb1_vs_unb2": null,
+        "mac_unb1_vs_unb3": null,
+        "t1_optical_rms_px": [
+          0.42229,
+          0.00866,
+          0.50388
+        ],
+        "ch2_sensor_rms_mm": [
+          0.23591,
+          0.36847,
+          0.23475
+        ],
+        "optical_unb1_lt_unb2_lt_unb3": false,
+        "sensor_unb1_lt_unb2_lt_unb3": false
+      },
+      {
+        "speed": "3000rpm",
+        "mac_unb1_vs_unb2": 0.5399,
+        "mac_unb1_vs_unb3": 0.0204,
+        "t1_optical_rms_px": [
+          0.06402,
+          0.0076,
+          0.09302
+        ],
+        "ch2_sensor_rms_mm": [
+          0.02378,
+          0.03181,
+          0.03898
+        ],
+        "optical_unb1_lt_unb2_lt_unb3": false,
+        "sensor_unb1_lt_unb2_lt_unb3": true
+      }
+    ],
+    "stress_probes": {
+      "t6_rotating_surface": {
+        "classification": "DIRECTIONAL_1D",
+        "dof_mode": "1D_DIRECTIONAL",
+        "valid_frame_fraction": 1.0,
+        "mean_valid_zncc": 0.999,
+        "spectrum_status": "VALID"
+      },
+      "a2_pedestal1_anchor": {
+        "classification": "ICGN_2D",
+        "valid_frame_fraction": 1.0,
+        "mean_valid_zncc": 0.9775,
+        "contaminated_anchor": false,
+        "ego_used_anchors": [
+          "A1_base_center",
+          "A2_pedestal1"
+        ],
+        "ego_contaminated_anchors": []
+      },
+      "container_fps_trap_check": {
+        "reported_fps_without_override": 100.0,
+        "reported_t1_peak_hz": 3.364,
+        "compression_factor_vs_500fps": 5.0
+      }
+    }
+  },
+  "portable_suite": {
+    "baseline_id": "sb_portable_v2",
+    "baseline": {
+      "clip": "baseline.mp4",
+      "frames_analysed": 600,
+      "fps_used": 60.0,
+      "validity": {
+        "calibration_state": "PIXEL_ONLY",
+        "validity_state": "DEGRADED",
+        "uncertainty_state": "MODEL_ESTIMATED_UNVALIDATED",
+        "frequency_envelope": {
+          "f_min_hz": 0.3005008347245409,
+          "f_max_hz": 25.200000000000088,
+          "nyquist_hz": 30.000000000000107,
+          "limiting_factor": "NYQUIST_GUARD",
+          "phase_f_max_hz": 25.200000000000088,
+          "exposure_attenuation_quantified": false
+        },
+        "permitted_analyses": [
+          "PIXEL_SPECTRUM",
+          "CROSS_PHASE",
+          "ODS",
+          "OMA_FDD",
+          "ML_DIAGNOSTICS"
+        ],
+        "reasons": [
+          "PIXEL_ONLY_UNCALIBRATED",
+          "EXPOSURE_UNQUANTIFIED"
+        ]
+      },
+      "ego_motion": {
+        "tier_used": "TIER3_HOMOGRAPHY",
+        "anchor_rms_px": 0.12697249198082455,
+        "loao_rmse_px": 0.09099514013576991,
+        "contaminated_anchor_ids": [],
+        "used_anchor_ids": [
+          "A_TL",
+          "A_BL",
+          "A_TR",
+          "A_BR"
+        ],
+        "parallax_assessment": {
+          "status": "OK_COPLANAR",
+          "u_parallax_px": 0.0,
+          "reasons": []
+        }
+      },
+      "t1_x_axis": {
+        "dominant_frequency_hz": 8.496237362496345,
+        "rms_displacement_px": 0.13573111728087525,
+        "peak_to_median_db": 21.53491404744839,
+        "signal_quality": "VALID"
+      },
+      "t1_y_axis": {
+        "dominant_frequency_hz": 1.4062500000000049,
+        "rms_displacement_px": 0.03720749510499396,
+        "peak_to_median_db": 14.255478085969866,
+        "signal_quality": "VALID"
+      },
+      "ods_results": [
+        {
+          "frequency_hz": 8.4375,
+          "order_multiple": null,
+          "reference_sensor_id": "T3_low",
+          "sensor_ids": [
+            "T1_top",
+            "T2_right",
+            "T3_low"
+          ],
+          "amplitudes": [
+            0.1004512078944786,
+            0.11094029470511738,
+            0.1179429930444867
+          ],
+          "phases_deg": [
+            1.372308600728561,
+            0.5887141255328309,
+            0.0
+          ],
+          "phase_unc_deg": [
+            0.9734921285405612,
+            1.2762398139781919,
+            0.0
+          ],
+          "coherences": [
+            0.9956145276597302,
+            0.9924863770964593,
+            1.0
+          ],
+          "valid_mask": [
+            true,
+            true,
+            true
+          ],
+          "baseline_mac": null,
+          "amplitude_ratio_vs_baseline": null
+        },
+        {
+          "frequency_hz": 16.875,
+          "order_multiple": null,
+          "reference_sensor_id": "T2_right",
+          "sensor_ids": [
+            "T1_top",
+            "T2_right",
+            "T3_low"
+          ],
+          "amplitudes": [
+            0.00966869736610181,
+            0.00960358371284292,
+            0.008516687279008738
+          ],
+          "phases_deg": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "phase_unc_deg": [
+            null,
+            0.0,
+            null
+          ],
+          "coherences": [
+            0.1362362793828892,
+            1.0,
+            0.03144074160219028
+          ],
+          "valid_mask": [
+            false,
+            true,
+            false
+          ],
+          "baseline_mac": null,
+          "amplitude_ratio_vs_baseline": null
+        }
+      ],
+      "spatial_baseline_comparison": {
+        "baseline_id": "sb_portable_v2",
+        "asset_id": "portable_rig",
+        "frequency_hz": 8.4375,
+        "matched_freq_key": "8.44",
+        "matched_baseline_freq_hz": 8.4375,
+        "mac": 1.0,
+        "amplitude_ratio": 1.0,
+        "phase_shifts_deg": {
+          "T1_top": 0.0,
+          "T2_right": 0.0,
+          "T3_low": 0.0
+        },
+        "valid_sensor_ids": [
+          "T1_top",
+          "T2_right",
+          "T3_low"
+        ],
+        "status": "NORMAL",
+        "reasons": []
+      },
+      "layer1_status": "EVIDENCE_AVAILABLE",
+      "layer1_hypotheses": [
+        {
+          "hypothesis_id": "mass_unbalance",
+          "label": "Rotor Mass Unbalance Increase Consistent",
+          "confidence_tier": "MODERATE",
+          "supporting_evidence": [
+            "Dominant 1X spectral prominence (22.6 dB) without strong higher harmonics"
+          ],
+          "contradicting_evidence": [],
+          "required_verification": "Verify rotor cleanliness/buildup, keyway seating, and balance trim weights across operating speed."
+        }
+      ],
+      "layer2_ml_status": "OUTSIDE_ENVELOPE",
+      "layer2_ml_candidates": []
+    },
+    "changed": {
+      "clip": "changed.mp4",
+      "frames_analysed": 600,
+      "fps_used": 60.0,
+      "validity": {
+        "calibration_state": "PIXEL_ONLY",
+        "validity_state": "DEGRADED",
+        "uncertainty_state": "MODEL_ESTIMATED_UNVALIDATED",
+        "frequency_envelope": {
+          "f_min_hz": 0.3005008347245409,
+          "f_max_hz": 25.200000000000088,
+          "nyquist_hz": 30.000000000000107,
+          "limiting_factor": "NYQUIST_GUARD",
+          "phase_f_max_hz": 25.200000000000088,
+          "exposure_attenuation_quantified": false
+        },
+        "permitted_analyses": [
+          "PIXEL_SPECTRUM",
+          "CROSS_PHASE",
+          "ODS",
+          "OMA_FDD",
+          "ML_DIAGNOSTICS"
+        ],
+        "reasons": [
+          "PIXEL_ONLY_UNCALIBRATED",
+          "EXPOSURE_UNQUANTIFIED"
+        ]
+      },
+      "ego_motion": {
+        "tier_used": "TIER3_HOMOGRAPHY",
+        "anchor_rms_px": 0.12463408749092571,
+        "loao_rmse_px": 0.0900889625033376,
+        "contaminated_anchor_ids": [],
+        "used_anchor_ids": [
+          "A_TL",
+          "A_BL",
+          "A_TR",
+          "A_BR"
+        ],
+        "parallax_assessment": {
+          "status": "OK_COPLANAR",
+          "u_parallax_px": 0.0,
+          "reasons": []
+        }
+      },
+      "t1_x_axis": {
+        "dominant_frequency_hz": 8.499378116639896,
+        "rms_displacement_px": 0.24854370968294867,
+        "peak_to_median_db": 27.262509947616756,
+        "signal_quality": "VALID"
+      },
+      "t1_y_axis": {
+        "dominant_frequency_hz": 0.46875000000000167,
+        "rms_displacement_px": 0.033594680352729764,
+        "peak_to_median_db": 13.888506264946445,
+        "signal_quality": "VALID"
+      },
+      "ods_results": [
+        {
+          "frequency_hz": 8.4375,
+          "order_multiple": null,
+          "reference_sensor_id": "T2_right",
+          "sensor_ids": [
+            "T1_top",
+            "T2_right",
+            "T3_low"
+          ],
+          "amplitudes": [
+            0.21943533002983162,
+            0.2191453893847387,
+            0.23120716157758084
+          ],
+          "phases_deg": [
+            0.1428670162658118,
+            0.0,
+            1.2926795573765621
+          ],
+          "phase_unc_deg": [
+            0.5757206457543352,
+            0.0,
+            0.5600026189309969
+          ],
+          "coherences": [
+            0.9984617910980768,
+            1.0,
+            0.9985445147485126
+          ],
+          "valid_mask": [
+            true,
+            true,
+            true
+          ],
+          "baseline_mac": 0.997336471332505,
+          "amplitude_ratio_vs_baseline": 2.0300584411429945
+        },
+        {
+          "frequency_hz": 16.875,
+          "order_multiple": null,
+          "reference_sensor_id": "T2_right",
+          "sensor_ids": [
+            "T1_top",
+            "T2_right",
+            "T3_low"
+          ],
+          "amplitudes": [
+            0.06754174261953656,
+            0.06341618923989874,
+            0.06737223926623388
+          ],
+          "phases_deg": [
+            -1.2960862993819948,
+            0.0,
+            -1.5934280827616147
+          ],
+          "phase_unc_deg": [
+            2.0371304125654874,
+            0.0,
+            1.8704026678000476
+          ],
+          "coherences": [
+            0.9810765283809486,
+            1.0,
+            0.9839997968089828
+          ],
+          "valid_mask": [
+            true,
+            true,
+            true
+          ],
+          "baseline_mac": null,
+          "amplitude_ratio_vs_baseline": 6.603387978499312
+        }
+      ],
+      "spatial_baseline_comparison": {
+        "baseline_id": "sb_portable_v2",
+        "asset_id": "portable_rig",
+        "frequency_hz": 8.4375,
+        "matched_freq_key": "8.44",
+        "matched_baseline_freq_hz": 8.4375,
+        "mac": 0.997336471332505,
+        "amplitude_ratio": 2.0300584411429945,
+        "phase_shifts_deg": {
+          "T1_top": -2.522121141839307,
+          "T2_right": -1.8813936829093905,
+          "T3_low": 0.0
+        },
+        "valid_sensor_ids": [
+          "T1_top",
+          "T2_right",
+          "T3_low"
+        ],
+        "status": "AMPLITUDE_GROWTH",
+        "reasons": [
+          "Spatial ODS amplitude ratio=2.03x reached >= 1.50x with preserved shape (MAC=0.997)."
+        ]
+      },
+      "layer1_status": "EVIDENCE_AVAILABLE",
+      "layer1_hypotheses": [
+        {
+          "hypothesis_id": "mass_unbalance",
+          "label": "Rotor Mass Unbalance Increase Consistent",
+          "confidence_tier": "HIGH",
+          "supporting_evidence": [
+            "1X spatial ODS amplitude increased 2.03x with respect to healthy baseline",
+            "Preserved spatial deflection mode shape (MAC=0.997 >= 0.90)",
+            "Baseline-relative cross-bearing phase shift remained stable (2.5 deg)"
+          ],
+          "contradicting_evidence": [],
+          "required_verification": "Verify rotor cleanliness/buildup, keyway seating, and balance trim weights across operating speed."
+        }
+      ],
+      "layer2_ml_status": "OUTSIDE_ENVELOPE",
+      "layer2_ml_candidates": []
+    },
+    "camera_only_negative_control": {
+      "clip": "camera_only.mp4",
+      "frames_analysed": 600,
+      "fps_used": 60.0,
+      "validity": {
+        "calibration_state": "PIXEL_ONLY",
+        "validity_state": "DEGRADED",
+        "uncertainty_state": "MODEL_ESTIMATED_UNVALIDATED",
+        "frequency_envelope": {
+          "f_min_hz": 0.3005008347245409,
+          "f_max_hz": 25.200000000000088,
+          "nyquist_hz": 30.000000000000107,
+          "limiting_factor": "NYQUIST_GUARD",
+          "phase_f_max_hz": 25.200000000000088,
+          "exposure_attenuation_quantified": false
+        },
+        "permitted_analyses": [
+          "PIXEL_SPECTRUM",
+          "CROSS_PHASE",
+          "ODS",
+          "OMA_FDD",
+          "ML_DIAGNOSTICS"
+        ],
+        "reasons": [
+          "PIXEL_ONLY_UNCALIBRATED",
+          "EXPOSURE_UNQUANTIFIED"
+        ]
+      },
+      "ego_motion": {
+        "tier_used": "TIER3_HOMOGRAPHY",
+        "anchor_rms_px": 0.12588817624635443,
+        "loao_rmse_px": 0.07527825149153791,
+        "contaminated_anchor_ids": [],
+        "used_anchor_ids": [
+          "A_TL",
+          "A_BL",
+          "A_TR",
+          "A_BR"
+        ],
+        "parallax_assessment": {
+          "status": "OK_COPLANAR",
+          "u_parallax_px": 0.0,
+          "reasons": []
+        }
+      },
+      "t1_x_axis": {
+        "dominant_frequency_hz": 20.045916243613405,
+        "rms_displacement_px": 0.0758023443100366,
+        "peak_to_median_db": 14.96454520053015,
+        "signal_quality": "VALID"
+      },
+      "t1_y_axis": {
+        "dominant_frequency_hz": 20.024282650691998,
+        "rms_displacement_px": 0.04957306011043007,
+        "peak_to_median_db": 16.51906949919865,
+        "signal_quality": "VALID"
+      },
+      "ods_results": [
+        {
+          "frequency_hz": 8.4375,
+          "order_multiple": null,
+          "reference_sensor_id": "T1_top",
+          "sensor_ids": [
+            "T1_top",
+            "T2_right",
+            "T3_low"
+          ],
+          "amplitudes": [
+            0.004420024820722477,
+            0.0025737307109520405,
+            0.004307200430477411
+          ],
+          "phases_deg": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "phase_unc_deg": [
+            0.0,
+            null,
+            null
+          ],
+          "coherences": [
+            1.0,
+            0.08138408657136445,
+            0.5490023248407828
+          ],
+          "valid_mask": [
+            true,
+            false,
+            false
+          ],
+          "baseline_mac": null,
+          "amplitude_ratio_vs_baseline": 0.04400170902241016
+        }
+      ],
+      "spatial_baseline_comparison": {
+        "baseline_id": "sb_portable_v2",
+        "asset_id": "portable_rig",
+        "frequency_hz": 8.4375,
+        "matched_freq_key": "8.44",
+        "matched_baseline_freq_hz": 8.4375,
+        "mac": null,
+        "amplitude_ratio": null,
+        "phase_shifts_deg": {
+          "T1_top": null,
+          "T2_right": null,
+          "T3_low": null
+        },
+        "valid_sensor_ids": [
+          "T1_top"
+        ],
+        "status": "INSUFFICIENT_COHERENCE",
+        "reasons": [
+          "Fewer than 2 mutually coherent sensors (1/3) for spatial shape comparison."
+        ]
+      },
+      "layer1_status": "SINGLE_CHANNEL_LIMITED",
+      "layer1_hypotheses": [],
+      "layer2_ml_status": "OUTSIDE_ENVELOPE",
+      "layer2_ml_candidates": []
+    }
+  }
+}

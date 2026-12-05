@@ -400,9 +400,10 @@ export const CalibrationWizard: React.FC<CalibrationWizardProps> = ({
   }, [hoverPx, activeFitCal]);
 
   // Projected planar millimeter grid lines over frame using H^-1
+  const homographyPxToMm = activeFitCal?.homography_px_to_mm ?? null;
   const projectedGridLines = useMemo(() => {
-    if (!activeFitCal?.homography_px_to_mm) return [];
-    const invH = invert3x3(activeFitCal.homography_px_to_mm);
+    if (!homographyPxToMm) return [];
+    const invH = invert3x3(homographyPxToMm);
     if (!invH) return [];
 
     const validWorld = rows
@@ -428,7 +429,7 @@ export const CalibrationWizard: React.FC<CalibrationWizardProps> = ({
       if (q0 && q1) lines.push({ x1: q0[0], y1: q0[1], x2: q1[0], y2: q1[1] });
     }
     return lines;
-  }, [fitCalibration, rows]);
+  }, [homographyPxToMm, rows]);
 
   return (
     <dialog
@@ -582,6 +583,7 @@ export const CalibrationWizard: React.FC<CalibrationWizardProps> = ({
             className="relative w-full bg-[#070A0F] border border-white/[0.1] rounded-lg overflow-hidden cursor-crosshair select-none"
           >
             {previewImageBase64 ? (
+              // eslint-disable-next-line @next/next/no-img-element
               <img
                 src={
                   previewImageBase64.startsWith("data:")

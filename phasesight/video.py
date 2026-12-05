@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import csv
 import json
+import math
 from dataclasses import asdict, replace
 from pathlib import Path
 import time
@@ -364,6 +365,49 @@ def _interpolate_short_gaps(values: np.ndarray, valid_mask: np.ndarray) -> np.nd
     return np.interp(all_idx, valid_idx, arr[valid_idx])
 
 
+def _summarise_axis_trace(
+    timestamps: np.ndarray,
+    trace_px: np.ndarray,
+    active_mask: np.ndarray,
+    mean_zncc: float,
+    *,
+    min_frequency_hz: float,
+    max_frequency_hz: float | None,
+    nperseg: int,
+    max_tolerated_gap_ratio: float,
+    trace_mm: np.ndarray | None = None,
+) -> dict[str, Any]:
+    """Compute pixel (and optional calibrated mm) PSD summary for a single valid axis."""
+    series_px = _interpolate_short_gaps(trace_px, active_mask)
+    res_px = analyse_displacement(
+        timestamps,
+        series_px,
+        min_frequency_hz=min_frequency_hz,
+        max_frequency_hz=max_frequency_hz,
+        nperseg=nperseg,
+        max_tolerated_gap_ratio=max_tolerated_gap_ratio,
+    )
+    summary: dict[str, Any] = {
+        "dominant_frequency_hz": res_px.dominant_frequency_hz,
+        "rms_displacement_px": res_px.rms_px,
+        "peak_to_median_db": res_px.peak_to_median_db,
+        "signal_quality": classify_signal_quality(res_px, mean_phase_response=mean_zncc),
+    }
+    if trace_mm is not None:
+        series_mm = _interpolate_short_gaps(trace_mm, active_mask)
+        res_mm = analyse_displacement(
+            timestamps,
+            series_mm,
+            min_frequency_hz=min_frequency_hz,
+            max_frequency_hz=max_frequency_hz,
+            nperseg=nperseg,
+            max_tolerated_gap_ratio=max_tolerated_gap_ratio,
+        )
+        summary["rms_displacement_mm"] = float(res_mm.rms_px)
+        summary["rms_displacement_um"] = float(res_mm.rms_px * 1000.0)
+    return summary
+
+
 def analyse_video_mesh(
     video_path: str | Path,
     sensors: Sequence[VirtualSensorSpec],
@@ -570,6 +614,7 @@ def analyse_video_mesh(
         mean_zncc = float(np.mean(ts.zncc[m, mask])) if np.any(mask) else 0.0
 
         spec_for_summary = spec
+        j_geom: np.ndarray | None = None
         if has_physical_cal and calibration is not None:
             phys_pos = project_px_to_mm(spec.ref_center_px, calibration)
             j_geom = try_compute_local_jacobian(spec.ref_center_px, calibration)
@@ -601,6 +646,7 @@ def analyse_video_mesh(
 
         x_axis_summary: dict[str, Any] | None = None
         y_axis_summary: dict[str, Any] | None = None
+        gap_ratio = 2.5 if is_override else 1.5
         if spec.dof_mode == "REJECTED":
             spectrum_status = mesh.texture_scores[m].classification
         elif n_frames < 32:
@@ -611,64 +657,75 @@ def analyse_video_mesh(
             spectrum_status = "OCCLUDED_GAPS_EXCEED_3_FRAMES"
         else:
             spectrum_status = "VALID" if active_valid_fraction == 1.0 else "INTERPOLATED_SHORT_GAPS"
-            dx_series = _interpolate_short_gaps(active_trace_px[:, 0], active_mask)
-            x_res = analyse_displacement(
-                timestamps,
-                dx_series,
-                min_frequency_hz=min_frequency_hz,
-                max_frequency_hz=max_frequency_hz,
-                nperseg=nperseg,
-                max_tolerated_gap_ratio=2.5 if is_override else 1.5,
-            )
-            x_qual = classify_signal_quality(x_res, mean_phase_response=mean_zncc)
-            x_axis_summary = {
-                "dominant_frequency_hz": x_res.dominant_frequency_hz,
-                "rms_displacement_px": x_res.rms_px,
-                "peak_to_median_db": x_res.peak_to_median_db,
-                "signal_quality": x_qual,
-            }
-            if t_idx is not None and disp_mm_targets is not None:
-                dx_mm_series = _interpolate_short_gaps(disp_mm_targets[t_idx, :, 0], active_mask)
-                x_mm_res = analyse_displacement(
+            has_mm = t_idx is not None and disp_mm_targets is not None
+            if spec.dof_mode == "1D_DIRECTIONAL":
+                if spec.valid_axis_unit is not None:
+                    ux, uy = float(spec.valid_axis_unit[0]), float(spec.valid_axis_unit[1])
+                    norm_e = math.hypot(ux, uy)
+                    ux, uy = (ux / norm_e, uy / norm_e) if norm_e > 1e-9 else (1.0, 0.0)
+                else:
+                    ux, uy = 1.0, 0.0
+                trace_1d_px = active_trace_px[:, 0] * ux + active_trace_px[:, 1] * uy
+                trace_1d_mm: np.ndarray | None = None
+                if has_mm:
+                    assert disp_mm_targets is not None and t_idx is not None
+                    if j_geom is not None:
+                        v_mm = j_geom @ np.array([ux, uy], dtype=np.float64)
+                        v_norm = float(np.linalg.norm(v_mm))
+                        if v_norm > 1e-12:
+                            u_mm = v_mm / v_norm
+                            trace_1d_mm = (
+                                disp_mm_targets[t_idx, :, 0] * float(u_mm[0])
+                                + disp_mm_targets[t_idx, :, 1] * float(u_mm[1])
+                            )
+                        else:
+                            trace_1d_mm = (
+                                disp_mm_targets[t_idx, :, 0]
+                                if abs(ux) >= abs(uy)
+                                else disp_mm_targets[t_idx, :, 1]
+                            )
+                    else:
+                        trace_1d_mm = (
+                            disp_mm_targets[t_idx, :, 0] * ux + disp_mm_targets[t_idx, :, 1] * uy
+                        )
+                summary_1d = _summarise_axis_trace(
                     timestamps,
-                    dx_mm_series,
+                    trace_1d_px,
+                    active_mask,
+                    mean_zncc,
                     min_frequency_hz=min_frequency_hz,
                     max_frequency_hz=max_frequency_hz,
                     nperseg=nperseg,
-                    max_tolerated_gap_ratio=2.5 if is_override else 1.5,
+                    max_tolerated_gap_ratio=gap_ratio,
+                    trace_mm=trace_1d_mm,
                 )
-                x_axis_summary["rms_displacement_mm"] = float(x_mm_res.rms_px)
-                x_axis_summary["rms_displacement_um"] = float(x_mm_res.rms_px * 1000.0)
-
-            if spec.dof_mode == "2D_FULL":
-                dy_series = _interpolate_short_gaps(active_trace_px[:, 1], active_mask)
-                y_res = analyse_displacement(
+                if abs(ux) >= abs(uy):
+                    x_axis_summary = summary_1d
+                else:
+                    y_axis_summary = summary_1d
+            else:
+                x_axis_summary = _summarise_axis_trace(
                     timestamps,
-                    dy_series,
+                    active_trace_px[:, 0],
+                    active_mask,
+                    mean_zncc,
                     min_frequency_hz=min_frequency_hz,
                     max_frequency_hz=max_frequency_hz,
                     nperseg=nperseg,
-                    max_tolerated_gap_ratio=2.5 if is_override else 1.5,
+                    max_tolerated_gap_ratio=gap_ratio,
+                    trace_mm=disp_mm_targets[t_idx, :, 0] if has_mm else None,  # type: ignore[index]
                 )
-                y_qual = classify_signal_quality(y_res, mean_phase_response=mean_zncc)
-                y_axis_summary = {
-                    "dominant_frequency_hz": y_res.dominant_frequency_hz,
-                    "rms_displacement_px": y_res.rms_px,
-                    "peak_to_median_db": y_res.peak_to_median_db,
-                    "signal_quality": y_qual,
-                }
-                if t_idx is not None and disp_mm_targets is not None:
-                    dy_mm_series = _interpolate_short_gaps(disp_mm_targets[t_idx, :, 1], active_mask)
-                    y_mm_res = analyse_displacement(
-                        timestamps,
-                        dy_mm_series,
-                        min_frequency_hz=min_frequency_hz,
-                        max_frequency_hz=max_frequency_hz,
-                        nperseg=nperseg,
-                        max_tolerated_gap_ratio=2.5 if is_override else 1.5,
-                    )
-                    y_axis_summary["rms_displacement_mm"] = float(y_mm_res.rms_px)
-                    y_axis_summary["rms_displacement_um"] = float(y_mm_res.rms_px * 1000.0)
+                y_axis_summary = _summarise_axis_trace(
+                    timestamps,
+                    active_trace_px[:, 1],
+                    active_mask,
+                    mean_zncc,
+                    min_frequency_hz=min_frequency_hz,
+                    max_frequency_hz=max_frequency_hz,
+                    nperseg=nperseg,
+                    max_tolerated_gap_ratio=gap_ratio,
+                    trace_mm=disp_mm_targets[t_idx, :, 1] if has_mm else None,  # type: ignore[index]
+                )
 
         sensor_summaries.append(
             {

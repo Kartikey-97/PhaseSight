@@ -3,11 +3,11 @@
 [![PhaseSight CI](https://github.com/Kartikey-97/PhaseSight/actions/workflows/ci.yml/badge.svg)](https://github.com/Kartikey-97/PhaseSight/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 [![AI Inference: 100% Local CPU](https://img.shields.io/badge/AI%20Inference-100%25%20Local%20CPU-38BDF8.svg)](phasesight/ml/inference.py)
-[![Tests: 171 Passing](https://img.shields.io/badge/tests-171%20passing-10B981.svg)](tests/)
+[![Tests: 231 Passing](https://img.shields.io/badge/tests-231%20passing-10B981.svg)](tests/)
 
 **Built for** reliability engineers, millwrights, and plant diagnostic teams screening guarded, hot, high-voltage, or fragile rotating machines without mounting contact sensors.  
-**Solves** 8-bit sub-pixel quantization harmonics, camera/tripod shake coupling, and machine-specific gain shift that make naïve camera trackers and standalone classifiers fail across rigs.  
-**Achieves** **`0.0029 px`** tracking RMSE (`upsampled_zncc`), **`0.993–1.000`** Kang 500 FPS eddy-current probe agreement, **`0.999`** cross-rig transfer F1 (`MAFAULDA → Brito`), **`0.963–0.987`** cold zero-shot Macro-F1 (**`1.000`** run-level F1) on unseen 3rd machine `Qasim 2026`, and **`100%`** camera-shake refusal in **`< 9 ms`** on local CPU.
+**Solves** 8-bit sub-pixel quantization harmonics, camera/tripod shake coupling, uncalibrated perspective projection, aperture-problem false 2D vectors, and machine-specific gain shift across rigs.  
+**Verified (V1 + V2 Horizon A)** **`0.0029 px`** (`upsampled_zncc`) and fixed-reference **IC-GN 2D / Directional 1D DIC** tracking, **`<= 0.13 Hz`** Kang 500 FPS eddy-current `1X` agreement (`Unb1`/`Unb3`), **`106.96 FPS`** end-to-end 1080p MP4 decode + tracking at `M=16` (`31×31`, Apple M1 8 GB), **`0.999`** cross-rig transfer F1 (`MAFAULDA → Brito`), **`0.963–0.987`** cold zero-shot Macro-F1 on `Qasim 2026`, and **`100%`** camera-shake / parallax refusal before Layer 2 ML. All analytical Type A/B uncertainty estimates carry explicit **`MODEL_ESTIMATED_UNVALIDATED`** disclosure pending Horizon B empirical hardware trials.
 
 <p align="center">
   <img src="reports/e2e_screenshots/12_landing_guided_demos_orbit.png" alt="PhaseSight Workstation Guided Screening Demos, Oscilloscope, Welch PSD, and 2D Rotor Orbit" width="49%" />
@@ -34,12 +34,12 @@ flowchart LR
 
 | Layer | Key Modules & Responsibility |
 |---|---|
-| **Optical & Signal Core** | [`phasesight/tracker.py`](phasesight/tracker.py) (`PhaseCorrelationTracker`: Guizar-Sicairos `upsampled_zncc` + texture/response gates), [`phasesight/analysis.py`](phasesight/analysis.py) (Welch PSD, quadratic peak interpolation, common-mode anchor check, `min_rms_px=0.015` signal quality), [`phasesight/baseline.py`](phasesight/baseline.py) (median + scaled MAD repeatability & change Z-scores), [`phasesight/storage.py`](phasesight/storage.py) (SQLite WAL + compressed `.npz` run arrays), [`phasesight/cli.py`](phasesight/cli.py) (headless `inspect`, `compare`, `validate`, `validate-matrix`). |
-| **Local ML & Triage** | [`phasesight/ml/features.py`](phasesight/ml/features.py) (`check_ml_observability`, `TIER_2X`/`TIER_3X`/`TIER_4X` thresholds `2.3×`/`3.3×`/`4.3×`, transfer-invariant `ΔOrder` feature extractor), [`phasesight/ml/inference.py`](phasesight/ml/inference.py) (`SoftVotingEnsemble` lazy CPU loader, 6-state triage machine, kNN/margin/positive-elevation/broadband guardrails), [`phasesight/ml/ollama_triage.py`](phasesight/ml/ollama_triage.py) (optional local Ollama natural-language summary with deterministic fallback). |
+| **Optical & Signal Core** | [`phasesight/tracker.py`](phasesight/tracker.py) (V1 `PhaseCorrelationTracker`), [`phasesight/virtual_sensors/`](phasesight/virtual_sensors/) (V2 structure-tensor selector, fixed-reference cubic B-spline `ICGNDICTracker` & `Directional1DDICTracker`, streaming `VirtualSensorMeshTracker`), [`phasesight/calibration/`](phasesight/calibration/) (chessboard/ChArUco intrinsics, planar homography, local `J_geom(u0)`), [`phasesight/ego_motion/`](phasesight/ego_motion/) (TIER1–TIER3 RANSAC/Huber compensation & `R^2`/depth parallax gate), [`phasesight/modal/`](phasesight/modal/) (Hermitian `average="mean"` CSD, coherence, ODS, MAC, Basic FDD), [`phasesight/metrology/`](phasesight/metrology/) (`MeasurementValidity` + `MODEL_ESTIMATED_UNVALIDATED` uncertainty budgets), [`phasesight/baseline.py`](phasesight/baseline.py), [`phasesight/storage.py`](phasesight/storage.py) (SQLite WAL + `.npz` v1/v2), [`phasesight/cli.py`](phasesight/cli.py). |
+| **Diagnostics & Local ML** | [`phasesight/diagnostics/`](phasesight/diagnostics/) (`evaluate_spatial_physics` Layer 1 ODS phase/spatial rules + gated `run_two_layer_diagnostics`), [`phasesight/ml/features.py`](phasesight/ml/features.py) (`check_ml_observability`, transfer-invariant `ΔOrder`), [`phasesight/ml/inference.py`](phasesight/ml/inference.py) (`SoftVotingEnsemble` lazy CPU loader, strictly abstains when `ML_DIAGNOSTICS` blocked), [`phasesight/ml/ollama_triage.py`](phasesight/ml/ollama_triage.py). |
 | **Quarantined Magnifier** | [`phasesight/magnifier.py`](phasesight/magnifier.py) (streaming anchor-stabilized Y-channel 3-level Laplacian bandpass magnifier, soft `tanh` clamp, side-by-side WebP output; strictly isolated from tracking/PSD/ML arrays; caps `max_frames=90`, `max_dim=192` under hosted `PHASESIGHT_HOSTED_DEMO=true`). |
-| **Live Stream Engine** | [`phasesight/capture.py`](phasesight/capture.py) (`perf_counter` jitter/drop monitor), [`phasesight/monitoring/`](phasesight/monitoring/) (`ring_buffer.py`, `rolling_analysis.py`, `replay_adapter.py`, `rtsp_adapter.py`, `session.py`). |
-| **FastAPI Backend** | [`backend/main.py`](backend/main.py), [`backend/routes/`](backend/routes/) (`assets.py`, `baselines.py`, `runs.py` including `POST /api/v1/runs/analyze-demo-preset`, `diagnostics.py` including `/evaluate`, `/evaluate-live`, `/magnify`, `/model-card`, `sessions.py`, `videos.py`, `health.py`), [`backend/ws.py`](backend/ws.py) (binary webcam ingest + live telemetry WebSockets). |
-| **Next.js 16 Workstation** | [`frontend/src/app/page.tsx`](frontend/src/app/page.tsx) (4-tab workstation: `Live Monitor`, `Batch Inspect`, `Assets & History`, `Optical Target` at `/target`), [`DiagnosticPanel.tsx`](frontend/src/components/DiagnosticPanel.tsx), [`OrbitPlot.tsx`](frontend/src/components/OrbitPlot.tsx), [`SpectrumPlot.tsx`](frontend/src/components/SpectrumPlot.tsx), [`OscilloscopeCanvas.tsx`](frontend/src/components/OscilloscopeCanvas.tsx), [`MotionMagnifierCard.tsx`](frontend/src/components/MotionMagnifierCard.tsx). |
+| **Live Stream Engine** | [`phasesight/capture.py`](phasesight/capture.py) (`perf_counter` jitter/drop monitor & per-acquisition `FrequencyEnvelope`), [`phasesight/monitoring/`](phasesight/monitoring/) (`ring_buffer.py`, `rolling_analysis.py`, `replay_adapter.py`, `rtsp_adapter.py`, `session.py`). |
+| **FastAPI Backend** | [`backend/main.py`](backend/main.py), [`backend/routes/`](backend/routes/) (V1 `assets.py`, `baselines.py`, `runs.py`, `diagnostics.py`, `sessions.py`, `videos.py`, `health.py`; V2 [`calibrations.py`](backend/routes/calibrations.py) & [`mesh.py`](backend/routes/mesh.py)), [`backend/ws.py`](backend/ws.py) (live V1 & `/ws/v2/mesh-runs/{run_id}` progress WebSockets). |
+| **Next.js 16 Workstation** | [`frontend/src/app/page.tsx`](frontend/src/app/page.tsx) (V1 `Batch Inspect` + V2 **`Mesh Inspect`** via [`V2MeshInspectWorkspace.tsx`](frontend/src/components/V2MeshInspectWorkspace.tsx), `CalibrationWizard.tsx`, `SpatialOdsView.tsx`, `TwoLayerDiagnosticSection.tsx`, `UncertaintyBadge.tsx`; `Live Monitor`; `Assets & History` with V2 mesh history; `Optical Target` at `/target`). |
 | **Audits & Training** | [`tools/ml_audit/`](tools/ml_audit/) (`experiment0_optical_honesty.py`, `benchmark_subpixel_estimators.py`, `train_fault_ranker.py`, `experiment2c_qasim_cold_eval.py`, `experiment3_optical_ml_audit.py`, `generate_charts.py`) and [`notebooks/train_phasesight_ml.ipynb`](notebooks/train_phasesight_ml.ipynb). |
 
 ---
@@ -108,7 +108,17 @@ Raw spectra encode rig gain, lens focal length, and bearing stiffness—causing 
 | **Access & Safety** | **Zero contact** — works across safety guards, hot casings, or light structures | Requires stud, epoxy, or magnetic mounting |
 | **Target Faults Covered** | **1X–4X shaft faults** (`unbalance`, `misalignment`, `looseness` at `TIER_3X`/`TIER_4X`) | Full ISO severity + high-frequency **bearing spalling & gear mesh** |
 | **Rolling-Element Bearings** | **Explicitly excluded** — guarded via `UNKNOWN_FAULT_PATTERN` OOD gate | Primary diagnostic instrument (envelope/ultrasonic spectrum) |
-| **Units & Calibration** | Native relative pixels (`px`), or co-planar fiducial `mm` / `mm/s` via `/target` | Certified absolute RMS velocity (`mm/s`) / acceleration (`g`) |
+| **Units & Calibration** | Native relative pixels (`px`), or calibrated planar homography `J_geom(u0)` / co-planar fiducial `mm` / `µm`; uncalibrated runs stay strictly `PIXEL_ONLY` | Certified absolute RMS velocity (`mm/s`) / acceleration (`g`) |
+| **Uncertainty & Standards** | Explicit `MODEL_ESTIMATED_UNVALIDATED` analytical bounds; **no** ISO 20816 / 13373 or formal GUM compliance claim (empirical hardware trials deferred to Horizon B) | Accredited ISO 20816 severity thresholds & NIST/PTB traceable calibration |
+
+---
+
+## V2 Horizon A Multi-Sensor Capabilities & Verified Limits
+
+- **Sparse Virtual Sensor Mesh & End-to-End Throughput ([`reports/v2_benchmark/V2_REAL_OPTICAL_BENCHMARK_REPORT.md`](reports/v2_benchmark/V2_REAL_OPTICAL_BENCHMARK_REPORT.md)):** Structure-tensor scoring automatically assigns `ICGN_2D`, `DIRECTIONAL_1D` (with `UNOBSERVABLE_APERTURE` masking orthogonal to edge normal $e_1$), or `REJECTED_LOW_TEXTURE` / `REJECTED_SATURATED`. On an Apple M1 (8 GB), end-to-end 1080p H.264 MP4 decode + tracking sustains **`228.95 FPS` (`M=4`)**, **`168.37 FPS` (`M=8`)**, and **`106.96 FPS` (`M=16`)** at `31×31` (`<= 176 MB` RSS; `57.53 FPS` at `M=32`).
+- **Two-Layer Spatial Physics + Metrology-Gated ML:** Layer 1 ([`phasesight/diagnostics/`](phasesight/diagnostics/)) extracts Hermitian (`average="mean"`) CSD, coherence, Bendat-Piersol phase confidence intervals, and ODS phase/spatial hypotheses without ever interpolating smooth heatmaps across untracked gaps. Layer 2 order ML remains strictly abstained (`OUTSIDE_ENVELOPE` / `STATUS_MEASUREMENT_REJECTED`) whenever `MeasurementValidity` gates out `ML_DIAGNOSTICS`.
+- **Real-Footage & Negative-Control Findings:** Across Kang 500 FPS recordings, V2 matches paired eddy-current `1X` frequencies within `<= 0.13 Hz` on textured rotor spans (`Unb1`/`Unb3`), automatically flags container `100 FPS` vs `500 FPS` metadata compression (`5.0x`), refuses uncalibrated mm units, blocks synchronous `UNKNOWN_DEPTH` base vibration (`2000rpm-Unb1`/`Unb3` `REJECTED_PARALLAX`), and rejects `data/portable/camera_only.mp4` (`INSUFFICIENT_COHERENCE`, zero false fault hypotheses).
+- **Deferred to Horizon B:** Physical accelerometer/vibrometer reference trials (`>= 30` runs for `EMPIRICALLY_VALIDATED`), live RTSP streaming above `M=16`, encoder-synchronized stroboscopic PT-ETS, and optical multi-point ML retraining.
 
 ---
 
@@ -162,14 +172,17 @@ See [`docs/HOSTED_DEMO_DEPLOY.md`](docs/HOSTED_DEMO_DEPLOY.md), [`Dockerfile.ren
 ## Verification & Reproducible Audit Scripts
 
 ```bash
-# Full backend & scientific test suite (171 tests)
-MPLCONFIGDIR=/tmp .venv/bin/python -m pytest tests/ -q
+# Full backend & scientific test suite (231 tests)
+MPLCONFIGDIR=/tmp .venv/bin/pytest tests/ -q
 
-# Next.js production build & Playwright Chromium E2E verification (screenshots -> reports/e2e_screenshots/)
+# Next.js production build & Playwright Chromium E2E verification (V1 + V2 Mesh UI)
 cd frontend && npm run build && cd ..
+MPLCONFIGDIR=/tmp .venv/bin/python scripts/test_v2_mesh_ui_e2e.py
 MPLCONFIGDIR=/tmp .venv/bin/python scripts/test_browser_ui.py
 
-# Regenerate dark-theme publication figures from verified audit JSONs
+# Regenerate M1 hardware profile, Kang 500 FPS V2 real-optical benchmark, and ML figures
+MPLCONFIGDIR=/tmp .venv/bin/python tools/benchmarks/bench_virtual_mesh.py
+MPLCONFIGDIR=/tmp .venv/bin/python tools/benchmarks/benchmark_v2_real_optical.py
 MPLCONFIGDIR=/tmp .venv/bin/python tools/ml_audit/generate_charts.py
 ```
 

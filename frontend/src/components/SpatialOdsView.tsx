@@ -256,6 +256,7 @@ export const SpatialOdsView: React.FC<SpatialOdsViewProps> = ({
         className="relative w-full bg-[#070A0F] border border-white/[0.08] rounded-lg overflow-hidden"
       >
         {previewImageBase64 && (
+          // eslint-disable-next-line @next/next/no-img-element
           <img
             src={
               previewImageBase64.startsWith("data:")
