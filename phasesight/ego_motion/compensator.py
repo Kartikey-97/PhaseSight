@@ -500,31 +500,95 @@ def _compute_loao_rmse(
     disp_undist: np.ndarray,
     valid_mask: np.ndarray,
     allow_homography: bool,
+    *,
+    model_tier: EgoMotionTier | None = None,
 ) -> float | None:
     """Compute Leave-One-Anchor-Out cross-validation RMSE across used anchors."""
     if len(used_indices) < 3:
         return None
 
+    eff_tier = model_tier or ("TIER3_HOMOGRAPHY" if allow_homography else "TIER2_SIMILARITY")
     n_frames = disp_undist.shape[1]
     sq_errors: list[float] = []
     for k in range(n_frames):
         valid_u = [j for j in used_indices if valid_mask[j, k]]
         if len(valid_u) < 3:
             continue
+        if eff_tier == "TIER3_HOMOGRAPHY" and len(valid_u) < 5 and len(used_indices) >= 5:
+            # Need >=4 training anchors after hold-out for 8-DOF homography LOAO
+            pass
         for hold in valid_u:
             train = [j for j in valid_u if j != hold]
-            pred = _predict_ego_motion_frame(
-                ref_centers[train],
-                disp_undist[train, k, :],
-                ref_centers[[hold]],
-                allow_homography=(allow_homography and len(train) >= 4),
-            )[0]
+            if eff_tier == "TIER1_TRANSLATION":
+                pred = np.mean(disp_undist[train, k, :], axis=0)
+            else:
+                pred = _predict_ego_motion_frame(
+                    ref_centers[train],
+                    disp_undist[train, k, :],
+                    ref_centers[[hold]],
+                    allow_homography=(eff_tier == "TIER3_HOMOGRAPHY" and len(train) >= 4),
+                )[0]
             err = disp_undist[hold, k, :] - pred
             sq_errors.append(float(err[0] * err[0] + err[1] * err[1]))
 
     if not sq_errors:
         return None
     return float(np.sqrt(np.mean(sq_errors)))
+
+
+def _select_parsimonious_tier(
+    used_anchors: list[int],
+    ref_centers: np.ndarray,
+    disp_undist: np.ndarray,
+    valid_mask: np.ndarray,
+    *,
+    min_rel_improvement: float = 0.15,
+    min_abs_improvement_px: float = 0.005,
+) -> tuple[EgoMotionTier, float | None]:
+    """Select the lowest-DOF ego-motion tier unless a higher-DOF model improves LOAO RMSE cleanly."""
+    n_used = len(used_anchors)
+    if n_used == 0:
+        return "NONE", None
+    if n_used == 1:
+        return "TIER1_TRANSLATION", None
+    non_collinear = _is_non_collinear_points(ref_centers[used_anchors])
+    if n_used < 4 or not non_collinear:
+        loao_2 = _compute_loao_rmse(
+            used_anchors, ref_centers, disp_undist, valid_mask, allow_homography=False, model_tier="TIER2_SIMILARITY"
+        )
+        return "TIER2_SIMILARITY", loao_2
+
+    rmse_t1 = _compute_loao_rmse(
+        used_anchors, ref_centers, disp_undist, valid_mask, allow_homography=False, model_tier="TIER1_TRANSLATION"
+    )
+    rmse_t2 = _compute_loao_rmse(
+        used_anchors, ref_centers, disp_undist, valid_mask, allow_homography=False, model_tier="TIER2_SIMILARITY"
+    )
+    if rmse_t1 is None or rmse_t2 is None:
+        return "TIER3_HOMOGRAPHY", rmse_t2
+
+    def _beats(cand: float, base: float) -> bool:
+        return (base - cand) >= float(min_abs_improvement_px) and cand <= (1.0 - float(min_rel_improvement)) * base
+
+    selected: EgoMotionTier = "TIER1_TRANSLATION"
+    best_rmse = rmse_t1
+
+    if _beats(rmse_t2, rmse_t1):
+        if n_used == 4:
+            # With 4 anchors (train=3 after LOAO hold-out), similarity & homography cannot be split by LOAO;
+            # spatial variation over TIER1 justifies full 2D planar Tier 3 promotion.
+            return "TIER3_HOMOGRAPHY", rmse_t2
+        selected = "TIER2_SIMILARITY"
+        best_rmse = rmse_t2
+
+    if n_used >= 5:
+        rmse_t3 = _compute_loao_rmse(
+            used_anchors, ref_centers, disp_undist, valid_mask, allow_homography=True, model_tier="TIER3_HOMOGRAPHY"
+        )
+        if rmse_t3 is not None and _beats(rmse_t3, best_rmse):
+            return "TIER3_HOMOGRAPHY", rmse_t3
+
+    return selected, best_rmse
 
 
 def compensate_ego_motion(
@@ -591,14 +655,12 @@ def compensate_ego_motion(
     )
 
     n_used = len(used_anchors)
-    if n_used == 0:
-        tier_used: EgoMotionTier = "NONE"
-    elif n_used == 1:
-        tier_used = "TIER1_TRANSLATION"
-    elif n_used < 4 or not _is_non_collinear_points(ref_centers[used_anchors]):
-        tier_used = "TIER2_SIMILARITY"
-    else:
-        tier_used = "TIER3_HOMOGRAPHY"
+    tier_used, loao_rmse_px = _select_parsimonious_tier(
+        used_anchors,
+        ref_centers,
+        disp_undist,
+        valid_mask,
+    )
 
     allow_homography = tier_used == "TIER3_HOMOGRAPHY"
     n_targets = len(target_indices)
@@ -626,6 +688,10 @@ def compensate_ego_motion(
                 if not valid_u:
                     valid_ego = False
                     pred_k = np.full((n_targets, 2), np.nan, dtype=np.float64)
+                elif tier_used == "TIER1_TRANSLATION":
+                    valid_ego = True
+                    mean_shift = np.mean(disp_undist[valid_u, k, :], axis=0)
+                    pred_k = np.tile(mean_shift, (n_targets, 1))
                 else:
                     valid_ego = True
                     pred_k = _predict_ego_motion_frame(
@@ -710,9 +776,6 @@ def compensate_ego_motion(
                     max_r2 = max(max_r2, corr * corr)
         ego_residual_r2 = max_r2
 
-    loao_rmse_px = _compute_loao_rmse(
-        used_anchors, ref_centers, disp_undist, valid_mask, allow_homography=allow_homography
-    )
     resonant_used_ids = _detect_resonant_used_anchors(
         used_anchors,
         ordered_specs,

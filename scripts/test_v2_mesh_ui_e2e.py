@@ -405,6 +405,64 @@ async def run_v2_e2e() -> None:
             await page.locator("[data-testid='executive-verdict-card']").wait_for(state="visible", timeout=30000)
             await page.screenshot(path=str(screenshots_dir / "v2_04_v1_regression.png"), full_page=True)
 
+            # ------------------------------------------------------------------
+            # Scenario 6: Live Monitor V2 Multi-Sensor Mesh Replay + ODS + Snapshot
+            # ------------------------------------------------------------------
+            await page.select_option("[data-testid='select-active-asset']", "v2_test_rig")
+            await page.click("button:has-text('Live Monitor')")
+            await page.locator("[data-testid='live-mode-v1']").wait_for(state="visible", timeout=10000)
+            await page.locator("[data-testid='mode-video-replay']").wait_for(state="visible", timeout=5000)
+
+            await page.click("[data-testid='live-mode-v2']")
+            live_panel = page.locator("[data-testid='live-mesh-panel']")
+            await live_panel.wait_for(state="visible", timeout=10000)
+
+            # Upload synthetic 60 FPS ODS video for real-time paced V2 replay
+            live_file_input = live_panel.locator("input[type='file']")
+            await live_file_input.set_input_files(str(video_path))
+            await page.wait_for_timeout(1200)
+
+            # Select calibrated planar homography + global shutter + Welch N=64
+            cal_options = await page.locator("[data-testid='select-live-calibration'] option").all_text_contents()
+            for opt_text in cal_options:
+                if "PLANAR_CALIBRATED" in opt_text:
+                    opt_val = await page.locator(f"[data-testid='select-live-calibration'] option:has-text('{opt_text}')").get_attribute("value")
+                    if opt_val:
+                        await page.select_option("[data-testid='select-live-calibration']", opt_val)
+                    break
+
+            await page.select_option("[data-testid='select-live-shutter-mode']", "GLOBAL")
+            await live_panel.locator("div:has(> label:text-is('Exposure (µs)')) input").fill("1000")
+            await live_panel.locator("div:has(> label:text-is('Nominal RPM')) input").fill("600")
+            await live_panel.locator("div:has(> label:text-is('Welch N')) select").select_option("64")
+
+            await page.click("[data-testid='btn-start-mesh-session']")
+            await page.wait_for_function(
+                "() => (document.querySelector(\"[data-testid='mesh-live-state']\")?.textContent || '').includes('ACTIVE')",
+                timeout=20000,
+            )
+
+            await live_panel.locator("[data-testid='uncertainty-badge-bar']").wait_for(state="visible", timeout=8000)
+            await live_panel.locator("[data-testid='spatial-ods-view']").wait_for(state="visible", timeout=10000)
+            # Wait for >= 4 Welch effective averages (~200 frames at 60 FPS) so coherent ODS nodes activate
+            await live_panel.locator("[data-testid='ods-node-valid-T1']").wait_for(state="visible", timeout=12000)
+            await live_panel.locator("[data-testid='ods-node-valid-T2']").wait_for(state="visible", timeout=12000)
+            await live_panel.locator("[data-testid='mesh-channel-table']").wait_for(state="visible", timeout=8000)
+
+            # Pin live ODS frequency to 10 Hz
+            await live_panel.locator("input[placeholder='Pin Hz']").fill("10.0")
+            await page.click("[data-testid='btn-pin-ods-freq']")
+            await page.wait_for_timeout(400)
+
+            # Save Live Snapshot to History while active
+            await page.click("[data-testid='btn-capture-mesh-snapshot']")
+            await page.locator("[data-testid='mesh-snapshot-notice']").wait_for(state="visible", timeout=10000)
+            await page.screenshot(path=str(screenshots_dir / "v2_05_live_mesh.png"), full_page=True)
+
+            # Stop live mesh session cleanly and verify persisted run report renders
+            await page.click("[data-testid='btn-stop-mesh-session']")
+            await page.locator("[data-testid='live-mesh-persisted-report']").wait_for(state="visible", timeout=15000)
+
             await browser.close()
 
         assert not page_errors, f"Uncaught page errors: {page_errors}"

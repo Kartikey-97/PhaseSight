@@ -470,6 +470,54 @@ export const api = {
       `/api/baselines/spatial${qs}`,
     );
   },
+
+  startMeshSession: (data: import("./types").MeshSessionStartRequestV2) =>
+    request<import("./types").MeshSessionStartResponseV2>(
+      "/api/v1/sessions/mesh/start",
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(data),
+      },
+    ),
+
+  getMeshSession: (sessionId: string) =>
+    request<import("./types").MeshTelemetryPacketV2>(
+      `/api/v1/sessions/mesh/${encodeURIComponent(sessionId)}`,
+    ),
+
+  recalibrateMeshSession: (sessionId: string) =>
+    request<{ status: string; session_id: string }>(
+      `/api/v1/sessions/mesh/${encodeURIComponent(sessionId)}/recalibrate`,
+      { method: "POST" },
+    ),
+
+  setMeshOdsFreq: (sessionId: string, freqHz: number | null) =>
+    request<{
+      session_id: string;
+      pinned_ods_freq_hz: number | null;
+      telemetry: import("./types").MeshTelemetryPacketV2;
+    }>(`/api/v1/sessions/mesh/${encodeURIComponent(sessionId)}/ods-freq`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ freq_hz: freqHz }),
+    }),
+
+  captureMeshSnapshot: (sessionId: string) =>
+    request<import("./types").MeshSnapshotResponseV2>(
+      `/api/v1/sessions/mesh/${encodeURIComponent(sessionId)}/snapshot`,
+      { method: "POST" },
+    ),
+
+  stopMeshSession: (sessionId: string, persistRun = true) =>
+    request<import("./types").MeshSessionStopResponseV2>(
+      `/api/v1/sessions/mesh/${encodeURIComponent(sessionId)}/stop`,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ persist_run: persistRun }),
+      },
+    ),
 };
 
 export {

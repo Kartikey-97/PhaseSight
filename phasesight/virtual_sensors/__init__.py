@@ -30,6 +30,7 @@ from .selector import (
     TextureScore,
     resolve_sensor_subset,
     score_patch_texture,
+    select_best_texture_core,
 )
 
 __all__ = [
@@ -59,4 +60,5 @@ __all__ = [
     "VirtualSensorTracker",
     "resolve_sensor_subset",
     "score_patch_texture",
+    "select_best_texture_core",
 ]

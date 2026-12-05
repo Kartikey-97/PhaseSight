@@ -331,3 +331,48 @@ def test_default_min_zncc_calibrated_075():
     assert PyrLKTemplateTracker(frame, (30, 30, 32, 32)).min_zncc == pytest.approx(0.75)
     assert inspect.signature(VirtualSensorMeshTracker.__init__).parameters["min_zncc"].default == pytest.approx(0.75)
     assert inspect.signature(analyse_video_mesh).parameters["min_zncc"].default == pytest.approx(0.75)
+
+
+def test_select_best_texture_core_caps_oversized_bbox():
+    """Oversized IC-GN sensor boxes (>64px) shrink to a high-energy 49x49 core."""
+    from phasesight.virtual_sensors import VirtualSensorSpec, select_best_texture_core
+
+    rng = np.random.default_rng(42)
+    frame = np.full((240, 240), 128.0, dtype=np.float32)
+    # Place high-contrast 2D texture in bottom-right sub-region of an oversized box
+    tex = rng.normal(128.0, 50.0, (40, 40)).astype(np.float32)
+    frame[130:170, 130:170] = np.clip(tex, 15.0, 240.0)
+
+    # Already compact bbox is left untouched
+    assert select_best_texture_core(frame, (60, 60, 48, 48), max_core_size=49) == (60, 60, 48, 48)
+
+    # Oversized 120x120 box snaps to a 49x49 core covering the textured island
+    cx, cy, cw, ch = select_best_texture_core(frame, (60, 60, 120, 120), max_core_size=49)
+    assert cw == 49 and ch == 49
+    assert cx >= 100 and cy >= 100  # shifted toward the high-energy (130..170) island
+
+    # Mesh tracker applies 49x49 cap for ICGN_2D / AUTO and updates ref_center_px, not UPSAMPLED_ZNCC
+    sp_icgn = VirtualSensorSpec(
+        sensor_id="T_big",
+        label="Oversized IC-GN",
+        role="TARGET",
+        asset_id="a",
+        bbox_xywh=(60, 60, 120, 120),
+        ref_center_px=(120.0, 120.0),
+        tracker_algo="ICGN_2D",
+    )
+    sp_zncc = VirtualSensorSpec(
+        sensor_id="T_zncc",
+        label="Oversized ZNCC",
+        role="TARGET",
+        asset_id="a",
+        bbox_xywh=(60, 60, 120, 120),
+        ref_center_px=(120.0, 120.0),
+        tracker_algo="UPSAMPLED_ZNCC",
+    )
+    mesh = VirtualSensorMeshTracker(frame, [sp_icgn, sp_zncc])
+    assert mesh.sensors[0].bbox_xywh[2:] == (49, 49)
+    assert mesh.sensors[0].ref_center_px == pytest.approx(
+        (mesh.sensors[0].bbox_xywh[0] + 49 / 2.0, mesh.sensors[0].bbox_xywh[1] + 49 / 2.0)
+    )
+    assert mesh.sensors[1].bbox_xywh == (60, 60, 120, 120)

@@ -4,8 +4,11 @@ from __future__ import annotations
 
 import asyncio
 from collections import deque
+import json
+import math
 import struct
 import threading
+import time
 from typing import Any
 
 import numpy as np
@@ -257,6 +260,182 @@ async def websocket_telemetry(
                 break
 
             await asyncio.sleep(0.10)
+
+    except WebSocketDisconnect:
+        pass
+    except Exception:
+        pass
+    finally:
+        try:
+            await websocket.close()
+        except Exception:
+            pass
+
+
+MESH_FRAME_HEADER_FORMAT = "<dI"
+MESH_FRAME_HEADER_SIZE = struct.calcsize(MESH_FRAME_HEADER_FORMAT)  # 12 bytes
+
+
+def _mesh_telemetry_key(telem: dict[str, Any]) -> tuple[Any, ...]:
+    seq = int(telem.get("seq", 0))
+    warmup_bucket = int(telem.get("buffer_filled", 0)) // 8 if seq == 0 else -1
+    return (
+        seq,
+        str(telem.get("state", "")),
+        telem.get("active_ods_freq_hz"),
+        telem.get("pinned_ods_freq_hz"),
+        warmup_bucket,
+    )
+
+
+@router.websocket("/mesh/{session_id}")
+async def websocket_mesh_session(
+    websocket: WebSocket,
+    session_id: str,
+    manager: MonitoringManager = Depends(get_manager),
+) -> None:
+    """Bidirectional WebSocket for V2 mesh JPEG ingestion (webcam) + live telemetry streaming."""
+    session = manager.get_mesh_session(session_id)
+    if session is None:
+        await websocket.close(code=4404, reason=f"Mesh session '{session_id}' not found.")
+        return
+
+    await websocket.accept()
+    send_lock = asyncio.Lock()
+
+    async def safe_send_json(payload: dict[str, Any]) -> None:
+        async with send_lock:
+            await websocket.send_json(sanitize_json(payload))
+
+    try:
+        initial_telem = await asyncio.to_thread(session.get_rolling_telemetry, True)
+        await safe_send_json({"type": "snapshot", **initial_telem})
+        last_sent_key = _mesh_telemetry_key(initial_telem)
+
+        async def recv_loop() -> None:
+            while manager.get_mesh_session(session_id) is session:
+                msg = await websocket.receive()
+                msg_type = msg.get("type")
+                if msg_type == "websocket.disconnect":
+                    return
+
+                raw_bytes = msg.get("bytes")
+                if raw_bytes is not None:
+                    data = bytes(raw_bytes)
+                    recalibrate = False
+                    if len(data) >= 2 and data[:2] == b"\xff\xd8":
+                        media_time_s = time.perf_counter()
+                        jpeg_bytes = data
+                    elif len(data) > MESH_FRAME_HEADER_SIZE:
+                        media_time_s, flags = struct.unpack(
+                            MESH_FRAME_HEADER_FORMAT,
+                            data[:MESH_FRAME_HEADER_SIZE],
+                        )
+                        recalibrate = bool(flags & 1)
+                        jpeg_bytes = data[MESH_FRAME_HEADER_SIZE:]
+                        if not math.isfinite(media_time_s):
+                            media_time_s = time.perf_counter()
+                    else:
+                        await safe_send_json(
+                            {
+                                "type": "ingest_error",
+                                "detail": "Invalid mesh binary JPEG payload.",
+                            }
+                        )
+                        continue
+
+                    try:
+                        await asyncio.to_thread(
+                            session.ingest_jpeg,
+                            jpeg_bytes,
+                            media_time_s,
+                            recalibrate=recalibrate,
+                        )
+                    except ValueError as val_err:
+                        await safe_send_json(
+                            {
+                                "type": "ingest_error",
+                                "detail": str(val_err),
+                            }
+                        )
+                    except Exception as exc:
+                        await safe_send_json(
+                            {
+                                "type": "ingest_error",
+                                "detail": f"Mesh frame ingestion error: {exc}",
+                            }
+                        )
+                    continue
+
+                text_payload = msg.get("text")
+                if text_payload is not None:
+                    try:
+                        cmd = json.loads(text_payload)
+                    except Exception:
+                        continue
+                    if not isinstance(cmd, dict):
+                        continue
+                    cmd_type = cmd.get("type")
+                    if cmd_type == "set_ods_freq":
+                        freq_raw = cmd.get("freq_hz")
+                        try:
+                            freq_val = float(freq_raw) if freq_raw is not None else None
+                            if freq_val is not None and (not math.isfinite(freq_val) or freq_val <= 0):
+                                continue
+                        except (TypeError, ValueError):
+                            continue
+                        session.set_ods_frequency(freq_val)
+                        forced = await asyncio.to_thread(session.get_rolling_telemetry, True)
+                        await safe_send_json({"type": "mesh_telemetry", **forced})
+                    elif cmd_type == "recalibrate":
+                        session.request_recalibration()
+
+        async def send_loop() -> None:
+            nonlocal last_sent_key
+            while True:
+                batch = session.drain_trace_batch()
+                if batch:
+                    await safe_send_json(
+                        {
+                            "type": "trace_batch",
+                            "session_id": session_id,
+                            "state": session.state,
+                            "samples": batch,
+                        }
+                    )
+
+                telem = await asyncio.to_thread(session.get_rolling_telemetry, False)
+                cur_key = _mesh_telemetry_key(telem)
+                if cur_key != last_sent_key:
+                    last_sent_key = cur_key
+                    await safe_send_json({"type": "mesh_telemetry", **telem})
+
+                if session.state in ("PERSISTED", "ERROR"):
+                    await safe_send_json(
+                        {
+                            "type": "session_ended",
+                            "session_id": session_id,
+                            "state": session.state,
+                            "error": session.error_message,
+                        }
+                    )
+                    return
+
+                await asyncio.sleep(0.10)
+
+        recv_task = asyncio.create_task(recv_loop())
+        send_task = asyncio.create_task(send_loop())
+        done, pending = await asyncio.wait(
+            {recv_task, send_task},
+            return_when=asyncio.FIRST_COMPLETED,
+        )
+        for task in pending:
+            task.cancel()
+        for task in done:
+            try:
+                task.result()
+            except (WebSocketDisconnect, asyncio.CancelledError):
+                pass
 
     except WebSocketDisconnect:
         pass

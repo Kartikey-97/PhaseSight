@@ -22,7 +22,11 @@ from phasesight.tracker import (
     _prepare_zncc_reference,
     to_gray_float,
 )
-from phasesight.virtual_sensors.selector import UNOBSERVABLE_APERTURE
+from phasesight.virtual_sensors.selector import (
+    DEFAULT_MAX_CORE_SIZE,
+    UNOBSERVABLE_APERTURE,
+    select_best_texture_core,
+)
 
 
 @dataclass(frozen=True)
@@ -250,9 +254,12 @@ class ICGNDICTracker:
         convergence_tol_px: float = 1e-4,
         coarse_search_radius_px: int = 16,
         coarse_trigger_zncc: float = 0.80,
+        max_core_size: int | None = DEFAULT_MAX_CORE_SIZE,
     ) -> None:
         gray = _ensure_gray_f32(first_frame_gray)
         bbox = _validate_bbox(gray.shape, bbox_xywh)
+        if max_core_size is not None:
+            bbox = select_best_texture_core(gray, bbox, max_core_size=int(max_core_size))
         _, _, w, h = bbox
         self.bbox_xywh = bbox
         self.frame_shape = (int(gray.shape[0]), int(gray.shape[1]))
@@ -382,9 +389,12 @@ class Directional1DDICTracker:
         convergence_tol_px: float = 1e-4,
         coarse_search_radius_px: int = 16,
         coarse_trigger_zncc: float = 0.80,
+        max_core_size: int | None = DEFAULT_MAX_CORE_SIZE,
     ) -> None:
         gray = _ensure_gray_f32(first_frame_gray)
         bbox = _validate_bbox(gray.shape, bbox_xywh)
+        if max_core_size is not None:
+            bbox = select_best_texture_core(gray, bbox, max_core_size=int(max_core_size))
         _, _, w, h = bbox
         ax, ay = float(axis_unit[0]), float(axis_unit[1])
         norm = math.hypot(ax, ay)

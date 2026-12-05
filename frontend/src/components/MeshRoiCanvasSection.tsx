@@ -22,6 +22,9 @@ import {
 
 export interface MeshRoiCanvasSectionProps {
   previewImageBase64?: string | null;
+  videoRef?: React.RefObject<HTMLVideoElement | null>;
+  isCameraActive?: boolean;
+  mjpegUrl?: string | null;
   nativeWidth: number;
   nativeHeight: number;
   meshSensors: VirtualSensorSpecV2[];
@@ -34,12 +37,16 @@ export interface MeshRoiCanvasSectionProps {
   calibrationV2?: CameraCalibrationV2 | null;
   isStreaming?: boolean;
   assetId?: string | null;
+  maxSensors?: number;
 }
 
 type MeshTool = "TARGET" | "STATIC_ANCHOR" | "ADJUST";
 
 export const MeshRoiCanvasSection: React.FC<MeshRoiCanvasSectionProps> = ({
   previewImageBase64,
+  videoRef,
+  isCameraActive = false,
+  mjpegUrl = null,
   nativeWidth,
   nativeHeight,
   meshSensors,
@@ -52,6 +59,7 @@ export const MeshRoiCanvasSection: React.FC<MeshRoiCanvasSectionProps> = ({
   calibrationV2,
   isStreaming = false,
   assetId,
+  maxSensors,
 }) => {
   const boxRef = useRef<HTMLDivElement>(null);
   const [tool, setTool] = useState<MeshTool>("ADJUST");
@@ -90,6 +98,10 @@ export const MeshRoiCanvasSection: React.FC<MeshRoiCanvasSectionProps> = ({
     const [nx, ny] = pt;
 
     if (tool === "TARGET" || tool === "STATIC_ANCHOR") {
+      if (maxSensors && meshSensors.length >= maxSensors) {
+        setTool("ADJUST");
+        return;
+      }
       setDragState({
         kind: "draw",
         startX: nx,
@@ -185,6 +197,8 @@ export const MeshRoiCanvasSection: React.FC<MeshRoiCanvasSectionProps> = ({
   };
 
   const handleAddQuickSensor = (role: SensorRoleV2) => {
+    if (isStreaming) return;
+    if (maxSensors && meshSensors.length >= maxSensors) return;
     const size = nativeWidth < 400 || nativeHeight < 400 ? 48 : 80;
     const count = meshSensors.length;
     const colOffset = ((count * 90) % Math.max(120, nativeWidth - size - 20)) + 20;
@@ -319,7 +333,26 @@ export const MeshRoiCanvasSection: React.FC<MeshRoiCanvasSectionProps> = ({
         style={{ aspectRatio: `${nativeWidth} / ${nativeHeight}` }}
         className="relative w-full bg-[#070A0F] border border-white/[0.1] rounded overflow-hidden select-none cursor-crosshair"
       >
-        {previewImageBase64 ? (
+        {videoRef && (
+          <video
+            ref={videoRef}
+            muted
+            playsInline
+            autoPlay
+            className={`absolute inset-0 w-full h-full object-contain pointer-events-none ${
+              isCameraActive ? "block" : "hidden"
+            }`}
+          />
+        )}
+
+        {isStreaming && mjpegUrl ? (
+          // eslint-disable-next-line @next/next/no-img-element
+          <img
+            src={mjpegUrl}
+            alt="Live V2 Mesh Stream"
+            className="absolute inset-0 w-full h-full object-contain pointer-events-none"
+          />
+        ) : !isCameraActive && previewImageBase64 ? (
           // eslint-disable-next-line @next/next/no-img-element
           <img
             src={
@@ -330,11 +363,11 @@ export const MeshRoiCanvasSection: React.FC<MeshRoiCanvasSectionProps> = ({
             alt="Mesh Frame 0"
             className="absolute inset-0 w-full h-full object-contain pointer-events-none"
           />
-        ) : (
+        ) : !isCameraActive ? (
           <div className="absolute inset-0 flex items-center justify-center text-zinc-500 font-mono text-xs">
             NO VIDEO FRAME LOADED
           </div>
-        )}
+        ) : null}
 
         <svg
           viewBox={`0 0 ${nativeWidth} ${nativeHeight}`}

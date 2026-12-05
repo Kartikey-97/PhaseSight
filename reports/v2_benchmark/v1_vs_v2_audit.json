@@ -1,5 +1,5 @@
 {
-  "generated_at": "2026-12-05T05:51:47.271394+00:00",
+  "generated_at": "2026-12-05T06:38:52.596372+00:00",
   "kang_matched_roi": {
     "conditions": [
       {
@@ -69,7 +69,7 @@
         },
         "v1": {
           "t1_ch2": {
-            "runtime_s": 1.315,
+            "runtime_s": 1.269,
             "frames_total": 500,
             "frames_analysed": 500,
             "valid_frame_fraction": 1.0,
@@ -89,7 +89,7 @@
             "best_quality": "VALID"
           },
           "t3_ch4": {
-            "runtime_s": 1.091,
+            "runtime_s": 1.411,
             "frames_total": 500,
             "frames_analysed": 500,
             "valid_frame_fraction": 1.0,
@@ -108,11 +108,11 @@
             "best_prominence_db": 26.88,
             "best_quality": "VALID"
           },
-          "runtime_single_s": 1.315,
-          "runtime_est_4targets_s": 5.26
+          "runtime_single_s": 1.269,
+          "runtime_est_4targets_s": 5.076
         },
         "v2_auto": {
-          "runtime_4targets_s": 2.032,
+          "runtime_4targets_s": 2.482,
           "validity_state": "DEGRADED",
           "validity_reasons": [
             "PIXEL_ONLY_UNCALIBRATED",
@@ -216,7 +216,7 @@
           }
         },
         "v2_uzncc": {
-          "runtime_4targets_s": 1.745,
+          "runtime_4targets_s": 2.309,
           "validity_state": "DEGRADED",
           "validity_reasons": [
             "PIXEL_ONLY_UNCALIBRATED",
@@ -387,7 +387,7 @@
         },
         "v1": {
           "t1_ch2": {
-            "runtime_s": 1.26,
+            "runtime_s": 1.352,
             "frames_total": 500,
             "frames_analysed": 500,
             "valid_frame_fraction": 1.0,
@@ -407,7 +407,7 @@
             "best_quality": "VALID"
           },
           "t3_ch4": {
-            "runtime_s": 1.238,
+            "runtime_s": 1.19,
             "frames_total": 500,
             "frames_analysed": 500,
             "valid_frame_fraction": 1.0,
@@ -426,11 +426,11 @@
             "best_prominence_db": 25.15,
             "best_quality": "VALID"
           },
-          "runtime_single_s": 1.26,
-          "runtime_est_4targets_s": 5.04
+          "runtime_single_s": 1.352,
+          "runtime_est_4targets_s": 5.408
         },
         "v2_auto": {
-          "runtime_4targets_s": 1.946,
+          "runtime_4targets_s": 2.216,
           "validity_state": "DEGRADED",
           "validity_reasons": [
             "PIXEL_ONLY_UNCALIBRATED",
@@ -534,7 +534,7 @@
           }
         },
         "v2_uzncc": {
-          "runtime_4targets_s": 1.893,
+          "runtime_4targets_s": 1.723,
           "validity_state": "DEGRADED",
           "validity_reasons": [
             "PIXEL_ONLY_UNCALIBRATED",
@@ -704,7 +704,7 @@
         },
         "v1": {
           "t1_ch2": {
-            "runtime_s": 1.102,
+            "runtime_s": 1.027,
             "frames_total": 500,
             "frames_analysed": 500,
             "valid_frame_fraction": 1.0,
@@ -724,7 +724,7 @@
             "best_quality": "VALID"
           },
           "t3_ch4": {
-            "runtime_s": 1.115,
+            "runtime_s": 1.039,
             "frames_total": 500,
             "frames_analysed": 500,
             "valid_frame_fraction": 1.0,
@@ -743,11 +743,11 @@
             "best_prominence_db": 23.75,
             "best_quality": "VALID"
           },
-          "runtime_single_s": 1.102,
-          "runtime_est_4targets_s": 4.408
+          "runtime_single_s": 1.027,
+          "runtime_est_4targets_s": 4.108
         },
         "v2_auto": {
-          "runtime_4targets_s": 1.946,
+          "runtime_4targets_s": 1.931,
           "validity_state": "DEGRADED",
           "validity_reasons": [
             "PIXEL_ONLY_UNCALIBRATED",
@@ -851,7 +851,7 @@
           }
         },
         "v2_uzncc": {
-          "runtime_4targets_s": 1.728,
+          "runtime_4targets_s": 1.724,
           "validity_state": "DEGRADED",
           "validity_reasons": [
             "PIXEL_ONLY_UNCALIBRATED",
@@ -1022,7 +1022,7 @@
         },
         "v1": {
           "t1_ch2": {
-            "runtime_s": 1.223,
+            "runtime_s": 1.051,
             "frames_total": 500,
             "frames_analysed": 500,
             "valid_frame_fraction": 1.0,
@@ -1042,7 +1042,7 @@
             "best_quality": "CONTAMINATED"
           },
           "t3_ch4": {
-            "runtime_s": 1.049,
+            "runtime_s": 1.065,
             "frames_total": 500,
             "frames_analysed": 500,
             "valid_frame_fraction": 1.0,
@@ -1061,11 +1061,11 @@
             "best_prominence_db": 39.12,
             "best_quality": "CONTAMINATED"
           },
-          "runtime_single_s": 1.223,
-          "runtime_est_4targets_s": 4.892
+          "runtime_single_s": 1.051,
+          "runtime_est_4targets_s": 4.204
         },
         "v2_auto": {
-          "runtime_4targets_s": 2.199,
+          "runtime_4targets_s": 2.176,
           "validity_state": "REJECTED",
           "validity_reasons": [
             "PIXEL_ONLY_UNCALIBRATED",
@@ -1172,7 +1172,7 @@
           }
         },
         "v2_uzncc": {
-          "runtime_4targets_s": 1.731,
+          "runtime_4targets_s": 1.735,
           "validity_state": "REJECTED",
           "validity_reasons": [
             "PIXEL_ONLY_UNCALIBRATED",
@@ -1345,7 +1345,7 @@
         },
         "v1": {
           "t1_ch2": {
-            "runtime_s": 1.22,
+            "runtime_s": 1.112,
             "frames_total": 500,
             "frames_analysed": 500,
             "valid_frame_fraction": 1.0,
@@ -1365,7 +1365,7 @@
             "best_quality": "CONTAMINATED"
           },
           "t3_ch4": {
-            "runtime_s": 1.146,
+            "runtime_s": 1.136,
             "frames_total": 500,
             "frames_analysed": 500,
             "valid_frame_fraction": 1.0,
@@ -1384,11 +1384,11 @@
             "best_prominence_db": 44.31,
             "best_quality": "CONTAMINATED"
           },
-          "runtime_single_s": 1.22,
-          "runtime_est_4targets_s": 4.88
+          "runtime_single_s": 1.112,
+          "runtime_est_4targets_s": 4.448
         },
         "v2_auto": {
-          "runtime_4targets_s": 2.111,
+          "runtime_4targets_s": 2.091,
           "validity_state": "REJECTED",
           "validity_reasons": [
             "PIXEL_ONLY_UNCALIBRATED",
@@ -1495,7 +1495,7 @@
           }
         },
         "v2_uzncc": {
-          "runtime_4targets_s": 1.74,
+          "runtime_4targets_s": 1.734,
           "validity_state": "REJECTED",
           "validity_reasons": [
             "PIXEL_ONLY_UNCALIBRATED",
@@ -1668,7 +1668,7 @@
         },
         "v1": {
           "t1_ch2": {
-            "runtime_s": 1.306,
+            "runtime_s": 1.051,
             "frames_total": 500,
             "frames_analysed": 500,
             "valid_frame_fraction": 1.0,
@@ -1688,7 +1688,7 @@
             "best_quality": "CONTAMINATED"
           },
           "t3_ch4": {
-            "runtime_s": 1.097,
+            "runtime_s": 1.078,
             "frames_total": 500,
             "frames_analysed": 500,
             "valid_frame_fraction": 1.0,
@@ -1707,11 +1707,11 @@
             "best_prominence_db": 42.47,
             "best_quality": "CONTAMINATED"
           },
-          "runtime_single_s": 1.306,
-          "runtime_est_4targets_s": 5.224
+          "runtime_single_s": 1.051,
+          "runtime_est_4targets_s": 4.204
         },
         "v2_auto": {
-          "runtime_4targets_s": 2.16,
+          "runtime_4targets_s": 2.135,
           "validity_state": "REJECTED",
           "validity_reasons": [
             "PIXEL_ONLY_UNCALIBRATED",
@@ -1818,7 +1818,7 @@
           }
         },
         "v2_uzncc": {
-          "runtime_4targets_s": 1.735,
+          "runtime_4targets_s": 1.738,
           "validity_state": "REJECTED",
           "validity_reasons": [
             "PIXEL_ONLY_UNCALIBRATED",
@@ -1991,7 +1991,7 @@
         },
         "v1": {
           "t1_ch2": {
-            "runtime_s": 1.048,
+            "runtime_s": 1.066,
             "frames_total": 500,
             "frames_analysed": 500,
             "valid_frame_fraction": 1.0,
@@ -2030,11 +2030,11 @@
             "best_prominence_db": 32.37,
             "best_quality": "VALID"
           },
-          "runtime_single_s": 1.048,
-          "runtime_est_4targets_s": 4.192
+          "runtime_single_s": 1.066,
+          "runtime_est_4targets_s": 4.264
         },
         "v2_auto": {
-          "runtime_4targets_s": 1.985,
+          "runtime_4targets_s": 1.957,
           "validity_state": "DEGRADED",
           "validity_reasons": [
             "PIXEL_ONLY_UNCALIBRATED",
@@ -2138,7 +2138,7 @@
           }
         },
         "v2_uzncc": {
-          "runtime_4targets_s": 1.727,
+          "runtime_4targets_s": 1.73,
           "validity_state": "DEGRADED",
           "validity_reasons": [
             "PIXEL_ONLY_UNCALIBRATED",
@@ -2308,7 +2308,7 @@
         },
         "v1": {
           "t1_ch2": {
-            "runtime_s": 1.133,
+            "runtime_s": 1.118,
             "frames_total": 500,
             "frames_analysed": 500,
             "valid_frame_fraction": 1.0,
@@ -2328,7 +2328,7 @@
             "best_quality": "VALID"
           },
           "t3_ch4": {
-            "runtime_s": 1.07,
+            "runtime_s": 1.078,
             "frames_total": 500,
             "frames_analysed": 500,
             "valid_frame_fraction": 1.0,
@@ -2347,11 +2347,11 @@
             "best_prominence_db": 31.29,
             "best_quality": "VALID"
           },
-          "runtime_single_s": 1.133,
-          "runtime_est_4targets_s": 4.532
+          "runtime_single_s": 1.118,
+          "runtime_est_4targets_s": 4.472
         },
         "v2_auto": {
-          "runtime_4targets_s": 1.814,
+          "runtime_4targets_s": 1.796,
           "validity_state": "DEGRADED",
           "validity_reasons": [
             "PIXEL_ONLY_UNCALIBRATED",
@@ -2455,7 +2455,7 @@
           }
         },
         "v2_uzncc": {
-          "runtime_4targets_s": 1.736,
+          "runtime_4targets_s": 1.723,
           "validity_state": "DEGRADED",
           "validity_reasons": [
             "PIXEL_ONLY_UNCALIBRATED",
@@ -2625,7 +2625,7 @@
         },
         "v1": {
           "t1_ch2": {
-            "runtime_s": 1.071,
+            "runtime_s": 1.147,
             "frames_total": 500,
             "frames_analysed": 500,
             "valid_frame_fraction": 1.0,
@@ -2645,7 +2645,7 @@
             "best_quality": "VALID"
           },
           "t3_ch4": {
-            "runtime_s": 1.084,
+            "runtime_s": 1.079,
             "frames_total": 500,
             "frames_analysed": 500,
             "valid_frame_fraction": 1.0,
@@ -2664,11 +2664,11 @@
             "best_prominence_db": 31.69,
             "best_quality": "VALID"
           },
-          "runtime_single_s": 1.071,
-          "runtime_est_4targets_s": 4.284
+          "runtime_single_s": 1.147,
+          "runtime_est_4targets_s": 4.588
         },
         "v2_auto": {
-          "runtime_4targets_s": 2.102,
+          "runtime_4targets_s": 2.036,
           "validity_state": "DEGRADED",
           "validity_reasons": [
             "PIXEL_ONLY_UNCALIBRATED",
@@ -2772,7 +2772,7 @@
           }
         },
         "v2_uzncc": {
-          "runtime_4targets_s": 2.058,
+          "runtime_4targets_s": 1.731,
           "validity_state": "DEGRADED",
           "validity_reasons": [
             "PIXEL_ONLY_UNCALIBRATED",
@@ -3021,7 +3021,7 @@
   "portable": {
     "baseline.mp4": {
       "v1": {
-        "runtime_s": 1.385,
+        "runtime_s": 1.458,
         "frames_total": 600,
         "frames_analysed": 600,
         "valid_frame_fraction": 1.0,
@@ -3041,33 +3041,33 @@
         "best_quality": "VALID"
       },
       "v2_icgn_default_wide": {
-        "runtime_s": 4.935,
+        "runtime_s": 3.318,
         "validity_state": "DEGRADED",
         "validity_reasons": [
           "PIXEL_ONLY_UNCALIBRATED",
           "EXPOSURE_UNQUANTIFIED"
         ],
-        "ego_tier": "TIER3_HOMOGRAPHY",
+        "ego_tier": "TIER1_TRANSLATION",
         "contaminated_anchor_ids": [],
-        "anchor_rms_px": 0.1246,
-        "loao_rmse_px": 0.091,
+        "anchor_rms_px": 0.1354,
+        "loao_rmse_px": 0.1081,
         "t0": {
           "classification": "ICGN_2D",
           "dof_mode": "2D_FULL",
           "valid_frame_fraction": 1.0,
-          "mean_valid_zncc": 0.8945,
+          "mean_valid_zncc": 0.8994,
           "spectrum_status": "VALID",
-          "best_freq_hz": 8.496,
-          "vec_rms_px": 0.14074,
-          "x_rms_px": 0.13573,
-          "y_rms_px": 0.03721,
-          "x_db": 21.53,
-          "y_db": 14.26,
-          "best_prominence_db": 21.53,
+          "best_freq_hz": 8.494,
+          "vec_rms_px": 0.16532,
+          "x_rms_px": 0.15871,
+          "y_rms_px": 0.04629,
+          "x_db": 21.55,
+          "y_db": 13.49,
+          "best_prominence_db": 21.55,
           "best_quality": "VALID",
-          "synchronous_1x_frequency_hz": 8.496,
-          "synchronous_1x_amplitude_px": 0.11401,
-          "synchronous_1x_snr_db": 21.53
+          "synchronous_1x_frequency_hz": 8.494,
+          "synchronous_1x_amplitude_px": 0.14064,
+          "synchronous_1x_snr_db": 21.55
         },
         "layer1_status": "EVIDENCE_AVAILABLE",
         "layer1_hypotheses": [
@@ -3076,39 +3076,33 @@
         "layer2_ml_status": "OUTSIDE_ENVELOPE"
       },
       "v2_icgn_zncc85_wide": {
-        "runtime_s": 4.937,
+        "runtime_s": 3.342,
         "validity_state": "DEGRADED",
         "validity_reasons": [
           "PIXEL_ONLY_UNCALIBRATED",
-          "EXPOSURE_UNQUANTIFIED",
-          "CONTAMINATED_ANCHOR"
+          "EXPOSURE_UNQUANTIFIED"
         ],
-        "ego_tier": "TIER3_HOMOGRAPHY",
-        "contaminated_anchor_ids": [
-          "A_TL",
-          "A_BL",
-          "A_TR",
-          "A_BR"
-        ],
-        "anchor_rms_px": 0.1246,
-        "loao_rmse_px": 0.091,
+        "ego_tier": "TIER1_TRANSLATION",
+        "contaminated_anchor_ids": [],
+        "anchor_rms_px": 0.1354,
+        "loao_rmse_px": 0.1079,
         "t0": {
           "classification": "ICGN_2D",
           "dof_mode": "2D_FULL",
-          "valid_frame_fraction": 0.9083,
-          "mean_valid_zncc": 0.9006,
+          "valid_frame_fraction": 0.95,
+          "mean_valid_zncc": 0.9025,
           "spectrum_status": "INTERPOLATED_SHORT_GAPS",
-          "best_freq_hz": 8.491,
-          "vec_rms_px": 0.13658,
-          "x_rms_px": 0.13201,
-          "y_rms_px": 0.03504,
-          "x_db": 21.11,
-          "y_db": 15.82,
-          "best_prominence_db": 21.11,
+          "best_freq_hz": 8.498,
+          "vec_rms_px": 0.16255,
+          "x_rms_px": 0.15597,
+          "y_rms_px": 0.0458,
+          "x_db": 21.03,
+          "y_db": 14.44,
+          "best_prominence_db": 21.03,
           "best_quality": "VALID",
-          "synchronous_1x_frequency_hz": 8.491,
-          "synchronous_1x_amplitude_px": 0.10674,
-          "synchronous_1x_snr_db": 21.11
+          "synchronous_1x_frequency_hz": 8.498,
+          "synchronous_1x_amplitude_px": 0.13401,
+          "synchronous_1x_snr_db": 21.03
         },
         "layer1_status": "EVIDENCE_AVAILABLE",
         "layer1_hypotheses": [
@@ -3117,33 +3111,33 @@
         "layer2_ml_status": "OUTSIDE_ENVELOPE"
       },
       "v2_uzncc_default_wide": {
-        "runtime_s": 3.377,
+        "runtime_s": 3.343,
         "validity_state": "DEGRADED",
         "validity_reasons": [
           "PIXEL_ONLY_UNCALIBRATED",
           "EXPOSURE_UNQUANTIFIED"
         ],
-        "ego_tier": "TIER3_HOMOGRAPHY",
+        "ego_tier": "TIER1_TRANSLATION",
         "contaminated_anchor_ids": [],
         "anchor_rms_px": 0.1326,
-        "loao_rmse_px": 0.1196,
+        "loao_rmse_px": 0.1005,
         "t0": {
           "classification": "ICGN_2D",
           "dof_mode": "2D_FULL",
           "valid_frame_fraction": 1.0,
           "mean_valid_zncc": 0.8942,
           "spectrum_status": "VALID",
-          "best_freq_hz": 8.509,
-          "vec_rms_px": 0.15627,
-          "x_rms_px": 0.14941,
-          "y_rms_px": 0.04582,
-          "x_db": 19.84,
-          "y_db": 14.58,
-          "best_prominence_db": 19.84,
+          "best_freq_hz": 8.508,
+          "vec_rms_px": 0.15214,
+          "x_rms_px": 0.14526,
+          "y_rms_px": 0.04524,
+          "x_db": 20.33,
+          "y_db": 16.23,
+          "best_prominence_db": 20.33,
           "best_quality": "VALID",
-          "synchronous_1x_frequency_hz": 8.509,
-          "synchronous_1x_amplitude_px": 0.12149,
-          "synchronous_1x_snr_db": 19.84
+          "synchronous_1x_frequency_hz": 8.508,
+          "synchronous_1x_amplitude_px": 0.12254,
+          "synchronous_1x_snr_db": 20.33
         },
         "layer1_status": "EVIDENCE_AVAILABLE",
         "layer1_hypotheses": [
@@ -3152,33 +3146,36 @@
         "layer2_ml_status": "OUTSIDE_ENVELOPE"
       },
       "v2_icgn_default_1anc_v1box": {
-        "runtime_s": 3.245,
+        "runtime_s": 0.923,
         "validity_state": "DEGRADED",
         "validity_reasons": [
           "PIXEL_ONLY_UNCALIBRATED",
-          "EXPOSURE_UNQUANTIFIED"
+          "EXPOSURE_UNQUANTIFIED",
+          "CONTAMINATED_ANCHOR"
         ],
         "ego_tier": "TIER1_TRANSLATION",
-        "contaminated_anchor_ids": [],
-        "anchor_rms_px": 0.1142,
+        "contaminated_anchor_ids": [
+          "A1_v1box"
+        ],
+        "anchor_rms_px": 0.1218,
         "loao_rmse_px": null,
         "t0": {
           "classification": "ICGN_2D",
           "dof_mode": "2D_FULL",
           "valid_frame_fraction": 1.0,
-          "mean_valid_zncc": 0.8939,
+          "mean_valid_zncc": 0.909,
           "spectrum_status": "VALID",
-          "best_freq_hz": 8.506,
-          "vec_rms_px": 0.14727,
-          "x_rms_px": 0.14371,
-          "y_rms_px": 0.03219,
-          "x_db": 25.64,
-          "y_db": 16.73,
-          "best_prominence_db": 25.64,
+          "best_freq_hz": 8.501,
+          "vec_rms_px": 0.19007,
+          "x_rms_px": 0.18303,
+          "y_rms_px": 0.05123,
+          "x_db": 23.53,
+          "y_db": 17.07,
+          "best_prominence_db": 23.53,
           "best_quality": "VALID",
-          "synchronous_1x_frequency_hz": 8.506,
-          "synchronous_1x_amplitude_px": 0.13698,
-          "synchronous_1x_snr_db": 25.64
+          "synchronous_1x_frequency_hz": 8.501,
+          "synchronous_1x_amplitude_px": 0.17597,
+          "synchronous_1x_snr_db": 23.53
         },
         "layer1_status": "SINGLE_CHANNEL_LIMITED",
         "layer1_hypotheses": [
@@ -3187,7 +3184,7 @@
         "layer2_ml_status": "OUTSIDE_ENVELOPE"
       },
       "v2_uzncc_default_1anc_v1box": {
-        "runtime_s": 2.293,
+        "runtime_s": 2.292,
         "validity_state": "DEGRADED",
         "validity_reasons": [
           "PIXEL_ONLY_UNCALIBRATED",
@@ -3224,7 +3221,7 @@
     },
     "changed.mp4": {
       "v1": {
-        "runtime_s": 1.417,
+        "runtime_s": 1.406,
         "frames_total": 600,
         "frames_analysed": 600,
         "valid_frame_fraction": 1.0,
@@ -3244,36 +3241,33 @@
         "best_quality": "VALID"
       },
       "v2_icgn_default_wide": {
-        "runtime_s": 5.07,
+        "runtime_s": 3.398,
         "validity_state": "DEGRADED",
         "validity_reasons": [
           "PIXEL_ONLY_UNCALIBRATED",
-          "EXPOSURE_UNQUANTIFIED",
-          "CONTAMINATED_ANCHOR"
+          "EXPOSURE_UNQUANTIFIED"
         ],
-        "ego_tier": "TIER3_HOMOGRAPHY",
-        "contaminated_anchor_ids": [
-          "A_BR"
-        ],
-        "anchor_rms_px": 0.123,
-        "loao_rmse_px": 0.0901,
+        "ego_tier": "TIER1_TRANSLATION",
+        "contaminated_anchor_ids": [],
+        "anchor_rms_px": 0.1317,
+        "loao_rmse_px": 0.1005,
         "t0": {
           "classification": "ICGN_2D",
           "dof_mode": "2D_FULL",
           "valid_frame_fraction": 1.0,
-          "mean_valid_zncc": 0.8891,
+          "mean_valid_zncc": 0.8851,
           "spectrum_status": "VALID",
-          "best_freq_hz": 8.499,
-          "vec_rms_px": 0.2508,
-          "x_rms_px": 0.24854,
-          "y_rms_px": 0.03359,
-          "x_db": 27.26,
-          "y_db": 13.89,
-          "best_prominence_db": 27.26,
+          "best_freq_hz": 8.508,
+          "vec_rms_px": 0.26867,
+          "x_rms_px": 0.26587,
+          "y_rms_px": 0.03867,
+          "x_db": 26.38,
+          "y_db": 14.71,
+          "best_prominence_db": 26.38,
           "best_quality": "VALID",
-          "synchronous_1x_frequency_hz": 8.499,
-          "synchronous_1x_amplitude_px": 0.25658,
-          "synchronous_1x_snr_db": 27.26
+          "synchronous_1x_frequency_hz": 8.508,
+          "synchronous_1x_amplitude_px": 0.27164,
+          "synchronous_1x_snr_db": 26.38
         },
         "layer1_status": "EVIDENCE_AVAILABLE",
         "layer1_hypotheses": [
@@ -3282,36 +3276,33 @@
         "layer2_ml_status": "OUTSIDE_ENVELOPE"
       },
       "v2_icgn_zncc85_wide": {
-        "runtime_s": 4.984,
+        "runtime_s": 3.359,
         "validity_state": "DEGRADED",
         "validity_reasons": [
           "PIXEL_ONLY_UNCALIBRATED",
-          "EXPOSURE_UNQUANTIFIED",
-          "CONTAMINATED_ANCHOR"
+          "EXPOSURE_UNQUANTIFIED"
         ],
-        "ego_tier": "TIER3_HOMOGRAPHY",
-        "contaminated_anchor_ids": [
-          "A_BR"
-        ],
-        "anchor_rms_px": 0.123,
-        "loao_rmse_px": 0.0901,
+        "ego_tier": "TIER1_TRANSLATION",
+        "contaminated_anchor_ids": [],
+        "anchor_rms_px": 0.1317,
+        "loao_rmse_px": 0.1005,
         "t0": {
           "classification": "ICGN_2D",
           "dof_mode": "2D_FULL",
-          "valid_frame_fraction": 0.835,
-          "mean_valid_zncc": 0.9018,
+          "valid_frame_fraction": 0.8133,
+          "mean_valid_zncc": 0.8989,
           "spectrum_status": "INTERPOLATED_SHORT_GAPS",
-          "best_freq_hz": 8.496,
-          "vec_rms_px": 0.23805,
-          "x_rms_px": 0.23589,
-          "y_rms_px": 0.03199,
-          "x_db": 26.56,
-          "y_db": 14.3,
-          "best_prominence_db": 26.56,
+          "best_freq_hz": 8.501,
+          "vec_rms_px": 0.25216,
+          "x_rms_px": 0.24953,
+          "y_rms_px": 0.03633,
+          "x_db": 25.32,
+          "y_db": 13.32,
+          "best_prominence_db": 25.32,
           "best_quality": "VALID",
-          "synchronous_1x_frequency_hz": 8.496,
-          "synchronous_1x_amplitude_px": 0.23741,
-          "synchronous_1x_snr_db": 26.56
+          "synchronous_1x_frequency_hz": 8.501,
+          "synchronous_1x_amplitude_px": 0.24451,
+          "synchronous_1x_snr_db": 25.62
         },
         "layer1_status": "EVIDENCE_AVAILABLE",
         "layer1_hypotheses": [
@@ -3320,16 +3311,16 @@
         "layer2_ml_status": "OUTSIDE_ENVELOPE"
       },
       "v2_uzncc_default_wide": {
-        "runtime_s": 3.725,
+        "runtime_s": 3.319,
         "validity_state": "DEGRADED",
         "validity_reasons": [
           "PIXEL_ONLY_UNCALIBRATED",
           "EXPOSURE_UNQUANTIFIED"
         ],
-        "ego_tier": "TIER3_HOMOGRAPHY",
+        "ego_tier": "TIER1_TRANSLATION",
         "contaminated_anchor_ids": [],
         "anchor_rms_px": 0.1266,
-        "loao_rmse_px": 0.114,
+        "loao_rmse_px": 0.0909,
         "t0": {
           "classification": "ICGN_2D",
           "dof_mode": "2D_FULL",
@@ -3337,16 +3328,16 @@
           "mean_valid_zncc": 0.8888,
           "spectrum_status": "VALID",
           "best_freq_hz": 8.502,
-          "vec_rms_px": 0.27186,
-          "x_rms_px": 0.2688,
-          "y_rms_px": 0.04062,
-          "x_db": 26.57,
-          "y_db": 11.35,
-          "best_prominence_db": 26.57,
+          "vec_rms_px": 0.26987,
+          "x_rms_px": 0.2672,
+          "y_rms_px": 0.03789,
+          "x_db": 27.35,
+          "y_db": 10.78,
+          "best_prominence_db": 27.35,
           "best_quality": "VALID",
           "synchronous_1x_frequency_hz": 8.502,
-          "synchronous_1x_amplitude_px": 0.27447,
-          "synchronous_1x_snr_db": 26.57
+          "synchronous_1x_amplitude_px": 0.27665,
+          "synchronous_1x_snr_db": 27.35
         },
         "layer1_status": "EVIDENCE_AVAILABLE",
         "layer1_hypotheses": [
@@ -3355,7 +3346,7 @@
         "layer2_ml_status": "OUTSIDE_ENVELOPE"
       },
       "v2_icgn_default_1anc_v1box": {
-        "runtime_s": 3.328,
+        "runtime_s": 0.951,
         "validity_state": "DEGRADED",
         "validity_reasons": [
           "PIXEL_ONLY_UNCALIBRATED",
@@ -3363,25 +3354,25 @@
         ],
         "ego_tier": "TIER1_TRANSLATION",
         "contaminated_anchor_ids": [],
-        "anchor_rms_px": 0.1152,
+        "anchor_rms_px": 0.1226,
         "loao_rmse_px": null,
         "t0": {
           "classification": "ICGN_2D",
           "dof_mode": "2D_FULL",
           "valid_frame_fraction": 1.0,
-          "mean_valid_zncc": 0.8913,
+          "mean_valid_zncc": 0.9037,
           "spectrum_status": "VALID",
-          "best_freq_hz": 8.497,
-          "vec_rms_px": 0.25602,
-          "x_rms_px": 0.25412,
-          "y_rms_px": 0.03112,
-          "x_db": 29.07,
-          "y_db": 16.78,
-          "best_prominence_db": 29.07,
+          "best_freq_hz": 8.5,
+          "vec_rms_px": 0.27738,
+          "x_rms_px": 0.27381,
+          "y_rms_px": 0.04436,
+          "x_db": 27.8,
+          "y_db": 11.97,
+          "best_prominence_db": 27.8,
           "best_quality": "VALID",
-          "synchronous_1x_frequency_hz": 8.497,
-          "synchronous_1x_amplitude_px": 0.26979,
-          "synchronous_1x_snr_db": 29.07
+          "synchronous_1x_frequency_hz": 8.5,
+          "synchronous_1x_amplitude_px": 0.28686,
+          "synchronous_1x_snr_db": 27.8
         },
         "layer1_status": "SINGLE_CHANNEL_LIMITED",
         "layer1_hypotheses": [
@@ -3390,7 +3381,7 @@
         "layer2_ml_status": "OUTSIDE_ENVELOPE"
       },
       "v2_uzncc_default_1anc_v1box": {
-        "runtime_s": 3.684,
+        "runtime_s": 2.295,
         "validity_state": "DEGRADED",
         "validity_reasons": [
           "PIXEL_ONLY_UNCALIBRATED",
@@ -3427,7 +3418,7 @@
     },
     "camera_only.mp4": {
       "v1": {
-        "runtime_s": 2.208,
+        "runtime_s": 1.356,
         "frames_total": 600,
         "frames_analysed": 600,
         "valid_frame_fraction": 1.0,
@@ -3447,7 +3438,7 @@
         "best_quality": "CONTAMINATED"
       },
       "v2_icgn_default_wide": {
-        "runtime_s": 4.803,
+        "runtime_s": 3.155,
         "validity_state": "REJECTED",
         "validity_reasons": [
           "PIXEL_ONLY_UNCALIBRATED",
@@ -3455,38 +3446,38 @@
           "CONTAMINATED_ANCHOR",
           "EXCESSIVE_CAMERA_SHAKE"
         ],
-        "ego_tier": "TIER3_HOMOGRAPHY",
+        "ego_tier": "TIER1_TRANSLATION",
         "contaminated_anchor_ids": [
           "A_TL",
-          "A_TR",
+          "A_BL",
           "A_BR"
         ],
-        "anchor_rms_px": 0.1246,
-        "loao_rmse_px": 0.0753,
+        "anchor_rms_px": 0.1342,
+        "loao_rmse_px": 0.0872,
         "t0": {
           "classification": "ICGN_2D",
           "dof_mode": "2D_FULL",
           "valid_frame_fraction": 1.0,
-          "mean_valid_zncc": 0.9152,
+          "mean_valid_zncc": 0.924,
           "spectrum_status": "VALID",
-          "best_freq_hz": 20.046,
-          "vec_rms_px": 0.09057,
-          "x_rms_px": 0.0758,
-          "y_rms_px": 0.04957,
-          "x_db": 14.96,
-          "y_db": 16.52,
-          "best_prominence_db": 14.96,
+          "best_freq_hz": 19.999,
+          "vec_rms_px": 0.08735,
+          "x_rms_px": 0.0658,
+          "y_rms_px": 0.05746,
+          "x_db": 13.21,
+          "y_db": 16.56,
+          "best_prominence_db": 13.21,
           "best_quality": "CONTAMINATED",
-          "synchronous_1x_frequency_hz": 7.986,
-          "synchronous_1x_amplitude_px": 0.00689,
-          "synchronous_1x_snr_db": 1.29
+          "synchronous_1x_frequency_hz": 8.46,
+          "synchronous_1x_amplitude_px": 0.0054,
+          "synchronous_1x_snr_db": -1.87
         },
         "layer1_status": "INSUFFICIENT_MEASUREMENT_VALIDITY",
         "layer1_hypotheses": [],
         "layer2_ml_status": "MEASUREMENT_REJECTED"
       },
       "v2_icgn_zncc85_wide": {
-        "runtime_s": 4.746,
+        "runtime_s": 3.168,
         "validity_state": "REJECTED",
         "validity_reasons": [
           "PIXEL_ONLY_UNCALIBRATED",
@@ -3494,38 +3485,38 @@
           "CONTAMINATED_ANCHOR",
           "EXCESSIVE_CAMERA_SHAKE"
         ],
-        "ego_tier": "TIER3_HOMOGRAPHY",
+        "ego_tier": "TIER1_TRANSLATION",
         "contaminated_anchor_ids": [
           "A_TL",
-          "A_TR",
+          "A_BL",
           "A_BR"
         ],
-        "anchor_rms_px": 0.1246,
-        "loao_rmse_px": 0.0753,
+        "anchor_rms_px": 0.1342,
+        "loao_rmse_px": 0.087,
         "t0": {
           "classification": "ICGN_2D",
           "dof_mode": "2D_FULL",
-          "valid_frame_fraction": 0.9717,
-          "mean_valid_zncc": 0.9174,
-          "spectrum_status": "INTERPOLATED_SHORT_GAPS",
-          "best_freq_hz": 20.079,
-          "vec_rms_px": 0.08928,
-          "x_rms_px": 0.07501,
-          "y_rms_px": 0.04842,
-          "x_db": 14.98,
-          "y_db": 16.79,
-          "best_prominence_db": 14.98,
+          "valid_frame_fraction": 1.0,
+          "mean_valid_zncc": 0.924,
+          "spectrum_status": "VALID",
+          "best_freq_hz": 19.998,
+          "vec_rms_px": 0.0874,
+          "x_rms_px": 0.06572,
+          "y_rms_px": 0.05762,
+          "x_db": 13.33,
+          "y_db": 16.7,
+          "best_prominence_db": 13.33,
           "best_quality": "CONTAMINATED",
-          "synchronous_1x_frequency_hz": 8.037,
-          "synchronous_1x_amplitude_px": 0.00697,
-          "synchronous_1x_snr_db": 1.24
+          "synchronous_1x_frequency_hz": 8.465,
+          "synchronous_1x_amplitude_px": 0.00546,
+          "synchronous_1x_snr_db": -1.87
         },
         "layer1_status": "INSUFFICIENT_MEASUREMENT_VALIDITY",
         "layer1_hypotheses": [],
         "layer2_ml_status": "MEASUREMENT_REJECTED"
       },
       "v2_uzncc_default_wide": {
-        "runtime_s": 3.405,
+        "runtime_s": 3.353,
         "validity_state": "DEGRADED",
         "validity_reasons": [
           "PIXEL_ONLY_UNCALIBRATED",
@@ -3533,38 +3524,37 @@
           "CONTAMINATED_ANCHOR",
           "EXCESSIVE_CAMERA_SHAKE"
         ],
-        "ego_tier": "TIER3_HOMOGRAPHY",
+        "ego_tier": "TIER1_TRANSLATION",
         "contaminated_anchor_ids": [
-          "A_BL",
           "A_TR",
           "A_BR"
         ],
         "anchor_rms_px": 0.1294,
-        "loao_rmse_px": 0.0969,
+        "loao_rmse_px": 0.0819,
         "t0": {
           "classification": "ICGN_2D",
           "dof_mode": "2D_FULL",
           "valid_frame_fraction": 1.0,
           "mean_valid_zncc": 0.9148,
           "spectrum_status": "VALID",
-          "best_freq_hz": 19.818,
-          "vec_rms_px": 0.11003,
-          "x_rms_px": 0.09163,
-          "y_rms_px": 0.06091,
-          "x_db": 15.06,
-          "y_db": 16.7,
-          "best_prominence_db": 15.06,
+          "best_freq_hz": 19.935,
+          "vec_rms_px": 0.0978,
+          "x_rms_px": 0.07961,
+          "y_rms_px": 0.05682,
+          "x_db": 14.96,
+          "y_db": 17.81,
+          "best_prominence_db": 14.96,
           "best_quality": "CONTAMINATED",
-          "synchronous_1x_frequency_hz": 7.947,
-          "synchronous_1x_amplitude_px": 0.00888,
-          "synchronous_1x_snr_db": 1.47
+          "synchronous_1x_frequency_hz": 8.486,
+          "synchronous_1x_amplitude_px": 0.00667,
+          "synchronous_1x_snr_db": 0.71
         },
         "layer1_status": "SINGLE_CHANNEL_LIMITED",
         "layer1_hypotheses": [],
         "layer2_ml_status": "MEASUREMENT_REJECTED"
       },
       "v2_icgn_default_1anc_v1box": {
-        "runtime_s": 3.057,
+        "runtime_s": 0.866,
         "validity_state": "REJECTED",
         "validity_reasons": [
           "PIXEL_ONLY_UNCALIBRATED",
@@ -3576,32 +3566,32 @@
         "contaminated_anchor_ids": [
           "A1_v1box"
         ],
-        "anchor_rms_px": 0.1144,
+        "anchor_rms_px": 0.1305,
         "loao_rmse_px": null,
         "t0": {
           "classification": "ICGN_2D",
           "dof_mode": "2D_FULL",
           "valid_frame_fraction": 1.0,
-          "mean_valid_zncc": 0.9192,
+          "mean_valid_zncc": 0.9325,
           "spectrum_status": "VALID",
-          "best_freq_hz": 19.998,
-          "vec_rms_px": 0.06238,
-          "x_rms_px": 0.05522,
-          "y_rms_px": 0.02901,
-          "x_db": 15.47,
-          "y_db": 21.93,
-          "best_prominence_db": 15.47,
+          "best_freq_hz": 20.09,
+          "vec_rms_px": 0.09396,
+          "x_rms_px": 0.07495,
+          "y_rms_px": 0.05665,
+          "x_db": 12.26,
+          "y_db": 17.48,
+          "best_prominence_db": 12.26,
           "best_quality": "CONTAMINATED",
-          "synchronous_1x_frequency_hz": 7.955,
-          "synchronous_1x_amplitude_px": 0.00597,
-          "synchronous_1x_snr_db": 0.41
+          "synchronous_1x_frequency_hz": 7.627,
+          "synchronous_1x_amplitude_px": 0.00905,
+          "synchronous_1x_snr_db": 0.2
         },
         "layer1_status": "INSUFFICIENT_MEASUREMENT_VALIDITY",
         "layer1_hypotheses": [],
         "layer2_ml_status": "MEASUREMENT_REJECTED"
       },
       "v2_uzncc_default_1anc_v1box": {
-        "runtime_s": 2.294,
+        "runtime_s": 2.291,
         "validity_state": "REJECTED",
         "validity_reasons": [
           "PIXEL_ONLY_UNCALIBRATED",
@@ -3640,10 +3630,10 @@
     },
     "surge_ratios_changed_over_baseline": {
       "v1_x_ratio": 1.668,
-      "v2_icgn_default_wide": 1.831,
-      "v2_icgn_zncc85_wide": 1.787,
-      "v2_uzncc_default_wide": 1.799,
-      "v2_icgn_default_1anc_v1box": 1.768,
+      "v2_icgn_default_wide": 1.675,
+      "v2_icgn_zncc85_wide": 1.6,
+      "v2_uzncc_default_wide": 1.839,
+      "v2_icgn_default_1anc_v1box": 1.496,
       "v2_uzncc_default_1anc_v1box": 1.668
     }
   },
@@ -3655,25 +3645,25 @@
           "rmse_px": 0.00297,
           "gain_ratio": 0.9868,
           "thd_2x3x_pct": 1.12,
-          "ms_per_frame": 2.085
+          "ms_per_frame": 2.11
         },
         "v2_icgn_2d": {
           "rmse_px": 0.00101,
           "gain_ratio": 1.0072,
           "thd_2x3x_pct": 1.15,
-          "ms_per_frame": 0.48
+          "ms_per_frame": 0.475
         },
         "v2_directional_1d": {
           "rmse_px": 0.00101,
           "gain_ratio": 1.0072,
           "thd_2x3x_pct": 1.15,
-          "ms_per_frame": 0.669
+          "ms_per_frame": 0.67
         },
         "v2_upsampled_zncc": {
           "rmse_px": 0.00323,
           "gain_ratio": 0.9988,
           "thd_2x3x_pct": 0.77,
-          "ms_per_frame": 0.502
+          "ms_per_frame": 0.508
         }
       },
       {
@@ -3682,25 +3672,25 @@
           "rmse_px": 0.00332,
           "gain_ratio": 0.9838,
           "thd_2x3x_pct": 0.87,
-          "ms_per_frame": 2.091
+          "ms_per_frame": 2.088
         },
         "v2_icgn_2d": {
           "rmse_px": 0.00088,
           "gain_ratio": 1.0058,
           "thd_2x3x_pct": 1.08,
-          "ms_per_frame": 0.489
+          "ms_per_frame": 0.485
         },
         "v2_directional_1d": {
           "rmse_px": 0.00088,
           "gain_ratio": 1.0058,
           "thd_2x3x_pct": 1.08,
-          "ms_per_frame": 0.68
+          "ms_per_frame": 0.672
         },
         "v2_upsampled_zncc": {
           "rmse_px": 0.00242,
           "gain_ratio": 0.9972,
           "thd_2x3x_pct": 1.03,
-          "ms_per_frame": 0.505
+          "ms_per_frame": 0.504
         }
       },
       {
@@ -3709,25 +3699,25 @@
           "rmse_px": 0.00494,
           "gain_ratio": 0.9832,
           "thd_2x3x_pct": 0.98,
-          "ms_per_frame": 2.094
+          "ms_per_frame": 2.087
         },
         "v2_icgn_2d": {
           "rmse_px": 0.00092,
           "gain_ratio": 1.0034,
           "thd_2x3x_pct": 1.06,
-          "ms_per_frame": 0.49
+          "ms_per_frame": 0.486
         },
         "v2_directional_1d": {
           "rmse_px": 0.00092,
           "gain_ratio": 1.0034,
           "thd_2x3x_pct": 1.06,
-          "ms_per_frame": 0.678
+          "ms_per_frame": 0.672
         },
         "v2_upsampled_zncc": {
           "rmse_px": 0.00314,
           "gain_ratio": 0.9945,
           "thd_2x3x_pct": 1.26,
-          "ms_per_frame": 0.501
+          "ms_per_frame": 0.5
         }
       },
       {
@@ -3736,25 +3726,25 @@
           "rmse_px": 0.00576,
           "gain_ratio": 0.9851,
           "thd_2x3x_pct": 1.06,
-          "ms_per_frame": 2.096
+          "ms_per_frame": 2.071
         },
         "v2_icgn_2d": {
           "rmse_px": 0.00083,
           "gain_ratio": 1.0013,
           "thd_2x3x_pct": 1.05,
-          "ms_per_frame": 0.491
+          "ms_per_frame": 0.485
         },
         "v2_directional_1d": {
           "rmse_px": 0.00083,
           "gain_ratio": 1.0013,
           "thd_2x3x_pct": 1.05,
-          "ms_per_frame": 0.681
+          "ms_per_frame": 0.676
         },
         "v2_upsampled_zncc": {
           "rmse_px": 0.00371,
           "gain_ratio": 0.9931,
           "thd_2x3x_pct": 1.15,
-          "ms_per_frame": 0.5
+          "ms_per_frame": 0.502
         }
       }
     ],

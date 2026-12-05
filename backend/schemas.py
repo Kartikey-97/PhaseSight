@@ -440,3 +440,51 @@ class SpatialBaselineCreateRequest(BaseModel):
     mac_alert_threshold: float = Field(default=0.85, gt=0.0, le=1.0)
     amp_ratio_alert_threshold: float = Field(default=1.5, gt=0.0)
     notes: str = ""
+
+
+class MeshSessionStartRequest(BaseModel):
+    session_id: str | None = None
+    source_type: Literal[
+        "browser_webcam",
+        "replay",
+        "video_replay",
+        "rtsp",
+        "rtsp_stream",
+        "webcam",
+        "mock_stream",
+    ] = "replay"
+    sensors: list[VirtualSensorSpecSchema] = Field(..., min_length=1, max_length=8)
+    preset_id: str | None = None
+    upload_id: str | None = None
+    video_path: str | None = None
+    stream_url: str | None = None
+    webcam_device_index: int = Field(default=0, ge=0)
+    calibration_id: str | None = None
+    calibration: CameraCalibrationSchema | None = None
+    spatial_baseline_id: str | None = None
+    asset_id: str | None = None
+    nominal_rpm: float | None = Field(default=None, gt=0)
+    expected_fps: float = Field(default=30.0, gt=0)
+    fps_override: float | None = Field(default=None, gt=0)
+    playback_rate: float = Field(default=1.0, gt=0)
+    loop: bool = True
+    buffer_capacity: int = Field(default=512, ge=32, le=4096)
+    analysis_interval_s: float = Field(default=0.5, ge=0.05, le=10.0)
+    min_frame_stride: int = Field(default=15, ge=1, le=240)
+    nperseg_override: int | None = Field(default=None, ge=16)
+    shutter_mode: Literal["GLOBAL", "ROLLING", "UNKNOWN"] = "UNKNOWN"
+    exposure_us: float | None = Field(default=None, gt=0)
+    row_readout_us: float | None = Field(default=None, gt=0)
+    auto_expand_subset: bool = True
+    min_zncc: float = Field(default=0.75, ge=0.0, le=1.0)
+    min_valid_frame_fraction: float = Field(default=0.5, ge=0.0, le=1.0)
+    pinned_ods_freq_hz: float | None = Field(default=None, gt=0)
+    sensor_groups: dict[str, str] | None = None
+
+
+class MeshSessionStopRequest(BaseModel):
+    persist_run: bool = True
+
+
+class MeshSessionOdsFreqRequest(BaseModel):
+    freq_hz: float | None = Field(default=None, gt=0)

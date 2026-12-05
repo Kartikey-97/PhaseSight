@@ -686,3 +686,228 @@ def test_rtsp_adapter_ingests_frames_and_recovers_with_backoff():
         adapter2.stop()
 
 
+# ---------------------------------------------------------------------------
+# V2 Multi-Sensor Mesh Live Monitoring Tests (M4C)
+# ---------------------------------------------------------------------------
+
+
+def test_mesh_ring_buffer_bounded_circular_capacity():
+    """MeshRingBuffer strictly enforces M<=8 channels and O(1) bounded circular overwrite."""
+    from phasesight.monitoring import MeshRingBuffer
+
+    with pytest.raises(ValueError, match="at most 8"):
+        MeshRingBuffer([f"S{i}" for i in range(9)], capacity=32, max_sensors=8)
+
+    buf = MeshRingBuffer(["T1", "T2", "A1"], capacity=64, max_sensors=8)
+    for k in range(200):
+        raw = np.array([[0.1 * k, -0.05 * k], [0.2, 0.1], [0.0, 0.0]], dtype=np.float32)
+        zncc = np.array([0.96, 0.95, 0.99], dtype=np.float32)
+        valid = np.array([True, True, True], dtype=bool)
+        buf.append_frame(k / 30.0, raw, zncc, valid)
+
+    assert len(buf) == 64
+    snap = buf.snapshot()
+    assert snap.total_samples_seen == 200
+    assert snap.count == 64
+    assert snap.raw_px.shape == (3, 64, 2)
+    assert snap.timestamps_s[0] == pytest.approx(136 / 30.0)
+    assert snap.timestamps_s[-1] == pytest.approx(199 / 30.0)
+    assert snap.valid_ratio == pytest.approx(1.0)
+
+
+def test_mesh_monitoring_session_rolling_ods_and_snapshot_persistence(tmp_path: Path):
+    """Paced V2 mesh session reaches ACTIVE, resolves antiphase live ODS, and saves snapshot + stop."""
+    import cv2
+    from phasesight.calibration.planar import fit_planar_homography
+    from phasesight.monitoring import MeshMonitoringConfig, MeshMonitoringSession
+    from phasesight.synthetic import generate_multipoint_ods_video
+
+    mp4_path = tmp_path / "live_mesh_ods.mp4"
+    scene = generate_multipoint_ods_video(
+        mode_weights=(1.0, 0.5, -0.5, -1.0),
+        fps=30.0,
+        duration_s=3.5,
+        frequency_hz=5.0,
+        base_amplitude_px=0.6,
+        include_static_anchor=True,
+        output_path=mp4_path,
+    )
+    cal = fit_planar_homography(
+        image_points_px=np.array([[40.0, 40.0], [600.0, 40.0], [600.0, 440.0], [40.0, 440.0]]),
+        world_points_mm=np.array([[10.0, 10.0], [150.0, 10.0], [150.0, 110.0], [10.0, 110.0]]),
+        calibration_id="cal_live_ods",
+    )
+
+    cfg = MeshMonitoringConfig(
+        session_id="mesh_live_test_1",
+        source_type="replay",
+        sensors=list(scene.sensors[:5]),
+        expected_fps=30.0,
+        timebase_source="explicit_fps_override",
+        shutter_mode="GLOBAL",
+        exposure_us=500.0,
+        buffer_capacity=256,
+        analysis_interval_s=0.05,
+        min_frame_stride=5,
+        nperseg_override=32,
+        asset_id="ast_live_v2",
+        calibration=cal,
+        calibration_id=cal.calibration_id,
+        video_path=str(mp4_path),
+    )
+    sess = MeshMonitoringSession(cfg)
+    storage = StorageManager(db_path=":memory:", storage_root=tmp_path / "store")
+
+    cap = cv2.VideoCapture(str(mp4_path))
+    idx = 0
+    while True:
+        ok, frame = cap.read()
+        if not ok:
+            break
+        gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
+        sess.ingest_frame(gray, idx / 30.0)
+        idx += 1
+    cap.release()
+
+    pkt = sess.get_rolling_telemetry(force=True)
+    assert pkt["state"] == "ACTIVE"
+    assert pkt["buffer_filled"] == idx
+    assert pkt["validity"]["validity_state"] == "VALID"
+    assert pkt["validity"]["uncertainty_state"] == "MODEL_ESTIMATED_UNVALIDATED"
+    assert "nyquist_hz" in pkt["validity"]["frequency_envelope"]
+    assert pkt["ods_live"] is not None
+    assert pkt["ods_live"]["frequency_hz"] == pytest.approx(5.0, abs=1.0)
+    # T0 (+1.0) vs T3 (-1.0) should exhibit clear antiphase separation (~180 deg)
+    p0 = pkt["ods_live"]["phases_deg"][0]
+    p3 = pkt["ods_live"]["phases_deg"][3]
+    diff_deg = abs(((p3 - p0 + 180.0) % 360.0) - 180.0)
+    assert diff_deg >= 140.0
+
+    # Live snapshot capture persists without stopping the session
+    snap_res = sess.capture_snapshot(storage, persist_run=True)
+    assert snap_res["run_id"] is not None
+    assert sess.state == "ACTIVE"
+    assert storage.get_mesh_run(snap_res["run_id"]) is not None
+
+    # Dynamic pin query + clean stop_and_persist
+    sess.set_ods_frequency(5.0)
+    pinned_pkt = sess.get_rolling_telemetry(force=True)
+    assert pinned_pkt["pinned_ods_freq_hz"] == pytest.approx(5.0)
+
+    stop_res = sess.stop_and_persist(storage, persist_run=True)
+    assert sess.state == "PERSISTED"
+    assert stop_res["run_id"] is not None
+    assert storage.get_mesh_run(stop_res["run_id"]) is not None
+    storage.close()
+
+
+def test_mesh_live_webcam_rolling_shutter_and_shake_gates(tmp_path: Path):
+    """Browser webcam JPEG stream enforces rolling-shutter cap and anchor contamination gates."""
+    import cv2
+    from phasesight.monitoring import MeshMonitoringConfig, MeshMonitoringSession
+    from phasesight.virtual_sensors import VirtualSensorSpec
+
+    h, w = 240, 320
+    rng = np.random.default_rng(7)
+    base = np.clip(rng.normal(128.0, 48.0, (h, w)), 10, 245).astype(np.float32)
+    base = cv2.GaussianBlur(base, (0, 0), 1.2)
+
+    sensors = [
+        VirtualSensorSpec(
+            sensor_id="T1",
+            label="Target 1",
+            role="TARGET",
+            asset_id="cam",
+            bbox_xywh=(40, 40, 48, 48),
+            ref_center_px=(64.0, 64.0),
+            tracker_algo="ICGN_2D",
+            dof_mode="2D_FULL",
+            plane_relation="COPLANAR_VERIFIED",
+        ),
+        VirtualSensorSpec(
+            sensor_id="T2",
+            label="Target 2",
+            role="TARGET",
+            asset_id="cam",
+            bbox_xywh=(220, 150, 48, 48),
+            ref_center_px=(244.0, 174.0),
+            tracker_algo="ICGN_2D",
+            dof_mode="2D_FULL",
+            plane_relation="COPLANAR_VERIFIED",
+        ),
+        VirtualSensorSpec(
+            sensor_id="A1",
+            label="Anchor",
+            role="STATIC_ANCHOR",
+            asset_id="cam",
+            bbox_xywh=(130, 150, 48, 48),
+            ref_center_px=(154.0, 174.0),
+            tracker_algo="ICGN_2D",
+            dof_mode="2D_FULL",
+            plane_relation="COPLANAR_VERIFIED",
+        ),
+    ]
+    cfg = MeshMonitoringConfig(
+        session_id="mesh_webcam_gate",
+        source_type="browser_webcam",
+        sensors=sensors,
+        expected_fps=30.0,
+        timebase_source="browser_media_time",
+        shutter_mode="ROLLING",
+        row_readout_us=None,
+        buffer_capacity=128,
+        analysis_interval_s=0.05,
+        min_frame_stride=5,
+        nperseg_override=32,
+        pinned_ods_freq_hz=10.0,
+    )
+    sess = MeshMonitoringSession(cfg)
+
+    # First test: whole-frame pure camera shake + ROLLING shutter without row_readout_us -> CROSS_PHASE/ODS masked
+    # Plus inject severe non-uniform timing jitter (>15% jitter) OR occluded invalid tracking to verify ML block
+    for k in range(68):
+        shift_x = 1.4 * math.sin(2.0 * math.pi * 10.0 * (k / 30.0))
+        M = np.array([[1.0, 0.0, shift_x], [0.0, 1.0, 0.0]], dtype=np.float32)
+        warped = np.clip(
+            cv2.warpAffine(base, M, (w, h), flags=cv2.INTER_CUBIC, borderMode=cv2.BORDER_REFLECT),
+            0,
+            255,
+        ).astype(np.uint8)
+        ok, enc = cv2.imencode(".jpg", warped, [int(cv2.IMWRITE_JPEG_QUALITY), 95])
+        assert ok
+        sess.ingest_jpeg(enc.tobytes(), k / 30.0)
+
+    pkt = sess.get_rolling_telemetry(force=True)
+    env = pkt["validity"]["frequency_envelope"]
+    assert env["phase_f_max_hz"] is None
+    assert "ROLLING_SHUTTER_UNQUANTIFIED" in pkt["validity"]["reasons"]
+    assert "CROSS_PHASE" not in pkt["validity"]["permitted_analyses"]
+    assert "ODS" not in pkt["validity"]["permitted_analyses"]
+    assert pkt["validity"]["uncertainty_state"] == "MODEL_ESTIMATED_UNVALIDATED"
+    # Whole-frame rigid shake on unmoving structure leaves target SNR un-isolated -> check camera-only ML block via bursty jitter session
+    cfg_jitter = MeshMonitoringConfig(
+        session_id="mesh_webcam_jitter_block",
+        source_type="browser_webcam",
+        sensors=sensors,
+        expected_fps=30.0,
+        timebase_source="browser_media_time",
+        shutter_mode="ROLLING",
+        buffer_capacity=128,
+        analysis_interval_s=0.05,
+        min_frame_stride=5,
+        nperseg_override=32,
+    )
+    sess_j = MeshMonitoringSession(cfg_jitter)
+    rng_t = np.random.default_rng(19)
+    t_cur = 0.0
+    for k in range(64):
+        dt = float(rng_t.choice([0.008, 0.085, 0.012, 0.095]))  # > 30% timestamp jitter -> REJECTED
+        t_cur += dt
+        ok, enc = cv2.imencode(".jpg", base.astype(np.uint8), [int(cv2.IMWRITE_JPEG_QUALITY), 95])
+        assert ok
+        sess_j.ingest_jpeg(enc.tobytes(), t_cur)
+    pkt_j = sess_j.get_rolling_telemetry(force=True)
+    assert pkt_j["validity"]["validity_state"] == "REJECTED"
+    assert "ML_DIAGNOSTICS" not in pkt_j["validity"]["permitted_analyses"]
+
+

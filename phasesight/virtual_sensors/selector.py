@@ -30,6 +30,9 @@ TextureClassification = Literal[
 # rejecting flat patches and pure Gaussian sensor noise (sigma_I <= 2.5) across subset sizes.
 _DEFAULT_MIN_MEAN_GRADIENT_ENERGY = 2.5
 _DEFAULT_MIN_TOTAL_TAU = 2000.0
+DEFAULT_MAX_CORE_SIZE = 49
+DEFAULT_OVERSIZED_DIM_THRESH = 64
+_CORE_CAP_ALGOS = frozenset({"AUTO", "ICGN_2D", "DIRECTIONAL_1D"})
 
 
 @dataclass(frozen=True)
@@ -218,6 +221,56 @@ def _centered_bbox(
     return (x0, y0, size, size)
 
 
+def select_best_texture_core(
+    frame_gray: np.ndarray,
+    bbox_xywh: tuple[int, int, int, int],
+    *,
+    max_core_size: int = DEFAULT_MAX_CORE_SIZE,
+    oversized_dim_thresh: int = DEFAULT_OVERSIZED_DIM_THRESH,
+    max_saturated_fraction: float = 0.10,
+) -> tuple[int, int, int, int]:
+    """Select the highest-SSSIG interior core inside an oversized ROI (w or h > thresh)."""
+    x, y, bw, bh = (int(v) for v in bbox_xywh)
+    if bw <= int(oversized_dim_thresh) and bh <= int(oversized_dim_thresh):
+        return (x, y, bw, bh)
+
+    gray = to_gray_float(frame_gray)
+    h_img, w_img = gray.shape[:2]
+    if x < 0 or y < 0 or x + bw > w_img or y + bh > h_img:
+        raise ValueError(f"bbox {(x, y, bw, bh)} lies outside frame dimensions {w_img}x{h_img}")
+
+    core_limit = max(15, int(max_core_size))
+    core_w = min(bw, core_limit)
+    core_h = min(bh, core_limit)
+    if core_w == bw and core_h == bh:
+        return (x, y, bw, bh)
+
+    patch = np.ascontiguousarray(gray[y : y + bh, x : x + bw], dtype=np.float32)
+    ix = cv2.Scharr(patch, cv2.CV_32F, 1, 0, scale=1.0 / 32.0, borderType=cv2.BORDER_REPLICATE)
+    iy = cv2.Scharr(patch, cv2.CV_32F, 0, 1, scale=1.0 / 32.0, borderType=cv2.BORDER_REPLICATE)
+    g2 = ix * ix + iy * iy
+    sat = ((patch <= 2.0) | (patch >= 253.0)).astype(np.float32)
+
+    int_g2 = cv2.integral(g2)
+    win_sssig = (
+        int_g2[core_h:, core_w:]
+        - int_g2[:-core_h, core_w:]
+        - int_g2[core_h:, :-core_w]
+        + int_g2[:-core_h, :-core_w]
+    )
+    int_sat = cv2.integral(sat)
+    win_sat = (
+        int_sat[core_h:, core_w:]
+        - int_sat[:-core_h, core_w:]
+        - int_sat[core_h:, :-core_w]
+        + int_sat[:-core_h, :-core_w]
+    )
+    valid_sat = win_sat <= (float(max_saturated_fraction) * float(core_w * core_h))
+    scored = np.where(valid_sat, win_sssig, -np.inf) if np.any(valid_sat) else win_sssig
+    best_ly, best_lx = np.unravel_index(int(np.argmax(scored)), scored.shape)
+    return (x + int(best_lx), y + int(best_ly), int(core_w), int(core_h))
+
+
 def resolve_sensor_subset(
     frame_gray: np.ndarray,
     spec: VirtualSensorSpec,
@@ -225,10 +278,12 @@ def resolve_sensor_subset(
     other_centers: Sequence[tuple[float, float]] = (),
     auto_expand_subset: bool = True,
     candidate_sizes: Sequence[int] = (41, 61),
+    max_core_size: int | None = DEFAULT_MAX_CORE_SIZE,
+    oversized_dim_thresh: int = DEFAULT_OVERSIZED_DIM_THRESH,
     tau_2d: float | None = None,
     tau_1d: float | None = None,
 ) -> tuple[tuple[int, int, int, int], TextureScore]:
-    """Evaluate a sensor ROI and optionally auto-expand low-texture subsets within spacing limits."""
+    """Evaluate a sensor ROI, cap oversized DIC cores, and auto-expand low-texture subsets."""
     h_img, w_img = frame_gray.shape[:2]
     x, y, bw, bh = spec.bbox_xywh
     if x < 0 or y < 0 or x + bw > w_img or y + bh > h_img:
@@ -236,10 +291,20 @@ def resolve_sensor_subset(
             f"Sensor '{spec.sensor_id}' bbox {spec.bbox_xywh} lies outside frame dimensions {w_img}x{h_img}"
         )
 
-    base_patch = frame_gray[y : y + bh, x : x + bw]
+    eff_bbox = spec.bbox_xywh
+    if max_core_size is not None and spec.tracker_algo in _CORE_CAP_ALGOS:
+        eff_bbox = select_best_texture_core(
+            frame_gray,
+            spec.bbox_xywh,
+            max_core_size=int(max_core_size),
+            oversized_dim_thresh=int(oversized_dim_thresh),
+        )
+
+    ex, ey, ebw, ebh = eff_bbox
+    base_patch = frame_gray[ey : ey + ebh, ex : ex + ebw]
     base_score = score_patch_texture(base_patch, tau_2d=tau_2d, tau_1d=tau_1d)
     if not auto_expand_subset or base_score.classification != TEXTURE_REJECTED_LOW_TEXTURE:
-        return spec.bbox_xywh, base_score
+        return eff_bbox, base_score
 
     # Cap expanded subset size at < 0.25 * nearest inter-sensor distance when multiple sensors exist
     max_allowed = min(w_img, h_img)
@@ -248,7 +313,7 @@ def resolve_sensor_subset(
         min_spacing = min(math.hypot(cx - ox, cy - oy) for ox, oy in other_centers)
         max_allowed = min(max_allowed, int(math.floor(0.25 * min_spacing)))
 
-    current_max_dim = max(bw, bh)
+    current_max_dim = max(ebw, ebh)
     for cand_size in candidate_sizes:
         if cand_size <= current_max_dim or cand_size > max_allowed:
             continue
@@ -264,4 +329,4 @@ def resolve_sensor_subset(
         if cand_score.classification in (TEXTURE_ICGN_2D, TEXTURE_DIRECTIONAL_1D):
             return cand_box, cand_score
 
-    return spec.bbox_xywh, base_score
+    return eff_bbox, base_score

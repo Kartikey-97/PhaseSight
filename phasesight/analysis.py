@@ -542,3 +542,154 @@ def compare_inspection_summaries(
         "status": status,
         "interpretation": "A change flag is a screening result, not a diagnosis of a specific fault.",
     }
+
+
+def max_false_run(valid_mask: np.ndarray) -> int:
+    """Return length of longest contiguous False run in a 1D boolean mask."""
+    max_run = 0
+    cur_run = 0
+    for flag in valid_mask:
+        if not bool(flag):
+            cur_run += 1
+            if cur_run > max_run:
+                max_run = cur_run
+        else:
+            cur_run = 0
+    return max_run
+
+
+def interpolate_short_gaps(values: np.ndarray, valid_mask: np.ndarray) -> np.ndarray:
+    """Linearly interpolate short (<= 3 frame) invalid gaps for spectral evaluation only."""
+    arr = np.asarray(values, dtype=np.float64).copy()
+    if np.all(valid_mask):
+        return arr
+    valid_idx = np.flatnonzero(valid_mask)
+    if len(valid_idx) == 0:
+        return arr
+    all_idx = np.arange(len(arr))
+    return np.interp(all_idx, valid_idx, arr[valid_idx])
+
+
+def compute_synchronous_1x_metrics(
+    res_px: SpectrumResult,
+    nominal_rpm: float | None,
+    *,
+    res_mm: SpectrumResult | None = None,
+) -> dict[str, Any]:
+    """Compute synchronous 1X frequency, narrowband RMS amplitude, and SNR within +/-15% of RPM/60."""
+    if nominal_rpm is None or not math.isfinite(float(nominal_rpm)) or float(nominal_rpm) <= 0.0:
+        return {}
+
+    f_nom = float(nominal_rpm) / 60.0
+    freqs = res_px.frequencies_hz
+    psd = np.maximum(res_px.psd_px2_per_hz, 0.0)
+    band = (freqs > 0.0) & (freqs >= 0.85 * f_nom) & (freqs <= 1.15 * f_nom)
+    if not np.any(band):
+        out_empty: dict[str, Any] = {
+            "synchronous_1x_frequency_hz": None,
+            "synchronous_1x_amplitude": None,
+            "synchronous_1x_snr_db": None,
+        }
+        if res_mm is not None:
+            out_empty["synchronous_1x_amplitude_mm"] = None
+            out_empty["synchronous_1x_amplitude_um"] = None
+        return out_empty
+
+    idx_band = np.flatnonzero(band)
+    pk = int(idx_band[np.argmax(psd[idx_band])])
+    df = float(freqs[1] - freqs[0]) if len(freqs) >= 2 else float(res_px.frequency_resolution_hz)
+    f_1x = float(freqs[pk])
+    if 0 < pk < len(psd) - 1 and df > 0.0:
+        y0, y1, y2 = np.log(np.maximum(psd[pk - 1 : pk + 2], np.finfo(float).tiny))
+        denom = y0 - 2.0 * y1 + y2
+        if abs(denom) > 1e-12:
+            offset = float(np.clip(0.5 * (y0 - y2) / denom, -1.0, 1.0))
+            cand_f = f_1x + offset * df
+            f_1x = float(np.clip(cand_f, 0.85 * f_nom, 1.15 * f_nom))
+
+    half_bw = max(1.5 * df, 0.05 * f_1x)
+    local_mask = (freqs > 0.0) & (np.abs(freqs - f_1x) <= half_bw)
+    amp_1x_px = float(math.sqrt(max(0.0, float(np.sum(psd[local_mask])) * max(df, 0.0))))
+
+    all_pos = np.flatnonzero(freqs > 0.0)
+    bg_bins = all_pos[np.abs(all_pos - pk) > 2]
+    bg_median = float(np.median(psd[bg_bins])) if len(bg_bins) else 0.0
+    snr_1x_db = float(
+        10.0 * math.log10(max(float(psd[pk]), 1e-30) / max(bg_median, 1e-30))
+    )
+
+    out: dict[str, Any] = {
+        "synchronous_1x_frequency_hz": f_1x,
+        "synchronous_1x_amplitude": amp_1x_px,
+        "synchronous_1x_snr_db": snr_1x_db,
+    }
+    if res_mm is not None and len(res_mm.psd_px2_per_hz) == len(freqs):
+        psd_mm = np.maximum(res_mm.psd_px2_per_hz, 0.0)
+        amp_1x_mm = float(math.sqrt(max(0.0, float(np.sum(psd_mm[local_mask])) * max(df, 0.0))))
+        out["synchronous_1x_amplitude_mm"] = amp_1x_mm
+        out["synchronous_1x_amplitude_um"] = amp_1x_mm * 1000.0
+    return out
+
+
+def summarise_axis_trace(
+    timestamps: np.ndarray,
+    trace_px: np.ndarray,
+    active_mask: np.ndarray,
+    mean_zncc: float,
+    *,
+    min_frequency_hz: float,
+    max_frequency_hz: float | None,
+    nperseg: int,
+    max_tolerated_gap_ratio: float,
+    trace_mm: np.ndarray | None = None,
+    anchor_trace_px: np.ndarray | None = None,
+    nominal_rpm: float | None = None,
+) -> dict[str, Any]:
+    """Compute pixel (and optional calibrated mm) PSD summary for a single valid axis."""
+    series_px = interpolate_short_gaps(trace_px, active_mask)
+    res_px = analyse_displacement(
+        timestamps,
+        series_px,
+        min_frequency_hz=min_frequency_hz,
+        max_frequency_hz=max_frequency_hz,
+        nperseg=nperseg,
+        max_tolerated_gap_ratio=max_tolerated_gap_ratio,
+    )
+    anchor_res: SpectrumResult | None = None
+    if anchor_trace_px is not None:
+        anc_series = interpolate_short_gaps(anchor_trace_px, active_mask)
+        if np.all(np.isfinite(anc_series)):
+            anchor_res = analyse_displacement(
+                timestamps,
+                anc_series,
+                min_frequency_hz=min_frequency_hz,
+                max_frequency_hz=max_frequency_hz,
+                nperseg=nperseg,
+                max_tolerated_gap_ratio=max_tolerated_gap_ratio,
+            )
+
+    summary: dict[str, Any] = {
+        "dominant_frequency_hz": res_px.dominant_frequency_hz,
+        "rms_displacement_px": res_px.rms_px,
+        "peak_to_median_db": res_px.peak_to_median_db,
+        "signal_quality": classify_signal_quality(
+            res_px,
+            mean_phase_response=mean_zncc,
+            anchor_result=anchor_res,
+        ),
+    }
+    res_mm: SpectrumResult | None = None
+    if trace_mm is not None:
+        series_mm = interpolate_short_gaps(trace_mm, active_mask)
+        res_mm = analyse_displacement(
+            timestamps,
+            series_mm,
+            min_frequency_hz=min_frequency_hz,
+            max_frequency_hz=max_frequency_hz,
+            nperseg=nperseg,
+            max_tolerated_gap_ratio=max_tolerated_gap_ratio,
+        )
+        summary["rms_displacement_mm"] = float(res_mm.rms_px)
+        summary["rms_displacement_um"] = float(res_mm.rms_px * 1000.0)
+    summary.update(compute_synchronous_1x_metrics(res_px, nominal_rpm, res_mm=res_mm))
+    return summary

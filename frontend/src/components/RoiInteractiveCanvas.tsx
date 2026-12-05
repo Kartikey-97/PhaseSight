@@ -50,6 +50,8 @@ interface RoiInteractiveCanvasProps {
   onOpenCalibrationWizard?: () => void;
   calibrationV2?: CameraCalibrationV2 | null;
   assetId?: string | null;
+  mjpegUrl?: string | null;
+  maxMeshSensors?: number;
 }
 
 type InteractionMode = "target" | "anchor" | "adjust" | "calibrate";
@@ -108,6 +110,8 @@ export const RoiInteractiveCanvas: React.FC<RoiInteractiveCanvasProps> = ({
   onOpenCalibrationWizard,
   calibrationV2,
   assetId,
+  mjpegUrl,
+  maxMeshSensors,
 }) => {
   const containerRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
@@ -707,9 +711,17 @@ export const RoiInteractiveCanvas: React.FC<RoiInteractiveCanvasProps> = ({
   };
 
   if (meshMode && meshSensors && onMeshSensorsChange && onSelectMeshSensor) {
+    const resolvedMeshMjpegUrl =
+      mjpegUrl ??
+      (mjpegSessionId
+        ? `${API_BASE}/api/v1/sessions/mesh/${encodeURIComponent(mjpegSessionId)}/mjpeg`
+        : null);
     return (
       <MeshRoiCanvasSection
         previewImageBase64={previewImageBase64}
+        videoRef={videoRef}
+        isCameraActive={isCameraActive}
+        mjpegUrl={resolvedMeshMjpegUrl}
         nativeWidth={nativeWidth}
         nativeHeight={nativeHeight}
         meshSensors={meshSensors}
@@ -722,6 +734,7 @@ export const RoiInteractiveCanvas: React.FC<RoiInteractiveCanvasProps> = ({
         calibrationV2={calibrationV2}
         isStreaming={isStreaming}
         assetId={assetId}
+        maxSensors={maxMeshSensors}
       />
     );
   }

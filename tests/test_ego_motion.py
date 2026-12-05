@@ -432,3 +432,100 @@ def test_single_vibrating_anchor_resonance_vs_parallax(
         assert res.parallax_assessment.status == "REJECTED_PARALLAX"
     else:
         assert res.parallax_assessment.status != "REJECTED_PARALLAX"
+
+
+def test_parsimonious_tier_prefers_tier1_for_pure_translation_and_upgrades_on_roll():
+    """LOAO parsimony keeps Tier 1 under pure translation+noise, and upgrades when roll exists."""
+    from phasesight.virtual_sensors import VirtualSensorTimeSeries
+
+    rng = np.random.default_rng(99)
+    n_frames = 60
+    t = np.arange(n_frames, dtype=np.float64) / 30.0
+    sensors = [
+        VirtualSensorSpec(
+            sensor_id="t0",
+            label="Target",
+            role="TARGET",
+            asset_id="a",
+            bbox_xywh=(220, 140, 48, 48),
+            ref_center_px=(244.0, 164.0),
+            dof_mode="2D_FULL",
+            plane_relation="COPLANAR_VERIFIED",
+        ),
+        VirtualSensorSpec(
+            sensor_id="a0",
+            label="Anc0",
+            role="STATIC_ANCHOR",
+            asset_id="a",
+            bbox_xywh=(20, 20, 48, 48),
+            ref_center_px=(44.0, 44.0),
+            dof_mode="2D_FULL",
+            plane_relation="COPLANAR_VERIFIED",
+        ),
+        VirtualSensorSpec(
+            sensor_id="a1",
+            label="Anc1",
+            role="STATIC_ANCHOR",
+            asset_id="a",
+            bbox_xywh=(420, 20, 48, 48),
+            ref_center_px=(444.0, 44.0),
+            dof_mode="2D_FULL",
+            plane_relation="COPLANAR_VERIFIED",
+        ),
+        VirtualSensorSpec(
+            sensor_id="a2",
+            label="Anc2",
+            role="STATIC_ANCHOR",
+            asset_id="a",
+            bbox_xywh=(420, 280, 48, 48),
+            ref_center_px=(444.0, 304.0),
+            dof_mode="2D_FULL",
+            plane_relation="COPLANAR_VERIFIED",
+        ),
+        VirtualSensorSpec(
+            sensor_id="a3",
+            label="Anc3",
+            role="STATIC_ANCHOR",
+            asset_id="a",
+            bbox_xywh=(20, 280, 48, 48),
+            ref_center_px=(44.0, 304.0),
+            dof_mode="2D_FULL",
+            plane_relation="COPLANAR_VERIFIED",
+        ),
+    ]
+
+    # Pure uniform translation + small 0.008 px IID sensor noise (LOAO ratio won't reach 15% + 0.005px)
+    shake_x = 0.85 * np.sin(2.0 * np.pi * 4.5 * t)
+    shake_y = -0.55 * np.cos(2.0 * np.pi * 4.5 * t)
+    raw_px = np.zeros((5, n_frames, 2), dtype=np.float32)
+    for k in range(5):
+        raw_px[k, :, 0] = (shake_x + rng.normal(0.0, 0.008, n_frames)).astype(np.float32)
+        raw_px[k, :, 1] = (shake_y + rng.normal(0.0, 0.008, n_frames)).astype(np.float32)
+
+    ts_trans = VirtualSensorTimeSeries(
+        timestamps_s=t,
+        sensor_ids=[s.sensor_id for s in sensors],
+        roles=[s.role for s in sensors],
+        raw_px=raw_px,
+        zncc=np.full((5, n_frames), 0.99, dtype=np.float32),
+        valid_mask=np.ones((5, n_frames), dtype=bool),
+        dof_mode=["2D_FULL"] * 5,
+        valid_axis=[None] * 5,
+        texture_scores=[],
+        resolved_bboxes_xywh=[s.bbox_xywh for s in sensors],
+        unobservable_axis_reasons=[None] * 5,
+    )
+    res_trans = compensate_ego_motion(ts_trans, sensors)
+    assert res_trans.tier_used == "TIER1_TRANSLATION"
+    assert len(res_trans.used_anchor_ids) == 4
+
+    # Real camera roll must still legitimately upgrade beyond Tier 1
+    scene_roll = generate_camera_shake_mesh_scene(
+        mode="clean_coplanar",
+        roll_deg=0.35,
+        translation_amp_px=(0.6, 0.4),
+        target_vib_amp_px=0.0,
+    )
+    res_roll = compensate_ego_motion(scene_roll.timeseries, scene_roll.sensors)
+    assert res_roll.tier_used in ("TIER2_SIMILARITY", "TIER3_HOMOGRAPHY")
+    assert res_roll.loao_rmse_px is not None and res_roll.loao_rmse_px < 0.05

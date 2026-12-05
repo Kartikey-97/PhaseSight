@@ -662,3 +662,139 @@ export interface MeshProgressEventV2 {
   total_frames: number;
   eta_s: number | null;
 }
+
+export type MeshLiveSourceTypeV2 = "browser_webcam" | "replay" | "rtsp";
+
+export interface MeshLiveTraceSampleV2 {
+  t: number;
+  channels: Record<string, [number, number, number, boolean]>;
+}
+
+export interface MeshTelemetrySensorV2 {
+  sensor_id: string;
+  label: string;
+  role: SensorRoleV2;
+  dof_mode: DofModeV2;
+  classification: TextureClassificationV2 | null;
+  ref_center_px: [number, number];
+  bbox_xywh: [number, number, number, number];
+  latest_disp_px: [number, number];
+  latest_disp_mm: [number, number] | null;
+  rms_px: number;
+  rms_mm: number | null;
+  dominant_freq_hz: number | null;
+  synchronous_1x_frequency_hz: number | null;
+  synchronous_1x_amplitude: number | null;
+  zncc: number;
+  mean_valid_zncc: number;
+  signal_quality: string;
+  valid_fraction: number;
+  contaminated_anchor: boolean;
+  u_expanded_95_disp_mm: number | null;
+}
+
+export interface MeshEgoMotionSummaryV2 {
+  tier_used: string;
+  anchor_rms_px: number;
+  loao_rmse_px: number | null;
+  contaminated_anchor_ids: string[];
+  used_anchor_ids: string[];
+  parallax_assessment?: {
+    status: string;
+    u_parallax_px: number;
+    reasons: string[];
+  };
+}
+
+export interface MeshLayer1SummaryV2 {
+  status: string;
+  top_hypothesis: FaultHypothesisV2 | null;
+  caveats: string[];
+}
+
+export interface MeshTelemetryPacketV2 {
+  session_id: string;
+  state: string;
+  seq: number;
+  timestamp_utc: string;
+  buffer_filled: number;
+  buffer_capacity: number;
+  required_warmup_samples: number;
+  window_duration_s: number;
+  valid_ratio: number;
+  measured_fps: number;
+  dropped_frames: number;
+  jitter_ratio: number | null;
+  timing_status: string;
+  timebase_source: string;
+  pinned_ods_freq_hz: number | null;
+  active_ods_freq_hz: number | null;
+  ods_units: "mm" | "px" | null;
+  validity: MeasurementValidityV2;
+  sensors: MeshTelemetrySensorV2[];
+  ego_motion_summary: MeshEgoMotionSummaryV2;
+  ods_live: OdsResultV2 | null;
+  baseline_mac: number | null;
+  layer1_status: string;
+  layer1_summary: MeshLayer1SummaryV2 | null;
+  warnings: string[];
+  error_message: string | null;
+}
+
+export interface MeshSessionStartRequestV2 {
+  session_id?: string | null;
+  source_type: MeshLiveSourceTypeV2;
+  sensors: VirtualSensorSpecV2[];
+  preset_id?: string | null;
+  upload_id?: string | null;
+  video_path?: string | null;
+  stream_url?: string | null;
+  webcam_device_index?: number;
+  calibration_id?: string | null;
+  calibration?: CameraCalibrationV2 | null;
+  spatial_baseline_id?: string | null;
+  asset_id?: string | null;
+  nominal_rpm?: number | null;
+  expected_fps?: number;
+  fps_override?: number | null;
+  playback_rate?: number;
+  loop?: boolean;
+  buffer_capacity?: number;
+  analysis_interval_s?: number;
+  min_frame_stride?: number;
+  nperseg_override?: number | null;
+  shutter_mode?: ShutterModeV2;
+  exposure_us?: number | null;
+  row_readout_us?: number | null;
+  auto_expand_subset?: boolean;
+  min_zncc?: number;
+  min_valid_frame_fraction?: number;
+  pinned_ods_freq_hz?: number | null;
+  sensor_groups?: Record<string, string> | null;
+}
+
+export interface MeshSessionStartResponseV2 {
+  session_id: string;
+  state: string;
+  source_type: string;
+  mode: "v2_mesh";
+  sensor_count: number;
+}
+
+export interface MeshSnapshotResponseV2 {
+  session_id: string;
+  run_id?: string | null;
+  status?: string;
+  captured_at_utc?: string;
+  summary?: MeshRunSummaryV2;
+  ods_results?: OdsResultV2[];
+  diagnostics_v2?: TwoLayerDiagnosticResultV2 | null;
+  validity?: MeasurementValidityV2;
+}
+
+export interface MeshSessionStopResponseV2 {
+  session_id: string;
+  run_id: string | null;
+  state: string;
+  report: MeshSnapshotResponseV2;
+}

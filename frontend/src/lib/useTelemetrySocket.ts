@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState, useCallback } from "react";
 import { WS_BASE } from "./config";
 import type {
+  MeshLiveTraceSampleV2,
+  MeshTelemetryPacketV2,
   RollingUpdate,
   SessionReport,
   TelemetrySnapshot,
@@ -252,6 +254,184 @@ export function useTelemetrySocket({
     isConnected,
     latestUpdate,
     latestSamples,
+    disconnect: cleanup,
+  };
+}
+
+export interface UseMeshTelemetrySocketOptions {
+  sessionId: string | null;
+  onSnapshot?: (packet: MeshTelemetryPacketV2) => void;
+  onTraceBatch?: (samples: MeshLiveTraceSampleV2[]) => void;
+  onTelemetry?: (packet: MeshTelemetryPacketV2) => void;
+  onSessionEnded?: (info: { session_id: string; state: string; error?: string | null }) => void;
+  onIngestError?: (detail: string) => void;
+  onError?: (err: Event | Error) => void;
+}
+
+export function useMeshTelemetrySocket({
+  sessionId,
+  onSnapshot,
+  onTraceBatch,
+  onTelemetry,
+  onSessionEnded,
+  onIngestError,
+  onError,
+}: UseMeshTelemetrySocketOptions) {
+  const [isConnected, setIsConnected] = useState(false);
+  const [latestTelemetry, setLatestTelemetry] = useState<MeshTelemetryPacketV2 | null>(null);
+  const [latestSamples, setLatestSamples] = useState<MeshLiveTraceSampleV2[]>([]);
+
+  const wsRef = useRef<WebSocket | null>(null);
+  const reconnectTimerRef = useRef<NodeJS.Timeout | null>(null);
+
+  const callbacksRef = useRef({
+    onSnapshot,
+    onTraceBatch,
+    onTelemetry,
+    onSessionEnded,
+    onIngestError,
+    onError,
+  });
+
+  useEffect(() => {
+    callbacksRef.current = {
+      onSnapshot,
+      onTraceBatch,
+      onTelemetry,
+      onSessionEnded,
+      onIngestError,
+      onError,
+    };
+  });
+
+  const closeSocketOnly = useCallback(() => {
+    if (reconnectTimerRef.current) {
+      clearTimeout(reconnectTimerRef.current);
+      reconnectTimerRef.current = null;
+    }
+    if (wsRef.current) {
+      wsRef.current.onopen = null;
+      wsRef.current.onmessage = null;
+      wsRef.current.onerror = null;
+      wsRef.current.onclose = null;
+      try {
+        if (
+          wsRef.current.readyState === WebSocket.OPEN ||
+          wsRef.current.readyState === WebSocket.CONNECTING
+        ) {
+          wsRef.current.close();
+        }
+      } catch {
+        // Ignore close error
+      }
+      wsRef.current = null;
+    }
+  }, []);
+
+  const cleanup = useCallback(() => {
+    closeSocketOnly();
+    setIsConnected(false);
+  }, [closeSocketOnly]);
+
+  useEffect(() => {
+    if (!sessionId || typeof window === "undefined") {
+      closeSocketOnly();
+      return;
+    }
+
+    let isSubscribed = true;
+
+    function connect() {
+      if (!isSubscribed || !sessionId) return;
+      const url = `${WS_BASE}/ws/v1/sessions/mesh/${encodeURIComponent(sessionId)}`;
+      const ws = new WebSocket(url);
+      ws.binaryType = "arraybuffer";
+      wsRef.current = ws;
+
+      ws.onopen = () => {
+        if (!isSubscribed) return;
+        setIsConnected(true);
+      };
+
+      ws.onmessage = (event) => {
+        if (!isSubscribed) return;
+        try {
+          const msg = JSON.parse(String(event.data));
+          if (msg.type === "snapshot") {
+            const pkt = msg as MeshTelemetryPacketV2;
+            setLatestTelemetry(pkt);
+            callbacksRef.current.onSnapshot?.(pkt);
+          } else if (msg.type === "trace_batch") {
+            const samples = (msg.samples || []) as MeshLiveTraceSampleV2[];
+            setLatestSamples(samples);
+            callbacksRef.current.onTraceBatch?.(samples);
+          } else if (msg.type === "mesh_telemetry") {
+            const pkt = msg as MeshTelemetryPacketV2;
+            setLatestTelemetry(pkt);
+            callbacksRef.current.onTelemetry?.(pkt);
+          } else if (msg.type === "session_ended") {
+            isSubscribed = false;
+            callbacksRef.current.onSessionEnded?.(msg);
+            cleanup();
+          } else if (msg.type === "ingest_error") {
+            callbacksRef.current.onIngestError?.(msg.detail || "Mesh ingestion error");
+          }
+        } catch (err) {
+          console.error("Failed to parse mesh telemetry message:", err);
+        }
+      };
+
+      ws.onerror = (e) => {
+        if (!isSubscribed) return;
+        callbacksRef.current.onError?.(e);
+      };
+
+      ws.onclose = () => {
+        if (!isSubscribed) return;
+        setIsConnected(false);
+        reconnectTimerRef.current = setTimeout(() => {
+          if (isSubscribed) connect();
+        }, 2000);
+      };
+    }
+
+    connect();
+
+    return () => {
+      isSubscribed = false;
+      closeSocketOnly();
+    };
+  }, [sessionId, cleanup, closeSocketOnly]);
+
+  const effectiveConnected = Boolean(sessionId) && isConnected;
+
+  const sendCommand = useCallback((cmd: Record<string, unknown>) => {
+    const ws = wsRef.current;
+    if (ws && ws.readyState === WebSocket.OPEN) {
+      ws.send(JSON.stringify(cmd));
+      return true;
+    }
+    return false;
+  }, []);
+
+  const sendBinary = useCallback((buf: ArrayBuffer): { sent: boolean; bufferedAmount: number } => {
+    const ws = wsRef.current;
+    if (!ws || ws.readyState !== WebSocket.OPEN) {
+      return { sent: false, bufferedAmount: 0 };
+    }
+    if (ws.bufferedAmount > 512_000) {
+      return { sent: false, bufferedAmount: ws.bufferedAmount };
+    }
+    ws.send(buf);
+    return { sent: true, bufferedAmount: ws.bufferedAmount };
+  }, []);
+
+  return {
+    isConnected: effectiveConnected,
+    latestTelemetry,
+    latestSamples,
+    sendCommand,
+    sendBinary,
     disconnect: cleanup,
   };
 }

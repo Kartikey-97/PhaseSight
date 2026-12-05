@@ -18,6 +18,7 @@ from phasesight.virtual_sensors.dic import (
 )
 from phasesight.virtual_sensors.models import VirtualSensorSpec
 from phasesight.virtual_sensors.selector import (
+    DEFAULT_MAX_CORE_SIZE,
     TEXTURE_DIRECTIONAL_1D,
     TEXTURE_ICGN_2D,
     UNOBSERVABLE_APERTURE,
@@ -61,6 +62,7 @@ class VirtualSensorMeshTracker:
         initial_history_capacity: int = 256,
         tau_2d: float | None = None,
         tau_1d: float | None = None,
+        max_core_size: int | None = DEFAULT_MAX_CORE_SIZE,
     ) -> None:
         if not sensors:
             raise ValueError("VirtualSensorMeshTracker requires at least one VirtualSensorSpec")
@@ -90,6 +92,7 @@ class VirtualSensorMeshTracker:
                 spec,
                 other_centers=other_centers,
                 auto_expand_subset=self.auto_expand_subset,
+                max_core_size=max_core_size,
                 tau_2d=tau_2d,
                 tau_1d=tau_1d,
             )
@@ -122,6 +125,7 @@ class VirtualSensorMeshTracker:
                                 max_iters=max_iters,
                                 convergence_tol_px=convergence_tol_px,
                                 coarse_search_radius_px=coarse_search_radius_px,
+                                max_core_size=None,
                             )
                             eff_dof_mode = "1D_DIRECTIONAL"
                             eff_axis = tracker_obj.axis_unit
@@ -157,6 +161,7 @@ class VirtualSensorMeshTracker:
                                 max_iters=max_iters,
                                 convergence_tol_px=convergence_tol_px,
                                 coarse_search_radius_px=coarse_search_radius_px,
+                                max_core_size=None,
                             )
                             eff_dof_mode = "2D_FULL"
                             unobs_reason = None
@@ -164,9 +169,18 @@ class VirtualSensorMeshTracker:
                             eff_dof_mode = "REJECTED"
                             tracker_obj = None
 
+            resolved_center = (
+                (
+                    float(resolved_box[0]) + float(resolved_box[2]) / 2.0,
+                    float(resolved_box[1]) + float(resolved_box[3]) / 2.0,
+                )
+                if resolved_box != spec.bbox_xywh
+                else spec.ref_center_px
+            )
             resolved_spec = replace(
                 spec,
                 bbox_xywh=resolved_box,
+                ref_center_px=resolved_center,
                 dof_mode=eff_dof_mode,  # type: ignore[arg-type]
                 valid_axis_unit=eff_axis,
             )
