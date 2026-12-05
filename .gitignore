@@ -46,11 +46,14 @@ frontend/node_modules/
 frontend/.next/
 frontend/out/
 
-# External Heavy Datasets (503 MB Mendeley CC-BY-4.0 dataset - DOI 10.17632/47y7rwc2yg.1 & Qasim 2026)
+# External Heavy Datasets (Mendeley Rotor, Qasim 2026, LADISK Printer-Bed, PoliTo Camelot)
 data/rotor_dataset/
 data/qasim_2026/
+data/ladisk_printer_bed/
+data/polito_camelot/
 
 # Local Storage Runtime Artifacts & SQLite WAL
+data/storage/
 data/storage/uploads/
 data/storage/batch_outputs/
 data/storage/*.bak
