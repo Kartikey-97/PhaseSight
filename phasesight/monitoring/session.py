@@ -1,22 +1,38 @@
 from __future__ import annotations
 
 import collections
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, replace
 import datetime
 import threading
-from typing import Any
+import time
+from typing import Any, Literal
 import uuid
 
+import cv2
 import numpy as np
 
-from phasesight.baseline import BaselineRecord
-from phasesight.monitoring.ring_buffer import BufferSnapshot, RollingMotionBuffer
+from phasesight.baseline import BaselineRecord, SpatialBaseline
+from phasesight.diagnostics import run_two_layer_diagnostics
+from phasesight.metrology.validity import MeasurementValidity
+from phasesight.monitoring.ring_buffer import (
+    BufferSnapshot,
+    MeshBufferSnapshot,
+    MeshRingBuffer,
+    RollingMotionBuffer,
+)
 from phasesight.monitoring.rolling_analysis import (
+    MeshTelemetryPacket,
     RollingAnalysisResult,
+    RollingMeshAnalyzer,
     analyze_rolling_window,
 )
-from phasesight.storage import RunArrays, StorageManager
+from phasesight.storage import RunArrays, StorageManager, mesh_arrays_from_result
 from phasesight.tracker import MotionSample, PhaseCorrelationTracker, ROI
+from phasesight.virtual_sensors import (
+    CameraCalibration,
+    VirtualSensorMeshTracker,
+    VirtualSensorSpec,
+)
 
 
 @dataclass(frozen=True)
@@ -426,3 +442,432 @@ class MonitoringSession:
 
             self.state = "PERSISTED"
             return summary
+
+
+@dataclass(frozen=True)
+class MeshMonitoringConfig:
+    """Configuration for real-time M <= 8 virtual sensor mesh monitoring session."""
+
+    session_id: str
+    source_type: str  # "browser_webcam" | "replay" | "rtsp" | "webcam" | "mock_stream"
+    sensors: list[VirtualSensorSpec]
+    expected_fps: float = 30.0
+    timebase_source: str = "measured"
+    camera_id: str = "live_session"
+    shutter_mode: Literal["GLOBAL", "ROLLING", "UNKNOWN"] = "UNKNOWN"
+    exposure_us: float | None = None
+    row_readout_us: float | None = None
+    buffer_capacity: int = 512
+    archive_capacity: int = 2048
+    analysis_interval_s: float = 0.5
+    min_frame_stride: int = 15
+    nperseg_override: int | None = None
+    min_zncc: float = 0.75
+    auto_expand_subset: bool = True
+    min_valid_frame_fraction: float = 0.5
+    asset_id: str | None = None
+    video_path: str | None = None
+    calibration: CameraCalibration | None = None
+    calibration_id: str | None = None
+    spatial_baseline: SpatialBaseline | None = None
+    spatial_baseline_id: str | None = None
+    nominal_rpm: float | None = None
+    pinned_ods_freq_hz: float | None = None
+    sensor_groups: dict[str, str] | None = None
+
+
+class MeshMonitoringSession:
+    """Thread-safe real-time V2 monitoring session with strict O(1) ring-buffer memory."""
+
+    def __init__(self, config: MeshMonitoringConfig) -> None:
+        if not config.sensors:
+            raise ValueError("MeshMonitoringSession requires at least one VirtualSensorSpec")
+        if len(config.sensors) > 8:
+            raise ValueError(
+                f"MeshMonitoringSession supports at most 8 real-time channels, got {len(config.sensors)}"
+            )
+        self.config = config
+        self.state = "CREATED"
+        self.tracker: VirtualSensorMeshTracker | None = None
+        sensor_ids = [s.sensor_id for s in config.sensors]
+        self.rolling_buffer = MeshRingBuffer(sensor_ids, capacity=config.buffer_capacity, max_sensors=8)
+        self.archive_buffer = MeshRingBuffer(
+            sensor_ids,
+            capacity=max(int(config.buffer_capacity), int(config.archive_capacity)),
+            max_sensors=8,
+        )
+        self.analyzer: RollingMeshAnalyzer | None = None
+        self.pending_traces: collections.deque[dict[str, Any]] = collections.deque(maxlen=512)
+        self._recalibrate_requested = False
+        self._last_timestamp_s: float | None = None
+        self._dropped_frames_estimate = 0
+        self._last_telemetry: dict[str, Any] | None = None
+        self._latest_preview_jpeg: bytes | None = None
+        self._reference_frame_jpeg: bytes | None = None
+        self._last_preview_encode_wall_s: float = 0.0
+        self.error_message: str | None = None
+        self.warnings: list[str] = []
+        self._lock = threading.RLock()
+
+    def _init_tracker_and_analyzer(self, frame: np.ndarray) -> None:
+        gray = (
+            cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
+            if frame.ndim == 3
+            else np.asarray(frame)
+        )
+        self.tracker = VirtualSensorMeshTracker(
+            gray,
+            self.config.sensors,
+            auto_expand_subset=self.config.auto_expand_subset,
+            min_zncc=self.config.min_zncc,
+            record_history=False,
+        )
+        self.analyzer = RollingMeshAnalyzer(
+            session_id=self.config.session_id,
+            sensors=self.tracker.sensors,
+            texture_scores=self.tracker.texture_scores,
+            unobservable_axis_reasons=self.tracker._unobservable_reasons,
+            frame_shape=self.tracker.frame_shape,
+            expected_fps=self.config.expected_fps,
+            timebase_source=self.config.timebase_source,
+            camera_id=self.config.camera_id,
+            shutter_mode=self.config.shutter_mode,
+            exposure_us=self.config.exposure_us,
+            row_readout_us=self.config.row_readout_us,
+            calibration=self.config.calibration,
+            spatial_baseline=self.config.spatial_baseline,
+            nominal_rpm=self.config.nominal_rpm,
+            nperseg_override=self.config.nperseg_override,
+            min_valid_frame_fraction=self.config.min_valid_frame_fraction,
+            analysis_interval_s=self.config.analysis_interval_s,
+            min_frame_stride=self.config.min_frame_stride,
+            pinned_ods_freq_hz=self.config.pinned_ods_freq_hz,
+            sensor_groups=self.config.sensor_groups,
+        )
+        ok, buf = cv2.imencode(".jpg", frame, [int(cv2.IMWRITE_JPEG_QUALITY), 80])
+        if ok:
+            self._reference_frame_jpeg = buf.tobytes()
+
+    def ingest_frame(
+        self, frame: np.ndarray, timestamp_s: float
+    ) -> list[tuple[float, float, float, bool]] | None:
+        """Process one video/camera frame synchronously across M <= 8 sensors without retaining frame history."""
+        with self._lock:
+            if self.state in ("STOPPING", "PERSISTED", "ERROR"):
+                return None
+
+            t_val = float(timestamp_s)
+            if self.tracker is None:
+                self.state = "CALIBRATING"
+                try:
+                    self._init_tracker_and_analyzer(frame)
+                    self.state = "BUFFERING"
+                except Exception as exc:
+                    self.state = "ERROR"
+                    self.error_message = str(exc)
+                    raise
+            elif self._recalibrate_requested:
+                self._recalibrate_requested = False
+                try:
+                    self._init_tracker_and_analyzer(frame)
+                    self.rolling_buffer.clear()
+                    self.archive_buffer.clear()
+                    self.pending_traces.clear()
+                    self.state = "BUFFERING"
+                except Exception as exc:
+                    self.warnings.append(f"Recalibration failed: {exc}")
+
+            if self._last_timestamp_s is not None:
+                if t_val <= self._last_timestamp_s:
+                    return None
+                if self.config.timebase_source != "explicit_fps_override":
+                    expected_dt = 1.0 / max(self.config.expected_fps, 1.0)
+                    dt = t_val - self._last_timestamp_s
+                    if dt > 2.5 * expected_dt and len(self.rolling_buffer) >= 10:
+                        self._dropped_frames_estimate += max(1, int(round(dt / expected_dt)) - 1)
+                        self.rolling_buffer.clear()
+                        self.warnings.append(
+                            f"Severe timestamp gap ({dt:.3f}s > 2.5 * {expected_dt:.3f}s); reset rolling window."
+                        )
+                        self.state = "BUFFERING"
+
+            self._last_timestamp_s = t_val
+            assert self.tracker is not None
+            results = self.tracker.process_frame(frame, t_val)
+
+            raw_arr = np.asarray([(r[0], r[1]) for r in results], dtype=np.float32)
+            z_arr = np.asarray([r[2] for r in results], dtype=np.float32)
+            v_arr = np.asarray([r[3] for r in results], dtype=bool)
+            self.rolling_buffer.append_frame(t_val, raw_arr, z_arr, v_arr)
+            self.archive_buffer.append_frame(t_val, raw_arr, z_arr, v_arr)
+
+            channels: dict[str, list[Any]] = {}
+            for sp, (dx, dy, zncc, valid) in zip(self.tracker.sensors, results):
+                channels[sp.sensor_id] = [
+                    0.0 if not np.isfinite(dx) else float(dx),
+                    0.0 if not np.isfinite(dy) else float(dy),
+                    float(zncc),
+                    bool(valid),
+                ]
+            self.pending_traces.append({"t": t_val, "channels": channels})
+            return results
+
+    def ingest_jpeg(
+        self,
+        jpeg_bytes: bytes,
+        timestamp_s: float,
+        *,
+        recalibrate: bool = False,
+    ) -> list[tuple[float, float, float, bool]] | None:
+        """Decode a single WebSocket JPEG frame (mode A browser_webcam) and track without storing frame history."""
+        if not jpeg_bytes:
+            return None
+        buf = np.frombuffer(jpeg_bytes, dtype=np.uint8)
+        gray = cv2.imdecode(buf, cv2.IMREAD_GRAYSCALE)
+        if gray is None or gray.size == 0:
+            raise ValueError("Failed to decode JPEG webcam frame")
+        with self._lock:
+            if recalibrate:
+                self._recalibrate_requested = True
+            self._latest_preview_jpeg = jpeg_bytes
+            return self.ingest_frame(gray, timestamp_s)
+
+    def request_recalibration(self) -> None:
+        """Request reference T0 re-capture on the next frame."""
+        with self._lock:
+            self._recalibrate_requested = True
+
+    def set_ods_frequency(self, freq_hz: float | None) -> None:
+        """Dynamically pin or clear the live ODS frequency while streaming."""
+        with self._lock:
+            self.config = replace(self.config, pinned_ods_freq_hz=freq_hz)
+            if self.analyzer is not None:
+                self.analyzer.set_pinned_ods_frequency(freq_hz)
+
+    def mark_error(self, message: str) -> None:
+        """Record terminal stream/adapter error."""
+        with self._lock:
+            if self.state not in ("STOPPING", "PERSISTED"):
+                self.state = "ERROR"
+            self.error_message = str(message)
+
+    def get_latest_frame_jpeg(self) -> bytes | None:
+        """Return latest preview JPEG if available, falling back to reference T0 JPEG."""
+        with self._lock:
+            return self._latest_preview_jpeg or self._reference_frame_jpeg
+
+    def get_reference_frame_jpeg(self) -> bytes | None:
+        """Return compressed reference T0 frame JPEG bytes."""
+        with self._lock:
+            return self._reference_frame_jpeg
+
+    def drain_trace_batch(self) -> list[dict[str, Any]]:
+        """Drain bounded live trace points for WebSocket oscilloscope streaming."""
+        with self._lock:
+            batch = list(self.pending_traces)
+            self.pending_traces.clear()
+            return batch
+
+    def get_rolling_telemetry(self, force: bool = False) -> dict[str, Any]:
+        """Return throttled (or forced) JSON-safe MeshTelemetryPacket dictionary."""
+        with self._lock:
+            if self.analyzer is None:
+                return {
+                    "session_id": self.config.session_id,
+                    "state": self.state,
+                    "seq": 0,
+                    "timestamp_utc": datetime.datetime.now(datetime.timezone.utc).isoformat(),
+                    "buffer_filled": 0,
+                    "buffer_capacity": self.rolling_buffer.capacity,
+                    "required_warmup_samples": 64,
+                    "window_duration_s": 0.0,
+                    "valid_ratio": 0.0,
+                    "measured_fps": self.config.expected_fps,
+                    "dropped_frames": self._dropped_frames_estimate,
+                    "jitter_ratio": None,
+                    "timing_status": "BUFFERING",
+                    "timebase_source": self.config.timebase_source,
+                    "pinned_ods_freq_hz": self.config.pinned_ods_freq_hz,
+                    "active_ods_freq_hz": None,
+                    "ods_units": None,
+                    "validity": {
+                        "calibration_state": (
+                            "CALIBRATED_PLANAR"
+                            if self.config.calibration is not None and self.config.calibration.level == "PLANAR_CALIBRATED"
+                            else ("CALIBRATED_SCALAR_LEGACY" if self.config.calibration is not None and self.config.calibration.level == "SCALAR_LEGACY" else "PIXEL_ONLY")
+                        ),
+                        "validity_state": "DEGRADED",
+                        "uncertainty_state": "MODEL_ESTIMATED_UNVALIDATED",
+                        "frequency_envelope": {
+                            "f_min_hz": 0.5,
+                            "f_max_hz": 0.42 * float(self.config.expected_fps),
+                            "nyquist_hz": 0.5 * float(self.config.expected_fps),
+                            "limiting_factor": "NYQUIST_GUARD",
+                            "phase_f_max_hz": None,
+                            "exposure_attenuation_quantified": self.config.exposure_us is not None,
+                        },
+                        "permitted_analyses": ["PIXEL_SPECTRUM"],
+                        "reasons": [],
+                    },
+                    "sensors": [
+                        {
+                            "sensor_id": s.sensor_id,
+                            "label": s.label,
+                            "role": s.role,
+                            "dof_mode": s.dof_mode,
+                            "classification": None,
+                            "ref_center_px": list(s.ref_center_px),
+                            "bbox_xywh": list(s.bbox_xywh),
+                            "latest_disp_px": [0.0, 0.0],
+                            "latest_disp_mm": None,
+                            "rms_px": 0.0,
+                            "rms_mm": None,
+                            "dominant_freq_hz": None,
+                            "synchronous_1x_frequency_hz": None,
+                            "synchronous_1x_amplitude": None,
+                            "zncc": 0.0,
+                            "mean_valid_zncc": 0.0,
+                            "signal_quality": "BUFFERING",
+                            "valid_fraction": 0.0,
+                            "contaminated_anchor": False,
+                            "u_expanded_95_disp_mm": None,
+                        }
+                        for s in self.config.sensors
+                    ],
+                    "ego_motion_summary": {
+                        "tier_used": "NONE",
+                        "anchor_rms_px": 0.0,
+                        "loao_rmse_px": None,
+                        "contaminated_anchor_ids": [],
+                        "used_anchor_ids": [],
+                        "parallax_assessment": {"status": "OK_COPLANAR", "u_parallax_px": 0.0, "reasons": []},
+                    },
+                    "ods_live": None,
+                    "baseline_mac": None,
+                    "layer1_status": "INSUFFICIENT_MEASUREMENT_VALIDITY",
+                    "layer1_summary": None,
+                    "warnings": list(self.warnings),
+                    "error_message": self.error_message,
+                }
+
+            snap = self.rolling_buffer.snapshot()
+            packet: MeshTelemetryPacket = self.analyzer.analyze(
+                snap,
+                dropped_frames=self._dropped_frames_estimate,
+                extra_warnings=self.warnings,
+                error_message=self.error_message,
+                force=force,
+            )
+            if self.state not in ("ERROR", "STOPPING", "PERSISTED"):
+                self.state = packet.state
+            telemetry = packet.to_dict()
+            self._last_telemetry = telemetry
+            return telemetry
+
+    def capture_snapshot(
+        self,
+        storage: StorageManager | None = None,
+        *,
+        run_id: str | None = None,
+        persist_run: bool = True,
+    ) -> dict[str, Any]:
+        """Compute full V2 mesh analysis from current buffered window and optionally persist to SQLite + NPZ v2."""
+        with self._lock:
+            if self.analyzer is None or len(self.archive_buffer) == 0:
+                return {
+                    "session_id": self.config.session_id,
+                    "status": "NoData",
+                    "frames_analysed": 0,
+                    "run_id": None,
+                }
+
+            snap = self.archive_buffer.snapshot()
+            video_label = (
+                self.config.video_path
+                or f"stream://{self.config.source_type}/{self.config.session_id}"
+            )
+            mesh_res = self.analyzer.build_persistable_mesh_result(
+                snap,
+                video_label=video_label,
+            )
+            diag_v2 = run_two_layer_diagnostics(
+                mesh_res,
+                spatial_baseline=self.config.spatial_baseline,
+                nominal_rpm=self.config.nominal_rpm,
+                sensor_groups=self.config.sensor_groups,
+            )
+            diag_dict = diag_v2.to_dict()
+            telemetry = self.get_rolling_telemetry(force=True)
+
+            saved_run_id: str | None = None
+            stored_dict: dict[str, Any] | None = None
+            if persist_run and storage is not None:
+                asset_id = self.config.asset_id or "quick_bench"
+                if storage.get_asset(asset_id) is None:
+                    first_tgt = next(
+                        (s for s in self.config.sensors if s.role == "TARGET"),
+                        self.config.sensors[0],
+                    )
+                    first_anc = next(
+                        (s for s in self.config.sensors if s.role == "STATIC_ANCHOR"),
+                        first_tgt,
+                    )
+                    tx, ty, tw, th = first_tgt.bbox_xywh
+                    ax, ay, aw, ah = first_anc.bbox_xywh
+                    storage.create_asset(
+                        name="Quick Bench Asset" if asset_id == "quick_bench" else asset_id,
+                        target_roi=ROI(tx, ty, tw, th),
+                        anchor_roi=ROI(ax, ay, aw, ah),
+                        expected_fps=self.config.expected_fps,
+                        nominal_speed_rpm=self.config.nominal_rpm,
+                        description="Auto-generated asset for live V2 mesh monitoring runs.",
+                        asset_id=asset_id,
+                    )
+                arrays = mesh_arrays_from_result(mesh_res)
+                stored = storage.save_mesh_run(
+                    summary=mesh_res,
+                    arrays=arrays,
+                    asset_id=asset_id,
+                    calibration_id=self.config.calibration_id,
+                    spatial_baseline_id=self.config.spatial_baseline_id,
+                    diagnostics_v2=diag_dict,
+                    run_id=run_id,
+                )
+                saved_run_id = stored.run_id
+                stored_dict = stored.to_dict()
+
+            return {
+                "session_id": self.config.session_id,
+                "run_id": saved_run_id,
+                "frames_analysed": int(mesh_res["frames_analysed"]),
+                "telemetry": telemetry,
+                "mesh_run": stored_dict,
+                "diagnostics_v2": diag_dict,
+                "measurement_validity": mesh_res["measurement_validity"],
+                "ods_results": mesh_res["ods_results"],
+                "sensors": mesh_res["sensors"],
+            }
+
+    def stop_and_persist(
+        self,
+        storage: StorageManager | None = None,
+        *,
+        persist_run: bool = True,
+    ) -> dict[str, Any]:
+        """Finalize V2 live mesh session and optionally persist final mesh run."""
+        with self._lock:
+            self.state = "STOPPING"
+            if self.analyzer is None or len(self.archive_buffer) == 0:
+                self.state = "PERSISTED" if persist_run else "STOPPED"
+                return {
+                    "session_id": self.config.session_id,
+                    "session_mode": "live_mesh_v2",
+                    "status": "NoData",
+                    "frames_analysed": 0,
+                    "run_id": None,
+                }
+            res = self.capture_snapshot(storage, persist_run=persist_run)
+            self.state = "PERSISTED" if persist_run else "STOPPED"
+            res["session_mode"] = "live_mesh_v2"
+            res["state"] = self.state
+            return res

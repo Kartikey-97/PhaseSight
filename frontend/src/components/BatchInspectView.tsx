@@ -24,6 +24,7 @@ import { SpectrumPlot } from "./SpectrumPlot";
 import { OrbitPlot } from "./OrbitPlot";
 import { MotionMagnifierCard } from "./MotionMagnifierCard";
 import { DiagnosticPanel, type ReferenceRunOption } from "./DiagnosticPanel";
+import { V2MeshInspectWorkspace } from "./V2MeshInspectWorkspace";
 import {
   Upload,
   Play,
@@ -43,6 +44,7 @@ interface BatchInspectViewProps {
   activeAsset: Asset | null;
   onSelectActiveAsset?: (asset: Asset | null) => void;
   onRefreshAssets?: () => Promise<void> | void;
+  onModeChange?: (mode: "v1_single" | "v2_mesh") => void;
 }
 
 export const BatchInspectView: React.FC<BatchInspectViewProps> = ({
@@ -50,6 +52,7 @@ export const BatchInspectView: React.FC<BatchInspectViewProps> = ({
   activeAsset,
   onSelectActiveAsset,
   onRefreshAssets,
+  onModeChange,
 }) => {
   const [presets, setPresets] = useState<Preset[]>([]);
   const [selectedPresetId, setSelectedPresetId] = useState<string>("portable_baseline");
@@ -82,6 +85,7 @@ export const BatchInspectView: React.FC<BatchInspectViewProps> = ({
   const [activeDemoId, setActiveDemoId] = useState<DemoPresetId | null>(null);
   const [magnifierOrder, setMagnifierOrder] = useState<number>(2);
   const [magnifierAutoKey, setMagnifierAutoKey] = useState<string | null>(null);
+  const [inspectionMode, setInspectionMode] = useState<"v1_single" | "v2_mesh">("v1_single");
 
   // Sync activeAsset and persisted scale calibration
   useEffect(() => {
@@ -256,6 +260,14 @@ export const BatchInspectView: React.FC<BatchInspectViewProps> = ({
       }
     }
   };
+
+  const handleClearUpload = useCallback(() => {
+    const fallbackPreset =
+      selectedPresetId || presets[0]?.preset_id || "portable_baseline";
+    setUploadedFile(null);
+    setSelectedPresetId(fallbackPreset);
+    loadPreview(fallbackPreset);
+  }, [selectedPresetId, presets, loadPreview]);
 
   const handleAnalyze = async () => {
     try {
@@ -492,8 +504,73 @@ export const BatchInspectView: React.FC<BatchInspectViewProps> = ({
 
   return (
     <div className="flex flex-col gap-5">
-      {/* Error banner */}
-      {errorMessage && (
+      {/* Mode Switcher: V1 Single-ROI (Default) vs V2 Virtual Sensor Mesh */}
+      <div
+        data-testid="inspection-mode-switch"
+        className="flex flex-wrap items-center justify-between gap-3 p-2.5 bg-[#111317] border border-white/[0.08] rounded-xl text-xs"
+      >
+        <div className="flex items-center gap-1.5">
+          <button
+            type="button"
+            data-testid="mode-btn-v1"
+            onClick={() => {
+              setInspectionMode("v1_single");
+              onModeChange?.("v1_single");
+            }}
+            className={`px-3 py-1.5 rounded-lg font-semibold transition cursor-pointer ${
+              inspectionMode === "v1_single"
+                ? "bg-sky-500 text-slate-950"
+                : "text-zinc-300 hover:bg-white/[0.06]"
+            }`}
+          >
+            Single ROI (V1)
+          </button>
+          <button
+            type="button"
+            data-testid="mode-btn-v2"
+            onClick={() => {
+              setInspectionMode("v2_mesh");
+              onModeChange?.("v2_mesh");
+            }}
+            className={`px-3 py-1.5 rounded-lg font-semibold transition cursor-pointer ${
+              inspectionMode === "v2_mesh"
+                ? "bg-sky-500 text-slate-950"
+                : "text-zinc-300 hover:bg-white/[0.06]"
+            }`}
+          >
+            Virtual Sensor Mesh (V2)
+          </button>
+        </div>
+        <span className="text-[11px] text-zinc-400 px-1">
+          {inspectionMode === "v2_mesh"
+            ? "Multi-point IC-GN DIC · Planar Homography · Hermitian CSD / ODS · Two-Layer Physics & Gated ML"
+            : "Single Target + Anchor phase correlation · Welch PSD · Baseline & Ensemble screening"}
+        </span>
+      </div>
+
+      {inspectionMode === "v2_mesh" ? (
+        <V2MeshInspectWorkspace
+          assets={assets}
+          selectedAssetId={selectedAssetId}
+          onSelectAssetId={setSelectedAssetId}
+          onRefreshAssets={onRefreshAssets}
+          presets={presets}
+          selectedPresetId={selectedPresetId}
+          onSelectPresetId={setSelectedPresetId}
+          uploadedFile={uploadedFile}
+          isUploading={isUploading}
+          onFileUpload={handleFileUpload}
+          onClearUpload={handleClearUpload}
+          previewData={previewData}
+          fpsOverride={fpsOverride}
+          onFpsOverrideChange={setFpsOverride}
+          nperseg={nperseg}
+          onNpersegChange={setNperseg}
+        />
+      ) : (
+        <>
+          {/* Error banner */}
+          {errorMessage && (
         <div className="flex items-center justify-between p-3.5 bg-rose-500/10 border border-rose-500/20 rounded-xl text-rose-300 text-xs">
           <div className="flex items-center gap-2">
             <AlertTriangle className="w-4 h-4 shrink-0" />
@@ -680,10 +757,7 @@ export const BatchInspectView: React.FC<BatchInspectViewProps> = ({
               {uploadedFile && (
                 <button
                   type="button"
-                  onClick={() => {
-                    setUploadedFile(null);
-                    loadPreview(selectedPresetId);
-                  }}
+                  onClick={handleClearUpload}
                   className="px-2.5 py-2 bg-white/[0.04] hover:bg-white/[0.08] border border-white/[0.1] rounded-lg text-zinc-300 cursor-pointer"
                 >
                   Clear
@@ -1046,6 +1120,8 @@ export const BatchInspectView: React.FC<BatchInspectViewProps> = ({
       </div>
 
       {!activeDemoId && resultsSection}
+        </>
+      )}
     </div>
   );
 };

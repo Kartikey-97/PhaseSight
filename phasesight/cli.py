@@ -15,17 +15,20 @@ os.environ.setdefault("MPLCONFIGDIR", tempfile.gettempdir())
 
 from .analysis import analyse_displacement, compare_inspection_summaries
 from .baseline import (
+    SpatialBaseline,
     build_baseline,
     deserialize_baseline,
     evaluate_run_against_baseline,
     serialize_baseline,
 )
 from .capture import calculate_timestamp_stability, capture_live_clip
+from .diagnostics import run_two_layer_diagnostics
 from .ml import build_run_order_band_summary, diagnose_spectrum_pair
-from .storage import StorageManager
+from .storage import StorageManager, mesh_arrays_from_result
 from .synthetic import SyntheticConfig, make_scene, write_video
 from .validation import run_full_validation_matrix, run_validation_suite
-from .video import analyse_video, parse_roi
+from .video import analyse_video, analyse_video_mesh, parse_roi
+from .virtual_sensors.models import CameraCalibration, VirtualSensorSpec
 
 
 def _build_parser() -> argparse.ArgumentParser:
@@ -172,6 +175,74 @@ def _build_parser() -> argparse.ArgumentParser:
     cap_parser.add_argument("--out", type=Path, default=None, help="Output MP4 file path")
     cap_parser.add_argument("--json", type=Path, default=None, help="Output JSON path for stability report")
     cap_parser.add_argument("--warmup", type=int, default=2, help="Warmup frames to flush buffer")
+
+    inspect_mesh = sub.add_parser(
+        "inspect-mesh",
+        help="Analyze a video using a V2 sparse multi-point VirtualSensorSpec mesh",
+    )
+    inspect_mesh.add_argument("video", type=Path, help="Path to video file")
+    inspect_mesh.add_argument(
+        "--mesh-config",
+        type=Path,
+        required=True,
+        help="Path to JSON file containing VirtualSensorSpec list or {sensors, sensor_groups}",
+    )
+    inspect_mesh.add_argument(
+        "--calibration",
+        type=Path,
+        default=None,
+        help="Optional CameraCalibration JSON file",
+    )
+    inspect_mesh.add_argument(
+        "--spatial-baseline",
+        type=Path,
+        default=None,
+        help="Optional SpatialBaseline JSON file",
+    )
+    inspect_mesh.add_argument(
+        "--baseline-json",
+        type=Path,
+        default=None,
+        help="Optional baseline spectrum / OrderBandSummary JSON for Layer 2 delta screening",
+    )
+    inspect_mesh.add_argument("--fps", type=float, default=None, help="Override video FPS metadata")
+    inspect_mesh.add_argument(
+        "--shutter-mode",
+        choices=["GLOBAL", "ROLLING", "UNKNOWN"],
+        default="UNKNOWN",
+    )
+    inspect_mesh.add_argument("--exposure-us", type=float, default=None)
+    inspect_mesh.add_argument("--row-readout-us", type=float, default=None)
+    inspect_mesh.add_argument(
+        "--ods-freq",
+        type=float,
+        nargs="*",
+        default=None,
+        help="Target frequency(s) in Hz for ODS extraction",
+    )
+    inspect_mesh.add_argument(
+        "--nominal-rpm",
+        "--rpm",
+        dest="nominal_rpm",
+        type=float,
+        default=None,
+        help="Optional nominal shaft speed (RPM)",
+    )
+    inspect_mesh.add_argument("--nperseg", type=int, default=256)
+    inspect_mesh.add_argument("--min-zncc", type=float, default=0.75)
+    inspect_mesh.add_argument(
+        "--out",
+        type=Path,
+        default=None,
+        help="Optional output JSON report path or artifact directory",
+    )
+    inspect_mesh.add_argument(
+        "--export-bundle",
+        type=Path,
+        default=None,
+        help="Optional path to write standalone V2 audit ZIP (manifest.json + displacements.csv)",
+    )
+    inspect_mesh.add_argument("--storage-root", type=Path, default=None)
 
     return parser
 
@@ -947,6 +1018,121 @@ def main() -> None:
             args.json.parent.mkdir(parents=True, exist_ok=True)
             args.json.write_text(json.dumps(rep.to_dict(), indent=2), encoding="utf-8")
             print(f"Saved stability report to: {args.json}")
+        return
+
+    if args.command == "inspect-mesh":
+        raw_cfg = json.loads(args.mesh_config.read_text(encoding="utf-8"))
+        if isinstance(raw_cfg, list):
+            sensor_dicts = raw_cfg
+            sensor_groups = None
+        elif isinstance(raw_cfg, dict) and isinstance(raw_cfg.get("sensors"), list):
+            sensor_dicts = raw_cfg["sensors"]
+            sensor_groups = raw_cfg.get("sensor_groups")
+        else:
+            raise ValueError("--mesh-config JSON must be a list of VirtualSensorSpec dicts or {'sensors': [...]}")
+
+        sensors = [VirtualSensorSpec.from_dict(item) for item in sensor_dicts]
+        cal = (
+            CameraCalibration.from_dict(json.loads(args.calibration.read_text(encoding="utf-8")))
+            if args.calibration is not None
+            else None
+        )
+        spatial_base = (
+            SpatialBaseline.from_dict(json.loads(args.spatial_baseline.read_text(encoding="utf-8")))
+            if args.spatial_baseline is not None
+            else None
+        )
+
+        is_json_out = args.out is not None and args.out.suffix.lower() == ".json"
+        out_dir = None if (args.out is None or is_json_out) else args.out
+        ods_freqs = list(args.ods_freq) if args.ods_freq else None
+
+        mesh_res = analyse_video_mesh(
+            args.video,
+            sensors,
+            output_dir=out_dir,
+            fps_override=args.fps,
+            nperseg=args.nperseg,
+            min_zncc=args.min_zncc,
+            shutter_mode=args.shutter_mode,
+            exposure_us=args.exposure_us,
+            row_readout_us=args.row_readout_us,
+            calibration=cal,
+            ods_frequencies_hz=ods_freqs,
+            nominal_rpm=args.nominal_rpm,
+        )
+
+        base_fx = base_px = base_sum = None
+        if args.baseline_json is not None:
+            ref_data = _load_baseline_reference_from_json(
+                args.baseline_json,
+                min_frequency_hz=0.5,
+                max_frequency_hz=None,
+                nperseg=args.nperseg,
+            )
+            base_fx = ref_data["freqs_x"]
+            base_px = ref_data["psd_x"]
+            base_sum = ref_data["summary_x"]
+
+        diag_v2 = run_two_layer_diagnostics(
+            mesh_res,
+            spatial_baseline=spatial_base,
+            nominal_rpm=args.nominal_rpm,
+            baseline_summary=base_sum,
+            baseline_freqs=base_fx,
+            baseline_psd=base_px,
+            sensor_groups=sensor_groups,
+        )
+
+        non_json_keys = {"timeseries", "ego_compensated_px", "disp_mm", "csd"}
+        json_payload: dict[str, Any] = {
+            k: v for k, v in mesh_res.items() if k not in non_json_keys
+        }
+        json_payload["diagnostics_v2"] = diag_v2.to_dict()
+
+        if is_json_out and args.out is not None:
+            args.out.parent.mkdir(parents=True, exist_ok=True)
+            args.out.write_text(json.dumps(json_payload, indent=2), encoding="utf-8")
+        elif out_dir is not None and mesh_res.get("summary_json_path"):
+            Path(mesh_res["summary_json_path"]).write_text(
+                json.dumps(json_payload, indent=2), encoding="utf-8"
+            )
+
+        if args.export_bundle is not None:
+            sm_bundle = (
+                StorageManager(storage_root=args.storage_root)
+                if args.storage_root is not None
+                else StorageManager(db_path=":memory:")
+            )
+            try:
+                arrays = mesh_arrays_from_result(mesh_res)
+                saved = sm_bundle.save_mesh_run(
+                    summary=json_payload,
+                    arrays=arrays,
+                    diagnostics_v2=diag_v2.to_dict(),
+                )
+                sm_bundle.export_mesh_audit_bundle(saved.run_id, args.export_bundle)
+            finally:
+                sm_bundle.close()
+
+        val = json_payload.get("measurement_validity") or {}
+        print("\n================ PHASESIGHT V2 MESH INSPECTION ================")
+        print(f"Video:           {json_payload.get('video')}")
+        print(
+            f"Frames / FPS:    {json_payload.get('frames_analysed')} @ {float(json_payload.get('fps_used', 0.0)):.2f} Hz"
+        )
+        print(
+            f"Validity:        {val.get('validity_state')} "
+            f"(Cal={val.get('calibration_state')}, Unc={val.get('uncertainty_state')})"
+        )
+        print(f"Layer 1 Physics: {diag_v2.layer1_physics.status} ({len(diag_v2.layer1_physics.hypotheses)} hypotheses)")
+        if diag_v2.layer2_ml is not None:
+            print(f"Layer 2 ML:      {diag_v2.layer2_ml.get('status')}")
+        if is_json_out and args.out is not None:
+            print(f"Saved V2 JSON:   {args.out}")
+        if args.export_bundle is not None:
+            print(f"Saved Audit ZIP: {args.export_bundle}")
+        print("===============================================================\n")
         return
 
 

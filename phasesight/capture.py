@@ -10,15 +10,21 @@ from __future__ import annotations
 
 from dataclasses import asdict, dataclass, field
 import datetime
+import math
 import os
 from pathlib import Path
 import time
-from typing import Any, Callable
+from typing import Any, Callable, Literal
 
 import cv2
 import numpy as np
 
+from phasesight.metrology.validity import FrequencyEnvelope
 from phasesight.synthetic import SyntheticConfig, make_scene
+from phasesight.virtual_sensors.models import (
+    AcquisitionMetadata,
+    _require_finite_float,
+)
 
 VALID_STABILITY_STATUSES = ("STABLE", "WARNING_JITTER", "REJECTED_UNSTABLE", "ASSUMED_UNIFORM")
 
@@ -232,6 +238,133 @@ def calculate_timestamp_stability(
 
 # Alias per plan specification
 evaluate_timing_stability = calculate_timestamp_stability
+
+
+def acquisition_metadata_from_stability(
+    report: CaptureStabilityReport,
+    *,
+    camera_id: str = "default_camera",
+    width: int = 640,
+    height: int = 360,
+    shutter_mode: Literal["GLOBAL", "ROLLING", "UNKNOWN"] = "UNKNOWN",
+    exposure_us: float | None = None,
+    row_readout_us: float | None = None,
+    prefer_robust_jitter: bool = True,
+) -> AcquisitionMetadata:
+    """Bridge an existing CaptureStabilityReport to a V2 AcquisitionMetadata contract."""
+    if not isinstance(report, CaptureStabilityReport):
+        raise ValueError("report must be a CaptureStabilityReport instance")
+
+    nominal_fps = (
+        float(report.nominal_fps)
+        if math.isfinite(report.nominal_fps) and report.nominal_fps > 0.0
+        else float(report.measured_fps)
+    )
+    measured_fps = (
+        float(report.measured_fps)
+        if math.isfinite(report.measured_fps) and report.measured_fps > 0.0
+        else nominal_fps
+    )
+
+    primary_jit = report.robust_jitter_ratio if prefer_robust_jitter else report.jitter_ratio
+    fallback_jit = report.jitter_ratio if prefer_robust_jitter else report.robust_jitter_ratio
+    if math.isfinite(primary_jit) and primary_jit >= 0.0:
+        jitter_ratio = float(primary_jit)
+    elif math.isfinite(fallback_jit) and fallback_jit >= 0.0:
+        jitter_ratio = float(fallback_jit)
+    else:
+        jitter_ratio = 0.0
+
+    dropped = max(0, int(report.dropped_frames_count or 0))
+    denom = max(1, int(report.total_frames) + dropped)
+    dropped_fraction = min(1.0, float(dropped) / float(denom))
+
+    return AcquisitionMetadata(
+        camera_id=camera_id,
+        width=width,
+        height=height,
+        nominal_fps=nominal_fps,
+        measured_fps=measured_fps,
+        timestamp_jitter_ratio=jitter_ratio,
+        dropped_frame_fraction=dropped_fraction,
+        shutter_mode=shutter_mode,
+        exposure_us=exposure_us,
+        row_readout_us=row_readout_us,
+    )
+
+
+def compute_frequency_envelope(
+    meta: AcquisitionMetadata,
+    window_duration_s: float,
+    max_vertical_sensor_span_px: float = 0.0,
+    phase_tol_deg: float = 5.0,
+    nyquist_guard: float = 0.42,
+) -> FrequencyEnvelope:
+    """Compute dynamic per-acquisition usable bandwidth and cross-channel phase bounds."""
+    if not isinstance(meta, AcquisitionMetadata):
+        raise ValueError("meta must be an AcquisitionMetadata instance")
+
+    win_dur = _require_finite_float(
+        window_duration_s, "window_duration_s", min_value=0.0, strictly_greater=True
+    )
+    span_px = _require_finite_float(
+        max_vertical_sensor_span_px, "max_vertical_sensor_span_px", min_value=0.0
+    )
+    tol_deg = _require_finite_float(
+        phase_tol_deg, "phase_tol_deg", min_value=0.0, strictly_greater=True
+    )
+    guard = _require_finite_float(
+        nyquist_guard,
+        "nyquist_guard",
+        min_value=0.0,
+        strictly_greater=True,
+        max_value=0.5,
+    )
+
+    nyquist_hz = 0.5 * meta.measured_fps
+    f_nyq_guard = guard * meta.measured_fps
+
+    if meta.exposure_us is not None:
+        f_exp = 0.443 / (meta.exposure_us * 1e-6)
+        exposure_quantified = True
+    else:
+        f_exp = math.inf
+        exposure_quantified = False
+
+    f_max_hz = min(f_nyq_guard, f_exp)
+    limiting_factor: Literal[
+        "NYQUIST_GUARD", "EXPOSURE_SINC", "JITTER", "ROLLING_SHUTTER_PHASE"
+    ] = "EXPOSURE_SINC" if f_exp < f_nyq_guard else "NYQUIST_GUARD"
+    f_min_hz = 3.0 / win_dur
+
+    phase_f_max_hz: float | None = f_max_hz
+    if meta.shutter_mode == "ROLLING" and span_px > 0.0:
+        if meta.row_readout_us is not None:
+            f_rs = math.radians(tol_deg) / (
+                2.0 * math.pi * span_px * (meta.row_readout_us * 1e-6)
+            )
+            phase_f_max_hz = min(f_max_hz, f_rs)
+        else:
+            phase_f_max_hz = None
+    elif meta.shutter_mode == "UNKNOWN" and span_px > 0.0:
+        phase_f_max_hz = None
+
+    # Non-uniform timing (>5% jitter or >2% drops) degrades phase validity;
+    # severe jitter (>=15%, matching calculate_timestamp_stability / analyse_displacement)
+    # invalidates uniform-grid FFT resampling.
+    if meta.timestamp_jitter_ratio > 0.05 or meta.dropped_frame_fraction > 0.02:
+        phase_f_max_hz = None
+        if meta.timestamp_jitter_ratio >= 0.15:
+            limiting_factor = "JITTER"
+
+    return FrequencyEnvelope(
+        f_min_hz=f_min_hz,
+        f_max_hz=f_max_hz,
+        nyquist_hz=nyquist_hz,
+        limiting_factor=limiting_factor,
+        phase_f_max_hz=phase_f_max_hz,
+        exposure_attenuation_quantified=exposure_quantified,
+    )
 
 
 class MockVideoCapture:

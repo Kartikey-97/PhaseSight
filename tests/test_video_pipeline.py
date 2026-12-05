@@ -499,3 +499,85 @@ def test_cli_inspect_ai_mechanism_screening_with_baseline_video_and_json(tmp_pat
     assert rep_ref["diagnostic"]["model_evidence"]["candidate_mechanisms"][0]["mechanism"] == "misalignment"
 
 
+def test_cli_inspect_mesh_smoke(tmp_path: Path):
+    """Verify headless `phasesight inspect-mesh` writes V2 JSON report and audit ZIP cleanly."""
+    import json
+    import os
+    import subprocess
+    import sys
+    import zipfile
+    import numpy as np
+    from phasesight.calibration import fit_planar_homography
+    from phasesight.synthetic import generate_multipoint_ods_video
+
+    mp4_path = tmp_path / "cli_mesh.mp4"
+    scene = generate_multipoint_ods_video(
+        mode_weights=(1.0, 0.3, -0.3, -1.0),
+        fps=60.0,
+        duration_s=2.5,
+        frequency_hz=8.5,
+        base_amplitude_px=0.5,
+        include_static_anchor=True,
+        output_path=mp4_path,
+    )
+    cal = fit_planar_homography(
+        np.array([[40.0, 40.0], [600.0, 40.0], [600.0, 320.0], [40.0, 320.0]]),
+        np.array([[10.0, 10.0], [150.0, 10.0], [150.0, 80.0], [10.0, 80.0]]),
+        calibration_id="cal_cli_mesh",
+    )
+    mesh_cfg_path = tmp_path / "mesh_config.json"
+    mesh_cfg_path.write_text(
+        json.dumps([sp.to_dict() for sp in scene.sensors], indent=2), encoding="utf-8"
+    )
+    cal_path = tmp_path / "cal.json"
+    cal_path.write_text(json.dumps(cal.to_dict(), indent=2), encoding="utf-8")
+    out_json = tmp_path / "mesh_report.json"
+    bundle_zip = tmp_path / "cli_bundle.zip"
+
+    env = dict(os.environ)
+    env["MPLCONFIGDIR"] = str(tmp_path)
+    proc = subprocess.run(
+        [
+            sys.executable,
+            "-m",
+            "phasesight.cli",
+            "inspect-mesh",
+            str(mp4_path),
+            "--mesh-config",
+            str(mesh_cfg_path),
+            "--calibration",
+            str(cal_path),
+            "--fps",
+            "60",
+            "--nperseg",
+            "32",
+            "--shutter-mode",
+            "GLOBAL",
+            "--exposure-us",
+            "500",
+            "--ods-freq",
+            "8.5",
+            "--nominal-rpm",
+            "510",
+            "--out",
+            str(out_json),
+            "--export-bundle",
+            str(bundle_zip),
+        ],
+        capture_output=True,
+        text=True,
+        check=True,
+        env=env,
+    )
+    assert "PHASESIGHT V2 MESH INSPECTION" in proc.stdout
+    assert out_json.is_file()
+    assert bundle_zip.is_file()
+
+    payload = json.loads(out_json.read_text(encoding="utf-8"))
+    assert payload["measurement_validity"]["validity_state"] == "VALID"
+    assert len(payload["ods_results"]) == 1
+    assert "layer1_physics" in payload["diagnostics_v2"]
+    with zipfile.ZipFile(bundle_zip, "r") as zf:
+        assert {"manifest.json", "displacements.csv"}.issubset(set(zf.namelist()))
+
+

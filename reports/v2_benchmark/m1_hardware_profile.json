@@ -1,0 +1,221 @@
+{
+  "generated_at": "2026-12-05T04:53:20.144692+00:00",
+  "platform": "macOS-26.7.1-arm64-arm-64bit-Mach-O",
+  "machine": "arm64",
+  "python_version": "3.13.15",
+  "timed_frames": 120,
+  "memory_only": [
+    {
+      "mode": "memory_only",
+      "m_sensors": 4,
+      "subset_size": 31,
+      "fps": 775.04,
+      "mean_ms": 1.29,
+      "p95_ms": 1.334,
+      "p99_ms": 1.407,
+      "peak_rss_mb": 118.05
+    },
+    {
+      "mode": "memory_only",
+      "m_sensors": 8,
+      "subset_size": 31,
+      "fps": 383.49,
+      "mean_ms": 2.608,
+      "p95_ms": 2.722,
+      "p99_ms": 2.83,
+      "peak_rss_mb": 118.33
+    },
+    {
+      "mode": "memory_only",
+      "m_sensors": 16,
+      "subset_size": 31,
+      "fps": 191.01,
+      "mean_ms": 5.235,
+      "p95_ms": 5.362,
+      "p99_ms": 5.459,
+      "peak_rss_mb": 118.73
+    },
+    {
+      "mode": "memory_only",
+      "m_sensors": 32,
+      "subset_size": 31,
+      "fps": 95.22,
+      "mean_ms": 10.502,
+      "p95_ms": 10.677,
+      "p99_ms": 10.759,
+      "peak_rss_mb": 119.03
+    },
+    {
+      "mode": "memory_only",
+      "m_sensors": 64,
+      "subset_size": 31,
+      "fps": 47.27,
+      "mean_ms": 21.154,
+      "p95_ms": 21.441,
+      "p99_ms": 21.505,
+      "peak_rss_mb": 120.56
+    },
+    {
+      "mode": "memory_only",
+      "m_sensors": 4,
+      "subset_size": 45,
+      "fps": 633.04,
+      "mean_ms": 1.58,
+      "p95_ms": 1.654,
+      "p99_ms": 1.682,
+      "peak_rss_mb": 118.17
+    },
+    {
+      "mode": "memory_only",
+      "m_sensors": 8,
+      "subset_size": 45,
+      "fps": 313.83,
+      "mean_ms": 3.186,
+      "p95_ms": 3.319,
+      "p99_ms": 3.522,
+      "peak_rss_mb": 118.56
+    },
+    {
+      "mode": "memory_only",
+      "m_sensors": 16,
+      "subset_size": 45,
+      "fps": 157.06,
+      "mean_ms": 6.367,
+      "p95_ms": 6.556,
+      "p99_ms": 6.623,
+      "peak_rss_mb": 118.98
+    },
+    {
+      "mode": "memory_only",
+      "m_sensors": 32,
+      "subset_size": 45,
+      "fps": 70.37,
+      "mean_ms": 14.211,
+      "p95_ms": 19.544,
+      "p99_ms": 36.779,
+      "peak_rss_mb": 120.53
+    },
+    {
+      "mode": "memory_only",
+      "m_sensors": 64,
+      "subset_size": 45,
+      "fps": 38.9,
+      "mean_ms": 25.71,
+      "p95_ms": 26.536,
+      "p99_ms": 27.838,
+      "peak_rss_mb": 122.89
+    }
+  ],
+  "video_decode_1080p": [
+    {
+      "mode": "video_decode_1080p",
+      "m_sensors": 4,
+      "subset_size": 31,
+      "frames_timed": 120,
+      "fps": 228.95,
+      "mean_ms": 4.368,
+      "p95_ms": 5.422,
+      "p99_ms": 5.516,
+      "peak_rss_mb": 173.8
+    },
+    {
+      "mode": "video_decode_1080p",
+      "m_sensors": 8,
+      "subset_size": 31,
+      "frames_timed": 120,
+      "fps": 168.37,
+      "mean_ms": 5.939,
+      "p95_ms": 6.564,
+      "p99_ms": 6.676,
+      "peak_rss_mb": 175.3
+    },
+    {
+      "mode": "video_decode_1080p",
+      "m_sensors": 16,
+      "subset_size": 31,
+      "frames_timed": 120,
+      "fps": 106.96,
+      "mean_ms": 9.349,
+      "p95_ms": 9.57,
+      "p99_ms": 9.711,
+      "peak_rss_mb": 172.34
+    },
+    {
+      "mode": "video_decode_1080p",
+      "m_sensors": 32,
+      "subset_size": 31,
+      "frames_timed": 120,
+      "fps": 57.53,
+      "mean_ms": 17.381,
+      "p95_ms": 17.736,
+      "p99_ms": 17.853,
+      "peak_rss_mb": 173.08
+    },
+    {
+      "mode": "video_decode_1080p",
+      "m_sensors": 64,
+      "subset_size": 31,
+      "frames_timed": 120,
+      "fps": 29.62,
+      "mean_ms": 33.756,
+      "p95_ms": 38.056,
+      "p99_ms": 44.661,
+      "peak_rss_mb": 174.92
+    },
+    {
+      "mode": "video_decode_1080p",
+      "m_sensors": 4,
+      "subset_size": 45,
+      "frames_timed": 120,
+      "fps": 241.9,
+      "mean_ms": 4.134,
+      "p95_ms": 4.416,
+      "p99_ms": 4.551,
+      "peak_rss_mb": 172.53
+    },
+    {
+      "mode": "video_decode_1080p",
+      "m_sensors": 8,
+      "subset_size": 45,
+      "frames_timed": 120,
+      "fps": 153.87,
+      "mean_ms": 6.499,
+      "p95_ms": 6.806,
+      "p99_ms": 6.957,
+      "peak_rss_mb": 174.7
+    },
+    {
+      "mode": "video_decode_1080p",
+      "m_sensors": 16,
+      "subset_size": 45,
+      "frames_timed": 120,
+      "fps": 92.22,
+      "mean_ms": 10.844,
+      "p95_ms": 11.125,
+      "p99_ms": 11.215,
+      "peak_rss_mb": 173.92
+    },
+    {
+      "mode": "video_decode_1080p",
+      "m_sensors": 32,
+      "subset_size": 45,
+      "frames_timed": 120,
+      "fps": 50.39,
+      "mean_ms": 19.844,
+      "p95_ms": 20.158,
+      "p99_ms": 20.343,
+      "peak_rss_mb": 178.06
+    },
+    {
+      "mode": "video_decode_1080p",
+      "m_sensors": 64,
+      "subset_size": 45,
+      "frames_timed": 120,
+      "fps": 26.5,
+      "mean_ms": 37.739,
+      "p95_ms": 38.319,
+      "p99_ms": 38.455,
+      "peak_rss_mb": 180.08
+    }
+  ]
+}

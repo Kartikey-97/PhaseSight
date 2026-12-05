@@ -348,3 +348,103 @@ class RtspStreamAdapter:
                     cap.release()
                 except Exception:
                     pass
+
+
+class LocalCameraAdapter:
+    """Streams live frames from a local OpenCV camera device into MonitoringSession / MeshMonitoringSession."""
+
+    def __init__(
+        self,
+        session: Any,
+        *,
+        device_index: int = 0,
+        expected_fps: float = 30.0,
+        width: int | None = None,
+        height: int | None = None,
+        capture_factory: Callable[[int], Any] | None = None,
+    ) -> None:
+        self.session = session
+        self.device_index = int(device_index)
+        self.expected_fps = max(1.0, float(expected_fps))
+        self.width = int(width) if width is not None else None
+        self.height = int(height) if height is not None else None
+        self._capture_factory = capture_factory
+
+        self._thread: threading.Thread | None = None
+        self._stop_event = threading.Event()
+        self._lock = threading.Lock()
+        self._latest_frame: np.ndarray | None = None
+        self._frames_ingested: int = 0
+
+    @property
+    def is_running(self) -> bool:
+        return self._thread is not None and self._thread.is_alive()
+
+    def start(self) -> None:
+        """Start local OpenCV camera capture loop in a background daemon thread."""
+        if self.is_running:
+            return
+        self._stop_event.clear()
+        self._thread = threading.Thread(
+            target=self._run_loop, name="LocalCameraAdapter", daemon=True
+        )
+        self._thread.start()
+
+    def stop(self, timeout: float = 2.0) -> None:
+        """Signal local camera capture thread to stop and wait."""
+        self._stop_event.set()
+        if self._thread is not None:
+            self._thread.join(timeout=timeout)
+            self._thread = None
+
+    def get_latest_frame_jpeg(self, quality: int = 75) -> bytes | None:
+        """Encode the most recent camera frame as JPEG bytes for live preview."""
+        with self._lock:
+            if self._latest_frame is None:
+                return None
+            frame = self._latest_frame.copy()
+
+        ok, buf = cv2.imencode(
+            ".jpg", frame, [int(cv2.IMWRITE_JPEG_QUALITY), int(quality)]
+        )
+        return buf.tobytes() if ret_ok(ok) else None
+
+    def _run_loop(self) -> None:
+        cap = (
+            self._capture_factory(self.device_index)
+            if self._capture_factory is not None
+            else cv2.VideoCapture(self.device_index)
+        )
+        try:
+            if cap is None or not cap.isOpened():
+                self.session.mark_error(f"Unable to open local webcam device {self.device_index}.")
+                return
+            if self.width is not None:
+                cap.set(cv2.CAP_PROP_FRAME_WIDTH, self.width)
+            if self.height is not None:
+                cap.set(cv2.CAP_PROP_FRAME_HEIGHT, self.height)
+            cap.set(cv2.CAP_PROP_FPS, self.expected_fps)
+
+            while not self._stop_event.is_set():
+                ret, frame = cap.read()
+                if not ret or frame is None or getattr(frame, "size", 0) == 0:
+                    if self._stop_event.wait(timeout=0.02):
+                        break
+                    continue
+                t_now = time.perf_counter()
+                with self._lock:
+                    self._latest_frame = frame
+                    self._frames_ingested += 1
+                self.session.ingest_frame(frame, t_now)
+        except Exception as exc:
+            self.session.mark_error(f"Local webcam error: {exc}")
+        finally:
+            if cap is not None:
+                try:
+                    cap.release()
+                except Exception:
+                    pass
+
+
+def ret_ok(ok: bool) -> bool:
+    return bool(ok)

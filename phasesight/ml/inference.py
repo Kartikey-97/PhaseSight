@@ -20,6 +20,8 @@ import warnings
 
 import numpy as np
 
+from phasesight.metrology.validity import ML_DIAGNOSTICS, MeasurementValidity
+
 from .features import (
     FEATURE_NAMES_BY_TIER,
     TIER_2X,
@@ -668,20 +670,75 @@ def diagnose_spectrum_pair(
     model_path: Path | str | None = None,
     model_card_path: Path | str | None = None,
     f_min_hz: float = 2.0,
+    validity: MeasurementValidity | None = None,
 ) -> DiagnosticResult:
     """Evaluate baseline-relative fault mechanism hypotheses under hard observability gates."""
     t_start = time.perf_counter()
+    z_clean = (
+        {str(k): float(v) for k, v in baseline_z_scores.items() if isinstance(v, (int, float)) and math.isfinite(float(v))}
+        if baseline_z_scores
+        else None
+    )
+
+    # 0. Hard V2 Metrology Pre-Gate -> MEASUREMENT_REJECTED (never invokes ML model, overrides force_evaluate)
+    if validity is not None:
+        if validity.validity_state == "REJECTED" or ML_DIAGNOSTICS not in validity.permitted_analyses:
+            rej_reasons = list(validity.reasons) or ["Metrology validity gate blocked ML diagnostics."]
+            rej_reason = f"Metrology validity gate ({validity.validity_state}): {'; '.join(rej_reasons)}"
+            env_fmax = float(validity.frequency_envelope.f_max_hz)
+            eff_f_cap = (
+                min(float(f_usable_hz), env_fmax)
+                if f_usable_hz is not None and math.isfinite(float(f_usable_hz)) and float(f_usable_hz) > 0.0
+                else env_fmax
+            )
+            phys = _base_physical_evidence(
+                nominal_rpm=nominal_rpm,
+                f_usable_hz=eff_f_cap,
+                axis_used="none",
+                anchor_status=f"METROLOGY_{validity.validity_state}",
+            )
+            phys["validity_state"] = validity.validity_state
+            phys["validity_reasons"] = rej_reasons
+            elapsed_ms = round((time.perf_counter() - t_start) * 1000.0, 2)
+            return DiagnosticResult(
+                status=STATUS_MEASUREMENT_REJECTED,
+                physical_evidence=phys,
+                model_evidence={
+                    "model_architecture": "MetrologyPreGate",
+                    "model_source": "metrology_pre_gate",
+                    "candidate_mechanisms": [],
+                    "abstention_label": STATUS_MEASUREMENT_REJECTED,
+                    "abstention_reason": rej_reason,
+                    "validity_reasons": rej_reasons,
+                    "inference_ms": elapsed_ms,
+                    "knn_distance": None,
+                    "scope_disclosure": _build_scope_disclosure(None, "metrology_pre_gate"),
+                },
+                recommended_inspection=_build_recommended_inspection(
+                    status=STATUS_MEASUREMENT_REJECTED,
+                    physical_evidence=phys,
+                    rejection_reason=rej_reason,
+                ),
+                run_id=run_id,
+                reference_source=reference_source,
+                reference_id=reference_id,
+                baseline_status=baseline_status,
+                forced_evaluation=force_evaluate,
+                baseline_z_scores=z_clean,
+            )
+
+        env_fmax = float(validity.frequency_envelope.f_max_hz)
+        if f_usable_hz is not None and math.isfinite(float(f_usable_hz)) and float(f_usable_hz) > 0.0:
+            f_usable_hz = min(float(f_usable_hz), env_fmax)
+        else:
+            f_usable_hz = env_fmax
+
     artifact, _ = load_fault_ranker(model_path, model_card_path)
     model_source = "trained_rbf_svm" if artifact is not None else "physics_rule_fallback"
     model_arch = (
         f"{artifact.get('selected_model', 'RBF-SVM')} (Calibrated)"
         if artifact is not None
         else "PhysicsRuleFallback"
-    )
-    z_clean = (
-        {str(k): float(v) for k, v in baseline_z_scores.items() if isinstance(v, (int, float)) and math.isfinite(float(v))}
-        if baseline_z_scores
-        else None
     )
 
     has_x = freqs is not None and psd is not None and len(freqs) >= 4

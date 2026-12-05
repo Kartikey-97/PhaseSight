@@ -1,0 +1,568 @@
+"""Tests for GUM covariance uncertainty propagation, exposure sinc bounds, and coverage validation."""
+
+from __future__ import annotations
+
+import math
+
+import numpy as np
+import pytest
+
+from phasesight.calibration import fit_planar_homography
+from phasesight.capture import compute_frequency_envelope
+from phasesight.ego_motion.compensator import EgoMotionResult
+from phasesight.ego_motion.parallax import ParallaxAssessment
+from phasesight.metrology import (
+    CROSS_PHASE,
+    ML_DIAGNOSTICS,
+    ODS,
+    PHYSICAL_DISPLACEMENT,
+    PHYSICAL_VELOCITY,
+    PIXEL_SPECTRUM,
+    REASON_CONTAMINATED_ANCHOR,
+    REASON_DEGRADED_PARALLAX_UNVERIFIED,
+    REASON_EXCESSIVE_CAMERA_SHAKE,
+    REASON_EXPOSURE_UNQUANTIFIED,
+    REASON_PARALLAX_EXCEEDS_SNR,
+    REASON_PIXEL_ONLY_UNCALIBRATED,
+    REASON_ROLLING_SHUTTER_PHASE_GATED,
+    REASON_TIMESTAMP_JITTER_EXCESSIVE,
+    apply_exposure_sinc_correction,
+    compute_coverage_report,
+    evaluate_mesh_metrology,
+    propagate_acceleration_uncertainty,
+    propagate_amplitude_ratio_uncertainty,
+    propagate_velocity_uncertainty,
+)
+from phasesight.virtual_sensors import AcquisitionMetadata, CameraCalibration, VirtualSensorSpec
+
+
+def _sample_planar_cal() -> CameraCalibration:
+    img = np.array([[50.0, 50.0], [590.0, 50.0], [590.0, 310.0], [50.0, 310.0]])
+    wld = img * 0.25
+    return fit_planar_homography(img, wld, calibration_id="cal_met_01", physical_scale_rel_unc=0.01)
+
+
+def _sample_sensors() -> list[VirtualSensorSpec]:
+    return [
+        VirtualSensorSpec(
+            sensor_id="s_top",
+            label="Top",
+            role="TARGET",
+            asset_id="pump_1",
+            bbox_xywh=(140, 40, 41, 41),
+            ref_center_px=(160.0, 60.0),
+            dof_mode="2D_FULL",
+            plane_relation="COPLANAR_VERIFIED",
+        ),
+        VirtualSensorSpec(
+            sensor_id="s_bot",
+            label="Bottom",
+            role="TARGET",
+            asset_id="pump_1",
+            bbox_xywh=(140, 440, 41, 41),
+            ref_center_px=(160.0, 460.0),
+            dof_mode="2D_FULL",
+            plane_relation="COPLANAR_VERIFIED",
+        ),
+    ]
+
+
+def test_shared_scale_cancellation_in_amplitude_ratio():
+    """Relative uncertainty of amplitude ratio A_i / A_j cancels shared calibration uncertainty."""
+    res = propagate_amplitude_ratio_uncertainty(
+        amp_i=0.80,
+        amp_j=0.40,
+        u_ind_i=0.004,  # 0.5% independent
+        u_ind_j=0.003,  # 0.75% independent
+        u_shared_rel=0.08,  # 8% shared scale uncertainty!
+    )
+    assert res.ratio == pytest.approx(2.0)
+    expected_rel = math.hypot(0.004 / 0.80, 0.003 / 0.40)
+    assert res.rel_uncertainty == pytest.approx(expected_rel, rel=1e-9)
+    assert res.rel_uncertainty < 0.015
+    assert res.single_channel_i_rel_unc > 0.08
+    assert res.rel_uncertainty < res.single_channel_i_rel_unc
+
+
+def test_exposure_sinc_correction_capped_at_minus3db():
+    """Exposure sinc correction succeeds <= 0.443/T_exp (inflating uncertainty) and refuses > 0.443/T_exp."""
+    t_exp_us = 4000.0  # 4 ms -> cutoff = 0.443 / 0.004 = 110.75 Hz
+    f_safe = 80.0
+    corr = apply_exposure_sinc_correction(amplitude=1.0, u_amplitude=0.02, frequency_hz=f_safe, exposure_us=t_exp_us)
+    expected_att = float(np.sinc(f_safe * 4e-3))
+    assert corr.f_cutoff_hz == pytest.approx(110.75)
+    assert corr.attenuation_factor == pytest.approx(expected_att)
+    assert corr.corrected_amplitude == pytest.approx(1.0 / expected_att)
+    assert corr.corrected_uncertainty == pytest.approx(0.02 / expected_att)
+    assert corr.corrected_uncertainty > 0.02
+
+    with pytest.raises(ValueError, match="Refusing exposure sinc inversion"):
+        apply_exposure_sinc_correction(amplitude=1.0, u_amplitude=0.02, frequency_hz=120.0, exposure_us=t_exp_us)
+
+
+def test_velocity_and_acceleration_propagation_with_snr_gate():
+    """Velocity and acceleration propagate both disp and freq uncertainties; SNR < 10 dB blocks accel."""
+    vel = propagate_velocity_uncertainty(disp_mm=0.2, freq_hz=25.0, u_disp_mm=0.01, u_freq_hz=0.5, snr_db=20.0)
+    assert vel.value == pytest.approx(2.0 * math.pi * 25.0 * 0.2)
+    expected_uv = math.hypot(2.0 * math.pi * 25.0 * 0.01, 2.0 * math.pi * 0.2 * 0.5)
+    assert vel.u_value == pytest.approx(expected_uv)
+    assert vel.suppressed is False
+
+    acc_ok = propagate_acceleration_uncertainty(
+        disp_mm=0.2, freq_hz=25.0, u_disp_mm=0.01, u_freq_hz=0.5, snr_db=15.0
+    )
+    omega = 2.0 * math.pi * 25.0
+    assert acc_ok.suppressed is False
+    assert acc_ok.value == pytest.approx((omega ** 2) * 0.2)
+    assert acc_ok.u_value is not None and acc_ok.u_value > 0.0
+
+    acc_low = propagate_acceleration_uncertainty(
+        disp_mm=0.2, freq_hz=25.0, u_disp_mm=0.01, u_freq_hz=0.5, snr_db=7.5
+    )
+    assert acc_low.suppressed is True
+    assert acc_low.value is None
+    assert acc_low.u_value is None
+
+
+def test_evaluate_mesh_metrology_gates_and_welch_satterthwaite():
+    """Metrology gate distinguishes VALID planar, PIXEL_ONLY, RS phase strip, and REJECTED states."""
+    sensors = _sample_sensors()
+    cal = _sample_planar_cal()
+    rng = np.random.default_rng(33)
+    n_frames = 360
+    fps = 120.0
+    comp_px = rng.normal(0.0, 0.008, size=(2, n_frames, 2))
+    disp_mm = comp_px * 0.25
+
+    meta_global = AcquisitionMetadata(
+        camera_id="ov9281",
+        width=640,
+        height=520,
+        nominal_fps=fps,
+        measured_fps=fps,
+        timestamp_jitter_ratio=0.004,
+        dropped_frame_fraction=0.0,
+        shutter_mode="GLOBAL",
+        exposure_us=500.0,
+    )
+    env_global = compute_frequency_envelope(meta_global, window_duration_s=3.0, max_vertical_sensor_span_px=400.0)
+    ego_clean = EgoMotionResult(
+        tier_used="TIER3_HOMOGRAPHY",
+        compensated_px=comp_px,
+        ego_predicted_px=np.zeros_like(comp_px),
+        anchor_rms_px=0.01,
+        loao_rmse_px=0.01,
+        contaminated_anchor_ids=[],
+        used_anchor_ids=["a0", "a1", "a2", "a3"],
+        parallax_assessment=ParallaxAssessment(status="OK_COPLANAR", u_parallax_px=0.0, reasons=[]),
+    )
+
+    val_ok, budgets_ok, summary_ok = evaluate_mesh_metrology(
+        meta_global,
+        env_global,
+        sensors,
+        ego_motion=ego_clean,
+        calibration=cal,
+        compensated_px=comp_px,
+        disp_mm=disp_mm,
+        target_frequencies_hz=[20.0],
+    )
+    assert val_ok.validity_state == "VALID"
+    assert val_ok.calibration_state == "CALIBRATED_PLANAR"
+    assert val_ok.uncertainty_state == "MODEL_ESTIMATED_UNVALIDATED"
+    assert {PIXEL_SPECTRUM, PHYSICAL_DISPLACEMENT, PHYSICAL_VELOCITY, CROSS_PHASE, ODS, ML_DIAGNOSTICS}.issubset(
+        set(val_ok.permitted_analyses)
+    )
+    assert budgets_ok["s_top"].u_combined_disp_mm is not None
+    assert budgets_ok["s_top"].u_expanded_95_disp_mm is not None
+    assert 1.95 <= budgets_ok["s_top"].k_factor <= 2.30
+    assert summary_ok["u_expanded_95_disp_mm_max"] > 0.0
+
+    # PIXEL_ONLY degrades cleanly and clears physical mm uncertainties
+    val_px, budgets_px, _ = evaluate_mesh_metrology(
+        meta_global,
+        env_global,
+        sensors,
+        ego_motion=ego_clean,
+        calibration=None,
+        compensated_px=comp_px,
+        target_frequencies_hz=[20.0],
+    )
+    assert val_px.validity_state == "DEGRADED"
+    assert REASON_PIXEL_ONLY_UNCALIBRATED in val_px.reasons
+    assert PHYSICAL_DISPLACEMENT not in val_px.permitted_analyses
+    assert PHYSICAL_VELOCITY not in val_px.permitted_analyses
+    assert budgets_px["s_top"].u_combined_disp_mm is None
+
+    # Rolling shutter phase trap (row_readout_us=30, span=400 px, 20 Hz) strips CROSS_PHASE & ODS
+    meta_rs = AcquisitionMetadata(
+        camera_id="rs_cam",
+        width=640,
+        height=520,
+        nominal_fps=fps,
+        measured_fps=fps,
+        timestamp_jitter_ratio=0.004,
+        dropped_frame_fraction=0.0,
+        shutter_mode="ROLLING",
+        exposure_us=500.0,
+        row_readout_us=30.0,
+    )
+    env_rs = compute_frequency_envelope(meta_rs, window_duration_s=3.0, max_vertical_sensor_span_px=400.0)
+    val_rs, _, _ = evaluate_mesh_metrology(
+        meta_rs,
+        env_rs,
+        sensors,
+        ego_motion=ego_clean,
+        calibration=cal,
+        compensated_px=comp_px,
+        target_frequencies_hz=[20.0],
+    )
+    assert val_rs.validity_state == "DEGRADED"
+    assert REASON_ROLLING_SHUTTER_PHASE_GATED in val_rs.reasons
+    assert CROSS_PHASE not in val_rs.permitted_analyses
+    assert ODS not in val_rs.permitted_analyses
+    assert PIXEL_SPECTRUM in val_rs.permitted_analyses
+
+    # Severe jitter or REJECTED_PARALLAX rejects measurement & strips ML_DIAGNOSTICS
+    meta_jit = AcquisitionMetadata(
+        camera_id="bad_clk",
+        width=640,
+        height=520,
+        nominal_fps=fps,
+        measured_fps=fps,
+        timestamp_jitter_ratio=0.18,
+        dropped_frame_fraction=0.0,
+        shutter_mode="GLOBAL",
+        exposure_us=500.0,
+    )
+    env_jit = compute_frequency_envelope(meta_jit, window_duration_s=3.0, max_vertical_sensor_span_px=400.0)
+    val_jit, _, _ = evaluate_mesh_metrology(meta_jit, env_jit, sensors, calibration=cal)
+    assert val_jit.validity_state == "REJECTED"
+    assert REASON_TIMESTAMP_JITTER_EXCESSIVE in val_jit.reasons
+    assert ML_DIAGNOSTICS not in val_jit.permitted_analyses
+
+    ego_rej = EgoMotionResult(
+        tier_used="TIER3_HOMOGRAPHY",
+        compensated_px=comp_px,
+        ego_predicted_px=comp_px,
+        anchor_rms_px=1.0,
+        loao_rmse_px=0.05,
+        contaminated_anchor_ids=[],
+        used_anchor_ids=["a0", "a1", "a2", "a3"],
+        parallax_assessment=ParallaxAssessment(status="REJECTED_PARALLAX", u_parallax_px=0.28, reasons=["parallax"]),
+    )
+    val_par, _, _ = evaluate_mesh_metrology(meta_global, env_global, sensors, ego_motion=ego_rej, calibration=cal)
+    assert val_par.validity_state == "REJECTED"
+    assert REASON_PARALLAX_EXCEEDS_SNR in val_par.reasons
+    assert ML_DIAGNOSTICS not in val_par.permitted_analyses
+    assert PHYSICAL_DISPLACEMENT not in val_par.permitted_analyses
+
+
+def test_coverage_report_pass_and_overconfident_fail():
+    """Coverage report passes calibrated 95% intervals and rejects overconfident U_95 (PICP < 0.90)."""
+    rng = np.random.default_rng(2026)
+    n = 120
+    y_ref = rng.uniform(0.05, 1.20, size=n)
+    sigma_opt = 0.025
+    y_opt = y_ref + rng.normal(0.0, sigma_opt, size=n)
+    u95_calibrated = np.full(n, 1.96 * sigma_opt)
+
+    rep_ok = compute_coverage_report(y_opt, y_ref, u95_calibrated)
+    assert 0.90 <= rep_ok.picp <= 0.98
+    assert 0.95 <= rep_ok.ols_slope <= 1.05
+    assert rep_ok.en_pass_fraction >= 0.90
+    assert rep_ok.passed is True
+    assert rep_ok.recommended_uncertainty_state == "EMPIRICALLY_VALIDATED"
+
+    # Overconfident uncertainty intervals (0.45x true U_95 -> PICP well below 0.90)
+    rep_bad = compute_coverage_report(y_opt, y_ref, 0.45 * u95_calibrated)
+    assert rep_bad.picp < 0.90
+    assert rep_bad.passed is False
+    assert rep_bad.recommended_uncertainty_state == "MODEL_ESTIMATED_UNVALIDATED"
+
+
+def test_rolling_shutter_gate_enforced_without_target_frequencies():
+    """Rolling-shutter phase gate must still strip CROSS_PHASE/ODS when target_frequencies_hz is empty or None."""
+    fps = 120.0
+    n_frames = 360
+    t = np.arange(n_frames, dtype=np.float64) / fps
+    cal = fit_planar_homography(
+        np.array([[20.0, 20.0], [620.0, 20.0], [620.0, 500.0], [20.0, 500.0]]),
+        np.array([[0.0, 0.0], [300.0, 0.0], [300.0, 240.0], [0.0, 240.0]]),
+        calibration_id="cal_rs_empty",
+    )
+    sensors = [
+        VirtualSensorSpec(
+            sensor_id="s_top",
+            label="Top",
+            role="TARGET",
+            asset_id="rs_asset",
+            bbox_xywh=(200, 40, 40, 40),
+            ref_center_px=(220.0, 60.0),
+            plane_relation="COPLANAR_VERIFIED",
+        ),
+        VirtualSensorSpec(
+            sensor_id="s_bot",
+            label="Bot",
+            role="TARGET",
+            asset_id="rs_asset",
+            bbox_xywh=(200, 440, 40, 40),
+            ref_center_px=(220.0, 460.0),
+            plane_relation="COPLANAR_VERIFIED",
+        ),
+    ]
+    meta_rs = AcquisitionMetadata(
+        camera_id="rs_cam_empty",
+        width=640,
+        height=520,
+        nominal_fps=fps,
+        measured_fps=fps,
+        timestamp_jitter_ratio=0.002,
+        dropped_frame_fraction=0.0,
+        shutter_mode="ROLLING",
+        exposure_us=500.0,
+        row_readout_us=30.0,
+    )
+    env_rs = compute_frequency_envelope(meta_rs, window_duration_s=3.0, max_vertical_sensor_span_px=400.0)
+    assert env_rs.phase_f_max_hz is not None and env_rs.phase_f_max_hz < env_rs.f_max_hz
+
+    # Case A: omitted target_frequencies_hz AND no traces -> still strips CROSS_PHASE & ODS
+    val_empty, _, _ = evaluate_mesh_metrology(
+        meta_rs,
+        env_rs,
+        sensors,
+        calibration=cal,
+        target_frequencies_hz=[],
+    )
+    assert val_empty.validity_state == "DEGRADED"
+    assert REASON_ROLLING_SHUTTER_PHASE_GATED in val_empty.reasons
+    assert CROSS_PHASE not in val_empty.permitted_analyses
+    assert ODS not in val_empty.permitted_analyses
+
+    # Case B: empty target_frequencies_hz with compensated_px traces auto-infers dominant frequency cleanly
+    comp_px = np.zeros((2, n_frames, 2), dtype=np.float64)
+    comp_px[0, :, 0] = 0.25 * np.sin(2.0 * np.pi * 20.0 * t)
+    comp_px[1, :, 0] = 0.25 * np.sin(2.0 * np.pi * 20.0 * t)
+    val_auto, _, _ = evaluate_mesh_metrology(
+        meta_rs,
+        env_rs,
+        sensors,
+        calibration=cal,
+        compensated_px=comp_px,
+        target_frequencies_hz=None,
+    )
+    assert REASON_ROLLING_SHUTTER_PHASE_GATED in val_auto.reasons
+    assert CROSS_PHASE not in val_auto.permitted_analyses
+    assert ODS not in val_auto.permitted_analyses
+
+
+def test_common_mode_contaminated_targets_reject_ml_and_portable_camera_only():
+    """All-contaminated targets strip ML_DIAGNOSTICS and reject camera_only.mp4 end-to-end."""
+    from pathlib import Path
+    from phasesight.diagnostics import run_two_layer_diagnostics
+    from phasesight.video import analyse_video_mesh
+
+    fps = 120.0
+    sensors = [
+        VirtualSensorSpec(
+            sensor_id="t0",
+            label="T0",
+            role="TARGET",
+            asset_id="cam_only",
+            bbox_xywh=(120, 120, 40, 40),
+            ref_center_px=(140.0, 140.0),
+            plane_relation="COPLANAR_VERIFIED",
+        )
+    ]
+    meta = AcquisitionMetadata(
+        camera_id="cam",
+        width=640,
+        height=480,
+        nominal_fps=fps,
+        measured_fps=fps,
+        timestamp_jitter_ratio=0.002,
+        dropped_frame_fraction=0.0,
+        shutter_mode="GLOBAL",
+        exposure_us=500.0,
+    )
+    env = compute_frequency_envelope(meta, window_duration_s=3.0)
+    ego_shake = EgoMotionResult(
+        tier_used="TIER1_TRANSLATION",
+        compensated_px=np.zeros((1, 100, 2)),
+        ego_predicted_px=np.zeros((1, 100, 2)),
+        anchor_rms_px=0.14,
+        loao_rmse_px=None,
+        contaminated_anchor_ids=["a0"],
+        used_anchor_ids=["a0"],
+        parallax_assessment=ParallaxAssessment(status="OK_COPLANAR", u_parallax_px=0.0, reasons=[]),
+    )
+    val_unit, _, _ = evaluate_mesh_metrology(
+        meta,
+        env,
+        sensors,
+        ego_motion=ego_shake,
+        contaminated_target_ids=["t0"],
+        has_uncontaminated_target_signal=False,
+    )
+    assert val_unit.validity_state == "REJECTED"
+    assert ML_DIAGNOSTICS not in val_unit.permitted_analyses
+    assert REASON_CONTAMINATED_ANCHOR in val_unit.reasons
+    assert REASON_EXCESSIVE_CAMERA_SHAKE in val_unit.reasons
+
+    cam_only = Path("data/portable/camera_only.mp4")
+    if cam_only.is_file():
+        wide_specs = [
+            VirtualSensorSpec("T1_top", "T1", "TARGET", "p", (360, 110, 80, 80), (400.0, 150.0), plane_relation="COPLANAR_VERIFIED"),
+            VirtualSensorSpec("A_TL", "A_TL", "STATIC_ANCHOR", "p", (40, 20, 80, 80), (80.0, 60.0), plane_relation="COPLANAR_VERIFIED"),
+            VirtualSensorSpec("A_BL", "A_BL", "STATIC_ANCHOR", "p", (40, 260, 80, 80), (80.0, 300.0), plane_relation="COPLANAR_VERIFIED"),
+            VirtualSensorSpec("A_TR", "A_TR", "STATIC_ANCHOR", "p", (520, 20, 80, 80), (560.0, 60.0), plane_relation="COPLANAR_VERIFIED"),
+            VirtualSensorSpec("A_BR", "A_BR", "STATIC_ANCHOR", "p", (520, 260, 80, 80), (560.0, 300.0), plane_relation="COPLANAR_VERIFIED"),
+        ]
+        res = analyse_video_mesh(cam_only, wide_specs, nperseg=128, shutter_mode="GLOBAL")
+        diag = run_two_layer_diagnostics(res, nominal_rpm=510.0)
+        assert res["sensors"][0]["x_axis"]["signal_quality"] == "CONTAMINATED"
+        assert res["sensors"][0]["y_axis"]["signal_quality"] == "CONTAMINATED"
+        assert res["measurement_validity"]["validity_state"] == "REJECTED"
+        assert ML_DIAGNOSTICS not in res["measurement_validity"]["permitted_analyses"]
+        assert REASON_CONTAMINATED_ANCHOR in res["measurement_validity"]["reasons"]
+        assert diag.layer2_ml is not None and diag.layer2_ml["status"] == "MEASUREMENT_REJECTED"
+
+
+def test_external_accelerometer_validation_runner_phyphox_and_mac(tmp_path: Path):
+    """End-to-end verification of tools/benchmarks/validate_against_reference.py on Phyphox CSV."""
+    import csv as _csv
+    import json as _json
+    from phasesight.synthetic import generate_multipoint_ods_video
+    from tools.benchmarks.validate_against_reference import (
+        load_reference_csv,
+        validate_video_against_reference,
+        write_validation_outputs,
+    )
+
+    fps = 60.0
+    freq_hz = 6.0
+    amp_px = 0.8
+    scale_mm_per_px = 0.25  # 0.8 px * 0.25 = 0.20 mm peak
+
+    mp4_path = tmp_path / "ext_ref_ods.mp4"
+    scene = generate_multipoint_ods_video(
+        mode_weights=(1.0, 0.5, -0.5, -1.0),
+        fps=fps,
+        duration_s=4.5,
+        frequency_hz=freq_hz,
+        base_amplitude_px=amp_px,
+        include_static_anchor=True,
+        output_path=mp4_path,
+    )
+
+    # Synthesize a Phyphox-format accelerometer CSV at 200 Hz (shifted by +0.12s start offset)
+    # Matching s_target_0 (+1.0 -> +0.20 mm) and s_target_3 (-1.0 -> -0.20 mm antiphase)
+    csv_path = tmp_path / "phyphox_accel.csv"
+    t_ref = np.arange(0.0, 5.0, 1.0 / 200.0, dtype=np.float64)
+    lag_s = 0.12
+    omega = 2.0 * math.pi * freq_hz
+    amp_mm = amp_px * scale_mm_per_px
+    # Video frame k at t_cam has displacement amp_mm * weight * sin(omega * t_cam);
+    # with t_cam = t_ref - lag_s, acceleration in m/s^2 is -(omega^2 * x_mm) / 1000.0
+    phase = omega * (t_ref - lag_s)
+    acc_x_m_s2 = -(omega ** 2) * (amp_mm * 1.0 * np.sin(phase)) / 1000.0
+    acc_y_m_s2 = -(omega ** 2) * (amp_mm * (-1.0) * np.sin(phase)) / 1000.0
+
+    with csv_path.open("w", encoding="utf-8", newline="") as f:
+        w = _csv.writer(f, delimiter=";")
+        w.writerow(["Time (s)", "Acceleration x (m/s^2)", "Acceleration y (m/s^2)"])
+        for ti, ax, ay in zip(t_ref, acc_x_m_s2, acc_y_m_s2):
+            w.writerow([f"{ti:.6f}", f"{ax:.6f}", f"{ay:.6f}"])
+
+    # Confirm Phyphox semicolon CSV parser detects acceleration and m/s^2 -> mm/s^2 scaling
+    parsed_ref = load_reference_csv(csv_path)
+    assert parsed_ref.quantity == "acceleration"
+    assert parsed_ref.fs_hz == pytest.approx(200.0, abs=1.0)
+    assert parsed_ref.channel_names == ["Acceleration x (m/s^2)", "Acceleration y (m/s^2)"]
+
+    cal_json = tmp_path / "cal_planar.json"
+    cal_json.write_text(
+        _json.dumps(
+            {
+                "calibration_id": "cal_ext_ref",
+                "image_points_px": [[40.0, 40.0], [600.0, 40.0], [600.0, 440.0], [40.0, 440.0]],
+                "world_points_mm": [[10.0, 10.0], [150.0, 10.0], [150.0, 110.0], [10.0, 110.0]],
+                "physical_scale_rel_unc": 0.01,
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    rep = validate_video_against_reference(
+        mp4_path,
+        scene.sensors,
+        csv_path,
+        calibration=cal_json,
+        channel_map={
+            "s_target_0": "Acceleration x (m/s^2)",
+            "s_target_3": "Acceleration y (m/s^2)",
+        },
+        fps_override=fps,
+        nperseg=64,
+        shutter_mode="GLOBAL",
+        exposure_us=500.0,
+        nominal_rpm=360.0,
+        min_trials_coverage=30,
+    )
+
+    assert rep["validity_state"] == "VALID"
+    assert rep["ods_units"] == "mm"
+    assert rep["calibration_state"] == "CALIBRATED_PLANAR"
+    assert len(rep["channels"]) == 2
+    for ch in rep["channels"]:
+        assert ch["freq_error_hz"] is not None and ch["freq_error_hz"] < 0.8
+        assert ch["amplitude_ratio_opt_over_ref"] is not None
+        assert 0.80 <= ch["amplitude_ratio_opt_over_ref"] <= 1.25
+    assert rep["ods_mac"] is not None and rep["ods_mac"] >= 0.95
+    assert rep["coverage_report"] is not None
+    assert rep["coverage_report"]["n_trials"] >= 30
+    assert rep["coverage_report"]["en_pass_fraction"] >= 0.90
+
+    jp, mp = write_validation_outputs(rep, out_dir=tmp_path / "out", stem="phyphox_synth")
+    assert jp.is_file() and mp.is_file()
+    md_text = mp.read_text(encoding="utf-8")
+    assert "Spatial ODS Modal Assurance Criterion" in md_text
+    assert "GUM Empirical Coverage" in md_text
+
+    # Also confirm headerless LADISK/PoliTo numeric multi-channel CSV & CLI main() work cleanly
+    from tools.benchmarks.validate_against_reference import main as _ref_cli_main
+
+    ladisk_csv = tmp_path / "ladisk_headerless.csv"
+    with ladisk_csv.open("w", encoding="utf-8", newline="") as f:
+        w = _csv.writer(f, delimiter=",")
+        for ax, ay in zip(acc_x_m_s2, acc_y_m_s2):
+            w.writerow([f"{ax * 1000.0:.6f}", f"{ay * 1000.0:.6f}"])  # mm/s^2 headerless
+
+    parsed_hl = load_reference_csv(ladisk_csv, fs_hz=200.0, quantity="acceleration", scale_to_mm_units=1.0)
+    assert parsed_hl.source_format == "headerless_multichannel_csv"
+    assert parsed_hl.channel_names == ["ch1", "ch2"]
+
+    sensors_json = tmp_path / "sensors.json"
+    sensors_json.write_text(_json.dumps([s.to_dict() for s in scene.sensors]), encoding="utf-8")
+    cmap_json = tmp_path / "cmap.json"
+    cmap_json.write_text(_json.dumps({"s_target_0": "ch1", "s_target_3": "ch2"}), encoding="utf-8")
+    cli_out = tmp_path / "cli_out"
+    rc = _ref_cli_main(
+        [
+            "--video", str(mp4_path),
+            "--ref-csv", str(ladisk_csv),
+            "--sensors-json", str(sensors_json),
+            "--calibration-json", str(cal_json),
+            "--channel-map-json", str(cmap_json),
+            "--fps", str(fps),
+            "--ref-fs", "200.0",
+            "--ref-quantity", "acceleration",
+            "--ref-scale", "1.0",
+            "--nperseg", "64",
+            "--out-dir", str(cli_out),
+            "--out-stem", "ladisk_cli_check",
+        ]
+    )
+    assert rc == 0
+    assert (cli_out / "ladisk_cli_check_reference_validation.json").is_file()
+    assert (cli_out / "ladisk_cli_check_REFERENCE_VALIDATION.md").is_file()

@@ -1,10 +1,18 @@
 "use client";
 
 import React, { useEffect, useRef, useState, useCallback } from "react";
-import type { CheckROIsResult, ROI, ScaleCalibration } from "@/lib/types";
+import type {
+  CameraCalibrationV2,
+  CheckROIsResult,
+  ROI,
+  ScaleCalibration,
+  TexturePreviewItemV2,
+  VirtualSensorSpecV2,
+} from "@/lib/types";
 import { api } from "@/lib/api";
 import { API_BASE } from "@/lib/config";
 import { Crosshair, Move, Ruler, ShieldCheck, AlertTriangle, X } from "lucide-react";
+import { MeshRoiCanvasSection } from "./MeshRoiCanvasSection";
 
 interface RoiInteractiveCanvasProps {
   // Source inputs
@@ -30,6 +38,20 @@ interface RoiInteractiveCanvasProps {
   uploadId?: string | null;
   isStreaming?: boolean;
   onTextureChange?: (stats: { targetStd: number | null; anchorStd: number | null }) => void;
+
+  // Optional V2 Mesh Mode extensions
+  meshMode?: boolean;
+  meshSensors?: VirtualSensorSpecV2[];
+  activeMeshSensorId?: string | null;
+  onMeshSensorsChange?: (sensors: VirtualSensorSpecV2[]) => void;
+  onSelectMeshSensor?: (sensorId: string | null) => void;
+  textureScores?: Record<string, TexturePreviewItemV2>;
+  texturePreviewLoading?: boolean;
+  onOpenCalibrationWizard?: () => void;
+  calibrationV2?: CameraCalibrationV2 | null;
+  assetId?: string | null;
+  mjpegUrl?: string | null;
+  maxMeshSensors?: number;
 }
 
 type InteractionMode = "target" | "anchor" | "adjust" | "calibrate";
@@ -78,6 +100,18 @@ export const RoiInteractiveCanvas: React.FC<RoiInteractiveCanvasProps> = ({
   uploadId,
   isStreaming = false,
   onTextureChange,
+  meshMode = false,
+  meshSensors,
+  activeMeshSensorId = null,
+  onMeshSensorsChange,
+  onSelectMeshSensor,
+  textureScores,
+  texturePreviewLoading = false,
+  onOpenCalibrationWizard,
+  calibrationV2,
+  assetId,
+  mjpegUrl,
+  maxMeshSensors,
 }) => {
   const containerRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
@@ -675,6 +709,35 @@ export const RoiInteractiveCanvas: React.FC<RoiInteractiveCanvasProps> = ({
     setCalShowInput(false);
     setMode("adjust");
   };
+
+  if (meshMode && meshSensors && onMeshSensorsChange && onSelectMeshSensor) {
+    const resolvedMeshMjpegUrl =
+      mjpegUrl ??
+      (mjpegSessionId
+        ? `${API_BASE}/api/v1/sessions/mesh/${encodeURIComponent(mjpegSessionId)}/mjpeg`
+        : null);
+    return (
+      <MeshRoiCanvasSection
+        previewImageBase64={previewImageBase64}
+        videoRef={videoRef}
+        isCameraActive={isCameraActive}
+        mjpegUrl={resolvedMeshMjpegUrl}
+        nativeWidth={nativeWidth}
+        nativeHeight={nativeHeight}
+        meshSensors={meshSensors}
+        activeMeshSensorId={activeMeshSensorId}
+        onMeshSensorsChange={onMeshSensorsChange}
+        onSelectMeshSensor={onSelectMeshSensor}
+        textureScores={textureScores}
+        texturePreviewLoading={texturePreviewLoading}
+        onOpenCalibrationWizard={onOpenCalibrationWizard}
+        calibrationV2={calibrationV2}
+        isStreaming={isStreaming}
+        assetId={assetId}
+        maxSensors={maxMeshSensors}
+      />
+    );
+  }
 
   return (
     <div className="flex flex-col gap-2">

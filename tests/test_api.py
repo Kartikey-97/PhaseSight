@@ -734,3 +734,329 @@ def test_rtsp_stream_snapshot_and_session_lifecycle(client: TestClient):
     assert stop_data["run_id"] is not None
     assert stop_data["report"]["timebase_source"] == "rtsp_arrival_clock"
 
+
+def test_v2_calibration_mesh_ods_baseline_and_bundle_e2e(client: TestClient, tmp_path: Path):
+    """End-to-end V2 FastAPI workflow: planar cal (incl. 422), texture preview, mesh run, ODS query, spatial baseline, and ZIP bundle."""
+    import io
+    import zipfile
+    from phasesight.synthetic import generate_multipoint_ods_video
+
+    # 1. Register V1 asset to anchor V2 spatial baselines & mesh runs
+    asset_resp = client.post(
+        "/api/v1/assets",
+        json={
+            "name": "V2 Multi-Sensor Pump",
+            "nominal_speed_rpm": 510.0,
+            "target_roi": {"x": 80, "y": 120, "width": 41, "height": 41},
+            "anchor_roi": {"x": 280, "y": 240, "width": 41, "height": 41},
+            "expected_fps": 60.0,
+            "asset_id": "ast_v2_pump",
+        },
+    )
+    assert asset_resp.status_code == 201
+
+    # 2. Planar calibration: collinear points must return 422; non-collinear succeeds & persists
+    bad_cal = client.post(
+        "/api/calibrations/planar",
+        json={
+            "calibration_id": "cal_bad_collinear",
+            "asset_id": "ast_v2_pump",
+            "image_points_px": [[100.0, 100.0], [200.0, 100.0], [300.0, 100.0], [400.0, 100.0]],
+            "world_points_mm": [[0.0, 0.0], [50.0, 0.0], [50.0, 50.0], [0.0, 50.0]],
+        },
+    )
+    assert bad_cal.status_code == 422
+
+    good_cal = client.post(
+        "/api/calibrations/planar",
+        json={
+            "calibration_id": "cal_v2_planar",
+            "asset_id": "ast_v2_pump",
+            "image_points_px": [[40.0, 40.0], [600.0, 40.0], [600.0, 320.0], [40.0, 320.0]],
+            "world_points_mm": [[10.0, 10.0], [150.0, 10.0], [150.0, 80.0], [10.0, 80.0]],
+        },
+    )
+    assert good_cal.status_code == 200
+    cal_payload = good_cal.json()
+    assert cal_payload["calibration"]["level"] == "PLANAR_CALIBRATED"
+    assert cal_payload["sample_scale_mm_per_px"] == pytest.approx(0.25, rel=1e-2)
+    assert client.get("/api/calibrations/cal_v2_planar").status_code == 200
+    assert len(client.get("/api/calibrations").json()) == 1
+
+    # 3. Synthesize a 4-target + 1-anchor MP4 video long enough for n_segments_eff >= 4 Welch averages
+    mp4_path = tmp_path / "api_v2_mesh.mp4"
+    scene = generate_multipoint_ods_video(
+        mode_weights=(1.0, 0.4, -0.4, -1.0),
+        fps=60.0,
+        duration_s=2.5,
+        frequency_hz=8.5,
+        base_amplitude_px=0.5,
+        include_static_anchor=True,
+        output_path=mp4_path,
+    )
+
+    # 4. Structure-tensor texture preview before running tracking
+    preview_resp = client.post(
+        "/api/mesh/preview-texture",
+        json={
+            "video_path": str(mp4_path),
+            "sensors": [
+                {"sensor_id": sp.sensor_id, "bbox_xywh": list(sp.bbox_xywh)}
+                for sp in scene.sensors
+            ],
+        },
+    )
+    assert preview_resp.status_code == 200
+    prev_data = preview_resp.json()
+    assert len(prev_data["sensors"]) == len(scene.sensors)
+    assert prev_data["sensors"][0]["classification"] == "ICGN_2D"
+
+    # 5. Execute V2 streaming mesh analysis + Layer 1/2 diagnostics
+    run_resp = client.post(
+        "/api/runs/mesh",
+        json={
+            "asset_id": "ast_v2_pump",
+            "video_path": str(mp4_path),
+            "sensors": [sp.to_dict() for sp in scene.sensors],
+            "calibration_id": "cal_v2_planar",
+            "nominal_rpm": 510.0,
+            "fps_override": 60.0,
+            "nperseg": 32,
+            "shutter_mode": "GLOBAL",
+            "exposure_us": 500.0,
+            "ods_frequencies_hz": [8.5],
+        },
+    )
+    assert run_resp.status_code == 200
+    run_data = run_resp.json()
+    run_id = run_data["run_id"]
+    assert run_data["validity"]["validity_state"] == "VALID"
+    assert len(run_data["ods_results"]) == 1
+    assert run_data["diagnostics_v2"]["layer1_physics"]["status"] in (
+        "EVIDENCE_AVAILABLE",
+        "HEALTHY_CONSISTENT",
+    )
+    assert client.get(f"/api/runs/mesh/{run_id}").status_code == 200
+    assert len(client.get("/api/runs/mesh").json()) == 1
+
+    # 6. Register healthy SpatialBaseline from run_id and re-query cursor ODS
+    sb_resp = client.post(
+        "/api/baselines/spatial",
+        json={
+            "baseline_id": "sb_v2_api",
+            "asset_id": "ast_v2_pump",
+            "run_id": run_id,
+        },
+    )
+    assert sb_resp.status_code == 200
+    assert len(client.get("/api/baselines/spatial").json()) == 1
+
+    ods_resp = client.get(f"/api/runs/mesh/{run_id}/ods?freq_hz=8.5")
+    assert ods_resp.status_code == 200
+    ods_q = ods_resp.json()
+    assert ods_q["validity_state"] == "VALID"
+    assert len(ods_q["coherence_matrix"]) == 4
+
+    # 7. Export standalone reproducible audit bundle ZIP
+    zip_resp = client.get(f"/api/runs/mesh/{run_id}/export-bundle")
+    assert zip_resp.status_code == 200
+    assert "application/zip" in zip_resp.headers["content-type"]
+    with zipfile.ZipFile(io.BytesIO(zip_resp.content), "r") as zf:
+        assert {"manifest.json", "displacements.csv"}.issubset(set(zf.namelist()))
+        manifest = json.loads(zf.read("manifest.json").decode("utf-8"))
+        assert manifest["run_id"] == run_id
+
+
+def test_live_v2_mesh_replay_ws_snapshot_and_stop(client: TestClient, tmp_path: Path):
+    """End-to-end live V2 replay session: /mesh/start -> WS telemetry -> /ods-freq -> /snapshot -> /stop."""
+    from phasesight.synthetic import generate_multipoint_ods_video
+
+    good_cal = client.post(
+        "/api/calibrations/planar",
+        json={
+            "calibration_id": "cal_live_v2_api",
+            "image_points_px": [[40.0, 40.0], [600.0, 40.0], [600.0, 440.0], [40.0, 440.0]],
+            "world_points_mm": [[10.0, 10.0], [150.0, 10.0], [150.0, 110.0], [10.0, 110.0]],
+        },
+    )
+    assert good_cal.status_code == 200
+
+    mp4_path = tmp_path / "api_live_mesh.mp4"
+    scene = generate_multipoint_ods_video(
+        mode_weights=(1.0, 0.5, -0.5, -1.0),
+        fps=30.0,
+        duration_s=3.5,
+        frequency_hz=5.0,
+        base_amplitude_px=0.55,
+        include_static_anchor=True,
+        output_path=mp4_path,
+    )
+
+    start_resp = client.post(
+        "/api/v1/sessions/mesh/start",
+        json={
+            "source_type": "replay",
+            "video_path": str(mp4_path),
+            "sensors": [sp.to_dict() for sp in scene.sensors[:5]],
+            "calibration_id": "cal_live_v2_api",
+            "fps_override": 30.0,
+            "playback_rate": 4.0,
+            "loop": True,
+            "buffer_capacity": 256,
+            "analysis_interval_s": 0.05,
+            "min_frame_stride": 4,
+            "nperseg_override": 32,
+            "shutter_mode": "GLOBAL",
+            "exposure_us": 500.0,
+        },
+    )
+    assert start_resp.status_code == 201
+    start_data = start_resp.json()
+    session_id = start_data["session_id"]
+    assert start_data["mode"] == "v2_mesh"
+    assert start_data["sensor_count"] == 5
+
+    # Active endpoint reflects V2 mesh mode & blocks concurrent V1 session with 409
+    act = client.get("/api/v1/sessions/active").json()
+    assert act["active"] is True
+    assert act["mode"] == "v2_mesh"
+    assert act["session_id"] == session_id
+
+    v1_conflict = client.post(
+        "/api/v1/sessions",
+        json={
+            "source_type": "mock_stream",
+            "target_roi": {"x": 100, "y": 100, "width": 64, "height": 64},
+            "anchor_roi": {"x": 20, "y": 20, "width": 64, "height": 64},
+        },
+    )
+    assert v1_conflict.status_code == 409
+
+    # Connect WS and verify initial snapshot schema (including nyquist_hz)
+    with client.websocket_connect(f"/ws/v1/sessions/mesh/{session_id}") as ws:
+        snap = ws.receive_json()
+        assert snap["type"] == "snapshot"
+        assert "nyquist_hz" in snap["validity"]["frequency_envelope"]
+
+    # Wait until replay fills warmup window and transitions to ACTIVE
+    deadline = time.perf_counter() + 6.0
+    telem = None
+    while time.perf_counter() < deadline:
+        r = client.get(f"/api/v1/sessions/mesh/{session_id}")
+        assert r.status_code == 200
+        telem = r.json()
+        if telem["state"] == "ACTIVE" and telem.get("ods_live") is not None:
+            break
+        time.sleep(0.05)
+
+    assert telem is not None
+    assert telem["state"] == "ACTIVE"
+    assert telem["validity"]["validity_state"] == "VALID"
+    assert client.get(f"/api/v1/sessions/mesh/{session_id}/frame.jpg").status_code == 200
+
+    # Pin ODS frequency dynamically
+    pin_resp = client.post(
+        f"/api/v1/sessions/mesh/{session_id}/ods-freq",
+        json={"freq_hz": 5.0},
+    )
+    assert pin_resp.status_code == 200
+    assert pin_resp.json()["pinned_ods_freq_hz"] == pytest.approx(5.0)
+
+    # Save Snapshot to V2 storage while session remains running
+    snap_resp = client.post(f"/api/v1/sessions/mesh/{session_id}/snapshot")
+    assert snap_resp.status_code == 200
+    snap_run_id = snap_resp.json()["run_id"]
+    assert snap_run_id is not None
+    assert client.get(f"/api/runs/mesh/{snap_run_id}").status_code == 200
+
+    # Stop cleanly & persist final run
+    stop_resp = client.post(f"/api/v1/sessions/mesh/{session_id}/stop", json={"persist_run": True})
+    assert stop_resp.status_code == 200
+    assert stop_resp.json()["run_id"] is not None
+    assert client.get("/api/v1/sessions/active").json()["active"] is False
+
+
+def test_live_v2_mesh_webcam_binary_jpeg_ingest_and_rolling_shutter_gate(client: TestClient):
+    """Browser webcam mode ingests binary <dI + JPEG frames over WS and enforces ROLLING shutter disclosure."""
+    import cv2
+
+    rng = np.random.default_rng(13)
+    h, w = 240, 320
+    base = np.clip(rng.normal(128.0, 48.0, (h, w)), 12, 244).astype(np.uint8)
+
+    start_resp = client.post(
+        "/api/v1/sessions/mesh/start",
+        json={
+            "source_type": "browser_webcam",
+            "expected_fps": 30.0,
+            "shutter_mode": "ROLLING",
+            "nperseg_override": 32,
+            "buffer_capacity": 128,
+            "analysis_interval_s": 0.05,
+            "min_frame_stride": 4,
+            "sensors": [
+                {
+                    "sensor_id": "T1",
+                    "label": "T1",
+                    "role": "TARGET",
+                    "asset_id": "cam",
+                    "bbox_xywh": [40, 40, 48, 48],
+                    "ref_center_px": [64.0, 64.0],
+                    "tracker_algo": "ICGN_2D",
+                    "dof_mode": "2D_FULL",
+                    "plane_relation": "COPLANAR_VERIFIED",
+                },
+                {
+                    "sensor_id": "T2",
+                    "label": "T2",
+                    "role": "TARGET",
+                    "asset_id": "cam",
+                    "bbox_xywh": [210, 140, 48, 48],
+                    "ref_center_px": [234.0, 164.0],
+                    "tracker_algo": "ICGN_2D",
+                    "dof_mode": "2D_FULL",
+                    "plane_relation": "COPLANAR_VERIFIED",
+                },
+                {
+                    "sensor_id": "A1",
+                    "label": "A1",
+                    "role": "STATIC_ANCHOR",
+                    "asset_id": "cam",
+                    "bbox_xywh": [125, 140, 48, 48],
+                    "ref_center_px": [149.0, 164.0],
+                    "tracker_algo": "ICGN_2D",
+                    "dof_mode": "2D_FULL",
+                    "plane_relation": "COPLANAR_VERIFIED",
+                },
+            ],
+        },
+    )
+    assert start_resp.status_code == 201
+    session_id = start_resp.json()["session_id"]
+
+    ok, enc = cv2.imencode(".jpg", base, [int(cv2.IMWRITE_JPEG_QUALITY), 95])
+    assert ok
+    jpeg_bytes = enc.tobytes()
+
+    with client.websocket_connect(f"/ws/v1/sessions/mesh/{session_id}") as ws:
+        init_pkt = ws.receive_json()
+        assert init_pkt["type"] == "snapshot"
+        for i in range(68):
+            hdr = struct.pack("<dI", i / 30.0, 0)
+            ws.send_bytes(hdr + jpeg_bytes)
+        time.sleep(0.15)
+
+    telem = client.get(f"/api/v1/sessions/mesh/{session_id}").json()
+    assert telem["buffer_filled"] == 68
+    env = telem["validity"]["frequency_envelope"]
+    assert env["phase_f_max_hz"] is None
+    assert "ROLLING_SHUTTER_UNQUANTIFIED" in telem["validity"]["reasons"]
+    assert "CROSS_PHASE" not in telem["validity"]["permitted_analyses"]
+
+    stop_resp = client.post(
+        f"/api/v1/sessions/mesh/{session_id}/stop",
+        json={"persist_run": False},
+    )
+    assert stop_resp.status_code == 200
+    assert stop_resp.json()["run_id"] is None
+

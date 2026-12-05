@@ -1,0 +1,192 @@
+{
+  "generated_at": "2026-12-05T15:38:01.297920+00:00",
+  "video": "data/rotor_dataset/Raw videos/1000rpm-Unb1.avi",
+  "reference_csv": "data/rotor_dataset/Sensor data/1000rpm-Unb1.csv",
+  "reference_format": "headerless_multichannel_csv",
+  "reference_quantity": "displacement",
+  "reference_unit_native": "native",
+  "reference_fs_hz": 1000.0,
+  "optical_fps_used": 500.0,
+  "frames_analysed": 500,
+  "ods_units": "px",
+  "calibration_state": "PIXEL_ONLY",
+  "validity_state": "DEGRADED",
+  "uncertainty_state": "MODEL_ESTIMATED_UNVALIDATED",
+  "frequency_envelope": {
+    "f_min_hz": 3.006012024048096,
+    "f_max_hz": 210.0,
+    "nyquist_hz": 250.0,
+    "limiting_factor": "NYQUIST_GUARD",
+    "phase_f_max_hz": 210.0,
+    "exposure_attenuation_quantified": true
+  },
+  "time_alignment_lag_s": -0.034,
+  "time_alignment_xcorr": 0.6749524467432628,
+  "channels": [
+    {
+      "optical_sensor_id": "T4_span1_left",
+      "reference_channel": "ch1",
+      "optical_units": "px",
+      "optical_dominant_freq_hz": 33.32642684671621,
+      "reference_dominant_freq_hz": 33.31771540320607,
+      "freq_error_hz": 0.008711443510136974,
+      "freq_error_pct": 0.026146581194755915,
+      "optical_rms_disp": 0.056277193815540576,
+      "reference_rms_disp_mm": 0.032319236330116345,
+      "reference_peak_amp_mm": 0.03420865112888143,
+      "optical_rms_vel_mm_s": null,
+      "reference_rms_vel_mm_s": 5.4194950983109305,
+      "amplitude_ratio_opt_over_ref": 1.741290952568061,
+      "amplitude_rel_error_pct": 74.1290952568061,
+      "u_expanded_95_disp_mm": null,
+      "valid_frame_fraction": 1.0,
+      "dof_mode": "2D_FULL"
+    },
+    {
+      "optical_sensor_id": "T1_span1_mid",
+      "reference_channel": "ch2",
+      "optical_units": "px",
+      "optical_dominant_freq_hz": 16.820582113345328,
+      "reference_dominant_freq_hz": 16.727756840067634,
+      "freq_error_hz": 0.0928252732776933,
+      "freq_error_pct": 0.5549176387795818,
+      "optical_rms_disp": 0.06528899851800056,
+      "reference_rms_disp_mm": 0.04816986363989609,
+      "reference_peak_amp_mm": 0.04552300992878378,
+      "optical_rms_vel_mm_s": null,
+      "reference_rms_vel_mm_s": 7.652538706711131,
+      "amplitude_ratio_opt_over_ref": 1.3553909765259489,
+      "amplitude_rel_error_pct": 35.53909765259489,
+      "u_expanded_95_disp_mm": null,
+      "valid_frame_fraction": 1.0,
+      "dof_mode": "2D_FULL"
+    },
+    {
+      "optical_sensor_id": "T2_span2_mid",
+      "reference_channel": "ch3",
+      "optical_units": "px",
+      "optical_dominant_freq_hz": 16.841823388688017,
+      "reference_dominant_freq_hz": 33.31796195692336,
+      "freq_error_hz": 16.476138568235346,
+      "freq_error_pct": 49.45121970406614,
+      "optical_rms_disp": 0.05888805328588427,
+      "reference_rms_disp_mm": 0.04621230889080698,
+      "reference_peak_amp_mm": 0.047087009833304695,
+      "optical_rms_vel_mm_s": null,
+      "reference_rms_vel_mm_s": 7.560799365730526,
+      "amplitude_ratio_opt_over_ref": 1.274293682772446,
+      "amplitude_rel_error_pct": 27.4293682772446,
+      "u_expanded_95_disp_mm": null,
+      "valid_frame_fraction": 1.0,
+      "dof_mode": "1D_DIRECTIONAL"
+    },
+    {
+      "optical_sensor_id": "T3_span2_right",
+      "reference_channel": "ch4",
+      "optical_units": "px",
+      "optical_dominant_freq_hz": 16.685856339056407,
+      "reference_dominant_freq_hz": 33.3164730513555,
+      "freq_error_hz": 16.630616712299094,
+      "freq_error_pct": 49.917098627648606,
+      "optical_rms_disp": 0.07374564184921234,
+      "reference_rms_disp_mm": 0.02261807330875652,
+      "reference_peak_amp_mm": 0.02313834883305233,
+      "optical_rms_vel_mm_s": null,
+      "reference_rms_vel_mm_s": 3.761365110333077,
+      "amplitude_ratio_opt_over_ref": 3.260474083823132,
+      "amplitude_rel_error_pct": 226.04740838231314,
+      "u_expanded_95_disp_mm": null,
+      "valid_frame_fraction": 1.0,
+      "dof_mode": "2D_FULL"
+    }
+  ],
+  "ods_mac": 0.9476576647349602,
+  "ods_query_freq_hz": 35.15625,
+  "optical_ods": {
+    "frequency_hz": 35.15625,
+    "order_multiple": null,
+    "reference_sensor_id": "T4_span1_left",
+    "sensor_ids": [
+      "T4_span1_left",
+      "T1_span1_mid",
+      "T2_span2_mid",
+      "T3_span2_right"
+    ],
+    "amplitudes": [
+      0.03775782653983383,
+      0.03813980910447144,
+      0.033930324280620434,
+      0.01289659026187399
+    ],
+    "phases_deg": [
+      0.0,
+      1.3422369504418434,
+      -5.941645760173521,
+      -5.572503724435185
+    ],
+    "phase_unc_deg": [
+      0.0,
+      0.48262221409396583,
+      0.3665091498275375,
+      1.6287973274897085
+    ],
+    "coherences": [
+      1.0,
+      0.9991869024710383,
+      0.9995309197274286,
+      0.9908164918435637
+    ],
+    "valid_mask": [
+      true,
+      true,
+      true,
+      true
+    ],
+    "baseline_mac": null,
+    "amplitude_ratio_vs_baseline": null
+  },
+  "reference_ods": {
+    "frequency_hz": 35.15625,
+    "order_multiple": null,
+    "reference_sensor_id": "T4_span1_left",
+    "sensor_ids": [
+      "T4_span1_left",
+      "T1_span1_mid",
+      "T2_span2_mid",
+      "T3_span2_right"
+    ],
+    "amplitudes": [
+      0.02117198134441877,
+      0.027198852400810217,
+      0.02914446111395698,
+      0.01428468707754186
+    ],
+    "phases_deg": [
+      0.0,
+      2.6336220754482085,
+      6.477316986001524,
+      19.06594388670836
+    ],
+    "phase_unc_deg": [
+      0.0,
+      0.04793458745844235,
+      0.06173413921767322,
+      0.18696710557160065
+    ],
+    "coherences": [
+      1.0,
+      0.9999919725835327,
+      0.9999866854557686,
+      0.9998778879092854
+    ],
+    "valid_mask": [
+      true,
+      true,
+      true,
+      true
+    ],
+    "baseline_mac": null,
+    "amplitude_ratio_vs_baseline": null
+  },
+  "coverage_report": null
+}

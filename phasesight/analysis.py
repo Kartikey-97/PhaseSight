@@ -22,6 +22,53 @@ class SpectrumResult:
     sample_count: int
 
 
+def compute_window_enbw_hz(fs_hz: float, window_vals: np.ndarray) -> float:
+    """Compute Equivalent Noise Bandwidth (Hz) for a window vector at sampling rate fs_hz."""
+    w = np.asarray(window_vals, dtype=np.float64)
+    if fs_hz <= 0.0 or not math.isfinite(fs_hz):
+        raise ValueError(f"fs_hz must be finite and > 0, got {fs_hz}")
+    if w.ndim != 1 or w.size == 0:
+        raise ValueError("window_vals must be a non-empty 1D array")
+    sum_w = float(np.sum(w))
+    sum_w2 = float(np.sum(w * w))
+    if abs(sum_w) <= 1e-18 or sum_w2 <= 0.0:
+        raise ValueError("window_vals has zero sum or zero energy")
+    return float(fs_hz * sum_w2 / (sum_w * sum_w))
+
+
+def compute_welch_effective_segments(
+    n_samples: int,
+    nperseg: int,
+    noverlap: int,
+    window_vals: np.ndarray,
+) -> tuple[int, float]:
+    """Return (n_segments, effective_independent_segments) for mean-averaged overlapped Welch."""
+    if nperseg <= 0 or n_samples < nperseg:
+        raise ValueError(f"Require n_samples ({n_samples}) >= nperseg ({nperseg}) > 0")
+    step = nperseg - noverlap
+    if step <= 0:
+        raise ValueError(f"noverlap ({noverlap}) must be strictly less than nperseg ({nperseg})")
+
+    k_seg = 1 + (n_samples - nperseg) // step
+    w = np.asarray(window_vals, dtype=np.float64)
+    w_energy = float(np.sum(w * w))
+    if w_energy <= 0.0:
+        raise ValueError("window_vals must have positive energy")
+
+    if k_seg <= 1:
+        return k_seg, float(k_seg)
+
+    corr_sum = 0.0
+    max_lag = min(k_seg - 1, (nperseg - 1) // step)
+    for lag in range(1, max_lag + 1):
+        shift = lag * step
+        rho = float(np.sum(w[:-shift] * w[shift:]) / w_energy)
+        corr_sum += ((k_seg - lag) / float(k_seg)) * (rho * rho)
+
+    n_eff = float(k_seg) / (1.0 + 2.0 * corr_sum)
+    return k_seg, n_eff
+
+
 def resolve_mm_per_px(scale_calibration: dict[str, Any] | None) -> float | None:
     """Extract a validated positive mm_per_px scale factor from a calibration payload."""
     if not isinstance(scale_calibration, dict):
@@ -82,13 +129,18 @@ def classify_signal_quality(
     mean_phase_response: float | None = None,
     min_phase_response: float = 0.15,
     min_rms_px: float = 0.015,
+    anchor_result: SpectrumResult | None = None,
+    min_anchor_peak_to_median_db: float = 10.0,
 ) -> str:
-    """Return VALID or LOW_SIGNAL using prominence, tracking response, and pixel RMS gates.
+    """Return VALID, LOW_SIGNAL, or CONTAMINATED using prominence, ZNCC, RMS, and anchor gates.
 
     The 10 dB spectral prominence gate is paired with a sub-pixel RMS floor
     (0.015 px, ~0.021 px peak sine) so that sub-hundredth-pixel H.264/mp4v
     quantization and aliased lighting-flicker residuals (~0.007-0.009 px RMS)
     are not promoted to VALID when broadband tracker noise drops below ~0.01 px.
+    When an active ``anchor_result`` PSD is provided, shared spectral tones
+    exceeding ``min_anchor_peak_to_median_db`` (with non-trivial anchor motion
+    ``>= min_rms_px``) classify the residual peak as ``CONTAMINATED``.
     """
     if result.peak_to_median_db < min_peak_to_median_db:
         return "LOW_SIGNAL"
@@ -96,6 +148,16 @@ def classify_signal_quality(
         return "LOW_SIGNAL"
     if mean_phase_response is not None and mean_phase_response < min_phase_response:
         return "LOW_SIGNAL"
+    if (
+        anchor_result is not None
+        and anchor_result.rms_px >= min_rms_px
+        and is_anchor_contaminated(
+            result,
+            anchor_result,
+            min_anchor_peak_to_median_db=min_anchor_peak_to_median_db,
+        )
+    ):
+        return "CONTAMINATED"
     return "VALID"
 
 
@@ -480,3 +542,154 @@ def compare_inspection_summaries(
         "status": status,
         "interpretation": "A change flag is a screening result, not a diagnosis of a specific fault.",
     }
+
+
+def max_false_run(valid_mask: np.ndarray) -> int:
+    """Return length of longest contiguous False run in a 1D boolean mask."""
+    max_run = 0
+    cur_run = 0
+    for flag in valid_mask:
+        if not bool(flag):
+            cur_run += 1
+            if cur_run > max_run:
+                max_run = cur_run
+        else:
+            cur_run = 0
+    return max_run
+
+
+def interpolate_short_gaps(values: np.ndarray, valid_mask: np.ndarray) -> np.ndarray:
+    """Linearly interpolate short (<= 3 frame) invalid gaps for spectral evaluation only."""
+    arr = np.asarray(values, dtype=np.float64).copy()
+    if np.all(valid_mask):
+        return arr
+    valid_idx = np.flatnonzero(valid_mask)
+    if len(valid_idx) == 0:
+        return arr
+    all_idx = np.arange(len(arr))
+    return np.interp(all_idx, valid_idx, arr[valid_idx])
+
+
+def compute_synchronous_1x_metrics(
+    res_px: SpectrumResult,
+    nominal_rpm: float | None,
+    *,
+    res_mm: SpectrumResult | None = None,
+) -> dict[str, Any]:
+    """Compute synchronous 1X frequency, narrowband RMS amplitude, and SNR within +/-15% of RPM/60."""
+    if nominal_rpm is None or not math.isfinite(float(nominal_rpm)) or float(nominal_rpm) <= 0.0:
+        return {}
+
+    f_nom = float(nominal_rpm) / 60.0
+    freqs = res_px.frequencies_hz
+    psd = np.maximum(res_px.psd_px2_per_hz, 0.0)
+    band = (freqs > 0.0) & (freqs >= 0.85 * f_nom) & (freqs <= 1.15 * f_nom)
+    if not np.any(band):
+        out_empty: dict[str, Any] = {
+            "synchronous_1x_frequency_hz": None,
+            "synchronous_1x_amplitude": None,
+            "synchronous_1x_snr_db": None,
+        }
+        if res_mm is not None:
+            out_empty["synchronous_1x_amplitude_mm"] = None
+            out_empty["synchronous_1x_amplitude_um"] = None
+        return out_empty
+
+    idx_band = np.flatnonzero(band)
+    pk = int(idx_band[np.argmax(psd[idx_band])])
+    df = float(freqs[1] - freqs[0]) if len(freqs) >= 2 else float(res_px.frequency_resolution_hz)
+    f_1x = float(freqs[pk])
+    if 0 < pk < len(psd) - 1 and df > 0.0:
+        y0, y1, y2 = np.log(np.maximum(psd[pk - 1 : pk + 2], np.finfo(float).tiny))
+        denom = y0 - 2.0 * y1 + y2
+        if abs(denom) > 1e-12:
+            offset = float(np.clip(0.5 * (y0 - y2) / denom, -1.0, 1.0))
+            cand_f = f_1x + offset * df
+            f_1x = float(np.clip(cand_f, 0.85 * f_nom, 1.15 * f_nom))
+
+    half_bw = max(1.5 * df, 0.05 * f_1x)
+    local_mask = (freqs > 0.0) & (np.abs(freqs - f_1x) <= half_bw)
+    amp_1x_px = float(math.sqrt(max(0.0, float(np.sum(psd[local_mask])) * max(df, 0.0))))
+
+    all_pos = np.flatnonzero(freqs > 0.0)
+    bg_bins = all_pos[np.abs(all_pos - pk) > 2]
+    bg_median = float(np.median(psd[bg_bins])) if len(bg_bins) else 0.0
+    snr_1x_db = float(
+        10.0 * math.log10(max(float(psd[pk]), 1e-30) / max(bg_median, 1e-30))
+    )
+
+    out: dict[str, Any] = {
+        "synchronous_1x_frequency_hz": f_1x,
+        "synchronous_1x_amplitude": amp_1x_px,
+        "synchronous_1x_snr_db": snr_1x_db,
+    }
+    if res_mm is not None and len(res_mm.psd_px2_per_hz) == len(freqs):
+        psd_mm = np.maximum(res_mm.psd_px2_per_hz, 0.0)
+        amp_1x_mm = float(math.sqrt(max(0.0, float(np.sum(psd_mm[local_mask])) * max(df, 0.0))))
+        out["synchronous_1x_amplitude_mm"] = amp_1x_mm
+        out["synchronous_1x_amplitude_um"] = amp_1x_mm * 1000.0
+    return out
+
+
+def summarise_axis_trace(
+    timestamps: np.ndarray,
+    trace_px: np.ndarray,
+    active_mask: np.ndarray,
+    mean_zncc: float,
+    *,
+    min_frequency_hz: float,
+    max_frequency_hz: float | None,
+    nperseg: int,
+    max_tolerated_gap_ratio: float,
+    trace_mm: np.ndarray | None = None,
+    anchor_trace_px: np.ndarray | None = None,
+    nominal_rpm: float | None = None,
+) -> dict[str, Any]:
+    """Compute pixel (and optional calibrated mm) PSD summary for a single valid axis."""
+    series_px = interpolate_short_gaps(trace_px, active_mask)
+    res_px = analyse_displacement(
+        timestamps,
+        series_px,
+        min_frequency_hz=min_frequency_hz,
+        max_frequency_hz=max_frequency_hz,
+        nperseg=nperseg,
+        max_tolerated_gap_ratio=max_tolerated_gap_ratio,
+    )
+    anchor_res: SpectrumResult | None = None
+    if anchor_trace_px is not None:
+        anc_series = interpolate_short_gaps(anchor_trace_px, active_mask)
+        if np.all(np.isfinite(anc_series)):
+            anchor_res = analyse_displacement(
+                timestamps,
+                anc_series,
+                min_frequency_hz=min_frequency_hz,
+                max_frequency_hz=max_frequency_hz,
+                nperseg=nperseg,
+                max_tolerated_gap_ratio=max_tolerated_gap_ratio,
+            )
+
+    summary: dict[str, Any] = {
+        "dominant_frequency_hz": res_px.dominant_frequency_hz,
+        "rms_displacement_px": res_px.rms_px,
+        "peak_to_median_db": res_px.peak_to_median_db,
+        "signal_quality": classify_signal_quality(
+            res_px,
+            mean_phase_response=mean_zncc,
+            anchor_result=anchor_res,
+        ),
+    }
+    res_mm: SpectrumResult | None = None
+    if trace_mm is not None:
+        series_mm = interpolate_short_gaps(trace_mm, active_mask)
+        res_mm = analyse_displacement(
+            timestamps,
+            series_mm,
+            min_frequency_hz=min_frequency_hz,
+            max_frequency_hz=max_frequency_hz,
+            nperseg=nperseg,
+            max_tolerated_gap_ratio=max_tolerated_gap_ratio,
+        )
+        summary["rms_displacement_mm"] = float(res_mm.rms_px)
+        summary["rms_displacement_um"] = float(res_mm.rms_px * 1000.0)
+    summary.update(compute_synchronous_1x_metrics(res_px, nominal_rpm, res_mm=res_mm))
+    return summary

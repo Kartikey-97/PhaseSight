@@ -9,11 +9,16 @@ in the 2D pixel domain without physical unit conversions or mechanical fault dia
 from __future__ import annotations
 
 from dataclasses import asdict, dataclass, field
+import hashlib
 import json
+import math
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal, Mapping, Sequence
 
 import numpy as np
+
+from phasesight.modal.ods import compute_mac, ods_to_complex_vector
+from phasesight.virtual_sensors.models import OdsResult
 
 NORMAL_SCALE_FACTOR: float = 1.482602218505602
 
@@ -685,4 +690,311 @@ def evaluate_run_against_baseline(
         asset_id=str(baseline.asset_id),
         evaluated_at=datetime.datetime.now(datetime.timezone.utc).isoformat(),
         interpretation=NON_DIAGNOSTIC_INTERPRETATION,
+    )
+
+
+SpatialBaselineStatus = Literal[
+    "NORMAL",
+    "AMPLITUDE_GROWTH",
+    "SPATIAL_SHAPE_SHIFT",
+    "INSUFFICIENT_COHERENCE",
+]
+
+
+def _wrap_angle_deg(angle_deg: float) -> float:
+    wrapped = ((float(angle_deg) + 180.0) % 360.0) - 180.0
+    if wrapped == -180.0 and angle_deg > 0.0:
+        return 180.0
+    return wrapped
+
+
+@dataclass(frozen=True)
+class SpatialBaseline:
+    """Multi-point complex ODS baseline for healthy-vs-current spatial shape comparison."""
+
+    baseline_id: str
+    asset_id: str
+    sensor_ids: list[str]
+    reference_ods_by_freq: dict[str, OdsResult]
+    mac_alert_threshold: float = 0.85
+    amp_ratio_alert_threshold: float = 1.5
+    created_at: str = ""
+    notes: str = ""
+
+    def __post_init__(self) -> None:
+        bid = str(self.baseline_id).strip()
+        aid = str(self.asset_id).strip()
+        if not bid:
+            raise ValueError("baseline_id must be a non-empty string")
+        if not aid:
+            raise ValueError("asset_id must be a non-empty string")
+        clean_sensors = [str(s).strip() for s in self.sensor_ids]
+        if not clean_sensors or any(not s for s in clean_sensors):
+            raise ValueError("sensor_ids must be a non-empty list of non-empty IDs")
+        if len(set(clean_sensors)) != len(clean_sensors):
+            raise ValueError("sensor_ids must be unique")
+        if not isinstance(self.reference_ods_by_freq, Mapping) or not self.reference_ods_by_freq:
+            raise ValueError("reference_ods_by_freq must be a non-empty mapping of freq keys to OdsResult")
+        clean_refs: dict[str, OdsResult] = {}
+        for k, v in self.reference_ods_by_freq.items():
+            key_str = str(k).strip()
+            if not key_str:
+                raise ValueError("reference_ods_by_freq keys must be non-empty")
+            if not isinstance(v, OdsResult):
+                raise ValueError(f"reference_ods_by_freq[{key_str!r}] must be an OdsResult")
+            clean_refs[key_str] = v
+
+        mac_t = float(self.mac_alert_threshold)
+        amp_t = float(self.amp_ratio_alert_threshold)
+        if not math.isfinite(mac_t) or mac_t <= 0.0 or mac_t > 1.0:
+            raise ValueError(f"mac_alert_threshold must be in (0, 1], got {self.mac_alert_threshold}")
+        if not math.isfinite(amp_t) or amp_t <= 0.0:
+            raise ValueError(f"amp_ratio_alert_threshold must be > 0, got {self.amp_ratio_alert_threshold}")
+
+        object.__setattr__(self, "baseline_id", bid)
+        object.__setattr__(self, "asset_id", aid)
+        object.__setattr__(self, "sensor_ids", clean_sensors)
+        object.__setattr__(self, "reference_ods_by_freq", clean_refs)
+        object.__setattr__(self, "mac_alert_threshold", mac_t)
+        object.__setattr__(self, "amp_ratio_alert_threshold", amp_t)
+
+    @property
+    def sensor_layout_hash(self) -> str:
+        """Deterministic short hash of ordered virtual sensor identifiers."""
+        return hashlib.sha256("|".join(self.sensor_ids).encode("utf-8")).hexdigest()[:16]
+
+    def to_dict(self) -> dict[str, Any]:
+        """Serialize spatial baseline to a JSON-safe dictionary."""
+        return {
+            "baseline_id": self.baseline_id,
+            "asset_id": self.asset_id,
+            "sensor_ids": list(self.sensor_ids),
+            "sensor_layout_hash": self.sensor_layout_hash,
+            "reference_ods_by_freq": {
+                k: v.to_dict() for k, v in self.reference_ods_by_freq.items()
+            },
+            "mac_alert_threshold": self.mac_alert_threshold,
+            "amp_ratio_alert_threshold": self.amp_ratio_alert_threshold,
+            "created_at": str(self.created_at),
+            "notes": str(self.notes),
+        }
+
+    @classmethod
+    def from_dict(cls, data: Mapping[str, Any]) -> SpatialBaseline:
+        """Construct SpatialBaseline from a serialized dictionary."""
+        raw_refs = data.get("reference_ods_by_freq")
+        if not isinstance(raw_refs, Mapping):
+            raise ValueError("SpatialBaseline missing mapping field 'reference_ods_by_freq'")
+        refs = {
+            str(k): (v if isinstance(v, OdsResult) else OdsResult.from_dict(v))
+            for k, v in raw_refs.items()
+        }
+        return cls(
+            baseline_id=str(data["baseline_id"]),
+            asset_id=str(data["asset_id"]),
+            sensor_ids=[str(s) for s in data["sensor_ids"]],
+            reference_ods_by_freq=refs,
+            mac_alert_threshold=float(data.get("mac_alert_threshold", 0.85)),
+            amp_ratio_alert_threshold=float(data.get("amp_ratio_alert_threshold", 1.5)),
+            created_at=str(data.get("created_at", "")),
+            notes=str(data.get("notes", "")),
+        )
+
+    def to_json(self, indent: int = 2) -> str:
+        return json.dumps(self.to_dict(), indent=indent)
+
+    @classmethod
+    def from_json(cls, json_str: str) -> SpatialBaseline:
+        return cls.from_dict(json.loads(json_str))
+
+
+@dataclass(frozen=True)
+class SpatialBaselineComparison:
+    """Result of comparing current ODS vector against a reference SpatialBaseline."""
+
+    baseline_id: str
+    asset_id: str
+    frequency_hz: float
+    matched_freq_key: str
+    matched_baseline_freq_hz: float
+    mac: float | None
+    amplitude_ratio: float | None
+    phase_shifts_deg: dict[str, float | None]
+    valid_sensor_ids: list[str]
+    status: SpatialBaselineStatus
+    reasons: list[str] = field(default_factory=list)
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "baseline_id": self.baseline_id,
+            "asset_id": self.asset_id,
+            "frequency_hz": self.frequency_hz,
+            "matched_freq_key": self.matched_freq_key,
+            "matched_baseline_freq_hz": self.matched_baseline_freq_hz,
+            "mac": self.mac,
+            "amplitude_ratio": self.amplitude_ratio,
+            "phase_shifts_deg": dict(self.phase_shifts_deg),
+            "valid_sensor_ids": list(self.valid_sensor_ids),
+            "status": self.status,
+            "reasons": list(self.reasons),
+        }
+
+    @classmethod
+    def from_dict(cls, data: Mapping[str, Any]) -> SpatialBaselineComparison:
+        return cls(
+            baseline_id=str(data["baseline_id"]),
+            asset_id=str(data["asset_id"]),
+            frequency_hz=float(data["frequency_hz"]),
+            matched_freq_key=str(data["matched_freq_key"]),
+            matched_baseline_freq_hz=float(data["matched_baseline_freq_hz"]),
+            mac=float(data["mac"]) if data.get("mac") is not None else None,
+            amplitude_ratio=(
+                float(data["amplitude_ratio"])
+                if data.get("amplitude_ratio") is not None
+                else None
+            ),
+            phase_shifts_deg={
+                str(k): (float(v) if v is not None else None)
+                for k, v in data.get("phase_shifts_deg", {}).items()
+            },
+            valid_sensor_ids=[str(s) for s in data.get("valid_sensor_ids", [])],
+            status=data["status"],  # type: ignore[arg-type]
+            reasons=[str(r) for r in data.get("reasons", [])],
+        )
+
+
+def _match_baseline_ods(
+    spatial_baseline: SpatialBaseline,
+    target_freq_hz: float,
+    freq_key: str | None,
+    freq_tolerance_hz: float,
+) -> tuple[str, OdsResult]:
+    refs = spatial_baseline.reference_ods_by_freq
+    if freq_key is not None:
+        if freq_key not in refs:
+            raise KeyError(f"Frequency key {freq_key!r} not found in SpatialBaseline '{spatial_baseline.baseline_id}'")
+        return freq_key, refs[freq_key]
+
+    for candidate_key in (str(target_freq_hz), f"{target_freq_hz:.2f}", f"{target_freq_hz:.1f}"):
+        if candidate_key in refs and abs(refs[candidate_key].frequency_hz - target_freq_hz) <= freq_tolerance_hz:
+            return candidate_key, refs[candidate_key]
+
+    best_key, best_ods = min(
+        refs.items(),
+        key=lambda item: abs(item[1].frequency_hz - target_freq_hz),
+    )
+    if abs(best_ods.frequency_hz - target_freq_hz) > float(freq_tolerance_hz):
+        raise ValueError(
+            f"No baseline ODS within {freq_tolerance_hz:.2f} Hz of {target_freq_hz:.2f} Hz "
+            f"(closest is {best_key!r} at {best_ods.frequency_hz:.2f} Hz)"
+        )
+    return best_key, best_ods
+
+
+def compare_ods_to_spatial_baseline(
+    current_ods: OdsResult,
+    spatial_baseline: SpatialBaseline,
+    *,
+    freq_key: str | None = None,
+    freq_tolerance_hz: float = 2.0,
+) -> SpatialBaselineComparison:
+    """Compare a current complex ODS snapshot against a healthy SpatialBaseline."""
+    matched_key, base_ods = _match_baseline_ods(
+        spatial_baseline, current_ods.frequency_hz, freq_key, freq_tolerance_hz
+    )
+
+    cur_idx = {sid: i for i, sid in enumerate(current_ods.sensor_ids)}
+    base_idx = {sid: i for i, sid in enumerate(base_ods.sensor_ids)}
+
+    common_ids = [
+        sid for sid in spatial_baseline.sensor_ids if sid in cur_idx and sid in base_idx
+    ]
+    mutually_valid = [
+        sid
+        for sid in common_ids
+        if current_ods.valid_mask[cur_idx[sid]] and base_ods.valid_mask[base_idx[sid]]
+    ]
+
+    if len(mutually_valid) < 2:
+        return SpatialBaselineComparison(
+            baseline_id=spatial_baseline.baseline_id,
+            asset_id=spatial_baseline.asset_id,
+            frequency_hz=current_ods.frequency_hz,
+            matched_freq_key=matched_key,
+            matched_baseline_freq_hz=base_ods.frequency_hz,
+            mac=None,
+            amplitude_ratio=None,
+            phase_shifts_deg={sid: None for sid in common_ids},
+            valid_sensor_ids=mutually_valid,
+            status="INSUFFICIENT_COHERENCE",
+            reasons=[
+                f"Fewer than 2 mutually coherent sensors ({len(mutually_valid)}/{len(common_ids)}) "
+                "for spatial shape comparison."
+            ],
+        )
+
+    v_cur = ods_to_complex_vector(current_ods, mask_invalid=True, sensor_order=mutually_valid)
+    v_base = ods_to_complex_vector(base_ods, mask_invalid=True, sensor_order=mutually_valid)
+    norm_cur = float(np.linalg.norm(v_cur))
+    norm_base = float(np.linalg.norm(v_base))
+    if norm_base <= 1e-18 or norm_cur <= 1e-18:
+        return SpatialBaselineComparison(
+            baseline_id=spatial_baseline.baseline_id,
+            asset_id=spatial_baseline.asset_id,
+            frequency_hz=current_ods.frequency_hz,
+            matched_freq_key=matched_key,
+            matched_baseline_freq_hz=base_ods.frequency_hz,
+            mac=None,
+            amplitude_ratio=None,
+            phase_shifts_deg={sid: None for sid in common_ids},
+            valid_sensor_ids=mutually_valid,
+            status="INSUFFICIENT_COHERENCE",
+            reasons=["Zero vector norm in baseline or current ODS."],
+        )
+
+    # Align both complex ODS vectors onto the same reference sensor before taking phase differences
+    common_ref = (
+        base_ods.reference_sensor_id
+        if base_ods.reference_sensor_id in mutually_valid
+        else mutually_valid[int(np.argmax(np.abs(v_base)))]
+    )
+    ref_pos = mutually_valid.index(common_ref)
+    v_cur_rel = v_cur * np.exp(-1j * np.angle(v_cur[ref_pos]))
+    v_base_rel = v_base * np.exp(-1j * np.angle(v_base[ref_pos]))
+
+    phase_shifts: dict[str, float | None] = {sid: None for sid in common_ids}
+    for k, sid in enumerate(mutually_valid):
+        diff_deg = float(np.rad2deg(np.angle(v_cur_rel[k] * np.conj(v_base_rel[k]))))
+        phase_shifts[sid] = _wrap_angle_deg(diff_deg)
+
+    mac = compute_mac(v_cur, v_base)
+    amp_ratio = float(norm_cur / norm_base)
+    reasons: list[str] = []
+
+    if mac < spatial_baseline.mac_alert_threshold:
+        status: SpatialBaselineStatus = "SPATIAL_SHAPE_SHIFT"
+        reasons.append(
+            f"Spatial ODS MAC={mac:.3f} dropped below alert threshold {spatial_baseline.mac_alert_threshold:.3f}."
+        )
+    elif amp_ratio >= spatial_baseline.amp_ratio_alert_threshold:
+        status = "AMPLITUDE_GROWTH"
+        reasons.append(
+            f"Spatial ODS amplitude ratio={amp_ratio:.2f}x reached >= {spatial_baseline.amp_ratio_alert_threshold:.2f}x "
+            f"with preserved shape (MAC={mac:.3f})."
+        )
+    else:
+        status = "NORMAL"
+
+    return SpatialBaselineComparison(
+        baseline_id=spatial_baseline.baseline_id,
+        asset_id=spatial_baseline.asset_id,
+        frequency_hz=current_ods.frequency_hz,
+        matched_freq_key=matched_key,
+        matched_baseline_freq_hz=base_ods.frequency_hz,
+        mac=mac,
+        amplitude_ratio=amp_ratio,
+        phase_shifts_deg=phase_shifts,
+        valid_sensor_ids=mutually_valid,
+        status=status,
+        reasons=reasons,
     )

@@ -29,6 +29,7 @@ import { OscilloscopeCanvas } from "./OscilloscopeCanvas";
 import { SpectrumPlot } from "./SpectrumPlot";
 import { SessionReportModal } from "./SessionReportModal";
 import { DiagnosticPanel } from "./DiagnosticPanel";
+import { LiveMeshPanel } from "./LiveMeshPanel";
 import {
   Camera,
   Film,
@@ -50,11 +51,17 @@ import {
 
 interface LiveMonitorViewProps {
   activeAsset: Asset | null;
+  onModeChange?: (mode: "v1_roi" | "v2_mesh") => void;
 }
 
 export const LiveMonitorView: React.FC<LiveMonitorViewProps> = ({
   activeAsset,
+  onModeChange,
 }) => {
+  // V1 Single ROI Live vs V2 Multi-Sensor Mesh Live (default V1 preserved)
+  const [liveMode, setLiveMode] = useState<"v1_roi" | "v2_mesh">("v1_roi");
+  const [isMeshStreaming, setIsMeshStreaming] = useState<boolean>(false);
+
   // Source selection: browser_webcam vs video_replay vs rtsp_stream
   const [sourceType, setSourceType] = useState<
     "browser_webcam" | "video_replay" | "rtsp_stream"
@@ -546,7 +553,62 @@ export const LiveMonitorView: React.FC<LiveMonitorViewProps> = ({
 
   return (
     <div className="flex flex-col gap-4">
-      {/* Error banner */}
+      {/* Live Analysis Mode Switcher (V1 preserved default; V2 additive) */}
+      <div className="flex flex-wrap items-center justify-between gap-3 px-3.5 py-2.5 bg-[#0D121A] border border-[rgba(255,255,255,0.08)] rounded-xl">
+        <div className="flex items-center gap-2 text-xs text-zinc-300">
+          <Radio className="w-4 h-4 text-[#22D3EE]" />
+          <span className="font-semibold tracking-wide">LIVE STREAM MODE</span>
+        </div>
+
+        <div className="flex items-center bg-[#131B26] border border-white/10 rounded-lg p-0.5 text-xs font-mono">
+          <button
+            type="button"
+            data-testid="live-mode-v1"
+            disabled={isStreaming || isMeshStreaming}
+            onClick={() => {
+              setLiveMode("v1_roi");
+              onModeChange?.("v1_roi");
+            }}
+            className={`px-3 py-1.5 rounded cursor-pointer transition ${
+              liveMode === "v1_roi"
+                ? "bg-[#22D3EE] text-black font-semibold"
+                : "text-slate-400 hover:text-white"
+            } disabled:opacity-40`}
+          >
+            Single ROI Live (V1)
+          </button>
+          <button
+            type="button"
+            data-testid="live-mode-v2"
+            disabled={isStreaming || isMeshStreaming}
+            onClick={() => {
+              if (isCameraActive) {
+                streamerRef.current?.stopCamera();
+                setIsCameraActive(false);
+                setCameraInfo(null);
+              }
+              setLiveMode("v2_mesh");
+              onModeChange?.("v2_mesh");
+            }}
+            className={`px-3 py-1.5 rounded cursor-pointer transition ${
+              liveMode === "v2_mesh"
+                ? "bg-sky-500 text-slate-950 font-semibold"
+                : "text-slate-400 hover:text-white"
+            } disabled:opacity-40`}
+          >
+            Virtual Sensor Mesh Live (V2)
+          </button>
+        </div>
+      </div>
+
+      {liveMode === "v2_mesh" ? (
+        <LiveMeshPanel
+          activeAsset={activeAsset}
+          onStreamingChange={setIsMeshStreaming}
+        />
+      ) : (
+        <>
+          {/* Error banner */}
       {errorMessage && (
         <div className="flex items-center justify-between p-3 bg-rose-950/40 border border-rose-800 rounded text-rose-300 text-xs font-mono">
           <div className="flex items-center gap-2">
@@ -1547,6 +1609,8 @@ export const LiveMonitorView: React.FC<LiveMonitorViewProps> = ({
           report={latestReport}
           onClose={() => setShowReportModal(false)}
         />
+      )}
+        </>
       )}
     </div>
   );

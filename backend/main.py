@@ -12,12 +12,14 @@ from fastapi.middleware.cors import CORSMiddleware
 from backend.deps import get_manager, get_storage
 from backend.routes.assets import router as assets_router
 from backend.routes.baselines import router as baselines_router
+from backend.routes.calibrations import router as calibrations_router
 from backend.routes.diagnostics import router as diagnostics_router
 from backend.routes.health import router as health_router
+from backend.routes.mesh import router as mesh_router
 from backend.routes.runs import router as runs_router
 from backend.routes.sessions import router as sessions_router
 from backend.routes.videos import router as videos_router
-from backend.ws import router as ws_router
+from backend.ws import mesh_ws_router, router as ws_router
 from phasesight.ml import load_fault_ranker
 
 
@@ -69,7 +71,7 @@ def create_app() -> FastAPI:
         allow_headers=["*"],
     )
 
-    # REST routers under /api/v1
+    # REST routers under /api/v1 (V1) and /api (V2)
     app.include_router(health_router, prefix="/api/v1")
     app.include_router(assets_router, prefix="/api/v1")
     app.include_router(videos_router, prefix="/api/v1")
@@ -78,8 +80,12 @@ def create_app() -> FastAPI:
     app.include_router(diagnostics_router, prefix="/api/v1")
     app.include_router(sessions_router, prefix="/api/v1")
 
-    # WebSocket router
+    app.include_router(calibrations_router, prefix="/api")
+    app.include_router(mesh_router, prefix="/api")
+
+    # WebSocket routers
     app.include_router(ws_router)
+    app.include_router(mesh_ws_router)
 
     @app.get("/")
     def root():

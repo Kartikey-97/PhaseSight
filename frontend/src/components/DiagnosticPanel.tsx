@@ -2,10 +2,13 @@
 
 import React, { useEffect, useId, useRef, useState } from "react";
 import { api } from "@/lib/api";
+import { TwoLayerDiagnosticSection } from "./TwoLayerDiagnosticSection";
 import type {
   DiagnosticCopilotResponse,
   DiagnosticResult,
+  MeasurementValidityV2,
   ModelCardInfo,
+  TwoLayerDiagnosticResultV2,
 } from "@/lib/types";
 import {
   Activity,
@@ -17,6 +20,7 @@ import {
   Cpu,
   Info,
   Loader2,
+  Lock,
   MessageSquare,
   RefreshCw,
   Send,
@@ -46,6 +50,8 @@ interface DiagnosticPanelProps {
   onForceEvaluateChange?: (force: boolean) => void;
   onRunEvaluate?: () => void;
   actionLabel?: string;
+  diagnosticsV2?: TwoLayerDiagnosticResultV2 | null;
+  validityV2?: MeasurementValidityV2 | null;
 }
 
 function getStatusVisuals(status: string) {
@@ -215,6 +221,8 @@ export const DiagnosticPanel: React.FC<DiagnosticPanelProps> = ({
   onForceEvaluateChange,
   onRunEvaluate,
   actionLabel = "Run AI Mechanism Screening",
+  diagnosticsV2 = null,
+  validityV2 = null,
 }) => {
   const [modelCard, setModelCard] = useState<ModelCardInfo | null>(null);
   const [isCardOpen, setIsCardOpen] = useState(false);
@@ -411,12 +419,14 @@ export const DiagnosticPanel: React.FC<DiagnosticPanelProps> = ({
           </div>
           <div className="flex items-center gap-2.5 min-w-0 flex-wrap">
             <h2 className="text-sm font-semibold text-white whitespace-nowrap">
-              Local AI Diagnostics
+              {diagnosticsV2 ? "V2 Two-Layer Diagnostics" : "Local AI Diagnostics"}
             </h2>
-            <span className="text-[11px] text-zinc-400 font-mono tabular-nums whitespace-nowrap hidden sm:inline">
-              {archLabel} · {latencyStr}
-            </span>
-            {result?.status && (
+            {!diagnosticsV2 && (
+              <span className="text-[11px] text-zinc-400 font-mono tabular-nums whitespace-nowrap hidden sm:inline">
+                {archLabel} · {latencyStr}
+              </span>
+            )}
+            {!diagnosticsV2 && result?.status && (
               <span
                 data-testid="diagnostic-status-badge"
                 className={`px-2 py-0.5 rounded-full text-[11px] font-medium border whitespace-nowrap ${statusVis.badge}`}
@@ -438,8 +448,16 @@ export const DiagnosticPanel: React.FC<DiagnosticPanelProps> = ({
         </button>
       </div>
 
-      {/* Reference Comparison & Screening Controls */}
-      {showControlsBar && (
+      {diagnosticsV2 ? (
+        <TwoLayerDiagnosticSection
+          diagnosticsV2={diagnosticsV2}
+          validityV2={validityV2}
+          compact={compact}
+        />
+      ) : (
+        <>
+          {/* Reference Comparison & Screening Controls */}
+          {showControlsBar && (
         <div className="flex flex-wrap items-end gap-3 p-3.5 bg-[#161920] border border-white/[0.08] rounded-lg text-xs">
           {onReferenceRunChange && (
             <div className="flex flex-col gap-1.5 min-w-[200px] flex-1">
@@ -915,6 +933,8 @@ export const DiagnosticPanel: React.FC<DiagnosticPanelProps> = ({
             </div>
           )}
         </div>
+      )}
+        </>
       )}
 
       {/* Native Top-Layer Modal: Model Card & Validation Benchmarks */}

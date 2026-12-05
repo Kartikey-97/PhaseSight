@@ -1,0 +1,551 @@
+{
+  "generated_at": "2026-12-05T16:14:03.432364+00:00",
+  "dataset": {
+    "name": "LADISK Printer-Bed Benchmark Dataset",
+    "zenodo_record_id": "21476609",
+    "doi": "10.5281/zenodo.21476609",
+    "latest_version_note": "Zenodo 22770610 (v2, ~17.9 GB native 5000 fps + broadband random) supersedes v1; v1 (454 MB, 1000 fps decimated 384x384, 60-300 Hz sweep) validated locally.",
+    "license": "CC-BY-4.0"
+  },
+  "intrinsics": {
+    "calib_image_size": [
+      768,
+      768
+    ],
+    "video_image_size": [
+      384,
+      384
+    ],
+    "board_inner_corners": [
+      6,
+      4
+    ],
+    "square_size_mm": 20.0,
+    "native_reprojection_rmse_px": 0.0861,
+    "scaled_reprojection_rmse_px": 0.0431,
+    "camera_matrix_k_native": [
+      [
+        2144.225704121415,
+        0.0,
+        372.12218862206794
+      ],
+      [
+        0.0,
+        2141.657772099162,
+        408.0028693073918
+      ],
+      [
+        0.0,
+        0.0,
+        1.0
+      ]
+    ],
+    "camera_matrix_k_video": [
+      [
+        1072.1128520607076,
+        0.0,
+        186.06109431103397
+      ],
+      [
+        0.0,
+        1070.828886049581,
+        204.0014346536959
+      ],
+      [
+        0.0,
+        0.0,
+        1.0
+      ]
+    ],
+    "dist_coeffs": [
+      -0.0599027643508313,
+      1.1600454911373057,
+      0.002039204183003315,
+      -0.0014804900232624435,
+      0.0
+    ]
+  },
+  "views": {
+    "view_0": {
+      "n_frames": 2000,
+      "fps_hz": 1000.0,
+      "exposure_us": 100.0,
+      "detected_aruco_ids": [
+        1,
+        2,
+        4,
+        5
+      ],
+      "planar_reprojection_rmse_px": 0.0,
+      "pnp_reprojection_rmse_px": 0.1193,
+      "camera_tilt_deg": 35.25,
+      "working_distance_tz_mm": 804.7,
+      "grid_validity_state": "VALID",
+      "grid_mean_valid_fraction": 1.0,
+      "grid_min_valid_fraction": 1.0,
+      "grid_mean_zncc": 0.9986751675605774,
+      "grid_fdd_candidates": [
+        {
+          "frequency_hz": 74.22,
+          "peak_type": "NATURAL_MODE_CANDIDATE",
+          "c3": 0.535,
+          "dominance_ratio": 13.7
+        },
+        {
+          "frequency_hz": 101.56,
+          "peak_type": "NATURAL_MODE_CANDIDATE",
+          "c3": 0.512,
+          "dominance_ratio": 236.4
+        },
+        {
+          "frequency_hz": 113.28,
+          "peak_type": "NATURAL_MODE_CANDIDATE",
+          "c3": 0.021,
+          "dominance_ratio": 28.4
+        },
+        {
+          "frequency_hz": 187.5,
+          "peak_type": "NATURAL_MODE_CANDIDATE",
+          "c3": 0.556,
+          "dominance_ratio": 581.3
+        }
+      ],
+      "planar_validate_against_reference_summary": {
+        "validity_state": "VALID",
+        "channel": {
+          "optical_sensor_id": "D_125_167",
+          "reference_channel": "acc_m/s^2",
+          "optical_units": "mm",
+          "optical_dominant_freq_hz": 1.9871880792063568,
+          "reference_dominant_freq_hz": 1.9531202317130723,
+          "freq_error_hz": 0.03406784749328451,
+          "freq_error_pct": 1.7442780500718977,
+          "optical_rms_disp": 0.014554269657124776,
+          "reference_rms_disp_mm": 0.005701345053249091,
+          "reference_peak_amp_mm": 0.0068167428758407304,
+          "optical_rms_vel_mm_s": 0.18172273259206076,
+          "reference_rms_vel_mm_s": 2.1400336355112777,
+          "amplitude_ratio_opt_over_ref": 2.5527782516566977,
+          "amplitude_rel_error_pct": 155.27782516566978,
+          "u_expanded_95_disp_mm": 0.0030989077379569062,
+          "valid_frame_fraction": 1.0,
+          "dof_mode": "2D_FULL"
+        },
+        "note": "Unfiltered planar J_geom path captures 2-7 Hz rigid cord sway rather than 60-300 Hz out-of-plane flexure."
+      },
+      "drive_point_out_of_plane_vs_planar": {
+        "point_mm": [
+          125.0,
+          166.7
+        ],
+        "sz_norm_px_per_mm": 0.772,
+        "planar_jgeom_50_350hz_rms_mm": 0.02478,
+        "out_of_plane_dz_50_350hz_rms_mm": 0.03754,
+        "planar_over_dz_ratio": 0.66,
+        "waveform_pearson_r_vs_acc": -0.8717,
+        "ref_50_350hz_if_ms2_rms_mm": 0.00325,
+        "ref_50_350hz_if_g_rms_mm": 0.03188,
+        "gum_projected_u95_dz_mm": 0.00538
+      },
+      "frf_modal_if_ms2": [
+        {
+          "mode": "mode_1_nominal_77_5_hz",
+          "nominal_hz": 77.5,
+          "opt_frf_peak_hz": 76.5,
+          "acc_frf_peak_hz": 76.5,
+          "freq_err_hz": 0.0,
+          "opt_disp_rms_mm": 0.02363182494893482,
+          "acc_disp_rms_mm": 0.0015968761086363518,
+          "rms_ratio_opt_over_acc": 14.798784214459289,
+          "opt_frf_peak_mm_per_n": 0.14392523115019937,
+          "acc_frf_peak_mm_per_n": 0.008228569641950827,
+          "frf_peak_ratio": 17.490917305535206,
+          "band_spectral_cosine": 0.9205768318692907
+        },
+        {
+          "mode": "mode_2_nominal_126_5_hz",
+          "nominal_hz": 126.5,
+          "opt_frf_peak_hz": 126.5,
+          "acc_frf_peak_hz": 126.5,
+          "freq_err_hz": 0.0,
+          "opt_disp_rms_mm": 0.005624742095658045,
+          "acc_disp_rms_mm": 0.0009192600656586332,
+          "rms_ratio_opt_over_acc": 6.118771287674744,
+          "opt_frf_peak_mm_per_n": 0.5250261552023199,
+          "acc_frf_peak_mm_per_n": 0.07137657090802595,
+          "frf_peak_ratio": 7.3557211914656895,
+          "band_spectral_cosine": 0.9781165323974604
+        },
+        {
+          "mode": "mode_3_nominal_214_5_hz",
+          "nominal_hz": 214.5,
+          "opt_frf_peak_hz": 221.0,
+          "acc_frf_peak_hz": 221.0,
+          "freq_err_hz": 0.0,
+          "opt_disp_rms_mm": 0.0022027752689243807,
+          "acc_disp_rms_mm": 0.00026356913937588395,
+          "rms_ratio_opt_over_acc": 8.357485531653749,
+          "opt_frf_peak_mm_per_n": 0.23712004986901844,
+          "acc_frf_peak_mm_per_n": 0.026051440045248755,
+          "frf_peak_ratio": 9.101993957230945,
+          "band_spectral_cosine": 0.9750260616757144
+        }
+      ],
+      "frf_modal_if_g": [
+        {
+          "mode": "mode_1_nominal_77_5_hz",
+          "nominal_hz": 77.5,
+          "opt_frf_peak_hz": 76.5,
+          "acc_frf_peak_hz": 76.5,
+          "freq_err_hz": 0.0,
+          "opt_disp_rms_mm": 0.02363182494893482,
+          "acc_disp_rms_mm": 0.01566000509075868,
+          "rms_ratio_opt_over_acc": 1.509056019584597,
+          "opt_frf_peak_mm_per_n": 0.14392523115019937,
+          "acc_frf_peak_mm_per_n": 0.0806947024792371,
+          "frf_peak_ratio": 1.7835771956310464,
+          "band_spectral_cosine": 0.9205768318692905
+        },
+        {
+          "mode": "mode_2_nominal_126_5_hz",
+          "nominal_hz": 126.5,
+          "opt_frf_peak_hz": 126.5,
+          "acc_frf_peak_hz": 126.5,
+          "freq_err_hz": 0.0,
+          "opt_disp_rms_mm": 0.005624742095658045,
+          "acc_disp_rms_mm": 0.009014861722891237,
+          "rms_ratio_opt_over_acc": 0.623941028554577,
+          "opt_frf_peak_mm_per_n": 0.5250261552023199,
+          "acc_frf_peak_mm_per_n": 0.6999650490951925,
+          "frf_peak_ratio": 0.7500748157082888,
+          "band_spectral_cosine": 0.9781165323974607
+        },
+        {
+          "mode": "mode_3_nominal_214_5_hz",
+          "nominal_hz": 214.5,
+          "opt_frf_peak_hz": 221.0,
+          "acc_frf_peak_hz": 221.0,
+          "freq_err_hz": 0.0,
+          "opt_disp_rms_mm": 0.0022027752689243807,
+          "acc_disp_rms_mm": 0.002584730300660512,
+          "rms_ratio_opt_over_acc": 0.852226349635579,
+          "opt_frf_peak_mm_per_n": 0.23712004986901844,
+          "acc_frf_peak_mm_per_n": 0.2554773545197387,
+          "frf_peak_ratio": 0.9281450808615528,
+          "band_spectral_cosine": 0.9750260616757146
+        }
+      ]
+    },
+    "view_1": {
+      "n_frames": 2000,
+      "fps_hz": 1000.0,
+      "exposure_us": 100.0,
+      "detected_aruco_ids": [
+        0,
+        1,
+        2,
+        3,
+        4,
+        5
+      ],
+      "planar_reprojection_rmse_px": 0.1912,
+      "pnp_reprojection_rmse_px": 0.2034,
+      "camera_tilt_deg": 27.86,
+      "working_distance_tz_mm": 696.8,
+      "grid_validity_state": "VALID",
+      "grid_mean_valid_fraction": 1.0,
+      "grid_min_valid_fraction": 1.0,
+      "grid_mean_zncc": 0.9984212446212769,
+      "grid_fdd_candidates": [
+        {
+          "frequency_hz": 74.22,
+          "peak_type": "NATURAL_MODE_CANDIDATE",
+          "c3": 0.545,
+          "dominance_ratio": 14.3
+        },
+        {
+          "frequency_hz": 101.56,
+          "peak_type": "NATURAL_MODE_CANDIDATE",
+          "c3": 0.53,
+          "dominance_ratio": 356.4
+        },
+        {
+          "frequency_hz": 187.5,
+          "peak_type": "NATURAL_MODE_CANDIDATE",
+          "c3": 0.55,
+          "dominance_ratio": 415.2
+        },
+        {
+          "frequency_hz": 144.53,
+          "peak_type": "NATURAL_MODE_CANDIDATE",
+          "c3": 0.207,
+          "dominance_ratio": 5.2
+        }
+      ],
+      "planar_validate_against_reference_summary": {
+        "validity_state": "VALID",
+        "channel": {
+          "optical_sensor_id": "D_125_167",
+          "reference_channel": "acc_m/s^2",
+          "optical_units": "mm",
+          "optical_dominant_freq_hz": 2.0081580014476645,
+          "reference_dominant_freq_hz": 1.9531202317130723,
+          "freq_error_hz": 0.05503776973459229,
+          "freq_error_pct": 2.817940690027,
+          "optical_rms_disp": 0.013444741116841272,
+          "reference_rms_disp_mm": 0.005785738973526557,
+          "reference_peak_amp_mm": 0.00699797431874716,
+          "optical_rms_vel_mm_s": 0.16964075338576207,
+          "reference_rms_vel_mm_s": 2.1295525987518187,
+          "amplitude_ratio_opt_over_ref": 2.323772499651217,
+          "amplitude_rel_error_pct": 132.3772499651217,
+          "u_expanded_95_disp_mm": 0.0030987584654888385,
+          "valid_frame_fraction": 1.0,
+          "dof_mode": "2D_FULL"
+        },
+        "note": "Unfiltered planar J_geom path captures 2-7 Hz rigid cord sway rather than 60-300 Hz out-of-plane flexure."
+      },
+      "drive_point_out_of_plane_vs_planar": {
+        "point_mm": [
+          125.0,
+          166.7
+        ],
+        "sz_norm_px_per_mm": 0.6762,
+        "planar_jgeom_50_350hz_rms_mm": 0.02075,
+        "out_of_plane_dz_50_350hz_rms_mm": 0.03555,
+        "planar_over_dz_ratio": 0.584,
+        "waveform_pearson_r_vs_acc": -0.9569,
+        "ref_50_350hz_if_ms2_rms_mm": 0.00324,
+        "ref_50_350hz_if_g_rms_mm": 0.03179,
+        "gum_projected_u95_dz_mm": 0.00586
+      },
+      "frf_modal_if_ms2": [
+        {
+          "mode": "mode_1_nominal_77_5_hz",
+          "nominal_hz": 77.5,
+          "opt_frf_peak_hz": 77.0,
+          "acc_frf_peak_hz": 77.0,
+          "freq_err_hz": 0.0,
+          "opt_disp_rms_mm": 0.02082177645253126,
+          "acc_disp_rms_mm": 0.001593479943585128,
+          "rms_ratio_opt_over_acc": 13.066858190687295,
+          "opt_frf_peak_mm_per_n": 0.12669099318416535,
+          "acc_frf_peak_mm_per_n": 0.008704055494080798,
+          "frf_peak_ratio": 14.555398144040062,
+          "band_spectral_cosine": 0.9648785166777998
+        },
+        {
+          "mode": "mode_2_nominal_126_5_hz",
+          "nominal_hz": 126.5,
+          "opt_frf_peak_hz": 126.5,
+          "acc_frf_peak_hz": 126.5,
+          "freq_err_hz": 0.0,
+          "opt_disp_rms_mm": 0.007442685586728906,
+          "acc_disp_rms_mm": 0.000911235210980755,
+          "rms_ratio_opt_over_acc": 8.167688755923297,
+          "opt_frf_peak_mm_per_n": 0.5606788697577431,
+          "acc_frf_peak_mm_per_n": 0.05865952437370315,
+          "frf_peak_ratio": 9.558189837780093,
+          "band_spectral_cosine": 0.9955034133009438
+        },
+        {
+          "mode": "mode_3_nominal_214_5_hz",
+          "nominal_hz": 214.5,
+          "opt_frf_peak_hz": 215.5,
+          "acc_frf_peak_hz": 215.5,
+          "freq_err_hz": 0.0,
+          "opt_disp_rms_mm": 0.0025840814820146966,
+          "acc_disp_rms_mm": 0.0002609258393513124,
+          "rms_ratio_opt_over_acc": 9.903509320652105,
+          "opt_frf_peak_mm_per_n": 0.252388017637965,
+          "acc_frf_peak_mm_per_n": 0.021483954772004987,
+          "frf_peak_ratio": 11.747744785184674,
+          "band_spectral_cosine": 0.9779551127120504
+        }
+      ],
+      "frf_modal_if_g": [
+        {
+          "mode": "mode_1_nominal_77_5_hz",
+          "nominal_hz": 77.5,
+          "opt_frf_peak_hz": 77.0,
+          "acc_frf_peak_hz": 77.0,
+          "freq_err_hz": 0.0,
+          "opt_disp_rms_mm": 0.02082177645253126,
+          "acc_disp_rms_mm": 0.015626700088759098,
+          "rms_ratio_opt_over_acc": 1.332448714972727,
+          "opt_frf_peak_mm_per_n": 0.12669099318416535,
+          "acc_frf_peak_mm_per_n": 0.08535762581102746,
+          "frf_peak_ratio": 1.4842375473826497,
+          "band_spectral_cosine": 0.9648785166777997
+        },
+        {
+          "mode": "mode_2_nominal_126_5_hz",
+          "nominal_hz": 126.5,
+          "opt_frf_peak_hz": 126.5,
+          "acc_frf_peak_hz": 126.5,
+          "freq_err_hz": 0.0,
+          "opt_disp_rms_mm": 0.007442685586728906,
+          "acc_disp_rms_mm": 0.008936164781764422,
+          "rms_ratio_opt_over_acc": 0.832872464697251,
+          "opt_frf_peak_mm_per_n": 0.5606788697577431,
+          "acc_frf_peak_mm_per_n": 0.5752534246993761,
+          "frf_peak_ratio": 0.9746641144305231,
+          "band_spectral_cosine": 0.9955034133009438
+        },
+        {
+          "mode": "mode_3_nominal_214_5_hz",
+          "nominal_hz": 214.5,
+          "opt_frf_peak_hz": 215.5,
+          "acc_frf_peak_hz": 215.5,
+          "freq_err_hz": 0.0,
+          "opt_disp_rms_mm": 0.0025840814820146966,
+          "acc_disp_rms_mm": 0.002558808382474548,
+          "rms_ratio_opt_over_acc": 1.009876901964698,
+          "opt_frf_peak_mm_per_n": 0.252388017637965,
+          "acc_frf_peak_mm_per_n": 0.21068562506488267,
+          "frf_peak_ratio": 1.1979365823379724,
+          "band_spectral_cosine": 0.9779551127120504
+        }
+      ]
+    }
+  },
+  "cross_view_ods_mac_25pt": [
+    {
+      "query_hz": 77.5,
+      "ods_mac_view0_vs_view1": 0.8097,
+      "view0_mean_coherence": 0.8875,
+      "view1_mean_coherence": 0.862
+    },
+    {
+      "query_hz": 126.5,
+      "ods_mac_view0_vs_view1": 0.883,
+      "view0_mean_coherence": 0.9549,
+      "view1_mean_coherence": 0.9517
+    },
+    {
+      "query_hz": 214.5,
+      "ods_mac_view0_vs_view1": 0.6317,
+      "view0_mean_coherence": 0.6761,
+      "view1_mean_coherence": 0.6007
+    }
+  ],
+  "stereo_dlt_25pt_summary": {
+    "mean_epipolar_residual_px": 0.00121,
+    "max_epipolar_residual_px": 0.00224,
+    "dz_rms_range_mm": [
+      0.0233,
+      0.0622
+    ],
+    "inplane_rms_mean_mm": 0.0041
+  },
+  "coverage_if_acc_ms2": {
+    "n_trials": 34,
+    "en_values": [
+      11.449211921302297,
+      13.50588433773553,
+      12.534387619363168,
+      6.602484176303507,
+      10.208326970742185,
+      9.323461405139401,
+      3.123030974069427,
+      2.7565479983055745,
+      2.3019057548522674,
+      1.6040515024117727,
+      1.4124084130598968,
+      1.0822121734251156,
+      0.9774783111129172,
+      0.7360257775756562,
+      0.3145809418585092,
+      0.26014942719774026,
+      0.27180038656282063,
+      11.804139673845881,
+      11.333907770080328,
+      9.803411201088569,
+      5.467627503513113,
+      6.9478213425015385,
+      6.783518851030533,
+      3.8111334068850327,
+      2.60563602779495,
+      1.8333780940415587,
+      1.6303826522858866,
+      1.5955560833165408,
+      1.0825750898458606,
+      0.8730034933284949,
+      0.6435972282005317,
+      0.29648128150092984,
+      0.2497746972053026,
+      0.24965281628744818
+    ],
+    "en_pass_fraction": 0.29411764705882354,
+    "picp": 0.29411764705882354,
+    "ols_slope": 11.303838687191499,
+    "ols_intercept": -0.00028947940244940565,
+    "ols_r2": 0.9113173684004875,
+    "picp_in_range": false,
+    "slope_in_range": false,
+    "en_gate_passed": false,
+    "sample_size_sufficient": true,
+    "passed": false,
+    "recommended_uncertainty_state": "MODEL_ESTIMATED_UNVALIDATED",
+    "reasons": [
+      "Empirical 95% PICP=0.294 outside [0.90, 0.98].",
+      "OLS calibration slope=11.304 outside [0.95, 1.05].",
+      "E_n <= 1.0 fraction=0.294 below 0.90 threshold."
+    ]
+  },
+  "coverage_if_acc_g": {
+    "n_trials": 34,
+    "en_values": [
+      0.8075188834801766,
+      3.8235021197969568,
+      6.038997848243697,
+      1.6100674472482754,
+      2.7240263488136245,
+      1.56336474522297,
+      2.0646469394117624,
+      0.03264937671505653,
+      0.5312860992861125,
+      0.47350961113044143,
+      0.6006371645317949,
+      0.015408107706343621,
+      0.12974479015021123,
+      0.11652462120057162,
+      0.0533612045714114,
+      0.17219548281708524,
+      0.23363192795145915,
+      0.643132682852242,
+      2.538887562518566,
+      3.720427877213964,
+      0.8140467966260317,
+      0.12290843690743028,
+      0.3213564322820436,
+      0.924250038568756,
+      0.06996288846799319,
+      0.19291129846931312,
+      0.2691103712395484,
+      0.22958495296307738,
+      0.0783233837509889,
+      0.09906703176724445,
+      0.07720616200254787,
+      0.041395158279431465,
+      0.15994421327896638,
+      0.19894221898318176
+    ],
+    "en_pass_fraction": 0.7647058823529411,
+    "picp": 0.7647058823529411,
+    "ols_slope": 1.152670757821626,
+    "ols_intercept": -0.0002894794024493082,
+    "ols_r2": 0.9113173684004836,
+    "picp_in_range": false,
+    "slope_in_range": false,
+    "en_gate_passed": false,
+    "sample_size_sufficient": true,
+    "passed": false,
+    "recommended_uncertainty_state": "MODEL_ESTIMATED_UNVALIDATED",
+    "reasons": [
+      "Empirical 95% PICP=0.765 outside [0.90, 0.98].",
+      "OLS calibration slope=1.153 outside [0.95, 1.05].",
+      "E_n <= 1.0 fraction=0.765 below 0.90 threshold."
+    ]
+  }
+}

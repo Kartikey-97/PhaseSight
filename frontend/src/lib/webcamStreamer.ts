@@ -394,3 +394,247 @@ export class WebcamStreamer {
     }
   }
 }
+
+type VideoWithFrameCallback = HTMLVideoElement & {
+  requestVideoFrameCallback?: (
+    cb: (now: DOMHighResTimeStamp, meta: { mediaTime?: number }) => void,
+  ) => number;
+  cancelVideoFrameCallback?: (id: number) => void;
+};
+
+export class MeshWebcamStreamer {
+  private stream: MediaStream | null = null;
+  private videoEl: VideoWithFrameCallback | null = null;
+  private offscreenCanvas: HTMLCanvasElement | null = null;
+  private offscreenCtx: CanvasRenderingContext2D | null = null;
+  private isStreaming = false;
+  private animFrameId: number | null = null;
+  private videoCallbackId: number | null = null;
+  private isEncoding = false;
+  private recalibrateRequested = false;
+
+  private frameCount = 0;
+  private droppedFrames = 0;
+  private lastStatsTime = 0;
+  private binarySender: ((buf: ArrayBuffer) => { sent: boolean; bufferedAmount: number }) | null = null;
+
+  public onStatsUpdate?: (stats: {
+    fps: number;
+    droppedFrames: number;
+    bufferedAmount: number;
+  }) => void;
+  public onStreamError?: (msg: string) => void;
+
+  private ensureCanvas(): boolean {
+    if (typeof document === "undefined") return false;
+    if (!this.offscreenCanvas) {
+      this.offscreenCanvas = document.createElement("canvas");
+      this.offscreenCtx = this.offscreenCanvas.getContext("2d", {
+        willReadFrequently: false,
+      });
+    }
+    return this.offscreenCtx !== null;
+  }
+
+  async openCamera(deviceId?: string): Promise<MediaStream> {
+    this.stopCamera();
+    const constraints: MediaStreamConstraints = {
+      video: {
+        deviceId: deviceId ? { exact: deviceId } : undefined,
+        width: { ideal: 1280 },
+        height: { ideal: 720 },
+        frameRate: { ideal: 30 },
+      },
+      audio: false,
+    };
+    const stream = await navigator.mediaDevices.getUserMedia(constraints);
+    this.stream = stream;
+    if (this.videoEl) {
+      this.videoEl.srcObject = stream;
+      await this.videoEl.play().catch(() => {});
+    }
+    return stream;
+  }
+
+  attachVideoElement(video: HTMLVideoElement) {
+    this.videoEl = video;
+    if (this.stream) {
+      video.srcObject = this.stream;
+      video.play().catch(() => {});
+    }
+  }
+
+  getTrackSettings(): WebcamInfo | null {
+    if (!this.stream) return null;
+    const track = this.stream.getVideoTracks()[0];
+    if (!track) return null;
+    const settings = track.getSettings();
+    return {
+      deviceId: settings.deviceId || "",
+      label: track.label || "Camera",
+      width: settings.width || 1280,
+      height: settings.height || 720,
+      frameRate: settings.frameRate || 30,
+    };
+  }
+
+  captureSnapshotDataUrl(): { dataUrl: string; width: number; height: number } | null {
+    if (!this.videoEl || this.videoEl.readyState < 2 || !this.ensureCanvas()) {
+      return null;
+    }
+    const vw = this.videoEl.videoWidth || 1280;
+    const vh = this.videoEl.videoHeight || 720;
+    if (!this.offscreenCanvas || !this.offscreenCtx || vw <= 0 || vh <= 0) {
+      return null;
+    }
+    this.offscreenCanvas.width = vw;
+    this.offscreenCanvas.height = vh;
+    this.offscreenCtx.drawImage(this.videoEl, 0, 0, vw, vh);
+    return {
+      dataUrl: this.offscreenCanvas.toDataURL("image/jpeg", 0.9),
+      width: vw,
+      height: vh,
+    };
+  }
+
+  requestRecalibration() {
+    this.recalibrateRequested = true;
+  }
+
+  startStreaming(
+    binarySender: (buf: ArrayBuffer) => { sent: boolean; bufferedAmount: number },
+  ) {
+    this.stopStreaming();
+    this.binarySender = binarySender;
+    this.isStreaming = true;
+    this.frameCount = 0;
+    this.droppedFrames = 0;
+    this.isEncoding = false;
+    this.lastStatsTime = performance.now();
+
+    const pump = (now: DOMHighResTimeStamp, metadata?: { mediaTime?: number }) => {
+      if (!this.isStreaming) return;
+      const mediaTime =
+        metadata && typeof metadata.mediaTime === "number"
+          ? metadata.mediaTime
+          : now / 1000.0;
+
+      this.encodeAndPushFrame(mediaTime);
+
+      if (this.videoEl?.requestVideoFrameCallback) {
+        this.videoCallbackId = this.videoEl.requestVideoFrameCallback(
+          (cbNow: DOMHighResTimeStamp, cbMeta: { mediaTime?: number }) =>
+            pump(cbNow, cbMeta),
+        );
+      } else {
+        this.animFrameId = requestAnimationFrame((rafNow) => pump(rafNow));
+      }
+    };
+
+    if (this.videoEl?.requestVideoFrameCallback) {
+      this.videoCallbackId = this.videoEl.requestVideoFrameCallback(
+        (cbNow: DOMHighResTimeStamp, cbMeta: { mediaTime?: number }) =>
+          pump(cbNow, cbMeta),
+      );
+    } else {
+      this.animFrameId = requestAnimationFrame((rafNow) => pump(rafNow));
+    }
+  }
+
+  private encodeAndPushFrame(mediaTime: number) {
+    if (
+      !this.isStreaming ||
+      !this.binarySender ||
+      !this.videoEl ||
+      this.videoEl.readyState < 2 ||
+      this.isEncoding ||
+      !this.ensureCanvas() ||
+      !this.offscreenCanvas ||
+      !this.offscreenCtx
+    ) {
+      return;
+    }
+    const vw = this.videoEl.videoWidth || 1280;
+    const vh = this.videoEl.videoHeight || 720;
+    if (vw <= 0 || vh <= 0) return;
+
+    if (this.offscreenCanvas.width !== vw || this.offscreenCanvas.height !== vh) {
+      this.offscreenCanvas.width = vw;
+      this.offscreenCanvas.height = vh;
+    }
+
+    this.offscreenCtx.drawImage(this.videoEl, 0, 0, vw, vh);
+    this.isEncoding = true;
+    const flags = this.recalibrateRequested ? 1 : 0;
+    this.recalibrateRequested = false;
+
+    this.offscreenCanvas.toBlob(
+      async (blob) => {
+        try {
+          if (!blob || !this.isStreaming || !this.binarySender) {
+            return;
+          }
+          const jpegArr = new Uint8Array(await blob.arrayBuffer());
+          const packet = new ArrayBuffer(12 + jpegArr.byteLength);
+          const view = new DataView(packet);
+          view.setFloat64(0, mediaTime, true);
+          view.setUint32(8, flags, true);
+          new Uint8Array(packet, 12).set(jpegArr);
+
+          const res = this.binarySender(packet);
+          if (res.sent) {
+            this.frameCount++;
+          } else {
+            this.droppedFrames++;
+          }
+
+          const now = performance.now();
+          if (now - this.lastStatsTime >= 1000) {
+            const dt = (now - this.lastStatsTime) / 1000;
+            this.onStatsUpdate?.({
+              fps: Math.round((this.frameCount / dt) * 10) / 10,
+              droppedFrames: this.droppedFrames,
+              bufferedAmount: res.bufferedAmount,
+            });
+            this.frameCount = 0;
+            this.lastStatsTime = now;
+          }
+        } catch (err: unknown) {
+          this.onStreamError?.(
+            err instanceof Error ? err.message : "Webcam JPEG send error",
+          );
+        } finally {
+          this.isEncoding = false;
+        }
+      },
+      "image/jpeg",
+      0.85,
+    );
+  }
+
+  stopStreaming() {
+    this.isStreaming = false;
+    this.binarySender = null;
+    if (this.videoCallbackId !== null && this.videoEl?.cancelVideoFrameCallback) {
+      try {
+        this.videoEl.cancelVideoFrameCallback(this.videoCallbackId);
+      } catch {}
+      this.videoCallbackId = null;
+    }
+    if (this.animFrameId !== null) {
+      cancelAnimationFrame(this.animFrameId);
+      this.animFrameId = null;
+    }
+  }
+
+  stopCamera() {
+    this.stopStreaming();
+    if (this.stream) {
+      this.stream.getTracks().forEach((t) => t.stop());
+      this.stream = null;
+    }
+    if (this.videoEl) {
+      this.videoEl.srcObject = null;
+    }
+  }
+}
