@@ -44,6 +44,7 @@ interface BatchInspectViewProps {
   activeAsset: Asset | null;
   onSelectActiveAsset?: (asset: Asset | null) => void;
   onRefreshAssets?: () => Promise<void> | void;
+  onModeChange?: (mode: "v1_single" | "v2_mesh") => void;
 }
 
 export const BatchInspectView: React.FC<BatchInspectViewProps> = ({
@@ -51,6 +52,7 @@ export const BatchInspectView: React.FC<BatchInspectViewProps> = ({
   activeAsset,
   onSelectActiveAsset,
   onRefreshAssets,
+  onModeChange,
 }) => {
   const [presets, setPresets] = useState<Preset[]>([]);
   const [selectedPresetId, setSelectedPresetId] = useState<string>("portable_baseline");
@@ -511,7 +513,10 @@ export const BatchInspectView: React.FC<BatchInspectViewProps> = ({
           <button
             type="button"
             data-testid="mode-btn-v1"
-            onClick={() => setInspectionMode("v1_single")}
+            onClick={() => {
+              setInspectionMode("v1_single");
+              onModeChange?.("v1_single");
+            }}
             className={`px-3 py-1.5 rounded-lg font-semibold transition cursor-pointer ${
               inspectionMode === "v1_single"
                 ? "bg-sky-500 text-slate-950"
@@ -523,7 +528,10 @@ export const BatchInspectView: React.FC<BatchInspectViewProps> = ({
           <button
             type="button"
             data-testid="mode-btn-v2"
-            onClick={() => setInspectionMode("v2_mesh")}
+            onClick={() => {
+              setInspectionMode("v2_mesh");
+              onModeChange?.("v2_mesh");
+            }}
             className={`px-3 py-1.5 rounded-lg font-semibold transition cursor-pointer ${
               inspectionMode === "v2_mesh"
                 ? "bg-sky-500 text-slate-950"

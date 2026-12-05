@@ -51,10 +51,12 @@ import {
 
 interface LiveMonitorViewProps {
   activeAsset: Asset | null;
+  onModeChange?: (mode: "v1_roi" | "v2_mesh") => void;
 }
 
 export const LiveMonitorView: React.FC<LiveMonitorViewProps> = ({
   activeAsset,
+  onModeChange,
 }) => {
   // V1 Single ROI Live vs V2 Multi-Sensor Mesh Live (default V1 preserved)
   const [liveMode, setLiveMode] = useState<"v1_roi" | "v2_mesh">("v1_roi");
@@ -563,7 +565,10 @@ export const LiveMonitorView: React.FC<LiveMonitorViewProps> = ({
             type="button"
             data-testid="live-mode-v1"
             disabled={isStreaming || isMeshStreaming}
-            onClick={() => setLiveMode("v1_roi")}
+            onClick={() => {
+              setLiveMode("v1_roi");
+              onModeChange?.("v1_roi");
+            }}
             className={`px-3 py-1.5 rounded cursor-pointer transition ${
               liveMode === "v1_roi"
                 ? "bg-[#22D3EE] text-black font-semibold"
@@ -583,6 +588,7 @@ export const LiveMonitorView: React.FC<LiveMonitorViewProps> = ({
                 setCameraInfo(null);
               }
               setLiveMode("v2_mesh");
+              onModeChange?.("v2_mesh");
             }}
             className={`px-3 py-1.5 rounded cursor-pointer transition ${
               liveMode === "v2_mesh"

@@ -22,7 +22,7 @@ import { api } from "@/lib/api";
 import { useMeshTelemetrySocket } from "@/lib/useTelemetrySocket";
 import { MeshWebcamStreamer, WebcamInfo } from "@/lib/webcamStreamer";
 import { RoiInteractiveCanvas } from "./RoiInteractiveCanvas";
-import { CalibrationWizard } from "./CalibrationWizard";
+import { CalibrationWizard, computeLocalJacobianFromHomography } from "./CalibrationWizard";
 import { UncertaintyBadge } from "./UncertaintyBadge";
 import { SpatialOdsView } from "./SpatialOdsView";
 import { MeshChannelTable } from "./MeshChannelTable";
@@ -239,19 +239,84 @@ function packetToMeshSummaryEntries(
 
 interface MultiChannelLiveCanvasProps {
   traces: MeshLiveTraceSampleV2[];
+  specs: VirtualSensorSpecV2[];
   sensorOrder: string[];
   focusedSensorId: string | null;
+  calibration?: CameraCalibrationV2 | null;
   resetKey: string | null;
 }
 
 const MultiChannelLiveCanvas: React.FC<MultiChannelLiveCanvasProps> = ({
   traces,
+  specs,
   sensorOrder,
   focusedSensorId,
+  calibration,
   resetKey,
 }) => {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const bufferRef = useRef<MeshLiveTraceSampleV2[]>([]);
+
+  const isMm = Boolean(
+    calibration &&
+      (calibration.level === "PLANAR_CALIBRATED" ||
+        (calibration.level === "SCALAR_LEGACY" && calibration.scalar_mm_per_px != null)),
+  );
+  const unitLabel = isMm ? "mm" : "px";
+
+  const jacobianBySensor = useMemo(() => {
+    const map = new Map<string, [[number, number], [number, number]]>();
+    if (!calibration || !isMm) return map;
+    for (const sp of specs) {
+      if (calibration.level === "PLANAR_CALIBRATED") {
+        const storedJ = sp.local_jacobian_mm_per_px;
+        if (
+          storedJ &&
+          storedJ.length === 2 &&
+          storedJ[0].length === 2 &&
+          storedJ[1].length === 2
+        ) {
+          map.set(sp.sensor_id, [
+            [storedJ[0][0], storedJ[0][1]],
+            [storedJ[1][0], storedJ[1][1]],
+          ]);
+        } else if (calibration.homography_px_to_mm) {
+          const fitted = computeLocalJacobianFromHomography(
+            sp.ref_center_px[0],
+            sp.ref_center_px[1],
+            calibration.homography_px_to_mm,
+          );
+          if (fitted) map.set(sp.sensor_id, fitted.matrix);
+        }
+      } else if (
+        calibration.level === "SCALAR_LEGACY" &&
+        calibration.scalar_mm_per_px != null
+      ) {
+        const s = calibration.scalar_mm_per_px;
+        map.set(sp.sensor_id, [
+          [s, 0],
+          [0, s],
+        ]);
+      }
+    }
+    return map;
+  }, [calibration, isMm, specs]);
+
+  const channelMag = useCallback(
+    (sid: string, ch: [number, number, number, boolean] | undefined): number | null => {
+      if (!ch || !ch[3] || !Number.isFinite(ch[0]) || !Number.isFinite(ch[1])) {
+        return null;
+      }
+      const J = jacobianBySensor.get(sid);
+      if (J) {
+        const dxMm = J[0][0] * ch[0] + J[0][1] * ch[1];
+        const dyMm = J[1][0] * ch[0] + J[1][1] * ch[1];
+        return Math.hypot(dxMm, dyMm);
+      }
+      return Math.hypot(ch[0], ch[1]);
+    },
+    [jacobianBySensor],
+  );
 
   useEffect(() => {
     bufferRef.current = [];
@@ -296,24 +361,51 @@ const MultiChannelLiveCanvas: React.FC<MultiChannelLiveCanvasProps> = ({
       ctx.stroke();
     }
 
-    // Determine Y scale dynamically across visible traces using Euclidean |Δr| = hypot(dx, dy)
-    let maxMag = 0.25;
-    for (const pt of buf) {
-      for (const sid of sensorOrder) {
-        const ch = pt.channels?.[sid];
-        if (ch && ch[3] && Number.isFinite(ch[0]) && Number.isFinite(ch[1])) {
-          const mag = Math.hypot(ch[0], ch[1]);
-          if (mag > maxMag) maxMag = mag;
+    // Identify replay loop-wrap / timestamp jumps and exclude 2-sample startup/wrap transients from Y scaling
+    const nPts = buf.length;
+    const isBreak = new Array<boolean>(nPts).fill(false);
+    const isTransient = new Array<boolean>(nPts).fill(false);
+    for (let i = 0; i < nPts; i++) {
+      if (i < 2 && nPts >= 20) {
+        isTransient[i] = true;
+      }
+      if (i > 0) {
+        const dt = buf[i].t - buf[i - 1].t;
+        if (dt <= 0 || dt > 0.25) {
+          isBreak[i] = true;
+          isTransient[i] = true;
+          if (i + 1 < nPts) isTransient[i + 1] = true;
         }
       }
     }
-    maxMag *= 1.15;
+
+    const steadyMags: number[] = [];
+    let fallbackMax = 0;
+    for (let i = 0; i < nPts; i++) {
+      const pt = buf[i];
+      for (const sid of sensorOrder) {
+        const mag = channelMag(sid, pt.channels?.[sid]);
+        if (mag === null) continue;
+        if (mag > fallbackMax) fallbackMax = mag;
+        if (!isTransient[i]) steadyMags.push(mag);
+      }
+    }
+
+    const minFloor = isMm ? 0.02 : 0.25;
+    let peakRef = fallbackMax;
+    if (steadyMags.length >= 20) {
+      steadyMags.sort((a, b) => a - b);
+      const p98Idx = Math.min(steadyMags.length - 1, Math.floor(steadyMags.length * 0.98));
+      peakRef = steadyMags[p98Idx];
+    } else if (steadyMags.length > 0) {
+      peakRef = Math.max(...steadyMags);
+    }
+    const maxMag = Math.max(minFloor, peakRef * 1.15);
 
     const padX = 8;
     const padY = 14;
     const plotW = Math.max(10, w - padX * 2);
     const plotH = Math.max(10, h - padY * 2);
-    const nPts = buf.length;
 
     sensorOrder.forEach((sid, sIdx) => {
       const color = TRACE_COLORS[sIdx % TRACE_COLORS.length];
@@ -325,12 +417,14 @@ const MultiChannelLiveCanvas: React.FC<MultiChannelLiveCanvasProps> = ({
       ctx.beginPath();
       let started = false;
       for (let i = 0; i < nPts; i++) {
-        const ch = buf[i].channels?.[sid];
-        if (!ch || !ch[3] || !Number.isFinite(ch[0]) || !Number.isFinite(ch[1])) {
+        if (isBreak[i]) {
+          started = false;
+        }
+        const mag = channelMag(sid, buf[i].channels?.[sid]);
+        if (mag === null) {
           started = false;
           continue;
         }
-        const mag = Math.hypot(ch[0], ch[1]);
         const x = padX + (nPts > 1 ? (i / (nPts - 1)) * plotW : plotW);
         const y = padY + plotH - Math.min(1, Math.max(0, mag / maxMag)) * plotH;
         if (!started) {
@@ -346,8 +440,8 @@ const MultiChannelLiveCanvas: React.FC<MultiChannelLiveCanvasProps> = ({
 
     ctx.fillStyle = "rgba(148,163,184,0.85)";
     ctx.font = "10px monospace";
-    ctx.fillText(`Peak ${maxMag.toFixed(2)} px |Δr|`, 8, 11);
-  }, [traces, sensorOrder, focusedSensorId]);
+    ctx.fillText(`Scale ${maxMag.toFixed(isMm ? 3 : 2)} ${unitLabel} |Δr|`, 8, 11);
+  }, [traces, sensorOrder, focusedSensorId, channelMag, isMm, unitLabel]);
 
   const latest = traces.length > 0 ? traces[traces.length - 1] : null;
 
@@ -356,16 +450,13 @@ const MultiChannelLiveCanvas: React.FC<MultiChannelLiveCanvasProps> = ({
       <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
         <span className="font-semibold text-zinc-200 flex items-center gap-1.5">
           <Activity className="w-3.5 h-3.5 text-sky-400" />
-          Multi-Channel Live Displacement Envelope (|Δr| px)
+          Multi-Channel Live Displacement Envelope (|Δr| {unitLabel})
         </span>
         <div className="flex flex-wrap items-center gap-2 font-mono text-[10px]">
           {sensorOrder.map((sid, idx) => {
-            const ch = latest?.channels?.[sid];
-            const mag =
-              ch && ch[3] && Number.isFinite(ch[0]) && Number.isFinite(ch[1])
-                ? Math.hypot(ch[0], ch[1])
-                : null;
-            const val = mag !== null ? `${mag.toFixed(2)}px` : "--";
+            const mag = channelMag(sid, latest?.channels?.[sid]);
+            const val =
+              mag !== null ? `${mag.toFixed(isMm ? 3 : 2)}${unitLabel}` : "--";
             return (
               <span
                 key={sid}
@@ -1522,8 +1613,10 @@ export const LiveMeshPanel: React.FC<LiveMeshPanelProps> = ({
           {/* Real-time Multi-Channel Trace Canvas */}
           <MultiChannelLiveCanvas
             traces={liveTraces}
+            specs={effectiveSensors}
             sensorOrder={effectiveSensors.map((s) => s.sensor_id)}
             focusedSensorId={activeMeshSensorId}
+            calibration={activeCalibrationObj}
             resetKey={activeSessionId}
           />
 
@@ -1583,32 +1676,28 @@ export const LiveMeshPanel: React.FC<LiveMeshPanelProps> = ({
         </div>
       </div>
 
-      {/* Live Discrete-Point Spatial ODS & Per-Channel Table */}
+      {/* Live Discrete-Point Spatial ODS & Full-Width Per-Channel Table */}
       {liveTelemetry && (
-        <div className="grid grid-cols-1 xl:grid-cols-12 gap-5 items-start">
-          <div className="xl:col-span-6">
-            <SpatialOdsView
-              previewImageBase64={previewImageBase64}
-              nativeWidth={nativeWidth}
-              nativeHeight={nativeHeight}
-              sensors={tableEntries}
-              odsResults={liveTelemetry.ods_live ? [liveTelemetry.ods_live] : []}
-              odsUnits={liveTelemetry.ods_units}
-              validity={liveTelemetry.validity}
-              baselineOds={selectedBaselineOds}
-              onQueryOds={(freqHz) => handleApplyOdsFreq(freqHz)}
-            />
-          </div>
+        <div className="flex flex-col gap-5">
+          <SpatialOdsView
+            previewImageBase64={previewImageBase64}
+            nativeWidth={nativeWidth}
+            nativeHeight={nativeHeight}
+            sensors={tableEntries}
+            odsResults={liveTelemetry.ods_live ? [liveTelemetry.ods_live] : []}
+            odsUnits={liveTelemetry.ods_units}
+            validity={liveTelemetry.validity}
+            baselineOds={selectedBaselineOds}
+            onQueryOds={(freqHz) => handleApplyOdsFreq(freqHz)}
+          />
 
-          <div className="xl:col-span-6 flex flex-col gap-4">
-            <MeshChannelTable
-              sensors={tableEntries}
-              uncertaintyBudgets={tableBudgets}
-              calibrationLevel={activeCalibrationObj?.level ?? "PIXEL_ONLY"}
-              selectedSensorId={activeMeshSensorId}
-              onSelectSensor={setActiveMeshSensorId}
-            />
-          </div>
+          <MeshChannelTable
+            sensors={tableEntries}
+            uncertaintyBudgets={tableBudgets}
+            calibrationLevel={activeCalibrationObj?.level ?? "PIXEL_ONLY"}
+            selectedSensorId={activeMeshSensorId}
+            onSelectSensor={setActiveMeshSensorId}
+          />
         </div>
       )}
 

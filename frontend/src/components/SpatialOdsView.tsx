@@ -328,6 +328,72 @@ export const SpatialOdsView: React.FC<SpatialOdsViewProps> = ({
             const node = wireframeNodes.find((n) => n.sensor_id === spec.sensor_id);
             const rBase = Math.max(6, nativeWidth / 110);
 
+            const hasRejectedTexture =
+              entry.texture_score?.classification?.startsWith("REJECTED_") === true;
+            const hasZeroValidFrames = entry.valid_frame_fraction <= 0;
+            const isExplicitlyRejected =
+              spec.dof_mode === "REJECTED" || hasRejectedTexture || hasZeroValidFrames;
+
+            const isNodeInvalid =
+              isExplicitlyRejected ||
+              (spec.role === "TARGET" &&
+                (isRejected || (odsIdx >= 0 && !node?.valid)));
+
+            if (isNodeInvalid) {
+              const reasonText =
+                spec.role === "STATIC_ANCHOR"
+                  ? `Anchor ${spec.sensor_id} REJECTED — ${entry.texture_score?.classification || spec.dof_mode} (${(entry.valid_frame_fraction * 100).toFixed(0)}% valid frames)`
+                  : node?.reason ||
+                    entry.unobservable_axis_reason ||
+                    entry.texture_score?.classification ||
+                    "Rejected / Incoherent channel";
+              const statusSuffix = isExplicitlyRejected ? "REJECTED" : "MASKED";
+              return (
+                <g
+                  key={spec.sensor_id}
+                  data-testid={`ods-node-rejected-${spec.sensor_id}`}
+                  onMouseEnter={() => setHoveredSensorId(spec.sensor_id)}
+                  onMouseLeave={() => setHoveredSensorId(null)}
+                  className="cursor-pointer"
+                >
+                  <title>{reasonText}</title>
+                  <circle
+                    cx={cx}
+                    cy={cy}
+                    r={rBase + 2}
+                    fill="rgba(39, 39, 42, 0.85)"
+                    stroke="#71717a"
+                    strokeWidth={Math.max(1.5, nativeWidth / 420)}
+                  />
+                  <line
+                    x1={cx - rBase}
+                    y1={cy - rBase}
+                    x2={cx + rBase}
+                    y2={cy + rBase}
+                    stroke="#a1a1aa"
+                    strokeWidth={Math.max(2, nativeWidth / 380)}
+                  />
+                  <line
+                    x1={cx - rBase}
+                    y1={cy + rBase}
+                    x2={cx + rBase}
+                    y2={cy - rBase}
+                    stroke="#a1a1aa"
+                    strokeWidth={Math.max(2, nativeWidth / 380)}
+                  />
+                  <text
+                    x={cx + rBase + 5}
+                    y={cy + 3}
+                    fill="#a1a1aa"
+                    fontSize={Math.max(11, nativeWidth / 64)}
+                    fontFamily="var(--font-mono)"
+                  >
+                    {spec.sensor_id} ({statusSuffix})
+                  </text>
+                </g>
+              );
+            }
+
             if (spec.role === "STATIC_ANCHOR") {
               const color = entry.contaminated_anchor ? "#fb7185" : "#f59e0b";
               return (
@@ -357,64 +423,6 @@ export const SpatialOdsView: React.FC<SpatialOdsViewProps> = ({
                     fontFamily="var(--font-mono)"
                   >
                     {spec.sensor_id}
-                  </text>
-                </g>
-              );
-            }
-
-            // Target rejected or invalid/incoherent
-            const isNodeInvalid =
-              isRejected ||
-              spec.dof_mode === "REJECTED" ||
-              (odsIdx >= 0 && !node?.valid);
-
-            if (isNodeInvalid) {
-              return (
-                <g
-                  key={spec.sensor_id}
-                  data-testid={`ods-node-rejected-${spec.sensor_id}`}
-                  onMouseEnter={() => setHoveredSensorId(spec.sensor_id)}
-                  onMouseLeave={() => setHoveredSensorId(null)}
-                  className="cursor-pointer"
-                >
-                  <title>
-                    {node?.reason ||
-                      entry.unobservable_axis_reason ||
-                      entry.texture_score?.classification ||
-                      "Rejected / Incoherent channel"}
-                  </title>
-                  <circle
-                    cx={cx}
-                    cy={cy}
-                    r={rBase + 2}
-                    fill="rgba(39, 39, 42, 0.8)"
-                    stroke="#71717a"
-                    strokeWidth={Math.max(1.5, nativeWidth / 420)}
-                  />
-                  <line
-                    x1={cx - rBase}
-                    y1={cy - rBase}
-                    x2={cx + rBase}
-                    y2={cy + rBase}
-                    stroke="#a1a1aa"
-                    strokeWidth={Math.max(2, nativeWidth / 380)}
-                  />
-                  <line
-                    x1={cx - rBase}
-                    y1={cy + rBase}
-                    x2={cx + rBase}
-                    y2={cy - rBase}
-                    stroke="#a1a1aa"
-                    strokeWidth={Math.max(2, nativeWidth / 380)}
-                  />
-                  <text
-                    x={cx + rBase + 5}
-                    y={cy + 3}
-                    fill="#a1a1aa"
-                    fontSize={Math.max(11, nativeWidth / 64)}
-                    fontFamily="var(--font-mono)"
-                  >
-                    {spec.sensor_id} (MASKED)
                   </text>
                 </g>
               );

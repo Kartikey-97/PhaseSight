@@ -20,6 +20,7 @@ interface AppShellProps {
   activeAsset: Asset | null;
   onSelectActiveAsset: (asset: Asset | null) => void;
   onRefreshAssets: () => void;
+  isV2Mode?: boolean;
   children: React.ReactNode;
 }
 
@@ -32,6 +33,7 @@ export const AppShell: React.FC<AppShellProps> = ({
   activeAsset,
   onSelectActiveAsset,
   onRefreshAssets,
+  isV2Mode = false,
   children,
 }) => {
   const [health, setHealth] = useState<HealthStatus | null>(null);
@@ -104,7 +106,7 @@ export const AppShell: React.FC<AppShellProps> = ({
           <span className="hidden 2xl:inline-block h-4 w-px bg-white/[0.1]" />
 
           <span className="hidden 2xl:inline-block text-xs text-zinc-400 whitespace-nowrap">
-            Optical Vibration Screening
+            {isV2Mode ? "Multi-Sensor Optical Metrology" : "Optical Vibration Screening"}
           </span>
         </div>
 
@@ -232,13 +234,24 @@ export const AppShell: React.FC<AppShellProps> = ({
       </header>
 
       {/* Subtle Instrumentation Metadata Strip */}
-      <div className="w-full bg-[#111317]/60 border-b border-white/[0.05] px-4 lg:px-6 py-1.5 flex items-center justify-between text-xs font-sans text-zinc-400">
+      <div
+        data-testid="app-header-subtitle"
+        className="w-full bg-[#111317]/60 border-b border-white/[0.05] px-4 lg:px-6 py-1.5 flex items-center justify-between text-xs font-sans text-zinc-400"
+      >
         <div className="flex items-center gap-2">
           <span className="w-1.5 h-1.5 rounded-full bg-sky-400 shrink-0" />
-          <span>Relative pixel displacement screening</span>
+          <span>
+            {isV2Mode
+              ? "Calibrated multi-point optical metrology · IC-GN DIC · Hermitian CSD/ODS"
+              : "Relative pixel displacement screening"}
+          </span>
         </div>
         <div className="hidden sm:flex items-center gap-3 text-[11px] text-zinc-400">
-          <span>Guizar-Sicairos ZNCC · Welch PSD · Local CPU</span>
+          <span>
+            {isV2Mode
+              ? "Planar Homography · GUM Covariance Uncertainty · Local CPU"
+              : "Guizar-Sicairos ZNCC · Welch PSD · Local CPU"}
+          </span>
         </div>
       </div>
 

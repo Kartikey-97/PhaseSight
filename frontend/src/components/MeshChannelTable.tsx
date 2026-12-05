@@ -59,15 +59,15 @@ export const MeshChannelTable: React.FC<MeshChannelTableProps> = ({
           </caption>
           <thead>
             <tr className="text-zinc-400 border-b border-white/[0.08] text-[10px] uppercase tracking-wider">
-              <th scope="col" className="py-2 px-2.5 sticky left-0 bg-[#111317]">
+              <th scope="col" className="py-1.5 px-2 sticky left-0 bg-[#111317]">
                 Sensor
               </th>
-              <th scope="col" className="py-2 px-2.5">Role / Plane</th>
-              <th scope="col" className="py-2 px-2.5">DOF &amp; Algo</th>
-              <th scope="col" className="py-2 px-2.5">Valid Frames</th>
-              <th scope="col" className="py-2 px-2.5">Peak Freq</th>
-              <th scope="col" className="py-2 px-2.5">RMS Amp</th>
-              <th scope="col" className="py-2 px-2.5">95% Uncertainty</th>
+              <th scope="col" className="py-1.5 px-2">Role / Plane</th>
+              <th scope="col" className="py-1.5 px-2">DOF &amp; Algo</th>
+              <th scope="col" className="py-1.5 px-2">Valid</th>
+              <th scope="col" className="py-1.5 px-2">Peak Freq</th>
+              <th scope="col" className="py-1.5 px-2">RMS Amp</th>
+              <th scope="col" className="py-1.5 px-2">95% U95</th>
             </tr>
           </thead>
           <tbody className="divide-y divide-white/[0.05]">
@@ -111,7 +111,7 @@ export const MeshChannelTable: React.FC<MeshChannelTableProps> = ({
                 >
                   <th
                     scope="row"
-                    className="py-2 px-2.5 sticky left-0 bg-[#111317] font-semibold text-white whitespace-nowrap"
+                    className="py-1.5 px-2 sticky left-0 bg-[#111317] font-semibold text-white whitespace-nowrap"
                   >
                     <div className="flex items-center gap-1.5">
                       <span>{spec.sensor_id}</span>
@@ -126,7 +126,7 @@ export const MeshChannelTable: React.FC<MeshChannelTableProps> = ({
                     </span>
                   </th>
 
-                  <td className="py-2 px-2.5 whitespace-nowrap">
+                  <td className="py-1.5 px-2 whitespace-nowrap">
                     <span
                       className={`inline-block px-1.5 py-0.5 rounded text-[10px] font-semibold border ${
                         spec.role === "TARGET"
@@ -141,7 +141,7 @@ export const MeshChannelTable: React.FC<MeshChannelTableProps> = ({
                     </span>
                   </td>
 
-                  <td className="py-2 px-2.5 whitespace-nowrap">
+                  <td className="py-1.5 px-2 whitespace-nowrap">
                     <div className="flex items-center gap-1">
                       {dofRejected ? (
                         <XCircle className="w-3.5 h-3.5 text-rose-400 shrink-0" />
@@ -172,20 +172,20 @@ export const MeshChannelTable: React.FC<MeshChannelTableProps> = ({
                     )}
                   </td>
 
-                  <td className="py-2 px-2.5 whitespace-nowrap text-zinc-200 tabular-nums">
+                  <td className="py-1.5 px-2 whitespace-nowrap text-zinc-200 tabular-nums">
                     <div>{validPct.toFixed(0)}%</div>
                     <span className="text-[10px] text-zinc-500">
                       ZNCC {(entry.mean_valid_zncc ?? 0).toFixed(3)}
                     </span>
                   </td>
 
-                  <td className="py-2 px-2.5 whitespace-nowrap text-white tabular-nums">
+                  <td className="py-1.5 px-2 whitespace-nowrap text-white tabular-nums">
                     {primaryAxis?.dominant_frequency_hz != null
                       ? `${primaryAxis.dominant_frequency_hz.toFixed(2)} Hz`
                       : "--"}
                   </td>
 
-                  <td className="py-2 px-2.5 whitespace-nowrap tabular-nums">
+                  <td className="py-1.5 px-2 whitespace-nowrap tabular-nums">
                     {primaryAxis ? (
                       <>
                         {isCalibrated && primaryAxis.rms_displacement_mm != null ? (
@@ -206,7 +206,7 @@ export const MeshChannelTable: React.FC<MeshChannelTableProps> = ({
                     )}
                   </td>
 
-                  <td className="py-2 px-2.5 whitespace-nowrap text-zinc-300 tabular-nums">
+                  <td className="py-1.5 px-2 whitespace-nowrap text-zinc-300 tabular-nums">
                     {uncDisplay}
                     {budget && (
                       <span className="block text-[10px] text-zinc-500">

@@ -426,3 +426,143 @@ def test_common_mode_contaminated_targets_reject_ml_and_portable_camera_only():
         assert ML_DIAGNOSTICS not in res["measurement_validity"]["permitted_analyses"]
         assert REASON_CONTAMINATED_ANCHOR in res["measurement_validity"]["reasons"]
         assert diag.layer2_ml is not None and diag.layer2_ml["status"] == "MEASUREMENT_REJECTED"
+
+
+def test_external_accelerometer_validation_runner_phyphox_and_mac(tmp_path: Path):
+    """End-to-end verification of tools/benchmarks/validate_against_reference.py on Phyphox CSV."""
+    import csv as _csv
+    import json as _json
+    from phasesight.synthetic import generate_multipoint_ods_video
+    from tools.benchmarks.validate_against_reference import (
+        load_reference_csv,
+        validate_video_against_reference,
+        write_validation_outputs,
+    )
+
+    fps = 60.0
+    freq_hz = 6.0
+    amp_px = 0.8
+    scale_mm_per_px = 0.25  # 0.8 px * 0.25 = 0.20 mm peak
+
+    mp4_path = tmp_path / "ext_ref_ods.mp4"
+    scene = generate_multipoint_ods_video(
+        mode_weights=(1.0, 0.5, -0.5, -1.0),
+        fps=fps,
+        duration_s=4.5,
+        frequency_hz=freq_hz,
+        base_amplitude_px=amp_px,
+        include_static_anchor=True,
+        output_path=mp4_path,
+    )
+
+    # Synthesize a Phyphox-format accelerometer CSV at 200 Hz (shifted by +0.12s start offset)
+    # Matching s_target_0 (+1.0 -> +0.20 mm) and s_target_3 (-1.0 -> -0.20 mm antiphase)
+    csv_path = tmp_path / "phyphox_accel.csv"
+    t_ref = np.arange(0.0, 5.0, 1.0 / 200.0, dtype=np.float64)
+    lag_s = 0.12
+    omega = 2.0 * math.pi * freq_hz
+    amp_mm = amp_px * scale_mm_per_px
+    # Video frame k at t_cam has displacement amp_mm * weight * sin(omega * t_cam);
+    # with t_cam = t_ref - lag_s, acceleration in m/s^2 is -(omega^2 * x_mm) / 1000.0
+    phase = omega * (t_ref - lag_s)
+    acc_x_m_s2 = -(omega ** 2) * (amp_mm * 1.0 * np.sin(phase)) / 1000.0
+    acc_y_m_s2 = -(omega ** 2) * (amp_mm * (-1.0) * np.sin(phase)) / 1000.0
+
+    with csv_path.open("w", encoding="utf-8", newline="") as f:
+        w = _csv.writer(f, delimiter=";")
+        w.writerow(["Time (s)", "Acceleration x (m/s^2)", "Acceleration y (m/s^2)"])
+        for ti, ax, ay in zip(t_ref, acc_x_m_s2, acc_y_m_s2):
+            w.writerow([f"{ti:.6f}", f"{ax:.6f}", f"{ay:.6f}"])
+
+    # Confirm Phyphox semicolon CSV parser detects acceleration and m/s^2 -> mm/s^2 scaling
+    parsed_ref = load_reference_csv(csv_path)
+    assert parsed_ref.quantity == "acceleration"
+    assert parsed_ref.fs_hz == pytest.approx(200.0, abs=1.0)
+    assert parsed_ref.channel_names == ["Acceleration x (m/s^2)", "Acceleration y (m/s^2)"]
+
+    cal_json = tmp_path / "cal_planar.json"
+    cal_json.write_text(
+        _json.dumps(
+            {
+                "calibration_id": "cal_ext_ref",
+                "image_points_px": [[40.0, 40.0], [600.0, 40.0], [600.0, 440.0], [40.0, 440.0]],
+                "world_points_mm": [[10.0, 10.0], [150.0, 10.0], [150.0, 110.0], [10.0, 110.0]],
+                "physical_scale_rel_unc": 0.01,
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    rep = validate_video_against_reference(
+        mp4_path,
+        scene.sensors,
+        csv_path,
+        calibration=cal_json,
+        channel_map={
+            "s_target_0": "Acceleration x (m/s^2)",
+            "s_target_3": "Acceleration y (m/s^2)",
+        },
+        fps_override=fps,
+        nperseg=64,
+        shutter_mode="GLOBAL",
+        exposure_us=500.0,
+        nominal_rpm=360.0,
+        min_trials_coverage=30,
+    )
+
+    assert rep["validity_state"] == "VALID"
+    assert rep["ods_units"] == "mm"
+    assert rep["calibration_state"] == "CALIBRATED_PLANAR"
+    assert len(rep["channels"]) == 2
+    for ch in rep["channels"]:
+        assert ch["freq_error_hz"] is not None and ch["freq_error_hz"] < 0.8
+        assert ch["amplitude_ratio_opt_over_ref"] is not None
+        assert 0.80 <= ch["amplitude_ratio_opt_over_ref"] <= 1.25
+    assert rep["ods_mac"] is not None and rep["ods_mac"] >= 0.95
+    assert rep["coverage_report"] is not None
+    assert rep["coverage_report"]["n_trials"] >= 30
+    assert rep["coverage_report"]["en_pass_fraction"] >= 0.90
+
+    jp, mp = write_validation_outputs(rep, out_dir=tmp_path / "out", stem="phyphox_synth")
+    assert jp.is_file() and mp.is_file()
+    md_text = mp.read_text(encoding="utf-8")
+    assert "Spatial ODS Modal Assurance Criterion" in md_text
+    assert "GUM Empirical Coverage" in md_text
+
+    # Also confirm headerless LADISK/PoliTo numeric multi-channel CSV & CLI main() work cleanly
+    from tools.benchmarks.validate_against_reference import main as _ref_cli_main
+
+    ladisk_csv = tmp_path / "ladisk_headerless.csv"
+    with ladisk_csv.open("w", encoding="utf-8", newline="") as f:
+        w = _csv.writer(f, delimiter=",")
+        for ax, ay in zip(acc_x_m_s2, acc_y_m_s2):
+            w.writerow([f"{ax * 1000.0:.6f}", f"{ay * 1000.0:.6f}"])  # mm/s^2 headerless
+
+    parsed_hl = load_reference_csv(ladisk_csv, fs_hz=200.0, quantity="acceleration", scale_to_mm_units=1.0)
+    assert parsed_hl.source_format == "headerless_multichannel_csv"
+    assert parsed_hl.channel_names == ["ch1", "ch2"]
+
+    sensors_json = tmp_path / "sensors.json"
+    sensors_json.write_text(_json.dumps([s.to_dict() for s in scene.sensors]), encoding="utf-8")
+    cmap_json = tmp_path / "cmap.json"
+    cmap_json.write_text(_json.dumps({"s_target_0": "ch1", "s_target_3": "ch2"}), encoding="utf-8")
+    cli_out = tmp_path / "cli_out"
+    rc = _ref_cli_main(
+        [
+            "--video", str(mp4_path),
+            "--ref-csv", str(ladisk_csv),
+            "--sensors-json", str(sensors_json),
+            "--calibration-json", str(cal_json),
+            "--channel-map-json", str(cmap_json),
+            "--fps", str(fps),
+            "--ref-fs", "200.0",
+            "--ref-quantity", "acceleration",
+            "--ref-scale", "1.0",
+            "--nperseg", "64",
+            "--out-dir", str(cli_out),
+            "--out-stem", "ladisk_cli_check",
+        ]
+    )
+    assert rc == 0
+    assert (cli_out / "ladisk_cli_check_reference_validation.json").is_file()
+    assert (cli_out / "ladisk_cli_check_REFERENCE_VALIDATION.md").is_file()

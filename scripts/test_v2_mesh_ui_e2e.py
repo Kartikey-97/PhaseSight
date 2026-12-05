@@ -413,9 +413,15 @@ async def run_v2_e2e() -> None:
             await page.locator("[data-testid='live-mode-v1']").wait_for(state="visible", timeout=10000)
             await page.locator("[data-testid='mode-video-replay']").wait_for(state="visible", timeout=5000)
 
+            # Verify context-aware V1 -> V2 header subtitle updates dynamically
+            hdr_sub_v1 = await page.locator("[data-testid='app-header-subtitle']").inner_text()
+            assert "Relative pixel displacement" in hdr_sub_v1, f"Unexpected V1 subtitle: {hdr_sub_v1}"
+
             await page.click("[data-testid='live-mode-v2']")
             live_panel = page.locator("[data-testid='live-mesh-panel']")
             await live_panel.wait_for(state="visible", timeout=10000)
+            hdr_sub_v2 = await page.locator("[data-testid='app-header-subtitle']").inner_text()
+            assert "Calibrated multi-point optical metrology" in hdr_sub_v2, f"Unexpected V2 subtitle: {hdr_sub_v2}"
 
             # Upload synthetic 60 FPS ODS video for real-time paced V2 replay
             live_file_input = live_panel.locator("input[type='file']")
@@ -447,7 +453,24 @@ async def run_v2_e2e() -> None:
             # Wait for >= 4 Welch effective averages (~200 frames at 60 FPS) so coherent ODS nodes activate
             await live_panel.locator("[data-testid='ods-node-valid-T1']").wait_for(state="visible", timeout=12000)
             await live_panel.locator("[data-testid='ods-node-valid-T2']").wait_for(state="visible", timeout=12000)
+            # Rejected flat anchor A2 must render as crossed-out rejected node, NOT normal amber anchor
+            await live_panel.locator("[data-testid='ods-node-rejected-A2']").wait_for(state="visible", timeout=5000)
             await live_panel.locator("[data-testid='mesh-channel-table']").wait_for(state="visible", timeout=8000)
+
+            # Verify live oscilloscope shows calibrated mm units and full-width MeshChannelTable U95 column fits cleanly without right-edge clipping
+            osc_header = await live_panel.locator("text=Multi-Channel Live Displacement Envelope").inner_text()
+            assert "(|Δr| mm)" in osc_header, f"Expected calibrated mm live envelope title, got {osc_header}"
+            tbl_fit = await page.evaluate("""() => {
+                const th = document.querySelector("[data-testid='mesh-channel-table'] thead th:last-child");
+                const wrap = th?.closest("div");
+                if (!th || !wrap) return null;
+                const thR = th.getBoundingClientRect();
+                const wR = wrap.getBoundingClientRect();
+                return { thRight: thR.right, wrapRight: wR.right, vw: window.innerWidth, text: th.textContent };
+            }""")
+            assert tbl_fit and tbl_fit["thRight"] <= tbl_fit["wrapRight"] + 1.0 and tbl_fit["thRight"] <= tbl_fit["vw"], (
+                f"MeshChannelTable last column clipped: {tbl_fit}"
+            )
 
             # Pin live ODS frequency to 10 Hz
             await live_panel.locator("input[placeholder='Pin Hz']").fill("10.0")
