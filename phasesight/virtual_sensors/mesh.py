@@ -52,7 +52,7 @@ class VirtualSensorMeshTracker:
         sensors: Sequence[VirtualSensorSpec],
         *,
         auto_expand_subset: bool = True,
-        min_zncc: float = 0.85,
+        min_zncc: float = 0.75,
         max_iters: int = 25,
         convergence_tol_px: float = 1e-4,
         coarse_search_radius_px: int = 16,

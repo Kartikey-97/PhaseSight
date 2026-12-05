@@ -214,6 +214,7 @@ def run_mesh_analysis(
             row_readout_us=request.row_readout_us,
             calibration=cal,
             ods_frequencies_hz=request.ods_frequencies_hz,
+            nominal_rpm=nominal_rpm,
             progress_callback=_progress_cb,
         )
     except Exception as exc:

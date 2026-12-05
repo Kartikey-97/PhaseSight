@@ -129,13 +129,18 @@ def classify_signal_quality(
     mean_phase_response: float | None = None,
     min_phase_response: float = 0.15,
     min_rms_px: float = 0.015,
+    anchor_result: SpectrumResult | None = None,
+    min_anchor_peak_to_median_db: float = 10.0,
 ) -> str:
-    """Return VALID or LOW_SIGNAL using prominence, tracking response, and pixel RMS gates.
+    """Return VALID, LOW_SIGNAL, or CONTAMINATED using prominence, ZNCC, RMS, and anchor gates.
 
     The 10 dB spectral prominence gate is paired with a sub-pixel RMS floor
     (0.015 px, ~0.021 px peak sine) so that sub-hundredth-pixel H.264/mp4v
     quantization and aliased lighting-flicker residuals (~0.007-0.009 px RMS)
     are not promoted to VALID when broadband tracker noise drops below ~0.01 px.
+    When an active ``anchor_result`` PSD is provided, shared spectral tones
+    exceeding ``min_anchor_peak_to_median_db`` (with non-trivial anchor motion
+    ``>= min_rms_px``) classify the residual peak as ``CONTAMINATED``.
     """
     if result.peak_to_median_db < min_peak_to_median_db:
         return "LOW_SIGNAL"
@@ -143,6 +148,16 @@ def classify_signal_quality(
         return "LOW_SIGNAL"
     if mean_phase_response is not None and mean_phase_response < min_phase_response:
         return "LOW_SIGNAL"
+    if (
+        anchor_result is not None
+        and anchor_result.rms_px >= min_rms_px
+        and is_anchor_contaminated(
+            result,
+            anchor_result,
+            min_anchor_peak_to_median_db=min_anchor_peak_to_median_db,
+        )
+    ):
+        return "CONTAMINATED"
     return "VALID"
 
 

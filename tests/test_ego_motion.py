@@ -239,3 +239,196 @@ def test_directional_1d_target_no_orthogonal_ego_leak_and_no_false_r2():
     # Must NOT hit spurious R^2=1.000 REJECTED_PARALLAX from orthogonal -ego_x
     assert res.parallax_assessment.status == "DEGRADED_PARALLAX_UNVERIFIED"
     _ = replace
+
+
+def test_anchor_rms_demeans_static_frame0_offset():
+    """Large static frame-0 DC offset on anchors must not inflate dynamic anchor_rms_px."""
+    from phasesight.virtual_sensors.mesh import VirtualSensorTimeSeries
+
+    fps = 60.0
+    n_frames = 180
+    t = np.arange(n_frames, dtype=np.float64) / fps
+    sensors = [
+        VirtualSensorSpec(
+            sensor_id="t0",
+            label="Target 0",
+            role="TARGET",
+            asset_id="test",
+            bbox_xywh=(120, 120, 48, 48),
+            ref_center_px=(144.0, 144.0),
+            dof_mode="2D_FULL",
+            plane_relation="COPLANAR_VERIFIED",
+        ),
+        VirtualSensorSpec(
+            sensor_id="a0",
+            label="Anchor 0",
+            role="STATIC_ANCHOR",
+            asset_id="test",
+            bbox_xywh=(20, 20, 48, 48),
+            ref_center_px=(44.0, 44.0),
+            dof_mode="2D_FULL",
+            plane_relation="UNKNOWN_DEPTH",
+        ),
+    ]
+    raw_px = np.zeros((2, n_frames, 2), dtype=np.float32)
+    raw_px[0, :, 0] = (0.30 * np.sin(2.0 * np.pi * 15.0 * t)).astype(np.float32)
+    # Static +1.5 / -1.2 px offset plus only 0.006 px dynamic jitter
+    raw_px[1, :, 0] = (1.50 + 0.006 * np.sin(2.0 * np.pi * 2.1 * t)).astype(np.float32)
+    raw_px[1, :, 1] = (-1.20 + 0.004 * np.cos(2.0 * np.pi * 2.1 * t)).astype(np.float32)
+
+    ts = VirtualSensorTimeSeries(
+        timestamps_s=t,
+        sensor_ids=["t0", "a0"],
+        roles=["TARGET", "STATIC_ANCHOR"],
+        raw_px=raw_px,
+        zncc=np.full((2, n_frames), 0.99, dtype=np.float32),
+        valid_mask=np.ones((2, n_frames), dtype=bool),
+        dof_mode=["2D_FULL", "2D_FULL"],
+        valid_axis=[None, None],
+        texture_scores=[],
+        resolved_bboxes_xywh=[(120, 120, 48, 48), (20, 20, 48, 48)],
+        unobservable_axis_reasons=[None, None],
+    )
+    res = compensate_ego_motion(ts, sensors)
+    assert res.anchor_rms_px < 0.02
+    assert res.parallax_assessment.status == "BOUNDED_OFF_PLANE"
+
+
+def test_two_anchor_contamination_excludes_loud_vibrating_anchor():
+    """With n == 2 active 2D_FULL anchors, a 3x+ louder 1X-coherent anchor is excluded to TIER1."""
+    from phasesight.virtual_sensors.mesh import VirtualSensorTimeSeries
+
+    fps = 60.0
+    n_frames = 180
+    t = np.arange(n_frames, dtype=np.float64) / fps
+    ego_x = 0.006 * np.sin(2.0 * np.pi * 1.4 * t)
+    tgt_vib = 0.35 * np.sin(2.0 * np.pi * 15.0 * t)
+    a_loud_vib = 0.14 * np.sin(2.0 * np.pi * 15.0 * t + 0.1)
+
+    sensors = [
+        VirtualSensorSpec(
+            sensor_id="t0",
+            label="Target 0",
+            role="TARGET",
+            asset_id="test",
+            bbox_xywh=(160, 140, 48, 48),
+            ref_center_px=(184.0, 164.0),
+            dof_mode="2D_FULL",
+            plane_relation="COPLANAR_VERIFIED",
+        ),
+        VirtualSensorSpec(
+            sensor_id="anchor_quiet",
+            label="Quiet Pedestal",
+            role="STATIC_ANCHOR",
+            asset_id="test",
+            bbox_xywh=(40, 40, 48, 48),
+            ref_center_px=(64.0, 64.0),
+            dof_mode="2D_FULL",
+            plane_relation="COPLANAR_VERIFIED",
+        ),
+        VirtualSensorSpec(
+            sensor_id="anchor_loud",
+            label="Vibrating Frame",
+            role="STATIC_ANCHOR",
+            asset_id="test",
+            bbox_xywh=(40, 240, 48, 48),
+            ref_center_px=(64.0, 264.0),
+            dof_mode="2D_FULL",
+            plane_relation="COPLANAR_VERIFIED",
+        ),
+    ]
+    raw_px = np.zeros((3, n_frames, 2), dtype=np.float32)
+    raw_px[0, :, 0] = (tgt_vib + ego_x).astype(np.float32)
+    raw_px[1, :, 0] = ego_x.astype(np.float32)
+    raw_px[2, :, 0] = (ego_x + a_loud_vib).astype(np.float32)
+
+    ts = VirtualSensorTimeSeries(
+        timestamps_s=t,
+        sensor_ids=["t0", "anchor_quiet", "anchor_loud"],
+        roles=["TARGET", "STATIC_ANCHOR", "STATIC_ANCHOR"],
+        raw_px=raw_px,
+        zncc=np.full((3, n_frames), 0.99, dtype=np.float32),
+        valid_mask=np.ones((3, n_frames), dtype=bool),
+        dof_mode=["2D_FULL", "2D_FULL", "2D_FULL"],
+        valid_axis=[None, None, None],
+        texture_scores=[],
+        resolved_bboxes_xywh=[(160, 140, 48, 48), (40, 40, 48, 48), (40, 240, 48, 48)],
+        unobservable_axis_reasons=[None, None, None],
+    )
+    res = compensate_ego_motion(ts, sensors)
+    assert "anchor_loud" in res.contaminated_anchor_ids
+    assert res.used_anchor_ids == ["anchor_quiet"]
+    assert res.tier_used == "TIER1_TRANSLATION"
+    rmse = float(np.sqrt(np.mean((res.compensated_px[0, :, 0] - tgt_vib) ** 2)))
+    assert rmse < 0.02
+
+
+@pytest.mark.parametrize(
+    "plane_relation,depth_ratio,expect_rejected",
+    [
+        ("COPLANAR_VERIFIED", None, False),
+        ("OFF_PLANE_KNOWN_DEPTH", 2.5, False),
+        ("UNKNOWN_DEPTH", None, True),
+    ],
+)
+def test_single_vibrating_anchor_resonance_vs_parallax(
+    plane_relation: str,
+    depth_ratio: float | None,
+    expect_rejected: bool,
+):
+    """Single-anchor 1X resonance emits CONTAMINATED_ANCHOR for known depth and preserves REJECTED_PARALLAX only for UNKNOWN_DEPTH."""
+    from phasesight.virtual_sensors.mesh import VirtualSensorTimeSeries
+
+    fps = 120.0
+    n_frames = 240
+    t = np.arange(n_frames, dtype=np.float64) / fps
+    a_vib = 0.12 * np.sin(2.0 * np.pi * 33.3 * t)
+    t_vib = 0.28 * np.sin(2.0 * np.pi * 33.3 * t + 0.1)
+
+    sensors = [
+        VirtualSensorSpec(
+            sensor_id="t0",
+            label="Target 0",
+            role="TARGET",
+            asset_id="test",
+            bbox_xywh=(160, 140, 48, 48),
+            ref_center_px=(184.0, 164.0),
+            dof_mode="2D_FULL",
+            plane_relation="COPLANAR_VERIFIED",
+        ),
+        VirtualSensorSpec(
+            sensor_id="a_res",
+            label="Resonant Anchor",
+            role="STATIC_ANCHOR",
+            asset_id="test",
+            bbox_xywh=(40, 40, 48, 48),
+            ref_center_px=(64.0, 64.0),
+            dof_mode="2D_FULL",
+            plane_relation=plane_relation,  # type: ignore[arg-type]
+            depth_ratio_za_over_zt=depth_ratio,
+        ),
+    ]
+    raw_px = np.zeros((2, n_frames, 2), dtype=np.float32)
+    raw_px[0, :, 0] = t_vib.astype(np.float32)
+    raw_px[1, :, 0] = a_vib.astype(np.float32)
+
+    ts = VirtualSensorTimeSeries(
+        timestamps_s=t,
+        sensor_ids=["t0", "a_res"],
+        roles=["TARGET", "STATIC_ANCHOR"],
+        raw_px=raw_px,
+        zncc=np.full((2, n_frames), 0.99, dtype=np.float32),
+        valid_mask=np.ones((2, n_frames), dtype=bool),
+        dof_mode=["2D_FULL", "2D_FULL"],
+        valid_axis=[None, None],
+        texture_scores=[],
+        resolved_bboxes_xywh=[(160, 140, 48, 48), (40, 40, 48, 48)],
+        unobservable_axis_reasons=[None, None],
+    )
+    res = compensate_ego_motion(ts, sensors)
+    assert "a_res" in res.contaminated_anchor_ids
+    assert any("CONTAMINATED_ANCHOR" in r for r in res.parallax_assessment.reasons)
+    if expect_rejected:
+        assert res.parallax_assessment.status == "REJECTED_PARALLAX"
+    else:
+        assert res.parallax_assessment.status != "REJECTED_PARALLAX"

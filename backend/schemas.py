@@ -425,7 +425,7 @@ class MeshRunRequest(BaseModel):
     row_readout_us: float | None = Field(default=None, gt=0)
     ods_frequencies_hz: list[float] | None = None
     auto_expand_subset: bool = True
-    min_zncc: float = Field(default=0.85, ge=0.0, le=1.0)
+    min_zncc: float = Field(default=0.75, ge=0.0, le=1.0)
     min_valid_frame_fraction: float = Field(default=0.5, ge=0.0, le=1.0)
     sensor_groups: dict[str, str] | None = None
     force_evaluate: bool = False

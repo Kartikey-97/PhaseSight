@@ -65,6 +65,11 @@ def _signal_quality_for_sensor(mesh_result: Mapping[str, Any], sensor_id: str) -
         y_ax = entry.get("y_axis") or {}
         if x_ax.get("signal_quality") == "VALID" or y_ax.get("signal_quality") == "VALID":
             return "VALID"
+        if (
+            x_ax.get("signal_quality") == "CONTAMINATED"
+            or y_ax.get("signal_quality") == "CONTAMINATED"
+        ):
+            return "CONTAMINATED"
         return str(x_ax.get("signal_quality") or y_ax.get("signal_quality") or "LOW_SIGNAL")
     return "INVALID"
 
@@ -123,7 +128,7 @@ def run_two_layer_diagnostics(
         freqs=freqs,
         psd=psd,
         signal_quality=sig_qual,
-        anchor_contaminated=False,
+        anchor_contaminated=(sig_qual == "CONTAMINATED"),
         nominal_rpm=nominal_rpm,
         f_usable_hz=f_usable,
         baseline_summary=baseline_summary,

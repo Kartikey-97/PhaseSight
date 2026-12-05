@@ -158,3 +158,58 @@ def test_analyse_video_mesh_streaming_ods_and_occlusion(tmp_path: Path):
     for idx in (1, 2, 3):
         assert occ_report["sensors"][idx]["x_axis"]["signal_quality"] == "VALID"
         assert abs(occ_report["sensors"][idx]["x_axis"]["dominant_frequency_hz"] - 8.5) <= 0.3
+
+
+def test_analyse_video_mesh_surfaces_synchronous_1x_under_subsynchronous_drift(tmp_path):
+    """When nominal_rpm is set, synchronous 1X readout recovers 1X frequency/amplitude/SNR under 0.5X drift."""
+    import cv2
+    from scipy import ndimage as ndi
+    from phasesight.synthetic import _make_textured_patch, write_video
+    from phasesight.video import analyse_video_mesh
+
+    fps = 200.0
+    duration_s = 2.0
+    n_frames = int(round(fps * duration_s))
+    w, h = 160, 160
+    rng = np.random.default_rng(314)
+    block = 71
+    subset = 41
+    cx, cy = 80, 80
+    tex = _make_textured_patch(rng, block, block)
+    bg = np.full((h, w), 120.0, dtype=np.float32)
+
+    # Strong 0.5X drift (25 Hz, 0.60 px) + moderate synchronous 1X (50 Hz @ 3000 RPM, 0.25 px)
+    frames = []
+    for k in range(n_frames):
+        t = k / fps
+        dx = 0.60 * np.sin(2.0 * np.pi * 25.0 * t) + 0.25 * np.sin(2.0 * np.pi * 50.0 * t)
+        warped = ndi.shift(tex, (0.0, dx), order=3, mode="reflect", prefilter=True)
+        canvas = bg.copy()
+        canvas[cy - block // 2 : cy - block // 2 + block, cx - block // 2 : cx - block // 2 + block] = warped
+        canvas += rng.normal(0.0, 0.15, canvas.shape).astype(np.float32)
+        frames.append(cv2.cvtColor(np.clip(canvas, 0, 255).astype(np.uint8), cv2.COLOR_GRAY2BGR))
+
+    mp4_path = tmp_path / "sync_1x_drift.mp4"
+    write_video(mp4_path, np.stack(frames), int(fps))
+    sensor = VirtualSensorSpec(
+        sensor_id="rotor_sync",
+        label="Rotor Sync",
+        role="TARGET",
+        asset_id="sync_test",
+        bbox_xywh=(cx - subset // 2, cy - subset // 2, subset, subset),
+        ref_center_px=(float(cx), float(cy)),
+        plane_relation="COPLANAR_VERIFIED",
+    )
+    report = analyse_video_mesh(
+        mp4_path,
+        [sensor],
+        fps_override=fps,
+        nperseg=128,
+        shutter_mode="GLOBAL",
+        nominal_rpm=3000.0,
+    )
+    x_ax = report["sensors"][0]["x_axis"]
+    assert abs(x_ax["dominant_frequency_hz"] - 25.0) <= 2.0
+    assert x_ax["synchronous_1x_frequency_hz"] == pytest.approx(50.0, abs=1.5)
+    assert x_ax["synchronous_1x_amplitude"] == pytest.approx(0.25 / np.sqrt(2.0), abs=0.05)
+    assert x_ax["synchronous_1x_snr_db"] >= 10.0

@@ -245,7 +245,7 @@ class ICGNDICTracker:
         first_frame_gray: np.ndarray,
         bbox_xywh: tuple[int, int, int, int],
         *,
-        min_zncc: float = 0.85,
+        min_zncc: float = 0.75,
         max_iters: int = 25,
         convergence_tol_px: float = 1e-4,
         coarse_search_radius_px: int = 16,
@@ -377,7 +377,7 @@ class Directional1DDICTracker:
         bbox_xywh: tuple[int, int, int, int],
         axis_unit: tuple[float, float],
         *,
-        min_zncc: float = 0.85,
+        min_zncc: float = 0.75,
         max_iters: int = 25,
         convergence_tol_px: float = 1e-4,
         coarse_search_radius_px: int = 16,
@@ -505,7 +505,7 @@ class UpsampledZNCCTemplateTracker:
         bbox_xywh: tuple[int, int, int, int],
         *,
         upsample_factor: int = 100,
-        min_zncc: float = 0.85,
+        min_zncc: float = 0.75,
     ) -> None:
         gray = _ensure_gray_f32(first_frame_gray)
         bbox = _validate_bbox(gray.shape, bbox_xywh)
@@ -565,7 +565,7 @@ class PyrLKTemplateTracker:
         bbox_xywh: tuple[int, int, int, int],
         *,
         pad_px: int = 24,
-        min_zncc: float = 0.85,
+        min_zncc: float = 0.75,
     ) -> None:
         gray = _ensure_gray_f32(first_frame_gray)
         bbox = _validate_bbox(gray.shape, bbox_xywh)

@@ -18,6 +18,10 @@ from phasesight.metrology import (
     PHYSICAL_DISPLACEMENT,
     PHYSICAL_VELOCITY,
     PIXEL_SPECTRUM,
+    REASON_CONTAMINATED_ANCHOR,
+    REASON_DEGRADED_PARALLAX_UNVERIFIED,
+    REASON_EXCESSIVE_CAMERA_SHAKE,
+    REASON_EXPOSURE_UNQUANTIFIED,
     REASON_PARALLAX_EXCEEDS_SNR,
     REASON_PIXEL_ONLY_UNCALIBRATED,
     REASON_ROLLING_SHUTTER_PHASE_GATED,
@@ -275,3 +279,150 @@ def test_coverage_report_pass_and_overconfident_fail():
     assert rep_bad.picp < 0.90
     assert rep_bad.passed is False
     assert rep_bad.recommended_uncertainty_state == "MODEL_ESTIMATED_UNVALIDATED"
+
+
+def test_rolling_shutter_gate_enforced_without_target_frequencies():
+    """Rolling-shutter phase gate must still strip CROSS_PHASE/ODS when target_frequencies_hz is empty or None."""
+    fps = 120.0
+    n_frames = 360
+    t = np.arange(n_frames, dtype=np.float64) / fps
+    cal = fit_planar_homography(
+        np.array([[20.0, 20.0], [620.0, 20.0], [620.0, 500.0], [20.0, 500.0]]),
+        np.array([[0.0, 0.0], [300.0, 0.0], [300.0, 240.0], [0.0, 240.0]]),
+        calibration_id="cal_rs_empty",
+    )
+    sensors = [
+        VirtualSensorSpec(
+            sensor_id="s_top",
+            label="Top",
+            role="TARGET",
+            asset_id="rs_asset",
+            bbox_xywh=(200, 40, 40, 40),
+            ref_center_px=(220.0, 60.0),
+            plane_relation="COPLANAR_VERIFIED",
+        ),
+        VirtualSensorSpec(
+            sensor_id="s_bot",
+            label="Bot",
+            role="TARGET",
+            asset_id="rs_asset",
+            bbox_xywh=(200, 440, 40, 40),
+            ref_center_px=(220.0, 460.0),
+            plane_relation="COPLANAR_VERIFIED",
+        ),
+    ]
+    meta_rs = AcquisitionMetadata(
+        camera_id="rs_cam_empty",
+        width=640,
+        height=520,
+        nominal_fps=fps,
+        measured_fps=fps,
+        timestamp_jitter_ratio=0.002,
+        dropped_frame_fraction=0.0,
+        shutter_mode="ROLLING",
+        exposure_us=500.0,
+        row_readout_us=30.0,
+    )
+    env_rs = compute_frequency_envelope(meta_rs, window_duration_s=3.0, max_vertical_sensor_span_px=400.0)
+    assert env_rs.phase_f_max_hz is not None and env_rs.phase_f_max_hz < env_rs.f_max_hz
+
+    # Case A: omitted target_frequencies_hz AND no traces -> still strips CROSS_PHASE & ODS
+    val_empty, _, _ = evaluate_mesh_metrology(
+        meta_rs,
+        env_rs,
+        sensors,
+        calibration=cal,
+        target_frequencies_hz=[],
+    )
+    assert val_empty.validity_state == "DEGRADED"
+    assert REASON_ROLLING_SHUTTER_PHASE_GATED in val_empty.reasons
+    assert CROSS_PHASE not in val_empty.permitted_analyses
+    assert ODS not in val_empty.permitted_analyses
+
+    # Case B: empty target_frequencies_hz with compensated_px traces auto-infers dominant frequency cleanly
+    comp_px = np.zeros((2, n_frames, 2), dtype=np.float64)
+    comp_px[0, :, 0] = 0.25 * np.sin(2.0 * np.pi * 20.0 * t)
+    comp_px[1, :, 0] = 0.25 * np.sin(2.0 * np.pi * 20.0 * t)
+    val_auto, _, _ = evaluate_mesh_metrology(
+        meta_rs,
+        env_rs,
+        sensors,
+        calibration=cal,
+        compensated_px=comp_px,
+        target_frequencies_hz=None,
+    )
+    assert REASON_ROLLING_SHUTTER_PHASE_GATED in val_auto.reasons
+    assert CROSS_PHASE not in val_auto.permitted_analyses
+    assert ODS not in val_auto.permitted_analyses
+
+
+def test_common_mode_contaminated_targets_reject_ml_and_portable_camera_only():
+    """All-contaminated targets strip ML_DIAGNOSTICS and reject camera_only.mp4 end-to-end."""
+    from pathlib import Path
+    from phasesight.diagnostics import run_two_layer_diagnostics
+    from phasesight.video import analyse_video_mesh
+
+    fps = 120.0
+    sensors = [
+        VirtualSensorSpec(
+            sensor_id="t0",
+            label="T0",
+            role="TARGET",
+            asset_id="cam_only",
+            bbox_xywh=(120, 120, 40, 40),
+            ref_center_px=(140.0, 140.0),
+            plane_relation="COPLANAR_VERIFIED",
+        )
+    ]
+    meta = AcquisitionMetadata(
+        camera_id="cam",
+        width=640,
+        height=480,
+        nominal_fps=fps,
+        measured_fps=fps,
+        timestamp_jitter_ratio=0.002,
+        dropped_frame_fraction=0.0,
+        shutter_mode="GLOBAL",
+        exposure_us=500.0,
+    )
+    env = compute_frequency_envelope(meta, window_duration_s=3.0)
+    ego_shake = EgoMotionResult(
+        tier_used="TIER1_TRANSLATION",
+        compensated_px=np.zeros((1, 100, 2)),
+        ego_predicted_px=np.zeros((1, 100, 2)),
+        anchor_rms_px=0.14,
+        loao_rmse_px=None,
+        contaminated_anchor_ids=["a0"],
+        used_anchor_ids=["a0"],
+        parallax_assessment=ParallaxAssessment(status="OK_COPLANAR", u_parallax_px=0.0, reasons=[]),
+    )
+    val_unit, _, _ = evaluate_mesh_metrology(
+        meta,
+        env,
+        sensors,
+        ego_motion=ego_shake,
+        contaminated_target_ids=["t0"],
+        has_uncontaminated_target_signal=False,
+    )
+    assert val_unit.validity_state == "REJECTED"
+    assert ML_DIAGNOSTICS not in val_unit.permitted_analyses
+    assert REASON_CONTAMINATED_ANCHOR in val_unit.reasons
+    assert REASON_EXCESSIVE_CAMERA_SHAKE in val_unit.reasons
+
+    cam_only = Path("data/portable/camera_only.mp4")
+    if cam_only.is_file():
+        wide_specs = [
+            VirtualSensorSpec("T1_top", "T1", "TARGET", "p", (360, 110, 80, 80), (400.0, 150.0), plane_relation="COPLANAR_VERIFIED"),
+            VirtualSensorSpec("A_TL", "A_TL", "STATIC_ANCHOR", "p", (40, 20, 80, 80), (80.0, 60.0), plane_relation="COPLANAR_VERIFIED"),
+            VirtualSensorSpec("A_BL", "A_BL", "STATIC_ANCHOR", "p", (40, 260, 80, 80), (80.0, 300.0), plane_relation="COPLANAR_VERIFIED"),
+            VirtualSensorSpec("A_TR", "A_TR", "STATIC_ANCHOR", "p", (520, 20, 80, 80), (560.0, 60.0), plane_relation="COPLANAR_VERIFIED"),
+            VirtualSensorSpec("A_BR", "A_BR", "STATIC_ANCHOR", "p", (520, 260, 80, 80), (560.0, 300.0), plane_relation="COPLANAR_VERIFIED"),
+        ]
+        res = analyse_video_mesh(cam_only, wide_specs, nperseg=128, shutter_mode="GLOBAL")
+        diag = run_two_layer_diagnostics(res, nominal_rpm=510.0)
+        assert res["sensors"][0]["x_axis"]["signal_quality"] == "CONTAMINATED"
+        assert res["sensors"][0]["y_axis"]["signal_quality"] == "CONTAMINATED"
+        assert res["measurement_validity"]["validity_state"] == "REJECTED"
+        assert ML_DIAGNOSTICS not in res["measurement_validity"]["permitted_analyses"]
+        assert REASON_CONTAMINATED_ANCHOR in res["measurement_validity"]["reasons"]
+        assert diag.layer2_ml is not None and diag.layer2_ml["status"] == "MEASUREMENT_REJECTED"

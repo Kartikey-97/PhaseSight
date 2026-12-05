@@ -15,6 +15,7 @@ import matplotlib.pyplot as plt
 import numpy as np
 
 from .analysis import (
+    SpectrumResult,
     analyse_displacement,
     classify_signal_quality,
     compute_calibrated_axis_metrics,
@@ -365,6 +366,67 @@ def _interpolate_short_gaps(values: np.ndarray, valid_mask: np.ndarray) -> np.nd
     return np.interp(all_idx, valid_idx, arr[valid_idx])
 
 
+def _compute_synchronous_1x_metrics(
+    res_px: SpectrumResult,
+    nominal_rpm: float | None,
+    *,
+    res_mm: SpectrumResult | None = None,
+) -> dict[str, Any]:
+    """Compute synchronous 1X frequency, narrowband RMS amplitude, and SNR within +/-15% of RPM/60."""
+    if nominal_rpm is None or not math.isfinite(float(nominal_rpm)) or float(nominal_rpm) <= 0.0:
+        return {}
+
+    f_nom = float(nominal_rpm) / 60.0
+    freqs = res_px.frequencies_hz
+    psd = np.maximum(res_px.psd_px2_per_hz, 0.0)
+    band = (freqs > 0.0) & (freqs >= 0.85 * f_nom) & (freqs <= 1.15 * f_nom)
+    if not np.any(band):
+        out_empty: dict[str, Any] = {
+            "synchronous_1x_frequency_hz": None,
+            "synchronous_1x_amplitude": None,
+            "synchronous_1x_snr_db": None,
+        }
+        if res_mm is not None:
+            out_empty["synchronous_1x_amplitude_mm"] = None
+            out_empty["synchronous_1x_amplitude_um"] = None
+        return out_empty
+
+    idx_band = np.flatnonzero(band)
+    pk = int(idx_band[np.argmax(psd[idx_band])])
+    df = float(freqs[1] - freqs[0]) if len(freqs) >= 2 else float(res_px.frequency_resolution_hz)
+    f_1x = float(freqs[pk])
+    if 0 < pk < len(psd) - 1 and df > 0.0:
+        y0, y1, y2 = np.log(np.maximum(psd[pk - 1 : pk + 2], np.finfo(float).tiny))
+        denom = y0 - 2.0 * y1 + y2
+        if abs(denom) > 1e-12:
+            offset = float(np.clip(0.5 * (y0 - y2) / denom, -1.0, 1.0))
+            cand_f = f_1x + offset * df
+            f_1x = float(np.clip(cand_f, 0.85 * f_nom, 1.15 * f_nom))
+
+    half_bw = max(1.5 * df, 0.05 * f_1x)
+    local_mask = (freqs > 0.0) & (np.abs(freqs - f_1x) <= half_bw)
+    amp_1x_px = float(math.sqrt(max(0.0, float(np.sum(psd[local_mask])) * max(df, 0.0))))
+
+    all_pos = np.flatnonzero(freqs > 0.0)
+    bg_bins = all_pos[np.abs(all_pos - pk) > 2]
+    bg_median = float(np.median(psd[bg_bins])) if len(bg_bins) else 0.0
+    snr_1x_db = float(
+        10.0 * math.log10(max(float(psd[pk]), 1e-30) / max(bg_median, 1e-30))
+    )
+
+    out: dict[str, Any] = {
+        "synchronous_1x_frequency_hz": f_1x,
+        "synchronous_1x_amplitude": amp_1x_px,
+        "synchronous_1x_snr_db": snr_1x_db,
+    }
+    if res_mm is not None and len(res_mm.psd_px2_per_hz) == len(freqs):
+        psd_mm = np.maximum(res_mm.psd_px2_per_hz, 0.0)
+        amp_1x_mm = float(math.sqrt(max(0.0, float(np.sum(psd_mm[local_mask])) * max(df, 0.0))))
+        out["synchronous_1x_amplitude_mm"] = amp_1x_mm
+        out["synchronous_1x_amplitude_um"] = amp_1x_mm * 1000.0
+    return out
+
+
 def _summarise_axis_trace(
     timestamps: np.ndarray,
     trace_px: np.ndarray,
@@ -376,6 +438,8 @@ def _summarise_axis_trace(
     nperseg: int,
     max_tolerated_gap_ratio: float,
     trace_mm: np.ndarray | None = None,
+    anchor_trace_px: np.ndarray | None = None,
+    nominal_rpm: float | None = None,
 ) -> dict[str, Any]:
     """Compute pixel (and optional calibrated mm) PSD summary for a single valid axis."""
     series_px = _interpolate_short_gaps(trace_px, active_mask)
@@ -387,12 +451,30 @@ def _summarise_axis_trace(
         nperseg=nperseg,
         max_tolerated_gap_ratio=max_tolerated_gap_ratio,
     )
+    anchor_res: SpectrumResult | None = None
+    if anchor_trace_px is not None:
+        anc_series = _interpolate_short_gaps(anchor_trace_px, active_mask)
+        if np.all(np.isfinite(anc_series)):
+            anchor_res = analyse_displacement(
+                timestamps,
+                anc_series,
+                min_frequency_hz=min_frequency_hz,
+                max_frequency_hz=max_frequency_hz,
+                nperseg=nperseg,
+                max_tolerated_gap_ratio=max_tolerated_gap_ratio,
+            )
+
     summary: dict[str, Any] = {
         "dominant_frequency_hz": res_px.dominant_frequency_hz,
         "rms_displacement_px": res_px.rms_px,
         "peak_to_median_db": res_px.peak_to_median_db,
-        "signal_quality": classify_signal_quality(res_px, mean_phase_response=mean_zncc),
+        "signal_quality": classify_signal_quality(
+            res_px,
+            mean_phase_response=mean_zncc,
+            anchor_result=anchor_res,
+        ),
     }
+    res_mm: SpectrumResult | None = None
     if trace_mm is not None:
         series_mm = _interpolate_short_gaps(trace_mm, active_mask)
         res_mm = analyse_displacement(
@@ -405,6 +487,7 @@ def _summarise_axis_trace(
         )
         summary["rms_displacement_mm"] = float(res_mm.rms_px)
         summary["rms_displacement_um"] = float(res_mm.rms_px * 1000.0)
+    summary.update(_compute_synchronous_1x_metrics(res_px, nominal_rpm, res_mm=res_mm))
     return summary
 
 
@@ -418,7 +501,7 @@ def analyse_video_mesh(
     max_frequency_hz: float | None = None,
     nperseg: int = 256,
     auto_expand_subset: bool = True,
-    min_zncc: float = 0.85,
+    min_zncc: float = 0.75,
     min_valid_frame_fraction: float = 0.5,
     camera_id: str = "video_file",
     shutter_mode: Literal["GLOBAL", "ROLLING", "UNKNOWN"] = "UNKNOWN",
@@ -427,6 +510,7 @@ def analyse_video_mesh(
     calibration: CameraCalibration | None = None,
     ods_frequencies_hz: Sequence[float] | None = None,
     baseline_ods_by_freq: Mapping[float, OdsResult] | None = None,
+    nominal_rpm: float | None = None,
     analysis_axis: Literal["dominant", "x", "y"] = "dominant",
     progress_callback: Callable[[str, int, int, float | None], None] | None = None,
 ) -> dict[str, Any]:
@@ -688,6 +772,12 @@ def analyse_video_mesh(
                         trace_1d_mm = (
                             disp_mm_targets[t_idx, :, 0] * ux + disp_mm_targets[t_idx, :, 1] * uy
                         )
+                ego_1d_px: np.ndarray | None = None
+                if t_idx is not None and ego_res.used_anchor_ids:
+                    ego_1d_px = (
+                        ego_res.ego_predicted_px[t_idx, :, 0] * ux
+                        + ego_res.ego_predicted_px[t_idx, :, 1] * uy
+                    )
                 summary_1d = _summarise_axis_trace(
                     timestamps,
                     trace_1d_px,
@@ -698,12 +788,24 @@ def analyse_video_mesh(
                     nperseg=nperseg,
                     max_tolerated_gap_ratio=gap_ratio,
                     trace_mm=trace_1d_mm,
+                    anchor_trace_px=ego_1d_px,
+                    nominal_rpm=nominal_rpm,
                 )
                 if abs(ux) >= abs(uy):
                     x_axis_summary = summary_1d
                 else:
                     y_axis_summary = summary_1d
             else:
+                ego_x_px = (
+                    ego_res.ego_predicted_px[t_idx, :, 0]
+                    if t_idx is not None and ego_res.used_anchor_ids
+                    else None
+                )
+                ego_y_px = (
+                    ego_res.ego_predicted_px[t_idx, :, 1]
+                    if t_idx is not None and ego_res.used_anchor_ids
+                    else None
+                )
                 x_axis_summary = _summarise_axis_trace(
                     timestamps,
                     active_trace_px[:, 0],
@@ -714,6 +816,8 @@ def analyse_video_mesh(
                     nperseg=nperseg,
                     max_tolerated_gap_ratio=gap_ratio,
                     trace_mm=disp_mm_targets[t_idx, :, 0] if has_mm else None,  # type: ignore[index]
+                    anchor_trace_px=ego_x_px,
+                    nominal_rpm=nominal_rpm,
                 )
                 y_axis_summary = _summarise_axis_trace(
                     timestamps,
@@ -725,6 +829,8 @@ def analyse_video_mesh(
                     nperseg=nperseg,
                     max_tolerated_gap_ratio=gap_ratio,
                     trace_mm=disp_mm_targets[t_idx, :, 1] if has_mm else None,  # type: ignore[index]
+                    anchor_trace_px=ego_y_px,
+                    nominal_rpm=nominal_rpm,
                 )
 
         sensor_summaries.append(
@@ -743,15 +849,24 @@ def analyse_video_mesh(
         )
 
     detected_freqs: list[float] = []
+    contaminated_target_ids: list[str] = []
+    has_uncontaminated_target_signal = False
     for s_info in sensor_summaries:
         if s_info["spec"]["role"] != "TARGET":
             continue
+        ax_qualities: list[str] = []
         for ax_key in ("x_axis", "y_axis"):
             ax_data = s_info.get(ax_key)
-            if isinstance(ax_data, dict) and ax_data.get("signal_quality") == "VALID":
-                f_dom = ax_data.get("dominant_frequency_hz")
-                if f_dom is not None and np.isfinite(f_dom) and float(f_dom) > 0.0:
-                    detected_freqs.append(float(f_dom))
+            if isinstance(ax_data, dict):
+                q = str(ax_data.get("signal_quality") or "")
+                ax_qualities.append(q)
+                if q == "VALID":
+                    has_uncontaminated_target_signal = True
+                    f_dom = ax_data.get("dominant_frequency_hz")
+                    if f_dom is not None and np.isfinite(f_dom) and float(f_dom) > 0.0:
+                        detected_freqs.append(float(f_dom))
+        if ax_qualities and "VALID" not in ax_qualities and "CONTAMINATED" in ax_qualities:
+            contaminated_target_ids.append(str(s_info["spec"]["sensor_id"]))
     if ods_frequencies_hz:
         for fq in ods_frequencies_hz:
             if fq is not None and np.isfinite(fq) and float(fq) > 0.0:
@@ -828,6 +943,8 @@ def analyse_video_mesh(
         texture_scores=mesh.texture_scores,
         min_valid_frame_fraction=min_valid_frame_fraction,
         n_segments_eff=csd_res.n_segments_eff if csd_res is not None else None,
+        contaminated_target_ids=contaminated_target_ids,
+        has_uncontaminated_target_signal=has_uncontaminated_target_signal,
     )
 
     ods_results: list[OdsResult] = []

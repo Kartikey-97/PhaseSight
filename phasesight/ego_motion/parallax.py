@@ -67,21 +67,31 @@ def assess_parallax(
     ego_residual_r2: float | None = None,
     shake_threshold_px: float = 0.05,
     default_depth_uncertainty_beta: float = 0.5,
+    resonant_anchor_ids: Sequence[str] | None = None,
 ) -> ParallaxAssessment:
     """Evaluate anchor plane relations against measured camera translation for parallax risk."""
     rms = max(0.0, float(anchor_rms_px)) if math.isfinite(anchor_rms_px) else 0.0
     if not used_anchors:
         return ParallaxAssessment(status="OK_COPLANAR", u_parallax_px=0.0, reasons=[])
 
+    resonant_set = {str(sid) for sid in (resonant_anchor_ids or ())}
     unknown = [a for a in used_anchors if a.plane_relation == "UNKNOWN_DEPTH"]
     off_plane = [a for a in used_anchors if a.plane_relation == "OFF_PLANE_KNOWN_DEPTH"]
 
     if not unknown and not off_plane:
-        return ParallaxAssessment(status="OK_COPLANAR", u_parallax_px=0.0, reasons=[])
+        reasons_cop: list[str] = []
+        active_res = [a.sensor_id for a in used_anchors if a.sensor_id in resonant_set]
+        if active_res:
+            reasons_cop.append(
+                f"CONTAMINATED_ANCHOR: COPLANAR_VERIFIED anchors ({', '.join(active_res)}) exhibit "
+                f"narrowband tonal motion coherent with target vibration rather than off-plane depth parallax."
+            )
+        return ParallaxAssessment(status="OK_COPLANAR", u_parallax_px=0.0, reasons=reasons_cop)
 
     reasons: list[str] = []
     if unknown:
         ids = ", ".join(a.sensor_id for a in unknown)
+        res_unknown = [a.sensor_id for a in unknown if a.sensor_id in resonant_set]
         u_parallax = float(default_depth_uncertainty_beta * rms / math.sqrt(3.0))
         if rms > float(shake_threshold_px):
             reasons.append(
@@ -101,6 +111,11 @@ def assess_parallax(
                 and math.isfinite(ego_residual_r2)
                 and float(ego_residual_r2) >= 0.35
             )
+            if res_unknown:
+                reasons.append(
+                    f"CONTAMINATED_ANCHOR: active anchors ({', '.join(res_unknown)}) exhibit narrowband tonal "
+                    f"prominence coherent with target peaks; inspect for vibrating anchor resonance vs. depth parallax."
+                )
             if u_parallax_exceeded or r2_exceeded:
                 if u_parallax_exceeded:
                     reasons.append(
@@ -142,10 +157,21 @@ def assess_parallax(
     max_factor = max(factors) if factors else 0.0
     u_parallax = float(max_factor * rms / math.sqrt(3.0))
     ids = ", ".join(a.sensor_id for a in off_plane)
+    res_off_plane = [a.sensor_id for a in off_plane if a.sensor_id in resonant_set]
     reasons.append(
         f"OFF_PLANE_KNOWN_DEPTH anchors ({ids}) bounded with max |Za/Zt - 1|={max_factor:.3f}, "
         f"u_parallax={u_parallax:.3f} px."
     )
+    if res_off_plane:
+        reasons.append(
+            f"CONTAMINATED_ANCHOR: OFF_PLANE_KNOWN_DEPTH anchors ({', '.join(res_off_plane)}) exhibit "
+            f"narrowband tonal vibration coherent with target motion rather than pure depth parallax."
+        )
+        return ParallaxAssessment(
+            status="BOUNDED_OFF_PLANE",
+            u_parallax_px=u_parallax,
+            reasons=reasons,
+        )
     if (
         target_compensated_rms_px is not None
         and math.isfinite(target_compensated_rms_px)

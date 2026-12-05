@@ -337,7 +337,161 @@ def _detect_contaminated_anchors(
         else:
             break
 
+    # Fix 3: Extend pairwise contamination check to n == 2 active 2D_FULL anchors
+    if len(remaining) == 2 and len(target_indices) >= 1 and n_frames >= 8:
+        idx_a, idx_b = remaining
+        vm_a = valid_mask[idx_a] & np.all(np.isfinite(disp_undist[idx_a]), axis=1)
+        vm_b = valid_mask[idx_b] & np.all(np.isfinite(disp_undist[idx_b]), axis=1)
+        if int(np.sum(vm_a)) >= 8 and int(np.sum(vm_b)) >= 8:
+            dem_a = disp_undist[idx_a, vm_a, :] - np.mean(disp_undist[idx_a, vm_a, :], axis=0)
+            dem_b = disp_undist[idx_b, vm_b, :] - np.mean(disp_undist[idx_b, vm_b, :], axis=0)
+            rms_a = float(np.sqrt(np.mean(np.sum(dem_a ** 2, axis=1))))
+            rms_b = float(np.sqrt(np.mean(np.sum(dem_b ** 2, axis=1))))
+            loud_idx, rms_loud, quiet_idx, rms_quiet = (
+                (idx_a, rms_a, idx_b, rms_b) if rms_a >= rms_b else (idx_b, rms_b, idx_a, rms_a)
+            )
+            asymmetric = (rms_loud >= 3.0 * max(rms_quiet, 1e-6) and rms_loud > 0.05) or (
+                rms_quiet < 0.025 and rms_loud > 0.05
+            )
+            if asymmetric:
+                joint_vm = vm_a & vm_b
+                if int(np.sum(joint_vm)) >= 8:
+                    diff_raw = disp_undist[loud_idx] - disp_undist[quiet_idx]
+                    diff_centered = diff_raw - np.mean(diff_raw[joint_vm], axis=0)
+                    loud_res = np.column_stack(
+                        [
+                            _interpolate_invalid_for_spectral(diff_centered[:, 0], joint_vm),
+                            _interpolate_invalid_for_spectral(diff_centered[:, 1], joint_vm),
+                        ]
+                    )
+                    tgt_comp = np.zeros((len(target_indices), n_frames, 2), dtype=np.float64)
+                    for ti, t_idx in enumerate(target_indices):
+                        t_series = np.full((n_frames, 2), np.nan, dtype=np.float64)
+                        for k in range(n_frames):
+                            if not (valid_mask[t_idx, k] and valid_mask[quiet_idx, k]):
+                                continue
+                            ego_t = _predict_ego_motion_frame(
+                                ref_centers[[quiet_idx]],
+                                disp_undist[[quiet_idx], k, :],
+                                ref_centers[[t_idx]],
+                                allow_homography=False,
+                            )[0]
+                            t_series[k] = disp_undist[t_idx, k, :] - ego_t
+                        t_valid = np.all(np.isfinite(t_series), axis=1)
+                        tgt_comp[ti, :, 0] = _interpolate_invalid_for_spectral(t_series[:, 0], t_valid)
+                        tgt_comp[ti, :, 1] = _interpolate_invalid_for_spectral(t_series[:, 1], t_valid)
+                    coh_2 = _max_dominant_target_coherence(loud_res, tgt_comp, timestamps_s)
+                    if coh_2 >= float(coherence_thresh):
+                        contaminated_ids.append(anchor_ids[loud_idx])
+                        remaining.remove(loud_idx)
+
     return remaining, contaminated_ids
+
+
+def _has_narrowband_tonal_prominence(
+    trace_xy: np.ndarray,
+    timestamps_s: np.ndarray,
+    *,
+    min_prom_db: float = 10.0,
+) -> bool:
+    """Return True if either axis of an interpolated trace has >= min_prom_db Welch prominence."""
+    n = len(timestamps_s)
+    if n < 24:
+        return False
+    dt = np.diff(timestamps_s)
+    med_dt = float(np.median(dt)) if len(dt) > 0 else 0.0
+    if med_dt <= 0.0:
+        return False
+    fs = 1.0 / med_dt
+    nperseg = min(128, max(24, n // 3))
+    for axis in (0, 1):
+        sig = signal.detrend(trace_xy[:, axis], type="linear")
+        if np.std(sig) <= 1e-7:
+            continue
+        freqs, psd = signal.welch(
+            sig, fs=fs, nperseg=nperseg, noverlap=nperseg // 2, detrend="constant"
+        )
+        band = (freqs >= 0.5) & (freqs <= 0.45 * fs)
+        if not np.any(band):
+            band = freqs > 0.0
+        idx_band = np.flatnonzero(band)
+        if len(idx_band) < 4:
+            continue
+        pk = int(idx_band[np.argmax(psd[idx_band])])
+        bg = idx_band[np.abs(idx_band - pk) > 2]
+        if len(bg) == 0:
+            continue
+        med_bg = max(float(np.median(psd[bg])), 1e-30)
+        prom_db = 10.0 * math.log10(max(float(psd[pk]), 1e-30) / med_bg)
+        if prom_db >= float(min_prom_db):
+            return True
+    return False
+
+
+def _detect_resonant_used_anchors(
+    used_anchors: list[int],
+    ordered_specs: list[VirtualSensorSpec],
+    disp_undist: np.ndarray,
+    valid_mask: np.ndarray,
+    compensated_targets: np.ndarray,
+    timestamps_s: np.ndarray,
+    *,
+    coherence_thresh: float = 0.5,
+) -> list[str]:
+    """Identify active used anchors whose narrowband resonance couples coherently into targets."""
+    n_used = len(used_anchors)
+    n_targets, n_frames, _ = compensated_targets.shape
+    if n_used == 0 or n_targets == 0 or n_frames < 24:
+        return []
+
+    tgt_filled = np.zeros_like(compensated_targets)
+    tgt_sq: list[float] = []
+    for ti in range(n_targets):
+        vm_t = np.all(np.isfinite(compensated_targets[ti]), axis=1)
+        if int(np.sum(vm_t)) >= 8:
+            centered_t = compensated_targets[ti, vm_t, :] - np.mean(compensated_targets[ti, vm_t, :], axis=0)
+            tgt_sq.extend(np.sum(centered_t ** 2, axis=1).tolist())
+            t_mean = np.mean(compensated_targets[ti, vm_t, :], axis=0)
+            t_cent = compensated_targets[ti] - t_mean
+            ax_rms_x = float(np.sqrt(np.mean(centered_t[:, 0] ** 2)))
+            ax_rms_y = float(np.sqrt(np.mean(centered_t[:, 1] ** 2)))
+            dom_rms = max(ax_rms_x, ax_rms_y)
+            # Only test resonance against target axes carrying significant primary vibration
+            # (prevents tiny residual camera shake on an orthogonal axis from flagging quiet anchors)
+            if ax_rms_x >= 0.05 or (dom_rms > 0.0 and ax_rms_x >= 0.5 * dom_rms):
+                tgt_filled[ti, :, 0] = _interpolate_invalid_for_spectral(t_cent[:, 0], vm_t)
+            if ax_rms_y >= 0.05 or (dom_rms > 0.0 and ax_rms_y >= 0.5 * dom_rms):
+                tgt_filled[ti, :, 1] = _interpolate_invalid_for_spectral(t_cent[:, 1], vm_t)
+    tgt_rms = float(np.sqrt(np.mean(tgt_sq))) if tgt_sq else 0.0
+    if tgt_rms < 0.015:
+        return []
+
+    resonant_ids: list[str] = []
+    for j in used_anchors:
+        spec = ordered_specs[j]
+        # Preserve multi-anchor UNKNOWN_DEPTH parallax diagnostics without mislabeling as CONTAMINATED_ANCHOR
+        if n_used >= 2 and spec.plane_relation == "UNKNOWN_DEPTH":
+            continue
+        vm_j = valid_mask[j] & np.all(np.isfinite(disp_undist[j]), axis=1)
+        if int(np.sum(vm_j)) < 24:
+            continue
+        anc_mean = np.mean(disp_undist[j, vm_j, :], axis=0)
+        anc_cent = disp_undist[j] - anc_mean
+        anc_rms = float(np.sqrt(np.mean(np.sum(anc_cent[vm_j] ** 2, axis=1))))
+        if anc_rms < 0.015:
+            continue
+        anc_filled = np.column_stack(
+            [
+                _interpolate_invalid_for_spectral(anc_cent[:, 0], vm_j),
+                _interpolate_invalid_for_spectral(anc_cent[:, 1], vm_j),
+            ]
+        )
+        if not _has_narrowband_tonal_prominence(anc_filled, timestamps_s, min_prom_db=10.0):
+            continue
+        coh = _max_dominant_target_coherence(anc_filled, tgt_filled, timestamps_s)
+        if coh >= float(coherence_thresh):
+            resonant_ids.append(spec.sensor_id)
+    return resonant_ids
 
 
 def _compute_loao_rmse(
@@ -492,13 +646,14 @@ def compensate_ego_motion(
                     else:
                         compensated[ti, k, :] = disp_undist[t_idx, k, :] - pred_k[ti]
 
-    # Anchor RMS magnitude across used anchors and valid frames
+    # Anchor RMS magnitude across used anchors and valid frames (demeaned so static frame-0 offset does not trigger shake gates)
     if n_used > 0:
         anc_sq: list[float] = []
         for j in used_anchors:
             vm = valid_mask[j] & np.all(np.isfinite(disp_undist[j]), axis=1)
             if np.any(vm):
-                anc_sq.extend(np.sum(disp_undist[j, vm, :] ** 2, axis=1).tolist())
+                centered_a = disp_undist[j, vm, :] - np.mean(disp_undist[j, vm, :], axis=0)
+                anc_sq.extend(np.sum(centered_a ** 2, axis=1).tolist())
         anchor_rms_px = float(np.sqrt(np.mean(anc_sq))) if anc_sq else 0.0
     else:
         anchor_rms_px = 0.0
@@ -558,6 +713,20 @@ def compensate_ego_motion(
     loao_rmse_px = _compute_loao_rmse(
         used_anchors, ref_centers, disp_undist, valid_mask, allow_homography=allow_homography
     )
+    resonant_used_ids = _detect_resonant_used_anchors(
+        used_anchors,
+        ordered_specs,
+        disp_undist,
+        valid_mask,
+        compensated,
+        np.asarray(timeseries.timestamps_s, dtype=np.float64),
+        coherence_thresh=contamination_coherence_thresh,
+    )
+    all_contaminated_ids = list(contaminated_ids)
+    for rsid in resonant_used_ids:
+        if rsid not in all_contaminated_ids:
+            all_contaminated_ids.append(rsid)
+
     used_specs = [ordered_specs[j] for j in used_anchors]
     parallax = assess_parallax(
         used_specs,
@@ -565,6 +734,7 @@ def compensate_ego_motion(
         target_compensated_rms_px=tgt_comp_rms,
         ego_residual_r2=ego_residual_r2,
         shake_threshold_px=shake_gate,
+        resonant_anchor_ids=resonant_used_ids,
     )
 
     return EgoMotionResult(
@@ -573,7 +743,7 @@ def compensate_ego_motion(
         ego_predicted_px=ego_pred,
         anchor_rms_px=anchor_rms_px,
         loao_rmse_px=loao_rmse_px,
-        contaminated_anchor_ids=contaminated_ids,
+        contaminated_anchor_ids=all_contaminated_ids,
         used_anchor_ids=[ordered_specs[j].sensor_id for j in used_anchors],
         parallax_assessment=parallax,
     )

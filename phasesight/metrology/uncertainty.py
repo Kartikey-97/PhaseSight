@@ -25,6 +25,7 @@ from phasesight.metrology.validity import (
     REASON_CONTAMINATED_ANCHOR,
     REASON_DEGRADED_PARALLAX_UNVERIFIED,
     REASON_DROPPED_FRAMES_EXCESSIVE,
+    REASON_EXCESSIVE_CAMERA_SHAKE,
     REASON_EXPOSURE_UNQUANTIFIED,
     REASON_INSUFFICIENT_ANCHORS,
     REASON_INSUFFICIENT_BANDWIDTH,
@@ -349,6 +350,94 @@ def _append_unique(items: list[str], code: str) -> None:
         items.append(code)
 
 
+def _infer_dominant_target_frequencies_hz(
+    sensors: Sequence[VirtualSensorSpec],
+    *,
+    compensated_px: np.ndarray | None,
+    disp_mm: np.ndarray | None,
+    timeseries: VirtualSensorTimeSeries | None,
+    fs_hz: float,
+    f_min_hz: float,
+    f_max_hz: float,
+) -> list[float]:
+    """Auto-infer dominant target frequencies via Welch PSD when caller omits target_frequencies_hz."""
+    if not (math.isfinite(fs_hz) and fs_hz > 0.0):
+        return []
+
+    target_specs = [s for s in sensors if s.role == "TARGET"]
+    if not target_specs:
+        return []
+
+    traces: list[tuple[np.ndarray, np.ndarray | None]] = []
+    if compensated_px is not None:
+        comp_arr = np.asarray(compensated_px, dtype=np.float64)
+        for ti in range(min(len(target_specs), comp_arr.shape[0])):
+            if target_specs[ti].dof_mode == "REJECTED":
+                continue
+            traces.append((comp_arr[ti], None))
+    elif disp_mm is not None:
+        mm_arr = np.asarray(disp_mm, dtype=np.float64)
+        for ti in range(min(len(target_specs), mm_arr.shape[0])):
+            if target_specs[ti].dof_mode == "REJECTED":
+                continue
+            traces.append((mm_arr[ti], None))
+    elif timeseries is not None:
+        ts_idx_by_id = {sid: idx for idx, sid in enumerate(timeseries.sensor_ids)}
+        for sp in target_specs:
+            if sp.dof_mode == "REJECTED" or sp.sensor_id not in ts_idx_by_id:
+                continue
+            ts_i = ts_idx_by_id[sp.sensor_id]
+            traces.append((np.asarray(timeseries.raw_px[ts_i], dtype=np.float64), timeseries.valid_mask[ts_i]))
+
+    inferred: list[float] = []
+    upper = float(f_max_hz) if math.isfinite(f_max_hz) and f_max_hz > f_min_hz else 0.45 * float(fs_hz)
+    lower = max(0.0, float(f_min_hz))
+    for arr, extra_mask in traces:
+        if arr.ndim != 2 or arr.shape[0] < 32:
+            continue
+        valid = np.all(np.isfinite(arr), axis=1)
+        if extra_mask is not None and len(extra_mask) == arr.shape[0]:
+            valid = valid & np.asarray(extra_mask, dtype=bool)
+        if int(np.sum(valid)) < 16:
+            continue
+        valid_idx = np.flatnonzero(valid)
+        n_samp = arr.shape[0]
+        seg_len = max(16, int(min(256, max(32, n_samp // 4))))
+        seg_len = min(seg_len, n_samp)
+        if seg_len < 16:
+            continue
+        best_power = 0.0
+        best_freq: float | None = None
+        for ax in range(arr.shape[1]):
+            col = np.interp(np.arange(n_samp), valid_idx, arr[valid_idx, ax])
+            col_d = signal.detrend(col, type="linear")
+            if float(np.std(col_d)) <= 1e-9:
+                continue
+            freqs, psd = signal.welch(
+                col_d,
+                fs=float(fs_hz),
+                window="hann",
+                nperseg=seg_len,
+                noverlap=seg_len // 2,
+                detrend="constant",
+                average="mean",
+            )
+            band = (freqs > 0.0) & (freqs >= lower) & (freqs <= upper)
+            if not np.any(band):
+                band = freqs > 0.0
+            idx_band = np.flatnonzero(band)
+            if len(idx_band) == 0:
+                continue
+            pk = int(idx_band[np.argmax(psd[idx_band])])
+            pw = float(psd[pk])
+            if pw > 1e-18 and pw > best_power:
+                best_power = pw
+                best_freq = float(freqs[pk])
+        if best_freq is not None and best_freq > 0.0:
+            inferred.append(best_freq)
+    return inferred
+
+
 def evaluate_mesh_metrology(
     acquisition: AcquisitionMetadata,
     frequency_envelope: FrequencyEnvelope,
@@ -365,6 +454,8 @@ def evaluate_mesh_metrology(
     n_segments_eff: float | None = None,
     min_valid_frame_fraction: float = 0.5,
     sigma_intensity: float = 1.5,
+    contaminated_target_ids: Sequence[str] | None = None,
+    has_uncontaminated_target_signal: bool | None = None,
     uncertainty_state: Literal[
         "EMPIRICALLY_VALIDATED",
         "MODEL_ESTIMATED_UNVALIDATED",
@@ -446,6 +537,16 @@ def evaluate_mesh_metrology(
         for f in (target_frequencies_hz or ())
         if f is not None and math.isfinite(float(f)) and float(f) > 0.0
     ]
+    if not inferred_freqs:
+        inferred_freqs = _infer_dominant_target_frequencies_hz(
+            sensors,
+            compensated_px=compensated_px,
+            disp_mm=disp_mm,
+            timeseries=timeseries,
+            fs_hz=acquisition.measured_fps,
+            f_min_hz=frequency_envelope.f_min_hz,
+            f_max_hz=frequency_envelope.f_max_hz,
+        )
     if span_y > 0.0:
         if frequency_envelope.phase_f_max_hz is None:
             degraded = True
@@ -454,7 +555,10 @@ def evaluate_mesh_metrology(
         else:
             phase_limit = float(frequency_envelope.phase_f_max_hz)
             freq_exceeds = any(f > phase_limit for f in inferred_freqs)
-            if phase_limit < frequency_envelope.f_min_hz or freq_exceeds:
+            envelope_phase_limited = (
+                not inferred_freqs and phase_limit < frequency_envelope.f_max_hz
+            )
+            if phase_limit < frequency_envelope.f_min_hz or freq_exceeds or envelope_phase_limited:
                 degraded = True
                 _append_unique(reasons, REASON_ROLLING_SHUTTER_PHASE_GATED)
                 _strip(CROSS_PHASE, ODS)
@@ -545,6 +649,25 @@ def evaluate_mesh_metrology(
         )
     elif valid_target_count < 2:
         _strip(CROSS_PHASE, ODS, OMA_FDD)
+
+    contam_target_set = {str(sid) for sid in (contaminated_target_ids or ())}
+    if contam_target_set:
+        degraded = True
+        _append_unique(reasons, REASON_CONTAMINATED_ANCHOR)
+        if ego_motion is not None and ego_motion.anchor_rms_px > 0.05:
+            _append_unique(reasons, REASON_EXCESSIVE_CAMERA_SHAKE)
+        all_valid_contaminated = valid_target_count > 0 and len(contam_target_set) >= valid_target_count
+        no_clean_signal = has_uncontaminated_target_signal is False
+        if all_valid_contaminated or no_clean_signal:
+            rejected = True
+            _strip(
+                PHYSICAL_DISPLACEMENT,
+                PHYSICAL_VELOCITY,
+                CROSS_PHASE,
+                ODS,
+                OMA_FDD,
+                ML_DIAGNOSTICS,
+            )
 
     # Exposure sinc scale evaluated at max nominal observed frequency within -3 dB guard
     exp_sinc_scale = 1.0

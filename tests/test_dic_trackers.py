@@ -310,3 +310,24 @@ def test_icgn_default_max_iters_converges_on_portable_noise():
     cap.release()
     assert total == 180
     assert valid_count / total >= 0.98
+
+
+def test_default_min_zncc_calibrated_075():
+    """Default min_zncc is 0.75 across V2 trackers, mesh pipeline, and analyse_video_mesh."""
+    import inspect
+    from phasesight.video import analyse_video_mesh
+    from phasesight.virtual_sensors import (
+        Directional1DDICTracker,
+        ICGNDICTracker,
+        PyrLKTemplateTracker,
+        UpsampledZNCCTemplateTracker,
+        VirtualSensorMeshTracker,
+    )
+
+    frame = _make_textured_frame(120, 120, seed=11)
+    assert ICGNDICTracker(frame, (30, 30, 32, 32)).min_zncc == pytest.approx(0.75)
+    assert Directional1DDICTracker(frame, (30, 30, 32, 32), (1.0, 0.0)).min_zncc == pytest.approx(0.75)
+    assert UpsampledZNCCTemplateTracker(frame, (30, 30, 32, 32)).min_zncc == pytest.approx(0.75)
+    assert PyrLKTemplateTracker(frame, (30, 30, 32, 32)).min_zncc == pytest.approx(0.75)
+    assert inspect.signature(VirtualSensorMeshTracker.__init__).parameters["min_zncc"].default == pytest.approx(0.75)
+    assert inspect.signature(analyse_video_mesh).parameters["min_zncc"].default == pytest.approx(0.75)

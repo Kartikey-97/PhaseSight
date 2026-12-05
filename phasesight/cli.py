@@ -229,7 +229,7 @@ def _build_parser() -> argparse.ArgumentParser:
         help="Optional nominal shaft speed (RPM)",
     )
     inspect_mesh.add_argument("--nperseg", type=int, default=256)
-    inspect_mesh.add_argument("--min-zncc", type=float, default=0.85)
+    inspect_mesh.add_argument("--min-zncc", type=float, default=0.75)
     inspect_mesh.add_argument(
         "--out",
         type=Path,
@@ -1059,6 +1059,7 @@ def main() -> None:
             row_readout_us=args.row_readout_us,
             calibration=cal,
             ods_frequencies_hz=ods_freqs,
+            nominal_rpm=args.nominal_rpm,
         )
 
         base_fx = base_px = base_sum = None
