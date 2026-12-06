@@ -83,7 +83,7 @@ def fit_planar_homography(
     *,
     intrinsics: CameraCalibration | None = None,
     max_reprojection_rmse_px: float = 1.5,
-    physical_scale_rel_unc: float = 0.01,
+    physical_scale_rel_unc: float | None = None,
     plane_label: str = "primary_machine_plane",
     ransac_reproj_threshold_px: float = 3.0,
 ) -> CameraCalibration:
@@ -152,7 +152,7 @@ def fit_planar_homography(
         homography_px_to_mm=h_px_to_mm.astype(np.float64).tolist(),
         scalar_mm_per_px=None,
         reprojection_rmse_px=reprojection_rmse_px,
-        physical_scale_rel_unc=float(physical_scale_rel_unc),
+        physical_scale_rel_unc=float(physical_scale_rel_unc) if physical_scale_rel_unc is not None else None,
         plane_label=plane_label,
     )
 

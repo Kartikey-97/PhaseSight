@@ -733,7 +733,8 @@ def analyse_video_mesh(
             disp_mm_targets is not None
             and calibration is not None
             and calibration.level != "PIXEL_ONLY"
-            and ego_res.parallax_assessment.status != "REJECTED_PARALLAX"
+            and ego_res.parallax_assessment.status
+            not in ("REJECTED_PARALLAX", "DEGRADED_PARALLAX_UNVERIFIED")
         )
         source_arr = disp_mm_targets if use_mm else ego_res.compensated_px
         ods_units = "mm" if use_mm else "px"

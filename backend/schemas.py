@@ -332,7 +332,7 @@ class CameraCalibrationSchema(BaseModel):
     homography_px_to_mm: list[list[float]] | None = None
     scalar_mm_per_px: float | None = Field(default=None, gt=0)
     reprojection_rmse_px: float | None = Field(default=None, ge=0)
-    physical_scale_rel_unc: float = Field(default=0.01, ge=0)
+    physical_scale_rel_unc: float | None = Field(default=None, ge=0)
     plane_label: str = "primary_machine_plane"
 
 
@@ -389,7 +389,7 @@ class PlanarCalibrationRequest(BaseModel):
     world_points_mm: list[tuple[float, float]] = Field(..., min_length=4)
     intrinsics_id: str | None = None
     max_reprojection_rmse_px: float = Field(default=1.5, gt=0)
-    physical_scale_rel_unc: float = Field(default=0.01, ge=0)
+    physical_scale_rel_unc: float | None = Field(default=None, ge=0)
     plane_label: str = "primary_machine_plane"
 
 

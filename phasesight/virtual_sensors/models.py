@@ -251,7 +251,7 @@ class CameraCalibration:
     homography_px_to_mm: list[list[float]] | None = None
     scalar_mm_per_px: float | None = None
     reprojection_rmse_px: float | None = None
-    physical_scale_rel_unc: float = 0.01
+    physical_scale_rel_unc: float | None = None
     plane_label: str = "primary_machine_plane"
 
     def __post_init__(self) -> None:
@@ -289,13 +289,14 @@ class CameraCalibration:
                 "reprojection_rmse_px",
                 _require_finite_float(self.reprojection_rmse_px, "reprojection_rmse_px", min_value=0.0),
             )
-        object.__setattr__(
-            self,
-            "physical_scale_rel_unc",
-            _require_finite_float(
-                self.physical_scale_rel_unc, "physical_scale_rel_unc", min_value=0.0
-            ),
-        )
+        if self.physical_scale_rel_unc is not None:
+            object.__setattr__(
+                self,
+                "physical_scale_rel_unc",
+                _require_finite_float(
+                    self.physical_scale_rel_unc, "physical_scale_rel_unc", min_value=0.0
+                ),
+            )
         object.__setattr__(
             self, "plane_label", _require_non_empty_str(self.plane_label, "plane_label")
         )
@@ -334,7 +335,7 @@ class CameraCalibration:
             homography_px_to_mm=m.get("homography_px_to_mm"),
             scalar_mm_per_px=m.get("scalar_mm_per_px"),
             reprojection_rmse_px=m.get("reprojection_rmse_px"),
-            physical_scale_rel_unc=m.get("physical_scale_rel_unc", 0.01),
+            physical_scale_rel_unc=m.get("physical_scale_rel_unc", None),
             plane_label=m.get("plane_label", "primary_machine_plane"),
         )
 

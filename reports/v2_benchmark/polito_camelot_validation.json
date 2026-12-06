@@ -1,0 +1,233 @@
+{
+  "generated_utc": "2026-12-06T08:09:33.687218+00:00",
+  "status": "BLOCKED_DATASET_DOWNLOAD",
+  "dataset_dir": "/Users/kartikeygupta/Desktop/PhaseSight_Validation_Kit/data/polito_camelot",
+  "record_metadata": {
+    "record_id": "10412857",
+    "concept_record_id": "10412856",
+    "latest_record_seen": "14903332",
+    "doi": "10.5281/zenodo.10412857",
+    "paper_doi": "10.3390/data10040045",
+    "license": "CC-BY-4.0",
+    "sampling_frequency_hz": 200.0,
+    "frame_geometry_m": {
+      "height_m": 0.9,
+      "floor_elevations_z_m": [
+        0.3,
+        0.6,
+        0.9
+      ],
+      "plan_x_m": [
+        0.06,
+        0.435
+      ],
+      "plan_y_m": [
+        0.0475,
+        0.4225
+      ]
+    },
+    "top_level_files": [
+      {
+        "key": "readme.txt",
+        "size_bytes": 32,
+        "md5": "11c4d9ef8a00dbb5f638777faf1fb70b"
+      },
+      {
+        "key": "Dataset Description.pdf",
+        "size_bytes": 161071,
+        "md5": "5ca91cef322fb433a9a2e94a141bf22c"
+      },
+      {
+        "key": "aluminum.pdf",
+        "size_bytes": 83574,
+        "md5": "75f15e7737b25639deb11dcca9e4114f"
+      },
+      {
+        "key": "EOS_1100D_Instruction_Manual_EN.pdf",
+        "size_bytes": 13452794,
+        "md5": "48b57f0361231b4f77d22dcee709f3aa"
+      },
+      {
+        "key": "FOLDERS.zip",
+        "size_bytes": 3869532383,
+        "md5": "1f0211a544926528bf8c83ba2e3780f6"
+      }
+    ],
+    "target_subset_c_impulsive_y": [
+      {
+        "archive_path": "FOLDERS/C_Impulsive/A_signals/Impulsive_Y_2022_01_19.xlsx",
+        "compressed_bytes": 5711465,
+        "raw_bytes": 17672843
+      },
+      {
+        "archive_path": "FOLDERS/C_Impulsive/B_camera_videos_Ydir/1_IMP_WO_Y_MVI_1977_MUTE.MOV",
+        "compressed_bytes": 209896316,
+        "raw_bytes": 210236374
+      },
+      {
+        "archive_path": "FOLDERS/C_Impulsive/B_camera_videos_Ydir/2_IMP_B10_Y_MVI_1978_MUTE.MOV",
+        "compressed_bytes": 211260269,
+        "raw_bytes": 211596407
+      },
+      {
+        "archive_path": "FOLDERS/C_Impulsive/B_camera_videos_Ydir/6_IMP_B10B11_Y_MVI_1979_MUTE.MOV",
+        "compressed_bytes": 213652299,
+        "raw_bytes": 213987668
+      }
+    ]
+  },
+  "zip_inventory_count": 29,
+  "zip_inventory": [
+    {
+      "path": "FOLDERS/A_Environmental/A_signals/Environmental_2022_01_18.xlsx",
+      "compressed_bytes": 111978973,
+      "raw_bytes": 112056152
+    },
+    {
+      "path": "FOLDERS/B_Environmental_mass/A_signals/Environmental_mass_2022_01_19.xlsx",
+      "compressed_bytes": 19420501,
+      "raw_bytes": 19442793
+    },
+    {
+      "path": "FOLDERS/B_Environmental_mass/A_signals/Environmental_mass_F_2022_01_25.xlsx",
+      "compressed_bytes": 41925992,
+      "raw_bytes": 41944683
+    },
+    {
+      "path": "FOLDERS/C_Impulsive/A_signals/Impulsive_X_2022_01_19.xlsx",
+      "compressed_bytes": 5774306,
+      "raw_bytes": 17736950
+    },
+    {
+      "path": "FOLDERS/C_Impulsive/A_signals/Impulsive_Y_2022_01_19.xlsx",
+      "compressed_bytes": 5711465,
+      "raw_bytes": 17672843
+    },
+    {
+      "path": "FOLDERS/C_Impulsive/B_camera_videos_Ydir/1_IMP_WO_Y_MVI_1977_MUTE.MOV",
+      "compressed_bytes": 209896316,
+      "raw_bytes": 210236374
+    },
+    {
+      "path": "FOLDERS/C_Impulsive/B_camera_videos_Ydir/2_IMP_B10_Y_MVI_1978_MUTE.MOV",
+      "compressed_bytes": 211260269,
+      "raw_bytes": 211596407
+    },
+    {
+      "path": "FOLDERS/C_Impulsive/B_camera_videos_Ydir/3_IMP_B10B20_Y_MVI_1980_MUTE.MOV",
+      "compressed_bytes": 203222485,
+      "raw_bytes": 203560294
+    },
+    {
+      "path": "FOLDERS/C_Impulsive/B_camera_videos_Ydir/4_IMP_B10B20B30_Y_MVI_1981_MUTE.MOV",
+      "compressed_bytes": 216120357,
+      "raw_bytes": 216480287
+    },
+    {
+      "path": "FOLDERS/C_Impulsive/B_camera_videos_Ydir/5_IMP_B11B21B20B30_Y_MVI_1985_MUTE.MOV",
+      "compressed_bytes": 197482563,
+      "raw_bytes": 197843228
+    },
+    {
+      "path": "FOLDERS/C_Impulsive/B_camera_videos_Ydir/6_IMP_B10B11_Y_MVI_1979_MUTE.MOV",
+      "compressed_bytes": 213652299,
+      "raw_bytes": 213987668
+    },
+    {
+      "path": "FOLDERS/D_Roving_hammer/A_signals/B10B11/Roving_hammer_B10B11_X_2022_01_19.xlsx",
+      "compressed_bytes": 5775978,
+      "raw_bytes": 17747715
+    },
+    {
+      "path": "FOLDERS/D_Roving_hammer/A_signals/B10B11/Roving_hammer_B10B11_Y_2022_01_19.xlsx",
+      "compressed_bytes": 5899303,
+      "raw_bytes": 17863452
+    },
+    {
+      "path": "FOLDERS/D_Roving_hammer/A_signals/WO/Roving_hammer_WO_X_2022_01_19.xlsx",
+      "compressed_bytes": 5373607,
+      "raw_bytes": 17377992
+    },
+    {
+      "path": "FOLDERS/D_Roving_hammer/A_signals/WO/Roving_hammer_WO_Y_2022_01_19.xlsx",
+      "compressed_bytes": 5595679,
+      "raw_bytes": 17580861
+    },
+    {
+      "path": "FOLDERS/D_Roving_hammer/B_camera_videos_Ydir/13_RH_B10B11_1Y_MVI_2007_MUTE.MOV",
+      "compressed_bytes": 187448372,
+      "raw_bytes": 187723478
+    },
+    {
+      "path": "FOLDERS/D_Roving_hammer/B_camera_videos_Ydir/14_RH_B10B11_2Y_MVI_2008_MUTE.MOV",
+      "compressed_bytes": 166506483,
+      "raw_bytes": 166736120
+    },
+    {
+      "path": "FOLDERS/D_Roving_hammer/B_camera_videos_Ydir/15_RH_B10B11_3Y_MVI_2009_MUTE.MOV",
+      "compressed_bytes": 191840317,
+      "raw_bytes": 192092063
+    },
+    {
+      "path": "FOLDERS/D_Roving_hammer/B_camera_videos_Ydir/16_RH_B10B11_4Y_MVI_2010_MUTE.MOV",
+      "compressed_bytes": 247540459,
+      "raw_bytes": 247889674
+    },
+    {
+      "path": "FOLDERS/D_Roving_hammer/B_camera_videos_Ydir/17_RH_B10B11_5Y_MVI_2012_MUTE.MOV",
+      "compressed_bytes": 215956290,
+      "raw_bytes": 216294921
+    },
+    {
+      "path": "FOLDERS/D_Roving_hammer/B_camera_videos_Ydir/18_RH_B10B11_6Y_MVI_2013_MUTE.MOV",
+      "compressed_bytes": 214326715,
+      "raw_bytes": 214666153
+    },
+    {
+      "path": "FOLDERS/D_Roving_hammer/B_camera_videos_Ydir/19_RH_WO_1Y_MVI_2014_MUTE.MOV",
+      "compressed_bytes": 187044489,
+      "raw_bytes": 187280490
+    },
+    {
+      "path": "FOLDERS/D_Roving_hammer/B_camera_videos_Ydir/20_RH_WO_2Y_MVI_2015_MUTE.MOV",
+      "compressed_bytes": 185177826,
+      "raw_bytes": 185422080
+    },
+    {
+      "path": "FOLDERS/D_Roving_hammer/B_camera_videos_Ydir/21_RH_WO_3Y_MVI_2016_MUTE.MOV",
+      "compressed_bytes": 195352451,
+      "raw_bytes": 195618381
+    },
+    {
+      "path": "FOLDERS/D_Roving_hammer/B_camera_videos_Ydir/22_RH_WO_4Y_MVI_2017_MUTE.MOV",
+      "compressed_bytes": 207129482,
+      "raw_bytes": 207434837
+    },
+    {
+      "path": "FOLDERS/D_Roving_hammer/B_camera_videos_Ydir/23_RH_WO_5Y_MVI_2019_MUTE.MOV",
+      "compressed_bytes": 204476835,
+      "raw_bytes": 204761930
+    },
+    {
+      "path": "FOLDERS/D_Roving_hammer/B_camera_videos_Ydir/24_RH_WO_6Y_MVI_2020_MUTE.MOV",
+      "compressed_bytes": 196103214,
+      "raw_bytes": 196419953
+    },
+    {
+      "path": "FOLDERS/G_Base/A_signals/Base_2022_02_07.xlsx",
+      "compressed_bytes": 5766890,
+      "raw_bytes": 17723871
+    },
+    {
+      "path": "FOLDERS/G_Base/A_signals/Base_all_2022_02_07.xlsx",
+      "compressed_bytes": 5747413,
+      "raw_bytes": 16862181
+    }
+  ],
+  "download_status": {
+    "blocked": true,
+    "local_free_gb": 52.62,
+    "observed_http_behavior": "HTTP 504 Gateway Time-out on FOLDERS.zip byte-range requests (>=3.8 GB / 179 MB seeks) followed by HTTP 403 Forbidden from Zenodo ('Access to this resource has been restricted due to unusual traffic from your network', Reference d40a7f771fefa71635f2c2806d184e34)."
+  },
+  "results": []
+}

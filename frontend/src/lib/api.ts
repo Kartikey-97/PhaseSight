@@ -340,7 +340,7 @@ export const api = {
     world_points_mm: Array<[number, number]>;
     intrinsics_id?: string | null;
     max_reprojection_rmse_px?: number;
-    physical_scale_rel_unc?: number;
+    physical_scale_rel_unc?: number | null;
     plane_label?: string;
   }) =>
     request<import("./types").PlanarCalibrationResponseV2>(

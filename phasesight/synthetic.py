@@ -538,12 +538,14 @@ def generate_camera_shake_mesh_scene(
     target_vib_amp_px: float = 0.25,
     target_vib_freq_hz: float = 15.0,
     parallax_depth_scale: float = 0.72,
+    n_anchors: int = 4,
+    perspective_shake: tuple[float, float] = (0.0, 0.0),
     width: int = 640,
     height: int = 360,
     noise_sigma_px: float = 0.004,
     seed: int = 101,
 ) -> CameraShakeMeshScene:
-    """Generate 4-anchor + 2-target VirtualSensorTimeSeries under controlled shake & roll."""
+    """Generate multi-anchor + 2-target VirtualSensorTimeSeries under controlled shake, roll & tilt."""
     rng = np.random.default_rng(seed)
     n_frames = max(48, int(round(fps * duration_s)))
     timestamps = np.arange(n_frames, dtype=np.float64) / float(fps)
@@ -552,7 +554,18 @@ def generate_camera_shake_mesh_scene(
         "UNKNOWN_DEPTH" if mode == "parallax_trap" else "COPLANAR_VERIFIED"
     )
 
-    anchor_centers = [(60.0, 50.0), (width - 60.0, 50.0), (width - 60.0, height - 50.0), (60.0, height - 50.0)]
+    base_anchor_centers = [
+        (60.0, 50.0),
+        (width - 60.0, 50.0),
+        (width - 60.0, height - 50.0),
+        (60.0, height - 50.0),
+        (width * 0.5, height * 0.25),
+        (width * 0.5, height * 0.75),
+        (width * 0.25, height * 0.5),
+        (width * 0.75, height * 0.5),
+    ]
+    eff_n_anchors = max(1, min(len(base_anchor_centers), int(n_anchors)))
+    anchor_centers = base_anchor_centers[:eff_n_anchors]
     target_centers = [(width * 0.35, height * 0.5), (width * 0.65, height * 0.5)]
 
     sensors: list[VirtualSensorSpec] = []
@@ -596,11 +609,16 @@ def generate_camera_shake_mesh_scene(
         ty_cam = translation_amp_px[1] * math.cos(2.0 * math.pi * 0.85 * t)
         theta = max_roll_rad * math.sin(2.0 * math.pi * 1.7 * t)
         c_t, s_t = math.cos(theta), math.sin(theta)
+        px_proj = perspective_shake[0] * math.sin(2.0 * math.pi * 1.3 * t)
+        py_proj = perspective_shake[1] * math.cos(2.0 * math.pi * 1.5 * t)
 
         def _ego_at(px: float, py: float, depth_scale: float = 1.0) -> tuple[float, float]:
             rx, ry = px - img_cx, py - img_cy
-            nx = img_cx + c_t * rx - s_t * ry + tx_cam * depth_scale
-            ny = img_cy + s_t * rx + c_t * ry + ty_cam * depth_scale
+            dx_c = c_t * rx - s_t * ry + tx_cam * depth_scale
+            dy_c = s_t * rx + c_t * ry + ty_cam * depth_scale
+            denom = max(0.5, 1.0 + px_proj * dx_c + py_proj * dy_c)
+            nx = img_cx + dx_c / denom
+            ny = img_cy + dy_c / denom
             return (nx - px, ny - py)
 
         # Targets (indices 0, 1)
@@ -662,5 +680,5 @@ def generate_camera_shake_mesh_scene(
         structural_truth_px=structural_truth,
         camera_shake_at_targets_px=cam_at_targets,
         target_indices=[0, 1],
-        anchor_indices=[2, 3, 4, 5],
+        anchor_indices=list(range(2, m_total)),
     )

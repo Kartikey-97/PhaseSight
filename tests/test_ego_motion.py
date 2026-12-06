@@ -19,21 +19,24 @@ def _rms_2d(arr: np.ndarray) -> float:
 
 
 def test_tier3_homography_attenuates_roll_and_beats_tier1():
-    """Tier 3 4-anchor homography cuts roll+translation shake >= 90% and beats Tier 1 >= 50%."""
+    """Tier 3 5-anchor homography cuts roll+perspective+translation shake >= 90% and beats Tier 1 >= 50%."""
     scene = generate_camera_shake_mesh_scene(
         mode="clean_coplanar",
         roll_deg=0.3,
         translation_amp_px=(0.8, 0.5),
         target_vib_amp_px=0.0,
+        n_anchors=5,
+        perspective_shake=(1.2e-5, -9.0e-6),
     )
 
     res_t3 = compensate_ego_motion(scene.timeseries, scene.sensors)
     assert res_t3.tier_used == "TIER3_HOMOGRAPHY"
-    assert len(res_t3.used_anchor_ids) == 4
+    assert len(res_t3.used_anchor_ids) == 5
     assert res_t3.contaminated_anchor_ids == []
     assert res_t3.parallax_assessment.status == "OK_COPLANAR"
+    assert res_t3.parallax_assessment.parallax_bound_kind == "MEASURED_COPLANAR"
     assert res_t3.parallax_assessment.u_parallax_px == 0.0
-    assert res_t3.loao_rmse_px is not None and res_t3.loao_rmse_px < 0.03
+    assert res_t3.loao_rmse_px is not None and res_t3.loao_rmse_px < 0.10
 
     # Tier 1 with only 1 anchor
     raw_t0 = np.asarray(scene.timeseries.raw_px[0], dtype=np.float64)
@@ -105,6 +108,7 @@ def test_parallax_trap_flags_unknown_depth_anchors():
     res_rej = compensate_ego_motion(scene_static.timeseries, scene_static.sensors)
     assert res_rej.anchor_rms_px > 0.05
     assert res_rej.parallax_assessment.status == "REJECTED_PARALLAX"
+    assert res_rej.parallax_assessment.parallax_bound_kind == "UNVERIFIED_HEURISTIC"
     assert res_rej.parallax_assessment.u_parallax_px == pytest.approx(
         0.5 * res_rej.anchor_rms_px / np.sqrt(3.0), rel=1e-4
     )
@@ -118,6 +122,7 @@ def test_parallax_trap_flags_unknown_depth_anchors():
     )
     res_deg = compensate_ego_motion(scene_large.timeseries, scene_large.sensors)
     assert res_deg.parallax_assessment.status == "DEGRADED_PARALLAX_UNVERIFIED"
+    assert res_deg.parallax_assessment.parallax_bound_kind == "UNVERIFIED_HEURISTIC"
     assert res_deg.parallax_assessment.u_parallax_px > 0.0
 
 
@@ -144,6 +149,7 @@ def test_off_plane_known_depth_bounds_parallax():
     ]
     res = compensate_ego_motion(scene.timeseries, updated_specs)
     assert res.parallax_assessment.status == "BOUNDED_OFF_PLANE"
+    assert res.parallax_assessment.parallax_bound_kind == "KNOWN_DEPTH_BOUND"
     assert res.parallax_assessment.u_parallax_px == pytest.approx(
         0.25 * res_rms_expected(res.anchor_rms_px), rel=1e-4
     )
@@ -529,3 +535,27 @@ def test_parsimonious_tier_prefers_tier1_for_pure_translation_and_upgrades_on_ro
     res_roll = compensate_ego_motion(scene_roll.timeseries, scene_roll.sensors)
     assert res_roll.tier_used in ("TIER2_SIMILARITY", "TIER3_HOMOGRAPHY")
     assert res_roll.loao_rmse_px is not None and res_roll.loao_rmse_px < 0.05
+
+
+def test_four_anchors_stay_on_validated_similarity_unless_forced():
+    """With exactly 4 anchors, LOAO cannot validate 8-DOF homography; stays on TIER2_SIMILARITY unless forced."""
+    scene = generate_camera_shake_mesh_scene(
+        mode="clean_coplanar",
+        roll_deg=0.35,
+        translation_amp_px=(0.8, 0.5),
+        target_vib_amp_px=0.0,
+        n_anchors=4,
+        perspective_shake=(1.2e-5, -9.0e-6),
+    )
+
+    res_default = compensate_ego_motion(scene.timeseries, scene.sensors)
+    assert len(res_default.used_anchor_ids) == 4
+    assert res_default.tier_used == "TIER2_SIMILARITY"
+    assert res_default.loao_rmse_px is not None
+
+    res_forced = compensate_ego_motion(
+        scene.timeseries,
+        scene.sensors,
+        allow_unvalidated_4pt_homography=True,
+    )
+    assert res_forced.tier_used == "TIER3_HOMOGRAPHY"

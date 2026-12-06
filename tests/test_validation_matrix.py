@@ -171,7 +171,7 @@ def test_cli_validate_legacy_flag(tmp_path):
 
 
 def test_v2_coplanar_4anchor_camera_shake_negative_control():
-    """V2 Negative Control: 4 co-planar anchors cancel translation + 0.3-deg roll cleanly."""
+    """V2 Negative Control: 4 co-planar anchors stay on validated TIER2_SIMILARITY and cancel roll cleanly."""
     from phasesight.analysis import analyse_displacement, classify_signal_quality
     from phasesight.ego_motion import compensate_ego_motion
     from phasesight.synthetic import generate_camera_shake_mesh_scene
@@ -183,7 +183,7 @@ def test_v2_coplanar_4anchor_camera_shake_negative_control():
         target_vib_amp_px=0.0,
     )
     res = compensate_ego_motion(scene.timeseries, scene.sensors)
-    assert res.tier_used == "TIER3_HOMOGRAPHY"
+    assert res.tier_used == "TIER2_SIMILARITY"
     assert res.parallax_assessment.status == "OK_COPLANAR"
 
     import numpy as np

@@ -137,7 +137,7 @@ export const CalibrationWizard: React.FC<CalibrationWizardProps> = ({
   );
   const [planeLabel, setPlaneLabel] = useState<string>("primary_machine_plane");
   const [maxRmsePx, setMaxRmsePx] = useState<string>("1.5");
-  const [scaleRelUnc, setScaleRelUnc] = useState<string>("0.01");
+  const [scaleRelUnc, setScaleRelUnc] = useState<string>("");
   const [rows, setRows] = useState<PointRow[]>([
     { u_px: "", v_px: "", x_mm: "0", y_mm: "0" },
     { u_px: "", v_px: "", x_mm: "100", y_mm: "0" },
@@ -329,6 +329,12 @@ export const CalibrationWizard: React.FC<CalibrationWizardProps> = ({
         return;
       }
 
+      const trimmedScaleUnc = scaleRelUnc.trim();
+      const parsedScaleUnc =
+        trimmedScaleUnc !== "" && Number.isFinite(Number(trimmedScaleUnc))
+          ? Number(trimmedScaleUnc)
+          : null;
+
       const res = await api.calibratePlanar({
         calibration_id: calibrationId.trim() || `cal_planar_${Date.now().toString(36)}`,
         asset_id: assetId || null,
@@ -336,7 +342,7 @@ export const CalibrationWizard: React.FC<CalibrationWizardProps> = ({
         world_points_mm: worldPts,
         intrinsics_id: selectedIntrinsicsId || null,
         max_reprojection_rmse_px: Number(maxRmsePx) || 1.5,
-        physical_scale_rel_unc: Number(scaleRelUnc) || 0.01,
+        physical_scale_rel_unc: parsedScaleUnc,
         plane_label: planeLabel.trim() || "primary_machine_plane",
       });
 
@@ -363,7 +369,7 @@ export const CalibrationWizard: React.FC<CalibrationWizardProps> = ({
     const cal: CameraCalibrationV2 = {
       calibration_id: `cal_pixel_${Date.now().toString(36)}`,
       level: "PIXEL_ONLY",
-      physical_scale_rel_unc: 0,
+      physical_scale_rel_unc: null,
       plane_label: "unscaled_pixel_plane",
     };
     setFitCalibration(cal);
@@ -377,11 +383,16 @@ export const CalibrationWizard: React.FC<CalibrationWizardProps> = ({
       setErrorMsg("Enter a positive scalar scale (mm/px).");
       return;
     }
+    const trimmedScaleUnc = scaleRelUnc.trim();
+    const parsedScaleUnc =
+      trimmedScaleUnc !== "" && Number.isFinite(Number(trimmedScaleUnc))
+        ? Number(trimmedScaleUnc)
+        : null;
     const cal: CameraCalibrationV2 = {
       calibration_id: `cal_scalar_${Date.now().toString(36)}`,
       level: "SCALAR_LEGACY",
       scalar_mm_per_px: val,
-      physical_scale_rel_unc: Number(scaleRelUnc) || 0.05,
+      physical_scale_rel_unc: parsedScaleUnc,
       plane_label: planeLabel.trim() || "scalar_legacy_plane",
     };
     setFitCalibration(cal);
@@ -952,9 +963,10 @@ export const CalibrationWizard: React.FC<CalibrationWizardProps> = ({
                   type="number"
                   step="0.005"
                   min="0"
+                  placeholder="Unspecified"
                   value={scaleRelUnc}
                   onChange={(e) => setScaleRelUnc(e.target.value)}
-                  className="w-16 bg-[#111317] border border-white/[0.1] rounded px-1.5 py-0.5 font-mono text-zinc-100"
+                  className="w-24 bg-[#111317] border border-white/[0.1] rounded px-1.5 py-0.5 font-mono text-zinc-100 placeholder:text-zinc-600"
                 />
               </label>
             </div>

@@ -224,6 +224,8 @@ def test_basic_fdd_recovers_broadband_modes_and_labels_forced_harmonics():
 
     csd_bb = compute_csd_matrix(sigs_bb, fs_hz=fs, sensor_ids=["s0", "s1", "s2", "s3"], nperseg=256)
     fdd_bb = compute_basic_fdd(csd_bb, f_min_hz=5.0, f_max_hz=80.0, max_modes=3)
+    assert fdd_bb.experimental_candidate_only is True
+    assert fdd_bb.to_dict()["experimental_candidate_only"] is True
     assert fdd_bb.singular_values.shape[1] == 3
     assert len(fdd_bb.candidate_modes) >= 2
 
@@ -234,6 +236,8 @@ def test_basic_fdd_recovers_broadband_modes_and_labels_forced_harmonics():
     assert abs(mode2.frequency_hz - 44.0) <= csd_bb.df_hz
     assert mode1.peak_type == "NATURAL_MODE_CANDIDATE"
     assert mode2.peak_type == "NATURAL_MODE_CANDIDATE"
+    assert mode1.experimental_candidate_only is True
+    assert mode1.to_dict()["experimental_candidate_only"] is True
     assert compute_mac(np.asarray(mode1.mode_shape_complex), phi1) >= 0.95
     assert compute_mac(np.asarray(mode2.mode_shape_complex), phi2) >= 0.95
 
@@ -249,4 +253,63 @@ def test_basic_fdd_recovers_broadband_modes_and_labels_forced_harmonics():
     assert len(fdd_tonal.candidate_modes) >= 2
     for mode in fdd_tonal.candidate_modes[:2]:
         assert mode.peak_type == "FORCED_HARMONIC_ODS"
+        assert mode.experimental_candidate_only is True
+        assert mode.to_dict()["experimental_candidate_only"] is True
         assert "FORCED_HARMONIC_ODS" in mode.experimental_note
+
+
+def test_ods_phase_sign_convention_known_offsets_and_noise_scaling():
+    """Verify exact extract_ods phase sign (+45 deg lead, -90 deg lag, +180 deg) and Bendat-Piersol noise scaling."""
+    fs = 200.0
+    freq_hz = 25.0  # exact FFT bin for nperseg=256 (25 = 32 * 200 / 256)
+    n_samples = 2048
+    t = np.arange(n_samples, dtype=np.float64) / fs
+
+    expected_deg = [0.0, 45.0, -90.0, 180.0]
+    sigs_clean = np.vstack(
+        [np.cos(2.0 * math.pi * freq_hz * t + math.radians(deg)) for deg in expected_deg]
+    )
+    sensor_ids = ["ref_0", "lead_45", "lag_90", "anti_180"]
+
+    csd_clean = compute_csd_matrix(sigs_clean, fs_hz=fs, sensor_ids=sensor_ids, nperseg=256)
+    ods_clean = extract_ods(csd_clean, frequency_hz=freq_hz, reference_sensor_id="ref_0")
+
+    assert ods_clean.valid_mask == [True, True, True, True]
+    for idx, (got, exp) in enumerate(zip(ods_clean.phases_deg, expected_deg)):
+        if abs(exp) == 180.0:
+            # +-180 deg wrap equivalence
+            wrapped_err = abs(((got - exp + 180.0) % 360.0) - 180.0)
+            assert wrapped_err <= 1.5, f"ch {idx}: got {got}, expected {exp}"
+        else:
+            # Strict signed equality (+45 deg stays +45 deg; -90 deg stays -90 deg)
+            assert abs(got - exp) <= 1.5, f"ch {idx}: signed phase mismatch got {got}, expected {exp}"
+
+    # Verify CSD matrix Hermitian phase antisymmetry: arg(G_{r,i}) == -arg(G_{i,r})
+    bin_idx = int(np.argmin(np.abs(csd_clean.freqs_hz - freq_hz)))
+    assert csd_clean.phase_deg_matrix[bin_idx, 1, 0] == pytest.approx(45.0, abs=1.0)
+    assert csd_clean.phase_deg_matrix[bin_idx, 0, 1] == pytest.approx(-45.0, abs=1.0)
+    assert csd_clean.phase_deg_matrix[bin_idx, 2, 0] == pytest.approx(-90.0, abs=1.0)
+    assert csd_clean.phase_deg_matrix[bin_idx, 0, 2] == pytest.approx(90.0, abs=1.0)
+
+    # Under independent broadband noise across Monte Carlo draws, empirical phase std scales cleanly with sigma_phi
+    rng = np.random.default_rng(42)
+    sigmas_obs: list[float] = []
+    sigmas_bp: list[float] = []
+    for noise_sd in (0.15, 0.45):
+        errs: list[float] = []
+        bps: list[float] = []
+        for _ in range(80):
+            noisy = sigs_clean[:2] + rng.normal(0.0, noise_sd, size=(2, n_samples))
+            csd_n = compute_csd_matrix(noisy, fs_hz=fs, sensor_ids=["ref_0", "lead_45"], nperseg=256)
+            ods_n = extract_ods(csd_n, frequency_hz=freq_hz, reference_sensor_id="ref_0", min_coherence=0.5)
+            if ods_n.valid_mask[1] and ods_n.phase_unc_deg[1] is not None:
+                errs.append(ods_n.phases_deg[1] - 45.0)
+                bps.append(float(ods_n.phase_unc_deg[1]))
+        assert len(errs) >= 70
+        emp_sd = float(np.std(errs, ddof=1))
+        mean_bp = float(np.mean(bps))
+        assert abs(emp_sd - mean_bp) / max(mean_bp, 1e-9) <= 0.35
+        sigmas_obs.append(emp_sd)
+        sigmas_bp.append(mean_bp)
+    assert sigmas_obs[1] > 2.0 * sigmas_obs[0]
+    assert sigmas_bp[1] > 2.0 * sigmas_bp[0]

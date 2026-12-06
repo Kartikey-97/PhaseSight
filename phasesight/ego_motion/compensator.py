@@ -53,15 +53,38 @@ class EgoMotionResult:
         return payload
 
 
-def _is_non_collinear_points(pts: np.ndarray) -> bool:
-    """Return True if >= 4 2D points are non-collinear and span meaningful 2D area."""
-    if len(pts) < 4:
+def _is_non_collinear_points(pts: np.ndarray, *, min_tri_height: float = 2.0) -> bool:
+    """Return True if pts contains >= 4 points with at least one 4-point subset in general position."""
+    n = len(pts)
+    if n < 4:
         return False
     centered = pts - np.mean(pts, axis=0)
     _, svals, _ = np.linalg.svd(centered, full_matrices=False)
     s1 = float(svals[0])
     s2 = float(svals[1]) if len(svals) > 1 else 0.0
-    return s1 > 1e-6 and s2 >= 2.0 and (s2 / s1) >= 1e-3
+    if not (s1 > 1e-6 and s2 >= min_tri_height and (s2 / s1) >= 1e-3):
+        return False
+
+    from itertools import combinations
+
+    def _tri_h(a: np.ndarray, b: np.ndarray, c: np.ndarray) -> float:
+        ab = float(np.linalg.norm(b - a))
+        bc = float(np.linalg.norm(c - b))
+        ca = float(np.linalg.norm(a - c))
+        max_edge = max(ab, bc, ca)
+        if max_edge <= 1e-9:
+            return 0.0
+        twice_area = abs(float((b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0])))
+        return twice_area / max_edge
+
+    # Require at least one 4-point subset where no 3 points are collinear (prevents DLT blow-up on diagonals)
+    for idx_checked, quad_idx in enumerate(combinations(range(n), 4)):
+        if idx_checked >= 70 and n > 8:
+            break
+        q = pts[list(quad_idx)]
+        if min(_tri_h(q[i], q[j], q[k]) for i, j, k in combinations(range(4), 3)) >= min_tri_height:
+            return True
+    return False
 
 
 def _fit_similarity_huber(
@@ -514,9 +537,9 @@ def _compute_loao_rmse(
         valid_u = [j for j in used_indices if valid_mask[j, k]]
         if len(valid_u) < 3:
             continue
-        if eff_tier == "TIER3_HOMOGRAPHY" and len(valid_u) < 5 and len(used_indices) >= 5:
-            # Need >=4 training anchors after hold-out for 8-DOF homography LOAO
-            pass
+        if eff_tier == "TIER3_HOMOGRAPHY" and len(valid_u) < 5:
+            # Holding 1 out of < 5 anchors leaves < 4 training anchors; skip for 8-DOF homography LOAO
+            continue
         for hold in valid_u:
             train = [j for j in valid_u if j != hold]
             if eff_tier == "TIER1_TRANSLATION":
@@ -544,6 +567,7 @@ def _select_parsimonious_tier(
     *,
     min_rel_improvement: float = 0.15,
     min_abs_improvement_px: float = 0.005,
+    allow_unvalidated_4pt_homography: bool = False,
 ) -> tuple[EgoMotionTier, float | None]:
     """Select the lowest-DOF ego-motion tier unless a higher-DOF model improves LOAO RMSE cleanly."""
     n_used = len(used_anchors)
@@ -565,7 +589,7 @@ def _select_parsimonious_tier(
         used_anchors, ref_centers, disp_undist, valid_mask, allow_homography=False, model_tier="TIER2_SIMILARITY"
     )
     if rmse_t1 is None or rmse_t2 is None:
-        return "TIER3_HOMOGRAPHY", rmse_t2
+        return "TIER2_SIMILARITY", rmse_t2
 
     def _beats(cand: float, base: float) -> bool:
         return (base - cand) >= float(min_abs_improvement_px) and cand <= (1.0 - float(min_rel_improvement)) * base
@@ -574,12 +598,11 @@ def _select_parsimonious_tier(
     best_rmse = rmse_t1
 
     if _beats(rmse_t2, rmse_t1):
-        if n_used == 4:
-            # With 4 anchors (train=3 after LOAO hold-out), similarity & homography cannot be split by LOAO;
-            # spatial variation over TIER1 justifies full 2D planar Tier 3 promotion.
-            return "TIER3_HOMOGRAPHY", rmse_t2
         selected = "TIER2_SIMILARITY"
         best_rmse = rmse_t2
+        if n_used == 4 and allow_unvalidated_4pt_homography:
+            # Caller explicitly opted into unvalidated 4-point 8-DOF homography without LOAO homography residual
+            return "TIER3_HOMOGRAPHY", rmse_t2
 
     if n_used >= 5:
         rmse_t3 = _compute_loao_rmse(
@@ -599,6 +622,7 @@ def compensate_ego_motion(
     contamination_coherence_thresh: float = 0.5,
     contamination_disagreement_ratio: float = 2.0,
     min_valid_fraction: float = 0.5,
+    allow_unvalidated_4pt_homography: bool = False,
 ) -> EgoMotionResult:
     """Compensate camera ego-motion across target virtual sensors using static anchors."""
     spec_by_id = {s.sensor_id: s for s in sensors}
@@ -660,6 +684,7 @@ def compensate_ego_motion(
         ref_centers,
         disp_undist,
         valid_mask,
+        allow_unvalidated_4pt_homography=allow_unvalidated_4pt_homography,
     )
 
     allow_homography = tier_used == "TIER3_HOMOGRAPHY"

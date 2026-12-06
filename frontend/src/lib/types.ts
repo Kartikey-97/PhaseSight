@@ -396,7 +396,7 @@ export interface CameraCalibrationV2 {
   homography_px_to_mm?: number[][] | null;
   scalar_mm_per_px?: number | null;
   reprojection_rmse_px?: number | null;
-  physical_scale_rel_unc: number;
+  physical_scale_rel_unc?: number | null;
   plane_label: string;
 }
 

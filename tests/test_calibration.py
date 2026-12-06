@@ -176,10 +176,20 @@ def test_planar_homography_rejects_collinear_and_high_reprojection():
 
     # Pixel-only calibration rejects physical Jacobian / scale uncertainty queries
     cal_px = CameraCalibration(calibration_id="px_only", level="PIXEL_ONLY")
+    assert cal_px.physical_scale_rel_unc is None
     with pytest.raises(CalibrationGeometryError):
         compute_local_jacobian((100.0, 100.0), cal_px)
     with pytest.raises(CalibrationGeometryError):
         estimate_homography_scale_uncertainty((100.0, 100.0), cal_px)
+
+    # Unspecified physical_scale_rel_unc propagates only measured reprojection_rmse_px (no silent 1%)
+    cal_exact_4pt = fit_planar_homography(
+        np.array([[50.0, 50.0], [590.0, 50.0], [590.0, 310.0], [50.0, 310.0]]),
+        np.array([[0.0, 0.0], [135.0, 0.0], [135.0, 65.0], [0.0, 65.0]]),
+        calibration_id="cal_no_default_1pct",
+    )
+    assert cal_exact_4pt.physical_scale_rel_unc is None
+    assert estimate_homography_scale_uncertainty((320.0, 180.0), cal_exact_4pt) == pytest.approx(0.0)
 
 
 def test_checkerboard_intrinsics_and_undistort_points():

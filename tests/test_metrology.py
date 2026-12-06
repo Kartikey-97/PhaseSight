@@ -18,6 +18,8 @@ from phasesight.metrology import (
     PHYSICAL_DISPLACEMENT,
     PHYSICAL_VELOCITY,
     PIXEL_SPECTRUM,
+    REASON_CALIBRATION_REPROJECTION_EXCEEDED,
+    REASON_CALIBRATION_TARGET_TOLERANCE_UNSPECIFIED,
     REASON_CONTAMINATED_ANCHOR,
     REASON_DEGRADED_PARALLAX_UNVERIFIED,
     REASON_EXCESSIVE_CAMERA_SHAKE,
@@ -256,6 +258,47 @@ def test_evaluate_mesh_metrology_gates_and_welch_satterthwaite():
     assert REASON_PARALLAX_EXCEEDS_SNR in val_par.reasons
     assert ML_DIAGNOSTICS not in val_par.permitted_analyses
     assert PHYSICAL_DISPLACEMENT not in val_par.permitted_analyses
+
+    # DEGRADED_PARALLAX_UNVERIFIED: keeps PIXEL_SPECTRUM screening, strips ODS/CROSS_PHASE/PHYSICAL_*
+    ego_deg_par = EgoMotionResult(
+        tier_used="TIER1_TRANSLATION",
+        compensated_px=comp_px,
+        ego_predicted_px=0.25 * comp_px,
+        anchor_rms_px=0.35,
+        loao_rmse_px=None,
+        contaminated_anchor_ids=[],
+        used_anchor_ids=["a0"],
+        parallax_assessment=ParallaxAssessment(
+            status="DEGRADED_PARALLAX_UNVERIFIED",
+            u_parallax_px=0.10,
+            reasons=["UNKNOWN_DEPTH heuristic screening"],
+            parallax_bound_kind="UNVERIFIED_HEURISTIC",
+        ),
+    )
+    val_deg_par, _, _ = evaluate_mesh_metrology(
+        meta_global, env_global, sensors, ego_motion=ego_deg_par, calibration=cal
+    )
+    assert val_deg_par.validity_state == "DEGRADED"
+    assert REASON_DEGRADED_PARALLAX_UNVERIFIED in val_deg_par.reasons
+    assert PIXEL_SPECTRUM in val_deg_par.permitted_analyses
+    assert CROSS_PHASE not in val_deg_par.permitted_analyses
+    assert ODS not in val_deg_par.permitted_analyses
+    assert PHYSICAL_DISPLACEMENT not in val_deg_par.permitted_analyses
+    assert PHYSICAL_VELOCITY not in val_deg_par.permitted_analyses
+
+    # Unspecified target tolerance omits silent 1% Type B term & records canonical reason
+    cal_unspec = fit_planar_homography(
+        np.array([[50.0, 50.0], [590.0, 50.0], [590.0, 310.0], [50.0, 310.0]]),
+        np.array([[12.5, 12.5], [147.5, 12.5], [147.5, 77.5], [12.5, 77.5]]),
+        calibration_id="cal_unspec_tol",
+    )
+    assert cal_unspec.physical_scale_rel_unc is None
+    val_unspec, budgets_unspec, summary_unspec = evaluate_mesh_metrology(
+        meta_global, env_global, sensors, ego_motion=ego_clean, calibration=cal_unspec, compensated_px=comp_px
+    )
+    assert REASON_CALIBRATION_TARGET_TOLERANCE_UNSPECIFIED in val_unspec.reasons
+    assert budgets_unspec["s_top"].u_calibration_rel == pytest.approx(0.0)
+    assert summary_unspec["u_calibration_rel_max"] == pytest.approx(0.0)
 
 
 def test_coverage_report_pass_and_overconfident_fail():
@@ -566,3 +609,69 @@ def test_external_accelerometer_validation_runner_phyphox_and_mac(tmp_path: Path
     assert rc == 0
     assert (cli_out / "ladisk_cli_check_reference_validation.json").is_file()
     assert (cli_out / "ladisk_cli_check_REFERENCE_VALIDATION.md").is_file()
+
+
+def test_polito_camelot_xlsx_schema_parser_and_blocked_report(tmp_path: Path):
+    """Verify stdlib CAMELOT 15-row Excel parser and honest empty-dir fallback in validate_polito_camelot.py."""
+    import zipfile
+    from tools.benchmarks.validate_polito_camelot import (
+        main as _camelot_main,
+        parse_camelot_xlsx_sheet,
+    )
+
+    xlsx_path = tmp_path / "mini_camelot.xlsx"
+    ns_main = "http://schemas.openxmlformats.org/spreadsheetml/2006/main"
+    ns_rel = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
+    wb_xml = (
+        f'<?xml version="1.0" encoding="UTF-8"?>'
+        f'<workbook xmlns="{ns_main}" xmlns:r="{ns_rel}">'
+        f'<sheets><sheet name="1_IMP_WO_Y" sheetId="1" r:id="rId1"/></sheets></workbook>'
+    )
+    rels_xml = (
+        '<?xml version="1.0" encoding="UTF-8"?>'
+        '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+        '<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/>'
+        '</Relationships>'
+    )
+    row_xml = [
+        '<row r="4"><c r="B4"><v>1</v></c><c r="C4"><v>2</v></c><c r="D4"><v>3</v></c></row>',
+        '<row r="5"><c r="B5"><v>1</v></c><c r="C5"><v>2</v></c><c r="D5"><v>3</v></c></row>',
+        '<row r="9"><c r="B9"><v>2</v></c><c r="C9"><v>2</v></c><c r="D9"><v>2</v></c></row>',
+        '<row r="14"><c r="B14"><v>0.1</v></c><c r="C14"><v>0.2</v></c><c r="D14"><v>0.3</v></c></row>',
+    ]
+    for idx in range(70):
+        r_num = 16 + idx
+        t_val = idx / 200.0
+        s_val = math.sin(2.0 * math.pi * 5.0 * t_val)
+        row_xml.append(
+            f'<row r="{r_num}"><c r="A{r_num}"><v>{t_val:.6f}</v></c>'
+            f'<c r="B{r_num}"><v>{s_val:.6f}</v></c>'
+            f'<c r="C{r_num}"><v>{2.0 * s_val:.6f}</v></c>'
+            f'<c r="D{r_num}"><v>{3.0 * s_val:.6f}</v></c></row>'
+        )
+    sh_xml = (
+        f'<?xml version="1.0" encoding="UTF-8"?>'
+        f'<worksheet xmlns="{ns_main}"><sheetData>{"".join(row_xml)}</sheetData></worksheet>'
+    )
+    with zipfile.ZipFile(xlsx_path, "w") as zf:
+        zf.writestr("xl/workbook.xml", wb_xml)
+        zf.writestr("xl/_rels/workbook.xml.rels", rels_xml)
+        zf.writestr("xl/worksheets/sheet1.xml", sh_xml)
+
+    parsed = parse_camelot_xlsx_sheet(xlsx_path, sheet_name="1_IMP_WO_Y")
+    assert parsed.fs_hz == pytest.approx(200.0, abs=0.5)
+    assert parsed.floor_ids == [1, 2, 3]
+    assert parsed.directions == [2, 2, 2]
+    assert parsed.signals_scaled.shape == (3, 70)
+    # Row 14 scales (0.1, 0.2, 0.3) * signal weights (1, 2, 3) -> RMS ratios 1 : 4 : 9
+    rms = np.sqrt(np.mean(parsed.signals_scaled ** 2, axis=1))
+    assert rms[1] / rms[0] == pytest.approx(4.0, rel=1e-4)
+    assert rms[2] / rms[0] == pytest.approx(9.0, rel=1e-4)
+
+    empty_ds = tmp_path / "empty_camelot"
+    empty_ds.mkdir()
+    out_rep = tmp_path / "camelot_out"
+    rc_blk = _camelot_main(["--dataset-dir", str(empty_ds), "--out-dir", str(out_rep)])
+    assert rc_blk == 0
+    assert (out_rep / "POLITO_CAMELOT_VALIDATION.md").is_file()
+    assert (out_rep / "polito_camelot_validation.json").is_file()

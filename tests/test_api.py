@@ -1044,7 +1044,12 @@ def test_live_v2_mesh_webcam_binary_jpeg_ingest_and_rolling_shutter_gate(client:
         for i in range(68):
             hdr = struct.pack("<dI", i / 30.0, 0)
             ws.send_bytes(hdr + jpeg_bytes)
-        time.sleep(0.15)
+        ingest_deadline = time.perf_counter() + 5.0
+        while time.perf_counter() < ingest_deadline:
+            snap_state = client.get(f"/api/v1/sessions/mesh/{session_id}").json()
+            if snap_state.get("buffer_filled", 0) >= 68:
+                break
+            time.sleep(0.05)
 
     telem = client.get(f"/api/v1/sessions/mesh/{session_id}").json()
     assert telem["buffer_filled"] == 68

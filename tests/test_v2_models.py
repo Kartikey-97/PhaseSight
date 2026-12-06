@@ -170,6 +170,22 @@ def test_camera_calibration_roundtrip_and_validation():
     rebuilt = CameraCalibration.from_dict(_json_roundtrip(cal))
     assert rebuilt == cal
 
+    # Unspecified physical target tolerance defaults to None (never silent 1%), while legacy JSON preserves 0.01
+    cal_default = CameraCalibration(
+        calibration_id="cal_default_none",
+        level="PLANAR_CALIBRATED",
+        homography_px_to_mm=[[0.25, 0.0, 0.0], [0.0, 0.25, 0.0], [0.0, 0.0, 1.0]],
+        reprojection_rmse_px=0.0,
+    )
+    assert cal_default.physical_scale_rel_unc is None
+    rebuilt_default = CameraCalibration.from_dict(_json_roundtrip(cal_default))
+    assert rebuilt_default.physical_scale_rel_unc is None
+    legacy_payload = _json_roundtrip(cal_default)
+    legacy_payload.pop("physical_scale_rel_unc", None)
+    assert CameraCalibration.from_dict(legacy_payload).physical_scale_rel_unc is None
+    legacy_numeric = {**legacy_payload, "physical_scale_rel_unc": 0.015}
+    assert CameraCalibration.from_dict(legacy_numeric).physical_scale_rel_unc == pytest.approx(0.015)
+
     with pytest.raises(ValueError):
         CameraCalibration(calibration_id="c1", level="STEREO_3D")  # type: ignore[arg-type]
     with pytest.raises(ValueError):

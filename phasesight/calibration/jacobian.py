@@ -92,7 +92,11 @@ def estimate_homography_scale_uncertainty(
         raise CalibrationGeometryError(
             "Cannot estimate physical scale uncertainty for PIXEL_ONLY calibration"
         )
-    u_phys = float(calibration.physical_scale_rel_unc)
+    u_phys = (
+        float(calibration.physical_scale_rel_unc)
+        if calibration.physical_scale_rel_unc is not None
+        else 0.0
+    )
     if calibration.level == "SCALAR_LEGACY":
         return u_phys
 

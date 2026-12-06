@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 import math
-from typing import Literal
+from typing import Any, Literal
 
 import numpy as np
 from scipy import signal
@@ -15,10 +15,16 @@ from phasesight.modal.csd import CrossSpectralResult
 
 PeakType = Literal["FORCED_HARMONIC_ODS", "NATURAL_MODE_CANDIDATE"]
 
+_DEFAULT_EXPERIMENTAL_FDD_NOTE = (
+    "[Experimental] Basic FDD spectral-peak candidates only (experimental_candidate_only=True); "
+    "assumes stationary broadband excitation and does not perform full operational modal identification. "
+    "Sharp sinusoidal peaks are labeled FORCED_HARMONIC_ODS rather than structural resonances."
+)
+
 
 @dataclass(frozen=True)
 class FddModeCandidate:
-    """Candidate spectral peak extracted from FDD first singular value spectrum S_0(f)."""
+    """Experimental candidate spectral peak extracted from FDD S_0(f) (not full modal ID)."""
 
     frequency_hz: float
     singular_value: float
@@ -31,19 +37,47 @@ class FddModeCandidate:
     harmonic_indicator_c3: float
     p2s_db: float
     spectral_kurtosis: float
-    experimental_note: str = (
-        "[Experimental] Basic FDD assumes stationary broadband excitation; "
-        "sharp sinusoidal peaks are labeled FORCED_HARMONIC_ODS rather than structural resonances."
-    )
+    experimental_candidate_only: bool = True
+    experimental_note: str = _DEFAULT_EXPERIMENTAL_FDD_NOTE
+
+    def to_dict(self) -> dict[str, Any]:
+        """Serialize FDD peak candidate to JSON with explicit experimental_candidate_only marker."""
+        return {
+            "frequency_hz": float(self.frequency_hz),
+            "singular_value": float(self.singular_value),
+            "dominance_ratio": float(self.dominance_ratio),
+            "sensor_ids": list(self.sensor_ids),
+            "mode_shape_mag": [float(v) for v in self.mode_shape_mag],
+            "mode_shape_phase_deg": [float(v) for v in self.mode_shape_phase_deg],
+            "mode_shape_complex": [[float(z.real), float(z.imag)] for z in self.mode_shape_complex],
+            "peak_type": self.peak_type,
+            "harmonic_indicator_c3": float(self.harmonic_indicator_c3),
+            "p2s_db": float(self.p2s_db),
+            "spectral_kurtosis": float(self.spectral_kurtosis),
+            "experimental_candidate_only": bool(self.experimental_candidate_only),
+            "experimental_note": self.experimental_note,
+        }
 
 
 @dataclass(frozen=True)
 class FddResult:
-    """Result of [Experimental] Basic FDD SVD across CSD frequency bins."""
+    """Result of [Experimental] Basic FDD SVD peak screening across CSD bins (candidate-only)."""
 
     freqs_hz: np.ndarray  # (F_band,) float64
     singular_values: np.ndarray  # (F_band, min(M, 3)) float64
     candidate_modes: list[FddModeCandidate]
+    experimental_candidate_only: bool = True
+    experimental_note: str = _DEFAULT_EXPERIMENTAL_FDD_NOTE
+
+    def to_dict(self) -> dict[str, Any]:
+        """Serialize Basic FDD screening result with explicit experimental_candidate_only marker."""
+        return {
+            "experimental_candidate_only": bool(self.experimental_candidate_only),
+            "experimental_note": self.experimental_note,
+            "freqs_hz": np.asarray(self.freqs_hz, dtype=np.float64).tolist(),
+            "singular_values": np.asarray(self.singular_values, dtype=np.float64).tolist(),
+            "candidate_modes": [m.to_dict() for m in self.candidate_modes],
+        }
 
 
 def _classify_peak_type(s0: np.ndarray, idx: int) -> tuple[PeakType, float, float, float]:

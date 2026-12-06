@@ -22,6 +22,7 @@ from phasesight.metrology.validity import (
     PHYSICAL_VELOCITY,
     PIXEL_SPECTRUM,
     REASON_CALIBRATION_REPROJECTION_EXCEEDED,
+    REASON_CALIBRATION_TARGET_TOLERANCE_UNSPECIFIED,
     REASON_CONTAMINATED_ANCHOR,
     REASON_DEGRADED_PARALLAX_UNVERIFIED,
     REASON_DROPPED_FRAMES_EXCESSIVE,
@@ -491,8 +492,12 @@ def evaluate_mesh_metrology(
         cal_state = "CALIBRATED_SCALAR_LEGACY"
         degraded = True
         _append_unique(reasons, REASON_UNQUANTIFIED_PERSPECTIVE)
+        if calibration.physical_scale_rel_unc is None:
+            _append_unique(reasons, REASON_CALIBRATION_TARGET_TOLERANCE_UNSPECIFIED)
     else:
         cal_state = "CALIBRATED_PLANAR"
+        if calibration.physical_scale_rel_unc is None:
+            _append_unique(reasons, REASON_CALIBRATION_TARGET_TOLERANCE_UNSPECIFIED)
         if calibration.reprojection_rmse_px is not None and calibration.reprojection_rmse_px > 1.5:
             rejected = True
             _append_unique(reasons, REASON_CALIBRATION_REPROJECTION_EXCEEDED)
@@ -586,6 +591,12 @@ def evaluate_mesh_metrology(
         elif p_status == "DEGRADED_PARALLAX_UNVERIFIED":
             degraded = True
             _append_unique(reasons, REASON_DEGRADED_PARALLAX_UNVERIFIED)
+            _strip(
+                PHYSICAL_DISPLACEMENT,
+                PHYSICAL_VELOCITY,
+                CROSS_PHASE,
+                ODS,
+            )
 
         if ego_motion.contaminated_anchor_ids:
             degraded = True
