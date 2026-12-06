@@ -53,6 +53,7 @@ def analyse_video(
     output_dir: str | Path,
     *,
     fps_override: float | None = None,
+    timestamps_override_s: Sequence[float] | None = None,
     min_frequency_hz: float = 0.5,
     max_frequency_hz: float | None = None,
     nperseg: int = 256,
@@ -350,6 +351,7 @@ def analyse_video_mesh(
     output_dir: str | Path | None = None,
     *,
     fps_override: float | None = None,
+    timestamps_override_s: Sequence[float] | None = None,
     min_frequency_hz: float = 0.5,
     max_frequency_hz: float | None = None,
     nperseg: int = 256,
@@ -469,7 +471,16 @@ def analyse_video_mesh(
     if n_frames < 2:
         raise RuntimeError("Video is too short: need at least 2 frames")
 
-    if is_override:
+    if timestamps_override_s is not None:
+        ts_ovr = np.asarray(list(timestamps_override_s), dtype=np.float64)
+        if len(ts_ovr) != n_frames:
+            raise ValueError(
+                f"timestamps_override_s length ({len(ts_ovr)}) must match decoded frames ({n_frames})"
+            )
+        timestamps = ts_ovr
+        timestamp_source = "explicit_timestamps_override"
+        is_override = False
+    elif is_override:
         timestamps = np.asarray([i / fps for i in range(n_frames)], dtype=np.float64)
         timestamp_source = "explicit_fps_override"
     elif not backend_pts_reliable:
@@ -592,6 +603,8 @@ def analyse_video_mesh(
             spectrum_status = "INSUFFICIENT_VALID_FRAMES"
         elif active_max_gap > 3:
             spectrum_status = "OCCLUDED_GAPS_EXCEED_3_FRAMES"
+        elif stability.status == "REJECTED_UNSTABLE":
+            spectrum_status = "UNSTABLE_TIMESTAMPS"
         else:
             spectrum_status = "VALID" if active_valid_fraction == 1.0 else "INTERPOLATED_SHORT_GAPS"
             has_mm = t_idx is not None and disp_mm_targets is not None

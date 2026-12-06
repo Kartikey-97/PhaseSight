@@ -1,0 +1,619 @@
+"""Physics-based automatic virtual sensor mesh proposal with adaptive subset sizing."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+import math
+from typing import Any, Sequence
+
+import cv2
+import numpy as np
+
+from phasesight.tracker import to_gray_float
+from phasesight.virtual_sensors.models import VirtualSensorSpec
+from phasesight.virtual_sensors.selector import (
+    TEXTURE_ICGN_2D,
+    TEXTURE_REJECTED_LOW_TEXTURE,
+    TEXTURE_REJECTED_SATURATED,
+    TextureScore,
+    score_patch_texture,
+)
+
+
+@dataclass(frozen=True)
+class ProposedSensorCandidate:
+    """Single AutoMesh target or anchor candidate with adaptive subset and texture metrics."""
+
+    spec: VirtualSensorSpec
+    texture_score: TextureScore
+    chosen_subset_size: int
+    blur_laplacian_var: float
+    estimated_crlb_px: float
+    preview_rms_px: float | None
+    requires_user_confirmation: bool
+    selection_rationale: str
+
+    def to_dict(self) -> dict[str, Any]:
+        """Serialize candidate proposal to JSON-safe dictionary."""
+        return {
+            "spec": self.spec.to_dict(),
+            "texture_score": self.texture_score.to_dict(),
+            "chosen_subset_size": int(self.chosen_subset_size),
+            "blur_laplacian_var": float(self.blur_laplacian_var),
+            "estimated_crlb_px": float(self.estimated_crlb_px),
+            "preview_rms_px": float(self.preview_rms_px) if self.preview_rms_px is not None else None,
+            "requires_user_confirmation": bool(self.requires_user_confirmation),
+            "selection_rationale": self.selection_rationale,
+        }
+
+
+@dataclass(frozen=True)
+class AutoMeshProposal:
+    """Complete spatially distributed target and anchor AutoMesh recommendation."""
+
+    frame_width: int
+    frame_height: int
+    targets: list[ProposedSensorCandidate]
+    anchors: list[ProposedSensorCandidate]
+    rejected_count: int
+    evaluated_grid_count: int
+    preview_frames_used: int
+    summary_notes: list[str] = field(default_factory=list)
+
+    def to_dict(self) -> dict[str, Any]:
+        """Serialize AutoMeshProposal to JSON, including flat VirtualSensorSpec list."""
+        all_specs = [c.spec.to_dict() for c in self.targets] + [c.spec.to_dict() for c in self.anchors]
+        return {
+            "frame_width": int(self.frame_width),
+            "frame_height": int(self.frame_height),
+            "targets": [t.to_dict() for t in self.targets],
+            "anchors": [a.to_dict() for a in self.anchors],
+            "sensors": all_specs,
+            "rejected_count": int(self.rejected_count),
+            "evaluated_grid_count": int(self.evaluated_grid_count),
+            "preview_frames_used": int(self.preview_frames_used),
+            "summary_notes": list(self.summary_notes),
+        }
+
+
+def _rect_sum(int_img: np.ndarray, x0: int, y0: int, x1: int, y1: int) -> float:
+    return float(int_img[y1, x1] - int_img[y0, x1] - int_img[y1, x0] + int_img[y0, x0])
+
+
+def _boxes_overlap(a: tuple[int, int, int, int], b: tuple[int, int, int, int], pad: int = 2) -> bool:
+    ax, ay, aw, ah = a
+    bx, by, bw, bh = b
+    return not (
+        ax + aw + pad <= bx
+        or bx + bw + pad <= ax
+        or ay + ah + pad <= by
+        or by + bh + pad <= ay
+    )
+
+
+def _compute_preview_motion_rms(
+    preview_u8: Sequence[np.ndarray],
+    bboxes_xywh: Sequence[tuple[int, int, int, int]],
+    scores: Sequence[TextureScore],
+    *,
+    search_pad_px: int = 8,
+    min_zncc: float = 0.70,
+    max_eval_frames: int = 20,
+) -> tuple[list[float | None], list[float | None]]:
+    """Measure demeaned (raw_rms, ego_rel_rms) per candidate using exact-subset local ZNCC."""
+    n_cands = len(bboxes_xywh)
+    n_total = len(preview_u8)
+    if n_total < 2 or n_cands == 0:
+        return [None] * n_cands, [None] * n_cands
+
+    # Subsample up to max_eval_frames evenly across preview burst for brisk sub-100ms preview
+    if n_total > max_eval_frames:
+        frame_indices = np.unique(np.linspace(0, n_total - 1, max_eval_frames, dtype=int)).tolist()
+    else:
+        frame_indices = list(range(n_total))
+    if frame_indices[0] != 0:
+        frame_indices.insert(0, 0)
+
+    n_eval = len(frame_indices)
+    ref_gray = preview_u8[0]
+    h_img, w_img = int(ref_gray.shape[0]), int(ref_gray.shape[1])
+
+    disps = np.full((n_cands, n_eval, 2), np.nan, dtype=np.float64)
+    disps[:, 0, :] = 0.0
+    templates = [ref_gray[y : y + h, x : x + w] for (x, y, w, h) in bboxes_xywh]
+
+    for ti, f_idx in enumerate(frame_indices[1:], start=1):
+        cur = preview_u8[f_idx]
+        for ci, ((x0, y0, bw, bh), tmpl, sc) in enumerate(zip(bboxes_xywh, templates, scores)):
+            sx0 = max(0, x0 - search_pad_px)
+            sy0 = max(0, y0 - search_pad_px)
+            sx1 = min(w_img, x0 + bw + search_pad_px)
+            sy1 = min(h_img, y0 + bh + search_pad_px)
+            search = cur[sy0:sy1, sx0:sx1]
+            if search.shape[0] <= bh or search.shape[1] <= bw:
+                continue
+            res = cv2.matchTemplate(search, tmpl, cv2.TM_CCOEFF_NORMED)
+            _, max_val, _, max_loc = cv2.minMaxLoc(res)
+            if not math.isfinite(max_val) or max_val < min_zncc:
+                continue
+            ix, iy = int(max_loc[0]), int(max_loc[1])
+            subx = 0.0
+            suby = 0.0
+            if 0 < ix < res.shape[1] - 1:
+                denom_x = float(res[iy, ix - 1]) - 2.0 * float(res[iy, ix]) + float(res[iy, ix + 1])
+                if denom_x < -1e-9:
+                    subx = max(-0.5, min(0.5, 0.5 * (float(res[iy, ix - 1]) - float(res[iy, ix + 1])) / denom_x))
+            if 0 < iy < res.shape[0] - 1:
+                denom_y = float(res[iy - 1, ix]) - 2.0 * float(res[iy, ix]) + float(res[iy + 1, ix])
+                if denom_y < -1e-9:
+                    suby = max(-0.5, min(0.5, 0.5 * (float(res[iy - 1, ix]) - float(res[iy + 1, ix])) / denom_y))
+
+            dx = float(sx0 + ix + subx - x0)
+            dy = float(sy0 + iy + suby - y0)
+            if sc.dof_mode == "1D_DIRECTIONAL" and sc.e1 is not None:
+                # Project displacement onto gradient axis to suppress flat-contour tangential drift
+                ux, uy = float(sc.e1[0]), float(sc.e1[1])
+                proj = dx * ux + dy * uy
+                dx, dy = proj * ux, proj * uy
+            disps[ci, ti, 0] = dx
+            disps[ci, ti, 1] = dy
+
+    # Robust per-frame common-mode ego-motion from valid 2D_FULL candidates (prevents camera shake confusion)
+    ego_xy = np.zeros((n_eval, 2), dtype=np.float64)
+    full2d_idx = [ci for ci, sc in enumerate(scores) if sc.dof_mode == "2D_FULL"]
+    ego_pool = full2d_idx if len(full2d_idx) >= 3 else list(range(n_cands))
+    for ti in range(1, n_eval):
+        pts_k = disps[ego_pool, ti, :]
+        fin_k = np.all(np.isfinite(pts_k), axis=1)
+        if int(np.sum(fin_k)) >= 3:
+            ego_xy[ti] = np.median(pts_k[fin_k], axis=0)
+
+    rel_disps = disps - ego_xy[None, :, :]
+
+    def _calc_rms(trace_2d: np.ndarray, valid_mask: np.ndarray, sc: TextureScore) -> float:
+        pts = trace_2d[valid_mask]
+        centered = pts - np.mean(pts, axis=0)
+        if sc.dof_mode == "1D_DIRECTIONAL" and sc.e1 is not None:
+            e1 = np.asarray(sc.e1, dtype=np.float64)
+            proj = centered @ e1
+            return float(np.sqrt(np.mean(proj * proj)))
+        return float(np.sqrt(np.mean(np.sum(centered * centered, axis=1))))
+
+    raw_rms_list: list[float | None] = []
+    rel_rms_list: list[float | None] = []
+    min_req = max(2, int(math.ceil(0.80 * n_eval)))
+    for i in range(n_cands):
+        valid = np.all(np.isfinite(disps[i]), axis=1)
+        if int(np.sum(valid)) < min_req:
+            raw_rms_list.append(None)
+            rel_rms_list.append(None)
+            continue
+        sc = scores[i]
+        raw_rms_list.append(_calc_rms(disps[i], valid, sc))
+        rel_rms_list.append(_calc_rms(rel_disps[i], valid, sc))
+    return raw_rms_list, rel_rms_list
+
+
+def propose_virtual_sensor_mesh(
+    frames_gray: Sequence[np.ndarray],
+    max_targets: int = 12,
+    max_anchors: int = 4,
+    min_spacing_px: int | None = None,
+    candidate_subset_sizes: tuple[int, ...] = (21, 31, 45),
+    *,
+    sigma_intensity: float = 1.5,
+    crlb_target_px: float = 0.012,
+    asset_id: str = "automesh_asset",
+    preview_frame_limit: int = 30,
+    motion_threshold_px: float = 0.02,
+) -> AutoMeshProposal:
+    """Propose spatially distributed targets and static anchors with adaptive subset sizing.
+
+    Scans frame 0 with normalized Scharr structure tensors and Laplacian blur scoring, selects
+    the smallest subset size in `candidate_subset_sizes` meeting the Cramér-Rao tracking noise
+    floor, separates vibrating interior targets from low-motion peripheral anchors over a short
+    preview burst, and spreads placements using greedy farthest-point spatial coverage.
+    """
+    if not frames_gray:
+        raise ValueError("propose_virtual_sensor_mesh requires at least one frame")
+    if int(max_targets) < 1:
+        raise ValueError(f"max_targets must be >= 1, got {max_targets}")
+    if int(max_anchors) < 0:
+        raise ValueError(f"max_anchors must be >= 0, got {max_anchors}")
+
+    sizes = tuple(sorted({int(s) for s in candidate_subset_sizes if int(s) >= 7}))
+    if not sizes:
+        raise ValueError("candidate_subset_sizes must contain integers >= 7")
+
+    f0_f32 = to_gray_float(frames_gray[0])
+    h_img, w_img = int(f0_f32.shape[0]), int(f0_f32.shape[1])
+    if w_img < sizes[0] or h_img < sizes[0]:
+        raise ValueError(
+            f"Frame {w_img}x{h_img} is smaller than minimum subset size {sizes[0]}"
+        )
+
+    valid_sizes = tuple(s for s in sizes if s <= w_img and s <= h_img)
+    eff_spacing = (
+        int(min_spacing_px)
+        if min_spacing_px is not None
+        else max(valid_sizes[-1], int(round(0.08 * min(w_img, h_img))))
+    )
+    eff_spacing = max(12, eff_spacing)
+
+    # Precompute image-wide gradient/Laplacian/saturation integrals once for fast O(1) subset scoring
+    ix = cv2.Scharr(f0_f32, cv2.CV_32F, 1, 0, scale=1.0 / 32.0, borderType=cv2.BORDER_REPLICATE)
+    iy = cv2.Scharr(f0_f32, cv2.CV_32F, 0, 1, scale=1.0 / 32.0, borderType=cv2.BORDER_REPLICATE)
+    lap = cv2.Laplacian(f0_f32, cv2.CV_32F, ksize=3)
+    sat = ((f0_f32 <= 2.0) | (f0_f32 >= 253.0)).astype(np.float32)
+
+    int_ix2 = cv2.integral(ix * ix)
+    int_ixy = cv2.integral(ix * iy)
+    int_iy2 = cv2.integral(iy * iy)
+    int_lap = cv2.integral(lap)
+    int_lap2 = cv2.integral(lap * lap)
+    int_sat = cv2.integral(sat)
+
+    border_pad = 12 if min(w_img, h_img) >= 160 else 2
+    min_s = valid_sizes[0]
+    step = max(8, min_s // 2)
+    margin = min_s // 2 + 1 + border_pad
+    xs_grid = range(margin, w_img - margin + 1, step)
+    ys_grid = range(margin, h_img - margin + 1, step)
+
+    raw_pool: list[dict[str, Any]] = []
+    rejected_count = 0
+    evaluated_grid_count = 0
+
+    for cy in ys_grid:
+        for cx in xs_grid:
+            evaluated_grid_count += 1
+            chosen_bbox: tuple[int, int, int, int] | None = None
+            chosen_size: int | None = None
+            chosen_lap_var = 0.0
+            chosen_crlb = math.inf
+            chosen_lambda2 = 0.0
+            chosen_sssig = 0.0
+            chosen_dof = "REJECTED"
+
+            fallback_choice: tuple[tuple[int, int, int, int], int, float, float, float, float, str] | None = None
+
+            for s in valid_sizes:
+                x0 = max(border_pad, min(w_img - border_pad - s, int(cx - s // 2)))
+                y0 = max(border_pad, min(h_img - border_pad - s, int(cy - s // 2)))
+                if x0 < 0 or y0 < 0 or x0 + s > w_img or y0 + s > h_img:
+                    continue
+                x1, y1 = x0 + s, y0 + s
+                n_tot = float(s * s)
+                sat_frac = _rect_sum(int_sat, x0, y0, x1, y1) / n_tot
+                if sat_frac > 0.10:
+                    continue
+
+                # Match selector.py interior [1:-1, 1:-1] gradient region
+                ix0, iy0, ix1, iy1 = x0 + 1, y0 + 1, x1 - 1, y1 - 1
+                n_int = float((ix1 - ix0) * (iy1 - iy0))
+                if n_int <= 0.0:
+                    continue
+                m_xx = _rect_sum(int_ix2, ix0, iy0, ix1, iy1)
+                m_xy = _rect_sum(int_ixy, ix0, iy0, ix1, iy1)
+                m_yy = _rect_sum(int_iy2, ix0, iy0, ix1, iy1)
+
+                tr = m_xx + m_yy
+                diff = m_xx - m_yy
+                disc = math.sqrt(max(0.0, diff * diff + 4.0 * m_xy * m_xy))
+                l1 = max(0.0, 0.5 * (tr + disc))
+                l2 = max(0.0, 0.5 * (tr - disc))
+                sssig = l1 + l2
+                kappa = l1 / (l2 + 1e-9)
+                tau = max(2000.0, 2.5 * n_int)
+
+                if l2 >= tau and kappa <= 10.0:
+                    dof_est = "2D_FULL"
+                    sssig_eff = max(l2, 0.5 * sssig)
+                elif l1 >= tau:
+                    dof_est = "1D_DIRECTIONAL"
+                    sssig_eff = l1
+                else:
+                    continue
+
+                crlb = float(sigma_intensity / math.sqrt(max(sssig_eff, 1e-9)))
+                mean_l = _rect_sum(int_lap, x0, y0, x1, y1) / n_tot
+                mean_l2 = _rect_sum(int_lap2, x0, y0, x1, y1) / n_tot
+                lap_var = max(0.0, mean_l2 - mean_l * mean_l)
+
+                cand_tuple = ((x0, y0, s, s), s, lap_var, crlb, l2, sssig, dof_est)
+                if fallback_choice is None or crlb < fallback_choice[3]:
+                    fallback_choice = cand_tuple
+                if crlb <= float(crlb_target_px):
+                    chosen_bbox, chosen_size, chosen_lap_var, chosen_crlb, chosen_lambda2, chosen_sssig, chosen_dof = (
+                        cand_tuple
+                    )
+                    break
+
+            if chosen_bbox is None and fallback_choice is not None:
+                chosen_bbox, chosen_size, chosen_lap_var, chosen_crlb, chosen_lambda2, chosen_sssig, chosen_dof = (
+                    fallback_choice
+                )
+
+            if chosen_bbox is None or chosen_size is None:
+                rejected_count += 1
+                continue
+
+            # Heuristic pre-score for peak deduplication before exact score_patch_texture
+            sharp_factor = math.log1p(chosen_lap_var)
+            dof_bonus = 1.6 if chosen_dof == "2D_FULL" else 0.75
+            raw_score = dof_bonus * sharp_factor * math.log1p(max(chosen_lambda2, chosen_sssig * 0.25))
+            bx, by, bw, bh = chosen_bbox
+            raw_pool.append(
+                {
+                    "bbox": chosen_bbox,
+                    "size": chosen_size,
+                    "center": (bx + bw / 2.0, by + bh / 2.0),
+                    "lap_var": chosen_lap_var,
+                    "crlb": chosen_crlb,
+                    "pre_score": raw_score,
+                }
+            )
+
+    # Spatial NMS culling of nearby redundant peaks (~eff_spacing * 0.55) to keep burst tracking brisk
+    nms_radius = max(10.0, 0.55 * float(eff_spacing))
+    raw_pool.sort(key=lambda d: d["pre_score"], reverse=True)
+    culled_pool: list[dict[str, Any]] = []
+    for item in raw_pool:
+        cx, cy = item["center"]
+        if any(math.hypot(cx - prev["center"][0], cy - prev["center"][1]) < nms_radius for prev in culled_pool):
+            continue
+        x, y, bw, bh = item["bbox"]
+        exact_score = score_patch_texture(f0_f32[y : y + bh, x : x + bw])
+        if exact_score.dof_mode == "REJECTED":
+            rejected_count += 1
+            continue
+        sssig_eff = (
+            float(exact_score.lambda_1)
+            if exact_score.dof_mode == "1D_DIRECTIONAL"
+            else max(float(exact_score.lambda_2), 0.5 * float(exact_score.sssig))
+        )
+        exact_crlb = float(sigma_intensity / math.sqrt(max(sssig_eff, 1e-9)))
+        item["texture_score"] = exact_score
+        item["crlb"] = exact_crlb
+        culled_pool.append(item)
+        if len(culled_pool) >= 160:
+            break
+
+    # Preview burst motion estimation across first <= 30 frames (local exact-subset ZNCC + ego subtraction)
+    n_preview = min(int(preview_frame_limit), len(frames_gray))
+    preview_u8 = [
+        np.clip(to_gray_float(frames_gray[idx]), 0, 255).astype(np.uint8)
+        for idx in range(n_preview)
+    ]
+    raw_rms_list, rel_rms_list = _compute_preview_motion_rms(
+        preview_u8,
+        [c["bbox"] for c in culled_pool],
+        [c["texture_score"] for c in culled_pool],
+    )
+    for item, raw_val, rel_val in zip(culled_pool, raw_rms_list, rel_rms_list):
+        item["preview_rms"] = raw_val
+        item["rel_rms"] = rel_val
+        item["tracked_ok"] = raw_val is not None
+        cx, cy = item["center"]
+        border_dist = min(cx, w_img - cx, cy, h_img - cy)
+        item["border_frac"] = border_dist / max(float(min(w_img, h_img)), 1.0)
+
+    # Separate genuinely differentially moving regions from camera-shake-only background
+    valid_rel_vals = [float(c["rel_rms"]) for c in culled_pool if c["rel_rms"] is not None]
+    bg_noise_floor = float(np.percentile(valid_rel_vals, 35)) if valid_rel_vals else 0.0
+    eff_motion_thresh = max(float(motion_threshold_px), 1.8 * bg_noise_floor)
+    has_preview_motion = any(
+        (c["rel_rms"] is not None and float(c["rel_rms"]) >= eff_motion_thresh)
+        for c in culled_pool
+    )
+
+    # Build target candidate ordering (prefer active differential motion over dead/shaken background)
+    def _target_quality(item: dict[str, Any]) -> float:
+        sc: TextureScore = item["texture_score"]
+        rel_val = float(item["rel_rms"] if item["rel_rms"] is not None else 0.0)
+        dof_w = 1.35 if sc.classification == TEXTURE_ICGN_2D else 0.90
+        track_w = 1.0 if (n_preview < 2 or item["tracked_ok"]) else 0.15
+        sharp_w = math.log1p(item["lap_var"]) * (1.0 / max(item["crlb"], 1e-4)) ** 0.20
+        motion_w = (
+            (1.0 + 18.0 * min(rel_val, 1.5))
+            if has_preview_motion
+            else (0.85 + 0.5 * min(item["border_frac"] / 0.25, 1.0))
+        )
+        return dof_w * track_w * sharp_w * motion_w
+
+    target_eligible = [c for c in culled_pool if n_preview < 2 or c["tracked_ok"]] or list(culled_pool)
+    if has_preview_motion:
+        moving = [
+            c
+            for c in target_eligible
+            if c["rel_rms"] is not None and float(c["rel_rms"]) >= eff_motion_thresh
+        ]
+        if moving:
+            # Prefer genuinely oscillating patches; only pad slightly with high-rel_rms interior fallbacks if sparse
+            moving_ids = {id(c) for c in moving}
+            min_fallback_rel = 0.5 * eff_motion_thresh
+            extra_interior = [
+                c
+                for c in target_eligible
+                if id(c) not in moving_ids
+                and c["border_frac"] >= 0.16
+                and c["rel_rms"] is not None
+                and float(c["rel_rms"]) >= min_fallback_rel
+            ]
+            target_eligible = moving + extra_interior
+
+    selected_targets_raw: list[dict[str, Any]] = []
+    if target_eligible:
+        best_first = max(target_eligible, key=_target_quality)
+        selected_targets_raw.append(best_first)
+
+        # Greedy farthest-point spatial coverage optimization
+        while len(selected_targets_raw) < int(max_targets):
+            best_next: dict[str, Any] | None = None
+            best_obj = -1.0
+            for cand in target_eligible:
+                if any(cand is prev for prev in selected_targets_raw):
+                    continue
+                if any(_boxes_overlap(cand["bbox"], prev["bbox"], pad=4) for prev in selected_targets_raw):
+                    continue
+                cx, cy = cand["center"]
+                min_d = min(
+                    math.hypot(cx - prev["center"][0], cy - prev["center"][1])
+                    for prev in selected_targets_raw
+                )
+                if min_d < eff_spacing:
+                    continue
+                is_moving = cand["rel_rms"] is not None and float(cand["rel_rms"]) >= eff_motion_thresh
+                pool_mult = 4.0 if (has_preview_motion and is_moving) else 1.0
+                obj = pool_mult * min_d * (_target_quality(cand) ** 0.45)
+                if obj > best_obj:
+                    best_obj = obj
+                    best_next = cand
+            if best_next is None:
+                break
+            selected_targets_raw.append(best_next)
+
+    # Select Static Anchors: strictly tracked 2D_FULL, non-overlapping with targets, lowest differential RMS
+    target_set_ids = {id(c) for c in selected_targets_raw}
+    anchor_pool = [
+        c
+        for c in culled_pool
+        if id(c) not in target_set_ids
+        and c["texture_score"].dof_mode == "2D_FULL"
+        and (n_preview < 2 or c["tracked_ok"])
+        and not any(_boxes_overlap(c["bbox"], t["bbox"], pad=8) for t in selected_targets_raw)
+        and min(
+            (math.hypot(c["center"][0] - t["center"][0], c["center"][1] - t["center"][1]) for t in selected_targets_raw),
+            default=float(eff_spacing),
+        )
+        >= eff_spacing
+    ]
+    if has_preview_motion:
+        quiet_anchors = [
+            c
+            for c in anchor_pool
+            if c["rel_rms"] is not None and float(c["rel_rms"]) < eff_motion_thresh
+        ]
+        if quiet_anchors:
+            anchor_pool = quiet_anchors
+
+    def _anchor_quality(item: dict[str, Any]) -> float:
+        rel_val = float(item["rel_rms"] if item["rel_rms"] is not None else 0.0)
+        periph_bonus = 1.0 + max(0.0, 0.25 - item["border_frac"]) * 3.0
+        sharp_w = math.log1p(item["lap_var"]) * (1.0 / max(item["crlb"], 1e-4)) ** 0.2
+        return periph_bonus * sharp_w / (1.0 + 40.0 * rel_val)
+
+    selected_anchors_raw: list[dict[str, Any]] = []
+    if int(max_anchors) > 0 and anchor_pool:
+        best_a0 = max(anchor_pool, key=_anchor_quality)
+        selected_anchors_raw.append(best_a0)
+        while len(selected_anchors_raw) < int(max_anchors):
+            best_next_a: dict[str, Any] | None = None
+            best_obj_a = -1.0
+            for cand in anchor_pool:
+                if any(cand is prev for prev in selected_anchors_raw):
+                    continue
+                if any(_boxes_overlap(cand["bbox"], prev["bbox"], pad=6) for prev in selected_anchors_raw):
+                    continue
+                cx, cy = cand["center"]
+                min_d = min(
+                    math.hypot(cx - prev["center"][0], cy - prev["center"][1])
+                    for prev in selected_anchors_raw
+                )
+                if min_d < eff_spacing:
+                    continue
+                obj_a = min_d * (_anchor_quality(cand) ** 0.4)
+                if obj_a > best_obj_a:
+                    best_obj_a = obj_a
+                    best_next_a = cand
+            if best_next_a is None:
+                break
+            selected_anchors_raw.append(best_next_a)
+
+    targets_out: list[ProposedSensorCandidate] = []
+    for idx, item in enumerate(selected_targets_raw):
+        sc: TextureScore = item["texture_score"]
+        sid = f"auto_T{idx + 1}"
+        spec = VirtualSensorSpec(
+            sensor_id=sid,
+            label=f"Auto Target {idx + 1} ({item['size']}px)",
+            role="TARGET",
+            asset_id=asset_id,
+            bbox_xywh=item["bbox"],
+            ref_center_px=item["center"],
+            tracker_algo="AUTO",
+            dof_mode=sc.dof_mode,
+            valid_axis_unit=sc.e1 if sc.dof_mode == "1D_DIRECTIONAL" else None,
+            plane_relation="UNKNOWN_DEPTH",
+        )
+        rms_str = f"{item['preview_rms']:.3f} px RMS" if item["preview_rms"] is not None else "single-frame geometry"
+        targets_out.append(
+            ProposedSensorCandidate(
+                spec=spec,
+                texture_score=sc,
+                chosen_subset_size=int(item["size"]),
+                blur_laplacian_var=float(item["lap_var"]),
+                estimated_crlb_px=float(item["crlb"]),
+                preview_rms_px=float(item["preview_rms"]) if item["preview_rms"] is not None else None,
+                requires_user_confirmation=False,
+                selection_rationale=(
+                    f"{sc.classification} {item['size']}x{item['size']} px subset selected for CRLB={item['crlb']:.4f} px "
+                    f"({rms_str}); placed via farthest-point coverage."
+                ),
+            )
+        )
+
+    anchors_out: list[ProposedSensorCandidate] = []
+    for idx, item in enumerate(selected_anchors_raw):
+        sc = item["texture_score"]
+        sid = f"auto_A{idx + 1}"
+        spec = VirtualSensorSpec(
+            sensor_id=sid,
+            label=f"Auto Anchor {idx + 1} (Confirm Depth)",
+            role="STATIC_ANCHOR",
+            asset_id=asset_id,
+            bbox_xywh=item["bbox"],
+            ref_center_px=item["center"],
+            tracker_algo="ICGN_2D",
+            dof_mode="2D_FULL",
+            valid_axis_unit=None,
+            plane_relation="UNKNOWN_DEPTH",
+        )
+        rms_str = f"{item['preview_rms']:.4f} px RMS" if item["preview_rms"] is not None else "static periphery"
+        anchors_out.append(
+            ProposedSensorCandidate(
+                spec=spec,
+                texture_score=sc,
+                chosen_subset_size=int(item["size"]),
+                blur_laplacian_var=float(item["lap_var"]),
+                estimated_crlb_px=float(item["crlb"]),
+                preview_rms_px=float(item["preview_rms"]) if item["preview_rms"] is not None else None,
+                requires_user_confirmation=True,
+                selection_rationale=(
+                    f"Low-motion peripheral 2D_FULL anchor ({rms_str}, {item['size']}x{item['size']} px); "
+                    f"tagged UNKNOWN_DEPTH until operator confirms rigid co-planarity."
+                ),
+            )
+        )
+
+    notes = [
+        f"Evaluated {evaluated_grid_count} grid regions across subset sizes {list(valid_sizes)}; "
+        f"rejected {rejected_count} low-texture or saturated regions.",
+        f"Proposed {len(targets_out)} targets (motion-separated across {n_preview} preview frames) "
+        f"and {len(anchors_out)} peripheral anchors.",
+    ]
+    if anchors_out:
+        notes.append(
+            "All proposed anchors default to plane_relation='UNKNOWN_DEPTH' and require explicit operator confirmation."
+        )
+
+    return AutoMeshProposal(
+        frame_width=w_img,
+        frame_height=h_img,
+        targets=targets_out,
+        anchors=anchors_out,
+        rejected_count=rejected_count,
+        evaluated_grid_count=evaluated_grid_count,
+        preview_frames_used=n_preview,
+        summary_notes=notes,
+    )

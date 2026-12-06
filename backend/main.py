@@ -18,6 +18,7 @@ from backend.routes.health import router as health_router
 from backend.routes.mesh import router as mesh_router
 from backend.routes.runs import router as runs_router
 from backend.routes.sessions import router as sessions_router
+from backend.routes.v3 import router as v3_router
 from backend.routes.videos import router as videos_router
 from backend.ws import mesh_ws_router, router as ws_router
 from phasesight.ml import load_fault_ranker
@@ -82,6 +83,7 @@ def create_app() -> FastAPI:
 
     app.include_router(calibrations_router, prefix="/api")
     app.include_router(mesh_router, prefix="/api")
+    app.include_router(v3_router, prefix="/api")
 
     # WebSocket routers
     app.include_router(ws_router)

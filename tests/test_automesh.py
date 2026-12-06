@@ -1,0 +1,175 @@
+"""Tests and negative controls for physics-based AutoMesh virtual sensor proposal engine."""
+
+from __future__ import annotations
+
+import math
+
+import numpy as np
+
+from phasesight.virtual_sensors.automesh import propose_virtual_sensor_mesh
+
+
+def _make_automesh_test_frames(
+    n_frames: int = 24,
+    width: int = 640,
+    height: int = 420,
+) -> list[np.ndarray]:
+    """Synthetic grayscale sequence with flat regions, saturated patch, oscillating blobs, and static corners."""
+    rng = np.random.default_rng(7)
+    base = np.full((height, width), 120.0, dtype=np.float32)
+
+    # Fine broadband speckle corners for stationary anchors
+    stationary_boxes = [
+        (30, 30, 80, 80),
+        (width - 110, 30, 80, 80),
+        (30, height - 110, 80, 80),
+        (width - 110, height - 110, 80, 80),
+    ]
+    for x0, y0, bw, bh in stationary_boxes:
+        tex = rng.normal(0.0, 26.0, (bh, bw)).astype(np.float32)
+        base[y0 : y0 + bh, x0 : x0 + bw] = np.clip(125.0 + tex, 10.0, 235.0)
+
+    # Saturated white square near center-top (must be rejected)
+    base[40:120, 260:340] = 255.0
+
+    # Three oscillating textured blocks inside frame interior
+    movers = [
+        (160, 190, 76, 76, 22.0, 1.3),
+        (320, 210, 76, 76, 35.0, 1.6),
+        (460, 180, 76, 76, 38.0, 1.4),
+    ]
+    mover_textures = [
+        rng.normal(0.0, contrast, (mh, mw)).astype(np.float32)
+        for (_, _, mw, mh, contrast, _) in movers
+    ]
+
+    frames: list[np.ndarray] = []
+    for k in range(n_frames):
+        fr = base.copy()
+        for (mx, my, mw, mh, _, amp), tex in zip(movers, mover_textures):
+            dy = int(round(amp * math.sin(2.0 * math.pi * 0.25 * k)))
+            sub_y = max(0, min(height - mh, my + dy))
+            fr[sub_y : sub_y + mh, mx : mx + mw] = np.clip(125.0 + tex, 10.0, 240.0)
+        frames.append(np.clip(np.rint(fr), 0, 255).astype(np.uint8))
+    return frames
+
+
+def test_automesh_proposes_spread_targets_and_confirmation_gated_anchors() -> None:
+    frames = _make_automesh_test_frames()
+    prop = propose_virtual_sensor_mesh(
+        frames,
+        max_targets=6,
+        max_anchors=4,
+        min_spacing_px=60,
+        candidate_subset_sizes=(21, 31, 45),
+    )
+
+    assert prop.frame_width == 640
+    assert prop.frame_height == 420
+    assert prop.preview_frames_used == len(frames)
+    assert len(prop.targets) >= 2
+    assert len(prop.anchors) >= 1
+    assert prop.rejected_count > 0
+
+    for cand in prop.targets + prop.anchors:
+        assert cand.spec.dof_mode != "REJECTED"
+        assert cand.texture_score.saturation_fraction <= 0.10
+        assert cand.chosen_subset_size in (21, 31, 45)
+        cx, cy = cand.spec.ref_center_px
+        assert not (260 <= cx <= 340 and 40 <= cy <= 120)
+
+    centers = [t.spec.ref_center_px for t in prop.targets]
+    for i in range(len(centers)):
+        for j in range(i + 1, len(centers)):
+            dist = math.hypot(centers[i][0] - centers[j][0], centers[i][1] - centers[j][1])
+            assert dist >= 60.0
+
+    for anc in prop.anchors:
+        assert anc.spec.role == "STATIC_ANCHOR"
+        assert anc.spec.dof_mode == "2D_FULL"
+        assert anc.spec.plane_relation == "UNKNOWN_DEPTH"
+        assert anc.requires_user_confirmation is True
+        assert anc.preview_rms_px is not None and anc.preview_rms_px <= 0.08
+
+    max_target_rms = max((t.preview_rms_px or 0.0) for t in prop.targets)
+    assert max_target_rms > 0.25
+
+
+def test_automesh_separates_vibrating_target_under_camera_shake() -> None:
+    """Under uniform camera shake everywhere, common-mode subtraction still isolates the true vibrating target."""
+    rng = np.random.default_rng(19)
+    h, w, n = 360, 480, 24
+    bg = np.clip(125.0 + rng.normal(0.0, 28.0, (h, w)), 15.0, 235.0).astype(np.float32)
+    # Vibrating target block in the interior moving horizontally by +/- 1.8 px
+    tx, ty, tw, th = 220, 140, 80, 80
+    target_patch = np.clip(125.0 + rng.normal(0.0, 34.0, (th, tw)), 15.0, 235.0).astype(np.float32)
+
+    import cv2
+
+    frames: list[np.ndarray] = []
+    for k in range(n):
+        fr = bg.copy()
+        dx_t = 1.8 * math.sin(2.0 * math.pi * 0.25 * k)
+        shifted_t = cv2.warpAffine(
+            target_patch,
+            np.array([[1.0, 0.0, dx_t], [0.0, 1.0, 0.0]], dtype=np.float32),
+            (tw, th),
+            flags=cv2.INTER_CUBIC,
+            borderMode=cv2.BORDER_REFLECT_101,
+        )
+        fr[ty : ty + th, tx : tx + tw] = shifted_t
+        # Global rigid camera shake affecting every pixel equally
+        cam_dx = 1.1 * math.sin(2.0 * math.pi * 0.37 * k)
+        cam_dy = 0.9 * math.cos(2.0 * math.pi * 0.41 * k)
+        fr_cam = cv2.warpAffine(
+            fr,
+            np.array([[1.0, 0.0, cam_dx], [0.0, 1.0, cam_dy]], dtype=np.float32),
+            (w, h),
+            flags=cv2.INTER_CUBIC,
+            borderMode=cv2.BORDER_REFLECT_101,
+        )
+        frames.append(np.clip(np.rint(fr_cam), 0, 255).astype(np.uint8))
+
+    prop = propose_virtual_sensor_mesh(frames, max_targets=3, max_anchors=2, min_spacing_px=55)
+    assert prop.targets
+    cx0, cy0 = prop.targets[0].spec.ref_center_px
+    # Top-priority target MUST land inside the differentially oscillating [220..300, 140..220] block
+    assert tx - 5 <= cx0 <= tx + tw + 5 and ty - 5 <= cy0 <= ty + th + 5
+    # No anchor may fall inside the vibrating target block
+    for anc in prop.anchors:
+        acx, acy = anc.spec.ref_center_px
+        assert not (tx <= acx <= tx + tw and ty <= acy <= ty + th)
+
+
+def test_automesh_adaptive_subset_selects_45_on_moderate_and_21_on_sharp_texture() -> None:
+    """Strictly verify adaptive CRLB picks larger 45x45 subset on gentle texture and 21x21 on sharp texture."""
+    rng = np.random.default_rng(101)
+    h, w = 360, 520
+    frame0 = np.full((h, w), 128.0, dtype=np.float32)
+
+    # Left half region (x=60..200, y=100..260): low-gradient gentle texture (sigma=10 smoothed) -> needs 45x45
+    import cv2
+
+    low_tex = rng.normal(0.0, 16.0, (160, 140)).astype(np.float32)
+    low_tex = cv2.GaussianBlur(low_tex, (5, 5), sigmaX=1.3)
+    frame0[100:260, 60:200] = np.clip(128.0 + low_tex, 20.0, 235.0)
+
+    # Right half region (x=320..460, y=100..260): high-frequency razor-sharp speckle (sigma=45) -> passes 21x21
+    sharp_tex = rng.normal(0.0, 48.0, (160, 140)).astype(np.float32)
+    frame0[100:260, 320:460] = np.clip(128.0 + sharp_tex, 15.0, 240.0)
+
+    u8 = np.clip(np.rint(frame0), 0, 255).astype(np.uint8)
+    prop = propose_virtual_sensor_mesh(
+        [u8],
+        max_targets=8,
+        max_anchors=0,
+        min_spacing_px=55,
+        candidate_subset_sizes=(21, 31, 45),
+        crlb_target_px=0.012,
+        sigma_intensity=1.5,
+    )
+    left_sizes = [t.chosen_subset_size for t in prop.targets if t.spec.ref_center_px[0] < 240]
+    right_sizes = [t.chosen_subset_size for t in prop.targets if t.spec.ref_center_px[0] >= 300]
+    assert left_sizes and right_sizes
+    assert max(left_sizes) == 45
+    assert min(right_sizes) == 21

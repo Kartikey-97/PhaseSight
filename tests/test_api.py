@@ -1065,3 +1065,249 @@ def test_live_v2_mesh_webcam_binary_jpeg_ingest_and_rolling_shutter_gate(client:
     assert stop_resp.status_code == 200
     assert stop_resp.json()["run_id"] is None
 
+
+def test_v3_endpoints_automesh_vibefield_transient_and_disturbance_lab(
+    client: TestClient, tmp_path: Path
+):
+    """Verify all 5 Sprint-2 V3 endpoints end-to-end against real FastAPI TestClient."""
+    import math
+    import cv2
+
+    # Build a synthetic multi-sensor vibrating video (4 vibrating targets + 2 stationary anchors)
+    w, h = 420, 320
+    fps = 100.0
+    n_frames = 96
+    rng = np.random.default_rng(77)
+
+    bg = np.full((h, w), 120.0, dtype=np.float32)
+    anchors_def = [
+        ("A1", 20, 20, 48, 48),
+        ("A2", 352, 252, 48, 48),
+    ]
+    for _, ax, ay, aw, ah in anchors_def:
+        bg[ay : ay + ah, ax : ax + aw] = np.clip(
+            120.0 + rng.normal(0.0, 36.0, (ah, aw)), 15.0, 240.0
+        )
+
+    targets_def = [
+        ("T1", 90, 60, 56, 56, 1.4),
+        ("T2", 270, 60, 56, 56, 1.2),
+        ("T3", 270, 200, 56, 56, 1.0),
+        ("T4", 90, 200, 56, 56, 0.8),
+    ]
+    target_patches = {
+        tid: np.clip(120.0 + rng.normal(0.0, 38.0, (th, tw)), 15.0, 240.0).astype(np.float32)
+        for tid, _, _, tw, th, _ in targets_def
+    }
+
+    vid_path = tmp_path / "v3_e2e_mesh.avi"
+    writer = cv2.VideoWriter(str(vid_path), cv2.VideoWriter_fourcc(*"MJPG"), fps, (w, h))
+    assert writer.isOpened()
+    try:
+        for k in range(n_frames):
+            t_s = k / fps
+            fr = bg.copy()
+            for tid, tx, ty, tw, th, amp in targets_def:
+                dy = amp * math.sin(2.0 * math.pi * 12.0 * t_s)
+                shifted = cv2.warpAffine(
+                    target_patches[tid],
+                    np.array([[1.0, 0.0, 0.0], [0.0, 1.0, dy]], dtype=np.float32),
+                    (tw, th),
+                    flags=cv2.INTER_CUBIC,
+                    borderMode=cv2.BORDER_REFLECT_101,
+                )
+                fr[ty : ty + th, tx : tx + tw] = shifted
+            u8 = np.clip(np.rint(fr), 0, 255).astype(np.uint8)
+            writer.write(cv2.cvtColor(u8, cv2.COLOR_GRAY2BGR))
+    finally:
+        writer.release()
+
+    sensor_payload = [
+        {
+            "sensor_id": tid,
+            "label": tid,
+            "role": "TARGET",
+            "asset_id": "v3_rig",
+            "bbox_xywh": [tx, ty, tw, th],
+            "ref_center_px": [tx + tw / 2.0, ty + th / 2.0],
+            "tracker_algo": "AUTO",
+            "dof_mode": "2D_FULL",
+            "plane_relation": "COPLANAR_VERIFIED",
+        }
+        for tid, tx, ty, tw, th, _ in targets_def
+    ] + [
+        {
+            "sensor_id": aid,
+            "label": aid,
+            "role": "STATIC_ANCHOR",
+            "asset_id": "v3_rig",
+            "bbox_xywh": [ax, ay, aw, ah],
+            "ref_center_px": [ax + aw / 2.0, ay + ah / 2.0],
+            "tracker_algo": "AUTO",
+            "dof_mode": "2D_FULL",
+            "plane_relation": "COPLANAR_VERIFIED",
+        }
+        for aid, ax, ay, aw, ah in anchors_def
+    ]
+
+    # 1. POST /api/automesh/propose
+    r_auto = client.post(
+        "/api/automesh/propose",
+        json={
+            "video_path": str(vid_path),
+            "preview_frames": 24,
+            "max_targets": 6,
+            "max_anchors": 3,
+        },
+    )
+    assert r_auto.status_code == 200, r_auto.text
+    auto_data = r_auto.json()
+    assert len(auto_data["targets"]) >= 2
+    assert len(auto_data["anchors"]) >= 1
+    assert all(a["requires_user_confirmation"] is True for a in auto_data["anchors"])
+    assert all(a["spec"]["plane_relation"] == "UNKNOWN_DEPTH" for a in auto_data["anchors"])
+
+    cal_payload = {
+        "calibration_id": "v3_planar_cal",
+        "level": "PLANAR_CALIBRATED",
+        "homography_px_to_mm": [[0.1, 0.0, 0.0], [0.0, 0.1, 0.0], [0.0, 0.0, 1.0]],
+        "reprojection_rmse_px": 0.25,
+        "physical_scale_rel_unc": 0.01,
+    }
+
+    # Persist a V2 mesh run first so /api/runs/mesh/{run_id}/vibefield & /api/transient/ods-slice(run_id) test real DB+NPZ
+    r_run = client.post(
+        "/api/runs/mesh",
+        json={
+            "video_path": str(vid_path),
+            "sensors": sensor_payload,
+            "calibration": cal_payload,
+            "fps_override": fps,
+            "nperseg": 32,
+            "shutter_mode": "GLOBAL",
+            "exposure_us": 500.0,
+            "ods_frequencies_hz": [12.0],
+        },
+    )
+    assert r_run.status_code == 200, r_run.text
+    run_id = r_run.json()["run_id"]
+
+    # 2. POST /api/runs/mesh/{run_id}/vibefield
+    r_vf = client.post(
+        f"/api/runs/mesh/{run_id}/vibefield",
+        json={"freq_hz": 12.0, "grid_width": 40, "grid_height": 30},
+    )
+    assert r_vf.status_code == 200, r_vf.text
+    vf_data = r_vf.json()
+    assert vf_data["status"] == "OK"
+    assert vf_data["amplitude_grid"][0][0] is None  # strictly masked outside hull
+
+    # 3. POST /api/transient/analyze
+    r_tr = client.post(
+        "/api/transient/analyze",
+        json={
+            "video_path": str(vid_path),
+            "sensors": sensor_payload,
+            "calibration": cal_payload,
+            "fps_override": fps,
+            "shutter_mode": "GLOBAL",
+            "exposure_us": 500.0,
+            "nperseg": 32,
+            "overlap_frac": 0.75,
+            "f_max_hz": 40.0,
+        },
+    )
+    assert r_tr.status_code == 200, r_tr.text
+    tr_data = r_tr.json()
+    assert tr_data["campbell"]["mode"] == "TACHOMETER_LESS_RIDGE_ESTIMATE"
+    transient_id = tr_data["transient_id"]
+
+    # 4. POST /api/transient/ods-slice (using transient_id and run_id)
+    r_slice = client.post(
+        "/api/transient/ods-slice",
+        json={
+            "transient_id": transient_id,
+            "time_s": 0.45,
+            "freq_hz": 12.0,
+            "grid_width": 32,
+            "grid_height": 24,
+        },
+    )
+    assert r_slice.status_code == 200, r_slice.text
+    slice_data = r_slice.json()
+    assert slice_data["vibefield"]["status"] == "OK"
+
+    r_slice_run = client.post(
+        "/api/transient/ods-slice",
+        json={
+            "run_id": run_id,
+            "time_s": 0.45,
+            "freq_hz": 12.0,
+            "nperseg": 32,
+            "grid_width": 32,
+            "grid_height": 24,
+        },
+    )
+    assert r_slice_run.status_code == 200, r_slice_run.text
+    assert r_slice_run.json()["vibefield"]["status"] == "OK"
+
+    # 5. POST /api/disturbance-lab/run (single + sweep)
+    r_dist = client.post(
+        "/api/disturbance-lab/run",
+        json={
+            "video_path": str(vid_path),
+            "sensors": sensor_payload,
+            "calibration": cal_payload,
+            "fps_override": fps,
+            "nperseg": 32,
+            "config": {"blur_sigma_px": 6.0},
+        },
+    )
+    assert r_dist.status_code == 200, r_dist.text
+    dist_res = r_dist.json()["result"]
+    assert dist_res["baseline_validity_state"] == "VALID"
+    assert dist_res["perturbed_validity_state"] == "REJECTED"
+    assert dist_res["layer2_ml_status"] == "MEASUREMENT_REJECTED"
+
+    r_sweep = client.post(
+        "/api/disturbance-lab/run",
+        json={
+            "video_path": str(vid_path),
+            "sensors": sensor_payload,
+            "calibration": cal_payload,
+            "fps_override": fps,
+            "nperseg": 32,
+            "sweep_param": "blur_sigma_px",
+            "sweep_values": [0.0, 6.0],
+        },
+    )
+    assert r_sweep.status_code == 200, r_sweep.text
+    sweep_pts = r_sweep.json()["sweep"]["points"]
+    assert [p["perturbed_validity_state"] for p in sweep_pts] == ["VALID", "REJECTED"]
+
+    # Verify strict bounded LRU eviction (_TRANSIENT_CACHE_MAX == 4): push 4 more transient runs so initial transient_id evicts
+    t_ids = [transient_id]
+    for _ in range(4):
+        resp_more = client.post(
+            "/api/transient/analyze",
+            json={
+                "video_path": str(vid_path),
+                "sensors": sensor_payload,
+                "calibration": cal_payload,
+                "fps_override": fps,
+                "shutter_mode": "GLOBAL",
+                "exposure_us": 500.0,
+                "nperseg": 32,
+                "overlap_frac": 0.75,
+                "f_max_hz": 40.0,
+            },
+        )
+        assert resp_more.status_code == 200
+        t_ids.append(resp_more.json()["transient_id"])
+    # Oldest (t_ids[0]) MUST be evicted (404), newest (t_ids[-1]) remains live (200)
+    evicted = client.post("/api/transient/ods-slice", json={"transient_id": t_ids[0], "time_s": 0.45, "freq_hz": 12.0})
+    assert evicted.status_code == 404
+    latest = client.post("/api/transient/ods-slice", json={"transient_id": t_ids[-1], "time_s": 0.45, "freq_hz": 12.0})
+    assert latest.status_code == 200
+
+

@@ -1,5 +1,10 @@
 """Sparse virtual sensor mesh contracts and trackers for PhaseSight V2."""
 
+from .automesh import (
+    AutoMeshProposal,
+    ProposedSensorCandidate,
+    propose_virtual_sensor_mesh,
+)
 from .dic import (
     DICTrackSample,
     Directional1DDICTracker,
@@ -34,6 +39,8 @@ from .selector import (
 )
 
 __all__ = [
+    "AutoMeshProposal",
+    "ProposedSensorCandidate",
     "TEXTURE_DIRECTIONAL_1D",
     "TEXTURE_ICGN_2D",
     "TEXTURE_REJECTED_LOW_TEXTURE",
@@ -58,6 +65,7 @@ __all__ = [
     "VirtualSensorSpec",
     "VirtualSensorTimeSeries",
     "VirtualSensorTracker",
+    "propose_virtual_sensor_mesh",
     "resolve_sensor_subset",
     "score_patch_texture",
     "select_best_texture_core",

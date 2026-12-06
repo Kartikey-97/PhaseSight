@@ -1,0 +1,236 @@
+{
+  "datasets": {
+    "4s-Unb1": {
+      "frames_analysed": 3719,
+      "duration_s": 7.436,
+      "validity_state": "DEGRADED",
+      "validity_reasons": [
+        "PIXEL_ONLY_UNCALIBRATED",
+        "CONTAMINATED_ANCHOR",
+        "UNOBSERVABLE_APERTURE"
+      ],
+      "ego_motion_tier": "TIER1_TRANSLATION",
+      "ego_rms_residual_px": 0.013196922935946655,
+      "automesh_targets": 8,
+      "automesh_anchors": 4,
+      "automesh_rejected_grid_cells": 5622,
+      "stft_df_hz": 1.953125,
+      "stft_dt_s": 0.128,
+      "stft_shape": [
+        41,
+        55
+      ],
+      "optical_ridge_freq_min_hz": 1.953125,
+      "optical_ridge_freq_max_hz": 50.114523298803746,
+      "optical_peak_time_s": 3.328,
+      "optical_peak_freq_hz": 35.664287501370445,
+      "optical_peak_amp_px": 0.9901699951775572,
+      "eddy_peak_time_s": 12.16,
+      "eddy_peak_freq_hz": 35.15625,
+      "eddy_peak_amp": 0.0010648542177774693,
+      "alignment_offset_s": 8.943959899749375,
+      "ridge_mae_vs_eddy_hz": 0.6699175389673738,
+      "ridge_corr_vs_eddy": 0.9983920318472528,
+      "resonance_freq_diff_hz": 0.5080375013704455,
+      "campbell_mode_a_crossings": [
+        {
+          "time_s": 3.328,
+          "frequency_hz": 35.15625,
+          "amplitude": 0.9901699951775572,
+          "prominence_db": 23.585615731551215,
+          "rpm": 2109.375,
+          "order_multiple": 1.0,
+          "aligns_with_structural_ridge": true,
+          "note": "1.0X order peaks at 35.16 Hz (2109 RPM, +23.6 dB); aligns with stationary structural ridge."
+        },
+        {
+          "time_s": 1.664,
+          "frequency_hz": 34.6667449874687,
+          "amplitude": 0.04495888188566124,
+          "prominence_db": 13.533203176711247,
+          "rpm": 1040.0023496240608,
+          "order_multiple": 2.0,
+          "aligns_with_structural_ridge": true,
+          "note": "2.0X order peaks at 34.67 Hz (1040 RPM, +13.5 dB); aligns with stationary structural ridge."
+        },
+        {
+          "time_s": 3.2,
+          "frequency_hz": 70.3125,
+          "amplitude": 0.02158728945338126,
+          "prominence_db": 7.160855434472689,
+          "rpm": 2109.375,
+          "order_multiple": 2.0,
+          "aligns_with_structural_ridge": false,
+          "note": "2.0X order peaks at 70.31 Hz (2109 RPM, +7.2 dB)."
+        }
+      ],
+      "campbell_mode_b_crossings": [
+        {
+          "time_s": 3.328,
+          "frequency_hz": 35.664287501370445,
+          "amplitude": 0.9901699951775572,
+          "prominence_db": 23.585615731551215,
+          "rpm": null,
+          "order_multiple": null,
+          "aligns_with_structural_ridge": true,
+          "note": "Tachometer-less ridge amplitude peak at t=3.33s, 35.66 Hz (+23.6 dB)."
+        }
+      ],
+      "transient_ods_slice": {
+        "time_s": 3.328,
+        "freq_hz": 35.664287501370445,
+        "cross_phase_suppressed": false,
+        "valid_sensor_count": 5,
+        "amplitudes": [
+          0.6292753396684629,
+          0.6506312721697985,
+          0.5936341960497704,
+          0.5307288044623253,
+          0.4415309804489699
+        ],
+        "phases_deg": [
+          -0.8190872318167669,
+          0.0,
+          0.17379979728658476,
+          0.24472199634841454,
+          0.09007867145080288
+        ],
+        "coherences": [
+          0.9991723195355012,
+          1.0,
+          0.9997479721653351,
+          0.9985420245873714,
+          0.9998675442111924
+        ]
+      },
+      "vibefield_status": "COLLINEAR_1D_SUPPORT",
+      "vibefield_lono_rel_error": null
+    },
+    "6s-Unb1": {
+      "frames_analysed": 3761,
+      "duration_s": 7.52,
+      "validity_state": "DEGRADED",
+      "validity_reasons": [
+        "PIXEL_ONLY_UNCALIBRATED",
+        "CONTAMINATED_ANCHOR",
+        "UNOBSERVABLE_APERTURE"
+      ],
+      "ego_motion_tier": "TIER1_TRANSLATION",
+      "ego_rms_residual_px": 0.015571338855630387,
+      "automesh_targets": 8,
+      "automesh_anchors": 4,
+      "automesh_rejected_grid_cells": 5627,
+      "stft_df_hz": 1.953125,
+      "stft_dt_s": 0.128,
+      "stft_shape": [
+        41,
+        55
+      ],
+      "optical_ridge_freq_min_hz": 1.953125,
+      "optical_ridge_freq_max_hz": 50.1017548325531,
+      "optical_peak_time_s": 4.736,
+      "optical_peak_freq_hz": 35.39066274410281,
+      "optical_peak_amp_px": 1.210153785822364,
+      "eddy_peak_time_s": 15.36,
+      "eddy_peak_freq_hz": 35.15625,
+      "eddy_peak_amp": 0.0012725895723842825,
+      "alignment_offset_s": 10.67468671679198,
+      "ridge_mae_vs_eddy_hz": 0.7716716454787381,
+      "ridge_corr_vs_eddy": 0.9934927760687707,
+      "resonance_freq_diff_hz": 0.2344127441028121,
+      "campbell_mode_a_crossings": [
+        {
+          "time_s": 4.736,
+          "frequency_hz": 35.15625,
+          "amplitude": 1.210153785822364,
+          "prominence_db": 24.33983651459366,
+          "rpm": 2109.375,
+          "order_multiple": 1.0,
+          "aligns_with_structural_ridge": true,
+          "note": "1.0X order peaks at 35.16 Hz (2109 RPM, +24.3 dB); aligns with stationary structural ridge."
+        },
+        {
+          "time_s": 4.608,
+          "frequency_hz": 70.3125,
+          "amplitude": 0.025502882877572536,
+          "prominence_db": 6.4504911995376695,
+          "rpm": 2109.375,
+          "order_multiple": 2.0,
+          "aligns_with_structural_ridge": false,
+          "note": "2.0X order peaks at 70.31 Hz (2109 RPM, +6.5 dB)."
+        },
+        {
+          "time_s": 2.944,
+          "frequency_hz": 42.96875,
+          "amplitude": 0.023559682342026232,
+          "prominence_db": 5.762094281817407,
+          "rpm": 1289.0625,
+          "order_multiple": 2.0,
+          "aligns_with_structural_ridge": false,
+          "note": "2.0X order peaks at 42.97 Hz (1289 RPM, +5.8 dB)."
+        },
+        {
+          "time_s": 2.176,
+          "frequency_hz": 31.25,
+          "amplitude": 0.02118955758699755,
+          "prominence_db": 4.841143456565174,
+          "rpm": 937.5,
+          "order_multiple": 2.0,
+          "aligns_with_structural_ridge": true,
+          "note": "2.0X order peaks at 31.25 Hz (938 RPM, +4.8 dB); aligns with stationary structural ridge."
+        },
+        {
+          "time_s": 0.64,
+          "frequency_hz": 23.4375,
+          "amplitude": 0.011504966603455258,
+          "prominence_db": 4.813496731719243,
+          "rpm": 351.5625,
+          "order_multiple": 4.0,
+          "aligns_with_structural_ridge": false,
+          "note": "4.0X order peaks at 23.44 Hz (352 RPM, +4.8 dB)."
+        }
+      ],
+      "campbell_mode_b_crossings": [
+        {
+          "time_s": 4.736,
+          "frequency_hz": 35.39066274410281,
+          "amplitude": 1.210153785822364,
+          "prominence_db": 24.125902318674104,
+          "rpm": null,
+          "order_multiple": null,
+          "aligns_with_structural_ridge": true,
+          "note": "Tachometer-less ridge amplitude peak at t=4.74s, 35.39 Hz (+24.1 dB)."
+        }
+      ],
+      "transient_ods_slice": {
+        "time_s": 4.736,
+        "freq_hz": 35.39066274410281,
+        "cross_phase_suppressed": false,
+        "valid_sensor_count": 5,
+        "amplitudes": [
+          0.7793282430436407,
+          0.7968258892611053,
+          0.7189264051403292,
+          0.6535049083422263,
+          0.5420615734379737
+        ],
+        "phases_deg": [
+          -0.9984522181420721,
+          0.0,
+          -0.1555085779292432,
+          0.3384620648421449,
+          0.00876842521921602
+        ],
+        "coherences": [
+          0.9993701030096857,
+          1.0,
+          0.9998077688374418,
+          0.9991920718721575,
+          0.9998913013196801
+        ]
+      },
+      "vibefield_status": "COLLINEAR_1D_SUPPORT",
+      "vibefield_lono_rel_error": null
+    }
+  }
+}

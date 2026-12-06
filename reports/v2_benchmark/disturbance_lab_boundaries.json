@@ -1,0 +1,239 @@
+{
+  "video": "data/portable/baseline.mp4",
+  "latency": {
+    "full_600_frames_s": 5.345,
+    "full_frames_total": 600,
+    "preview_120_frames_s": 1.741,
+    "preview_frames_total": 120
+  },
+  "sweeps": {
+    "camera_shake_px": {
+      "elapsed_s": 8.882,
+      "param_name": "camera_shake_px",
+      "points": [
+        {
+          "param_value": 0.0,
+          "perturbed_validity_state": "VALID",
+          "layer2_ml_status": "OUTSIDE_ENVELOPE",
+          "valid_frame_fraction": 1.0,
+          "mean_valid_zncc": 0.9416478276252747,
+          "rms_error_px": 0.0,
+          "freq_error_hz": 0.0,
+          "reasons": []
+        },
+        {
+          "param_value": 0.25,
+          "perturbed_validity_state": "VALID",
+          "layer2_ml_status": "OUTSIDE_ENVELOPE",
+          "valid_frame_fraction": 1.0,
+          "mean_valid_zncc": 0.941836953163147,
+          "rms_error_px": 0.0034978784991836244,
+          "freq_error_hz": 0.0006690459493956524,
+          "reasons": []
+        },
+        {
+          "param_value": 0.5,
+          "perturbed_validity_state": "VALID",
+          "layer2_ml_status": "OUTSIDE_ENVELOPE",
+          "valid_frame_fraction": 1.0,
+          "mean_valid_zncc": 0.9423313736915588,
+          "rms_error_px": 0.004545055524167279,
+          "freq_error_hz": 0.0021460754412316874,
+          "reasons": []
+        },
+        {
+          "param_value": 1.0,
+          "perturbed_validity_state": "VALID",
+          "layer2_ml_status": "OUTSIDE_ENVELOPE",
+          "valid_frame_fraction": 1.0,
+          "mean_valid_zncc": 0.9425259828567505,
+          "rms_error_px": 0.004774064168596418,
+          "freq_error_hz": 0.0006241268126796484,
+          "reasons": []
+        },
+        {
+          "param_value": 2.0,
+          "perturbed_validity_state": "DEGRADED",
+          "layer2_ml_status": "OUTSIDE_ENVELOPE",
+          "valid_frame_fraction": 1.0,
+          "mean_valid_zncc": 0.94236159324646,
+          "rms_error_px": 0.004056947786209302,
+          "freq_error_hz": 0.00017854796173466525,
+          "reasons": [
+            "CONTAMINATED_ANCHOR"
+          ]
+        },
+        {
+          "param_value": 3.0,
+          "perturbed_validity_state": "DEGRADED",
+          "layer2_ml_status": "OUTSIDE_ENVELOPE",
+          "valid_frame_fraction": 1.0,
+          "mean_valid_zncc": 0.9424254894256592,
+          "rms_error_px": 0.004666110956460308,
+          "freq_error_hz": 0.0008452603227127042,
+          "reasons": [
+            "CONTAMINATED_ANCHOR"
+          ]
+        }
+      ]
+    },
+    "blur_sigma_px": {
+      "elapsed_s": 9.129,
+      "param_name": "blur_sigma_px",
+      "points": [
+        {
+          "param_value": 0.0,
+          "perturbed_validity_state": "VALID",
+          "layer2_ml_status": "OUTSIDE_ENVELOPE",
+          "valid_frame_fraction": 1.0,
+          "mean_valid_zncc": 0.9416478276252747,
+          "rms_error_px": 0.0,
+          "freq_error_hz": 0.0,
+          "reasons": []
+        },
+        {
+          "param_value": 0.5,
+          "perturbed_validity_state": "VALID",
+          "layer2_ml_status": "OUTSIDE_ENVELOPE",
+          "valid_frame_fraction": 1.0,
+          "mean_valid_zncc": 0.9546533226966858,
+          "rms_error_px": 0.010585578326597962,
+          "freq_error_hz": 0.0005594044485128791,
+          "reasons": []
+        },
+        {
+          "param_value": 1.0,
+          "perturbed_validity_state": "VALID",
+          "layer2_ml_status": "OUTSIDE_ENVELOPE",
+          "valid_frame_fraction": 1.0,
+          "mean_valid_zncc": 0.9677983522415161,
+          "rms_error_px": 0.03838603916561287,
+          "freq_error_hz": 0.007391473234857671,
+          "reasons": []
+        },
+        {
+          "param_value": 2.0,
+          "perturbed_validity_state": "REJECTED",
+          "layer2_ml_status": "MEASUREMENT_REJECTED",
+          "valid_frame_fraction": 0.0,
+          "mean_valid_zncc": 0.0,
+          "rms_error_px": null,
+          "freq_error_hz": null,
+          "reasons": [
+            "INSUFFICIENT_ANCHORS",
+            "REJECTED_LOW_TEXTURE",
+            "NO_VALID_SENSORS"
+          ]
+        },
+        {
+          "param_value": 3.0,
+          "perturbed_validity_state": "REJECTED",
+          "layer2_ml_status": "MEASUREMENT_REJECTED",
+          "valid_frame_fraction": 0.0,
+          "mean_valid_zncc": 0.0,
+          "rms_error_px": null,
+          "freq_error_hz": null,
+          "reasons": [
+            "INSUFFICIENT_ANCHORS",
+            "REJECTED_LOW_TEXTURE",
+            "NO_VALID_SENSORS"
+          ]
+        },
+        {
+          "param_value": 4.0,
+          "perturbed_validity_state": "REJECTED",
+          "layer2_ml_status": "MEASUREMENT_REJECTED",
+          "valid_frame_fraction": 0.0,
+          "mean_valid_zncc": 0.0,
+          "rms_error_px": null,
+          "freq_error_hz": null,
+          "reasons": [
+            "INSUFFICIENT_ANCHORS",
+            "REJECTED_LOW_TEXTURE",
+            "NO_VALID_SENSORS"
+          ]
+        }
+      ]
+    },
+    "camera_shake_px_unknown_depth": {
+      "elapsed_s": 10.59,
+      "param_name": "camera_shake_px",
+      "points": [
+        {
+          "param_value": 0.0,
+          "perturbed_validity_state": "DEGRADED",
+          "layer2_ml_status": "OUTSIDE_ENVELOPE",
+          "valid_frame_fraction": 1.0,
+          "mean_valid_zncc": 0.9416478276252747,
+          "rms_error_px": 0.0,
+          "freq_error_hz": 0.0,
+          "reasons": [
+            "DEGRADED_PARALLAX_UNVERIFIED"
+          ]
+        },
+        {
+          "param_value": 0.25,
+          "perturbed_validity_state": "DEGRADED",
+          "layer2_ml_status": "OUTSIDE_ENVELOPE",
+          "valid_frame_fraction": 1.0,
+          "mean_valid_zncc": 0.941836953163147,
+          "rms_error_px": 0.0034978784991836244,
+          "freq_error_hz": 0.0006690459493956524,
+          "reasons": [
+            "DEGRADED_PARALLAX_UNVERIFIED"
+          ]
+        },
+        {
+          "param_value": 0.5,
+          "perturbed_validity_state": "REJECTED",
+          "layer2_ml_status": "MEASUREMENT_REJECTED",
+          "valid_frame_fraction": 1.0,
+          "mean_valid_zncc": 0.9423313736915588,
+          "rms_error_px": 0.004545055524167279,
+          "freq_error_hz": 0.0021460754412316874,
+          "reasons": [
+            "PARALLAX_EXCEEDS_SNR"
+          ]
+        },
+        {
+          "param_value": 1.0,
+          "perturbed_validity_state": "REJECTED",
+          "layer2_ml_status": "MEASUREMENT_REJECTED",
+          "valid_frame_fraction": 1.0,
+          "mean_valid_zncc": 0.9425259828567505,
+          "rms_error_px": 0.004774064168596418,
+          "freq_error_hz": 0.0006241268126796484,
+          "reasons": [
+            "PARALLAX_EXCEEDS_SNR"
+          ]
+        },
+        {
+          "param_value": 2.0,
+          "perturbed_validity_state": "REJECTED",
+          "layer2_ml_status": "MEASUREMENT_REJECTED",
+          "valid_frame_fraction": 1.0,
+          "mean_valid_zncc": 0.94236159324646,
+          "rms_error_px": 0.004056947786209302,
+          "freq_error_hz": 0.00017854796173466525,
+          "reasons": [
+            "PARALLAX_EXCEEDS_SNR",
+            "CONTAMINATED_ANCHOR"
+          ]
+        },
+        {
+          "param_value": 3.0,
+          "perturbed_validity_state": "REJECTED",
+          "layer2_ml_status": "MEASUREMENT_REJECTED",
+          "valid_frame_fraction": 1.0,
+          "mean_valid_zncc": 0.9424254894256592,
+          "rms_error_px": 0.004666110956460308,
+          "freq_error_hz": 0.0008452603227127042,
+          "reasons": [
+            "PARALLAX_EXCEEDS_SNR",
+            "CONTAMINATED_ANCHOR"
+          ]
+        }
+      ]
+    }
+  }
+}

@@ -1,6 +1,14 @@
 """Metrology validity gates, frequency envelopes, and uncertainty contracts."""
 
 from .coverage import CoverageReport, compute_coverage_report
+from .disturbance_lab import (
+    DisturbanceConfig,
+    DisturbanceExperimentResult,
+    OperatingBoundaryCurve,
+    OperatingBoundaryPoint,
+    run_disturbance_experiment,
+    run_disturbance_sweep,
+)
 from .uncertainty import (
     STANDARD_GRAVITY_MM_S2,
     DerivedKinematicsResult,
@@ -58,12 +66,16 @@ __all__ = [
     "CROSS_PHASE",
     "CoverageReport",
     "DerivedKinematicsResult",
+    "DisturbanceConfig",
+    "DisturbanceExperimentResult",
     "ExposureCorrectionResult",
     "FrequencyEnvelope",
     "ML_DIAGNOSTICS",
     "MeasurementValidity",
     "ODS",
     "OMA_FDD",
+    "OperatingBoundaryCurve",
+    "OperatingBoundaryPoint",
     "PERMITTED_ANALYSES",
     "PHYSICAL_DISPLACEMENT",
     "PHYSICAL_VELOCITY",
@@ -105,4 +117,6 @@ __all__ = [
     "propagate_acceleration_uncertainty",
     "propagate_amplitude_ratio_uncertainty",
     "propagate_velocity_uncertainty",
+    "run_disturbance_experiment",
+    "run_disturbance_sweep",
 ]

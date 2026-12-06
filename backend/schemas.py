@@ -488,3 +488,106 @@ class MeshSessionStopRequest(BaseModel):
 
 class MeshSessionOdsFreqRequest(BaseModel):
     freq_hz: float | None = Field(default=None, gt=0)
+
+
+class AutoMeshProposeRequest(BaseModel):
+    preset_id: str | None = None
+    upload_id: str | None = None
+    video_path: str | None = None
+    image_base64: str | None = None
+    frame_start: int = Field(default=0, ge=0)
+    preview_frames: int = Field(default=30, ge=1, le=90)
+    max_targets: int = Field(default=12, ge=1, le=32)
+    max_anchors: int = Field(default=4, ge=0, le=12)
+    min_spacing_px: int | None = Field(default=None, ge=8)
+    candidate_subset_sizes: tuple[int, ...] = (21, 31, 45)
+    sigma_intensity: float = Field(default=1.5, gt=0)
+    crlb_target_px: float = Field(default=0.012, gt=0)
+    asset_id: str = "automesh_asset"
+    motion_threshold_px: float = Field(default=0.02, ge=0)
+
+
+class VibeFieldRequest(BaseModel):
+    freq_hz: float | None = Field(default=None, gt=0)
+    grid_width: int = Field(default=96, ge=8, le=256)
+    grid_height: int = Field(default=64, ge=8, le=256)
+    baseline_run_id: str | None = None
+    reference_sensor_id: str | None = None
+    min_coherence: float = Field(default=0.70, ge=0.0, le=1.0)
+    interpolation_method: Literal["linear", "cubic"] = "linear"
+
+
+class TransientAnalyzeRequest(BaseModel):
+    preset_id: str | None = None
+    upload_id: str | None = None
+    video_path: str | None = None
+    sensors: list[VirtualSensorSpecSchema] = Field(..., min_length=1)
+    calibration_id: str | None = None
+    calibration: CameraCalibrationSchema | None = None
+    fps_override: float | None = Field(default=None, gt=0)
+    shutter_mode: Literal["GLOBAL", "ROLLING", "UNKNOWN"] = "UNKNOWN"
+    exposure_us: float | None = Field(default=None, gt=0)
+    row_readout_us: float | None = Field(default=None, gt=0)
+    nperseg: int = Field(default=256, ge=16)
+    overlap_frac: float = Field(default=0.75, ge=0.0, lt=1.0)
+    f_max_hz: float | None = Field(default=None, gt=0)
+    rpm_trace_t_s: list[float] | None = None
+    rpm_trace_rpm: list[float] | None = None
+    orders: list[float] = Field(default_factory=lambda: [1.0, 2.0, 3.0, 4.0])
+    include_complex_stft: bool = False
+
+
+class TransientOdsSliceRequest(BaseModel):
+    transient_id: str | None = None
+    run_id: str | None = None
+    preset_id: str | None = None
+    upload_id: str | None = None
+    video_path: str | None = None
+    sensors: list[VirtualSensorSpecSchema] | None = None
+    fps_override: float | None = Field(default=None, gt=0)
+    time_s: float = Field(..., ge=0.0)
+    freq_hz: float = Field(..., gt=0.0)
+    neighbor_time_bins: int = Field(default=4, ge=0, le=16)
+    reference_sensor_id: str | None = None
+    min_coherence: float = Field(default=0.65, ge=0.0, le=1.0)
+    order_multiple: float | None = Field(default=None, gt=0)
+    grid_width: int = Field(default=96, ge=8, le=256)
+    grid_height: int = Field(default=64, ge=8, le=256)
+    interpolation_method: Literal["linear", "cubic"] = "linear"
+    nperseg: int = Field(default=128, ge=16)
+    overlap_frac: float = Field(default=0.75, ge=0.0, lt=1.0)
+
+
+class DisturbanceConfigSchema(BaseModel):
+    camera_shake_px: float = Field(default=0.0, ge=0.0)
+    camera_roll_deg: float = Field(default=0.0, ge=0.0)
+    blur_sigma_px: float = Field(default=0.0, ge=0.0)
+    lighting_flicker_amp: float = Field(default=0.0, ge=0.0)
+    frame_drop_rate: float = Field(default=0.0, ge=0.0, le=0.90)
+    rolling_shutter_row_us: float | None = Field(default=None, gt=0.0)
+    seed: int = 42
+
+
+class DisturbanceLabRunRequest(BaseModel):
+    preset_id: str | None = None
+    upload_id: str | None = None
+    video_path: str | None = None
+    sensors: list[VirtualSensorSpecSchema] = Field(..., min_length=1)
+    calibration_id: str | None = None
+    calibration: CameraCalibrationSchema | None = None
+    fps_override: float | None = Field(default=None, gt=0)
+    nperseg: int = Field(default=128, ge=16)
+    nominal_rpm: float | None = Field(default=None, gt=0)
+    exposure_us: float | None = Field(default=500.0, gt=0)
+    max_frames: int | None = Field(default=120, ge=32)
+    config: DisturbanceConfigSchema = Field(default_factory=DisturbanceConfigSchema)
+    sweep_param: Literal[
+        "camera_shake_px",
+        "camera_roll_deg",
+        "blur_sigma_px",
+        "lighting_flicker_amp",
+        "frame_drop_rate",
+        "rolling_shutter_row_us",
+    ] | None = None
+    sweep_values: list[float] | None = None
+
