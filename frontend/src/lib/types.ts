@@ -798,3 +798,289 @@ export interface MeshSessionStopResponseV2 {
   state: string;
   report: MeshSnapshotResponseV2;
 }
+
+// ============================================================================
+// PhaseSight V3 Spatial Metrology, AutoMesh, VibeField, Campbell & Disturbance
+// ============================================================================
+
+export interface ProposedSensorCandidateV3 {
+  spec: VirtualSensorSpecV2;
+  texture_score: TexturePreviewItemV2;
+  chosen_subset_size: number;
+  blur_laplacian_var: number;
+  estimated_crlb_px: number;
+  preview_rms_px: number | null;
+  requires_user_confirmation: boolean;
+  selection_rationale: string;
+}
+
+export interface AutoMeshProposalV3 {
+  frame_width: number;
+  frame_height: number;
+  targets: ProposedSensorCandidateV3[];
+  anchors: ProposedSensorCandidateV3[];
+  sensors: VirtualSensorSpecV2[];
+  rejected_count: number;
+  evaluated_grid_count: number;
+  preview_frames_used: number;
+  summary_notes: string[];
+}
+
+export interface AutoMeshProposeRequestV3 {
+  preset_id?: string | null;
+  upload_id?: string | null;
+  video_path?: string | null;
+  image_base64?: string | null;
+  frame_start?: number;
+  preview_frames?: number;
+  max_targets?: number;
+  max_anchors?: number;
+  min_spacing_px?: number | null;
+  candidate_subset_sizes?: number[];
+  sigma_intensity?: number;
+  crlb_target_px?: number;
+  asset_id?: string;
+  motion_threshold_px?: number;
+}
+
+export type VibeFieldStatusV3 =
+  | "OK"
+  | "INSUFFICIENT_VALID_SENSORS"
+  | "COLLINEAR_1D_SUPPORT"
+  | "BLOCKED_BY_METROLOGY_GATE";
+
+export interface ShaftSpineNodeV3 {
+  sensor_id: string;
+  x: number;
+  y: number;
+  real: number;
+  imag: number;
+  amp: number;
+  phase_deg: number;
+}
+
+export interface VibeFieldResultV3 {
+  run_id?: string;
+  status: VibeFieldStatusV3;
+  frequency_hz: number;
+  grid_width: number;
+  grid_height: number;
+  frame_width: number;
+  frame_height: number;
+  valid_sensor_ids: string[];
+  sensor_positions_px: Record<string, [number, number]>;
+  hull_vertices_px: [number, number][];
+  amplitude_grid: (number | null)[][];
+  real_grid: (number | null)[][];
+  imag_grid: (number | null)[][];
+  lono_rel_error: number | null;
+  lono_method: string | null;
+  lono_evaluated_count: number;
+  baseline_diff_mag_grid: (number | null)[][] | null;
+  baseline_amp_delta_grid: (number | null)[][] | null;
+  shaft_spine_nodes?: ShaftSpineNodeV3[];
+  disclosure_note: string;
+  reasons: string[];
+}
+
+export interface VibeFieldRequestV3 {
+  freq_hz?: number | null;
+  grid_width?: number;
+  grid_height?: number;
+  baseline_run_id?: string | null;
+  reference_sensor_id?: string | null;
+  min_coherence?: number;
+  interpolation_method?: "linear" | "cubic";
+}
+
+export interface MultipointStftResultV3 {
+  freqs_hz: number[];
+  times_s: number[];
+  sensor_ids: string[];
+  magnitude_spectrogram: number[][];
+  ridge_freqs_hz: number[];
+  ridge_amplitudes: number[];
+  fs_hz: number;
+  df_hz: number;
+  dt_s: number;
+  channel_valid: boolean[];
+  overlap_frac: number;
+  nperseg: number;
+  stft_real?: number[][][];
+  stft_imag?: number[][][];
+}
+
+export interface OrderCurveV3 {
+  order_multiple: number;
+  times_s: number[];
+  rpms: number[];
+  order_freqs_hz: number[];
+  amplitudes: number[];
+}
+
+export interface ResonanceCrossingV3 {
+  time_s: number;
+  frequency_hz: number;
+  amplitude: number;
+  prominence_db: number;
+  rpm: number | null;
+  order_multiple: number | null;
+  aligns_with_structural_ridge: boolean;
+  note: string;
+}
+
+export interface CampbellResultV3 {
+  mode: "TACHOMETER_ASSISTED" | "TACHOMETER_LESS_RIDGE_ESTIMATE";
+  order_tracking_method: "STFT_RPM_SLICED_ORDER_TRACKING" | "RIDGE_TRACKING_ESTIMATE";
+  mode_disclosure: string;
+  times_s: number[];
+  freqs_hz: number[];
+  rpms_at_times: number[] | null;
+  ridge_freqs_hz: number[];
+  ridge_amplitudes: number[];
+  structural_ridge_freqs_hz: number[];
+  order_curves: OrderCurveV3[];
+  candidate_crossings: ResonanceCrossingV3[];
+}
+
+export interface TransientAnalyzeRequestV3 {
+  preset_id?: string | null;
+  upload_id?: string | null;
+  video_path?: string | null;
+  sensors: VirtualSensorSpecV2[];
+  calibration_id?: string | null;
+  calibration?: CameraCalibrationV2 | null;
+  fps_override?: number | null;
+  shutter_mode?: ShutterModeV2;
+  exposure_us?: number | null;
+  row_readout_us?: number | null;
+  nperseg?: number;
+  overlap_frac?: number;
+  f_max_hz?: number | null;
+  rpm_trace_t_s?: number[] | null;
+  rpm_trace_rpm?: number[] | null;
+  orders?: number[];
+  include_complex_stft?: boolean;
+}
+
+export interface TransientAnalyzeResponseV3 {
+  transient_id: string;
+  frames_analysed: number;
+  fps_used: number;
+  analysis_axis: "x" | "y";
+  frame_width: number;
+  frame_height: number;
+  sensor_positions_px: Record<string, [number, number]>;
+  measurement_validity: MeasurementValidityV2;
+  ego_motion: Record<string, unknown>;
+  stft: MultipointStftResultV3;
+  campbell: CampbellResultV3;
+}
+
+export interface TransientOdsSliceRequestV3 {
+  transient_id?: string | null;
+  run_id?: string | null;
+  preset_id?: string | null;
+  upload_id?: string | null;
+  video_path?: string | null;
+  sensors?: VirtualSensorSpecV2[] | null;
+  fps_override?: number | null;
+  time_s: number;
+  freq_hz: number;
+  neighbor_time_bins?: number;
+  reference_sensor_id?: string | null;
+  min_coherence?: number;
+  order_multiple?: number | null;
+  grid_width?: number;
+  grid_height?: number;
+  interpolation_method?: "linear" | "cubic";
+  nperseg?: number;
+  overlap_frac?: number;
+}
+
+export interface TransientOdsSliceResponseV3 {
+  time_s: number;
+  freq_hz: number;
+  ods: OdsResultV2;
+  vibefield: VibeFieldResultV3;
+}
+
+export interface DisturbanceConfigV3 {
+  camera_shake_px: number;
+  camera_roll_deg: number;
+  blur_sigma_px: number;
+  lighting_flicker_amp: number;
+  frame_drop_rate: number;
+  rolling_shutter_row_us: number | null;
+  seed?: number;
+}
+
+export type DisturbanceSweepParamV3 =
+  | "camera_shake_px"
+  | "camera_roll_deg"
+  | "blur_sigma_px"
+  | "lighting_flicker_amp"
+  | "frame_drop_rate"
+  | "rolling_shutter_row_us";
+
+export interface DisturbanceLabRunRequestV3 {
+  preset_id?: string | null;
+  upload_id?: string | null;
+  video_path?: string | null;
+  sensors: VirtualSensorSpecV2[];
+  calibration_id?: string | null;
+  calibration?: CameraCalibrationV2 | null;
+  fps_override?: number | null;
+  nperseg?: number;
+  nominal_rpm?: number | null;
+  exposure_us?: number | null;
+  max_frames?: number | null;
+  config: DisturbanceConfigV3;
+  sweep_param?: DisturbanceSweepParamV3 | null;
+  sweep_values?: number[] | null;
+}
+
+export interface DisturbanceExperimentResultV3 {
+  config: DisturbanceConfigV3;
+  baseline_validity_state: ValidityStateV2;
+  perturbed_validity_state: ValidityStateV2;
+  baseline_reasons: string[];
+  perturbed_reasons: string[];
+  baseline_permitted_analyses: string[];
+  perturbed_permitted_analyses: string[];
+  baseline_valid_frame_fraction: number;
+  perturbed_valid_frame_fraction: number;
+  perturbed_mean_zncc: number | null;
+  baseline_dominant_freq_hz: number | null;
+  perturbed_dominant_freq_hz: number | null;
+  freq_error_hz: number | null;
+  rms_error_px: number | null;
+  layer2_ml_status: string;
+  baseline_layer2_ml_status: string;
+  frames_kept: number;
+  frames_total: number;
+  preview_corrupted_jpeg_b64: string;
+}
+
+export interface OperatingBoundaryPointV3 {
+  param_value: number;
+  perturbed_validity_state: ValidityStateV2;
+  layer2_ml_status: string;
+  valid_frame_fraction: number;
+  mean_valid_zncc: number | null;
+  rms_error_px: number | null;
+  freq_error_hz: number | null;
+  reasons: string[];
+}
+
+export interface OperatingBoundaryCurveV3 {
+  param_name: DisturbanceSweepParamV3;
+  points: OperatingBoundaryPointV3[];
+}
+
+export interface DisturbanceLabResponseV3 {
+  mode: "single" | "sweep";
+  result?: DisturbanceExperimentResultV3;
+  sweep?: OperatingBoundaryCurveV3;
+}
+

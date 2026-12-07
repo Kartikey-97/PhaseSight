@@ -61,6 +61,7 @@ export const api = {
   getAssets: () => request<Asset[]>("/api/v1/assets"),
   getAsset: (assetId: string) => request<Asset>(`/api/v1/assets/${assetId}`),
   createAsset: (data: {
+    asset_id?: string | null;
     name: string;
     nominal_rpm?: number | null;
     expected_fps?: number | null;
@@ -518,6 +519,45 @@ export const api = {
         body: JSON.stringify({ persist_run: persistRun }),
       },
     ),
+
+  // V3 Spatial Metrology, AutoMesh, VibeField, Transient Campbell & Disturbance Lab
+  proposeAutoMesh: (payload: import("./types").AutoMeshProposeRequestV3) =>
+    request<import("./types").AutoMeshProposalV3>("/api/automesh/propose", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    }),
+
+  computeRunVibeField: (runId: string, payload: import("./types").VibeFieldRequestV3 = {}) =>
+    request<import("./types").VibeFieldResultV3>(
+      `/api/runs/mesh/${encodeURIComponent(runId)}/vibefield`,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      },
+    ),
+
+  analyzeTransient: (payload: import("./types").TransientAnalyzeRequestV3) =>
+    request<import("./types").TransientAnalyzeResponseV3>("/api/transient/analyze", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    }),
+
+  extractTransientOdsSlice: (payload: import("./types").TransientOdsSliceRequestV3) =>
+    request<import("./types").TransientOdsSliceResponseV3>("/api/transient/ods-slice", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    }),
+
+  runDisturbanceLab: (payload: import("./types").DisturbanceLabRunRequestV3) =>
+    request<import("./types").DisturbanceLabResponseV3>("/api/disturbance-lab/run", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    }),
 };
 
 export {
@@ -528,3 +568,4 @@ export {
   previewMeshTextureWithFile,
   computeWelchSpectralMetrics,
 } from "./meshBundle";
+export type { ParsedMeshDisplacements } from "./meshBundle";

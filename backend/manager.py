@@ -348,7 +348,7 @@ class MonitoringManager:
                         status_code=404,
                         detail=f"Spatial baseline '{request.spatial_baseline_id}' not found",
                     )
-                spatial_baseline = stored_sb.baseline
+                spatial_baseline = stored_sb.spatial_baseline
 
             nominal_rpm = request.nominal_rpm
             if nominal_rpm is None and request.asset_id:

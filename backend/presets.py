@@ -74,6 +74,17 @@ CURATED_PRESETS: dict[str, dict[str, Any]] = {
         "default_anchor_roi": {"x": 600, "y": 560, "width": 64, "height": 64},
         "description": "High-speed rotor test at 3000 RPM (fundamental 50.00 Hz). Note: AVI container advertises 100 FPS vs 500 FPS physical capture.",
     },
+    "rotor_4s_unb1": {
+        "preset_id": "rotor_4s_unb1",
+        "label": "Mendeley Rotor Transient Run-Up — 4s Sweep (500 FPS)",
+        "category": "rotor_benchmark",
+        "rel_path": "data/rotor_dataset/Raw videos/4s-Unb1.avi",
+        "recommended_fps_override": 500.0,
+        "recommended_playback_rate": 0.10,
+        "default_target_roi": {"x": 850, "y": 460, "width": 64, "height": 64},
+        "default_anchor_roi": {"x": 600, "y": 560, "width": 64, "height": 64},
+        "description": "4-second 500 FPS transient speed run-up sweep across structural resonance (~3719 frames).",
+    },
 }
 
 

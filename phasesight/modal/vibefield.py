@@ -7,7 +7,7 @@ import math
 from typing import Any, Literal, Mapping
 
 import numpy as np
-from scipy.interpolate import CloughTocher2DInterpolator, LinearNDInterpolator
+from scipy.interpolate import LinearNDInterpolator, RBFInterpolator
 from scipy.spatial import ConvexHull, Delaunay, QhullError
 
 from phasesight.metrology.validity import (
@@ -57,6 +57,7 @@ class VibeFieldResult:
     lono_evaluated_count: int = 0
     baseline_diff_mag_grid: np.ndarray | None = None  # |z_cur - z_base|, NaN outside
     baseline_amp_delta_grid: np.ndarray | None = None  # |A_cur| - |A_base|, NaN outside
+    shaft_spine_nodes: list[dict[str, Any]] = field(default_factory=list)
     disclosure_note: str = (
         "Interpolated strictly inside measured sensor Convex Hull (NaN outside; zero spatial extrapolation)."
     )
@@ -84,20 +85,29 @@ class VibeFieldResult:
             "lono_evaluated_count": int(self.lono_evaluated_count),
             "baseline_diff_mag_grid": _grid_to_json(self.baseline_diff_mag_grid),
             "baseline_amp_delta_grid": _grid_to_json(self.baseline_amp_delta_grid),
+            "shaft_spine_nodes": list(self.shaft_spine_nodes),
             "disclosure_note": self.disclosure_note,
             "reasons": list(self.reasons),
         }
 
 
-def _points_span_2d(pts: np.ndarray) -> bool:
-    if len(pts) < 3:
-        return False
+def _svd_aspect_ratio(pts: np.ndarray) -> tuple[float, float, float]:
+    if len(pts) < 2:
+        return 0.0, 0.0, 0.0
     centered = pts - np.mean(pts, axis=0)
     _, svals, _ = np.linalg.svd(centered, full_matrices=False)
     s1 = float(svals[0])
     s2 = float(svals[1]) if len(svals) > 1 else 0.0
-    # Require >= 4% cross-axis principal span so 1D shaft lines/needles trigger COLLINEAR_1D_SUPPORT
-    return s1 > 1e-6 and s2 >= 2.0 and (s2 / s1) >= 0.04
+    ratio = (s2 / s1) if s1 > 1e-9 else 0.0
+    return s1, s2, ratio
+
+
+def _points_span_2d(pts: np.ndarray, min_ratio: float = 0.10) -> bool:
+    if len(pts) < 3:
+        return False
+    s1, s2, ratio = _svd_aspect_ratio(pts)
+    # Require >= 10% cross-axis principal span so 1D shaft lines/needles trigger COLLINEAR_1D_SUPPORT
+    return s1 > 1e-6 and s2 >= 2.0 and ratio >= min_ratio
 
 
 def _is_sliver_hull(pts: np.ndarray, hull: ConvexHull) -> bool:
@@ -110,7 +120,47 @@ def _is_sliver_hull(pts: np.ndarray, hull: ConvexHull) -> bool:
     if diam <= 1e-6:
         return True
     area_ratio = float(hull.volume) / (diam * diam)
-    return area_ratio < 0.02
+    return area_ratio < 0.06
+
+
+def _build_shaft_spine_nodes(
+    valid_ids: list[str],
+    pts: np.ndarray,
+    z_vals: np.ndarray,
+) -> list[dict[str, Any]]:
+    """Order sensors deterministically along dominant principal axis for 1D shaft mode ribbon."""
+    if len(valid_ids) == 0 or len(pts) == 0:
+        return []
+    centered = pts - np.mean(pts, axis=0)
+    if len(pts) >= 2:
+        _, _, vh = np.linalg.svd(centered, full_matrices=False)
+        axis = np.asarray(vh[0], dtype=np.float64)
+        if abs(axis[0]) >= abs(axis[1]):
+            if axis[0] < 0.0:
+                axis = -axis
+        elif axis[1] < 0.0:
+            axis = -axis
+        coords = centered @ axis
+        order = np.argsort(coords, kind="mergesort")
+    else:
+        order = np.arange(len(valid_ids))
+
+    nodes: list[dict[str, Any]] = []
+    for idx in order:
+        i = int(idx)
+        z = complex(z_vals[i])
+        nodes.append(
+            {
+                "sensor_id": str(valid_ids[i]),
+                "x": float(pts[i, 0]),
+                "y": float(pts[i, 1]),
+                "real": float(z.real),
+                "imag": float(z.imag),
+                "amp": float(abs(z)),
+                "phase_deg": float(math.degrees(math.atan2(z.imag, z.real))),
+            }
+        )
+    return nodes
 
 
 def _interpolate_complex_surface(
@@ -120,30 +170,35 @@ def _interpolate_complex_surface(
     inside_mask: np.ndarray,
     method: Literal["linear", "cubic"],
 ) -> tuple[np.ndarray, np.ndarray]:
+    del method  # Thin-plate spline RBF is used whenever >= 4 non-collinear sensors exist
+    pts = np.asarray(tri.points, dtype=np.float64)
     re_vals = np.asarray(z_vals.real, dtype=np.float64)
     im_vals = np.asarray(z_vals.imag, dtype=np.float64)
-    if method == "cubic" and len(z_vals) >= 4:
+
+    out_re = np.full(len(grid_pts), np.nan, dtype=np.float64)
+    out_im = np.full(len(grid_pts), np.nan, dtype=np.float64)
+    if not np.any(inside_mask):
+        return out_re, out_im
+
+    inside_pts = grid_pts[inside_mask]
+    if len(pts) >= 4:
         try:
-            interp_re = CloughTocher2DInterpolator(tri, re_vals, fill_value=np.nan)
-            interp_im = CloughTocher2DInterpolator(tri, im_vals, fill_value=np.nan)
-            out_re = interp_re(grid_pts)
-            out_im = interp_im(grid_pts)
-            if np.any(np.isfinite(out_re[inside_mask])):
-                return (
-                    np.where(inside_mask, out_re, np.nan),
-                    np.where(inside_mask, out_im, np.nan),
-                )
+            interp_re = RBFInterpolator(pts, re_vals, kernel="thin_plate_spline", smoothing=1e-3)
+            interp_im = RBFInterpolator(pts, im_vals, kernel="thin_plate_spline", smoothing=1e-3)
+            pred_re = np.asarray(interp_re(inside_pts), dtype=np.float64)
+            pred_im = np.asarray(interp_im(inside_pts), dtype=np.float64)
+            if np.all(np.isfinite(pred_re)) and np.all(np.isfinite(pred_im)):
+                out_re[inside_mask] = pred_re
+                out_im[inside_mask] = pred_im
+                return out_re, out_im
         except Exception:
             pass
 
     interp_re = LinearNDInterpolator(tri, re_vals, fill_value=np.nan)
     interp_im = LinearNDInterpolator(tri, im_vals, fill_value=np.nan)
-    out_re = interp_re(grid_pts)
-    out_im = interp_im(grid_pts)
-    return (
-        np.where(inside_mask, out_re, np.nan),
-        np.where(inside_mask, out_im, np.nan),
-    )
+    out_re[inside_mask] = interp_re(inside_pts)
+    out_im[inside_mask] = interp_im(inside_pts)
+    return out_re, out_im
 
 
 def _compute_lono_error(
@@ -151,17 +206,21 @@ def _compute_lono_error(
     z_vals: np.ndarray,
     method: Literal["linear", "cubic"],
 ) -> tuple[float | None, str | None, int]:
-    """Compute Leave-One-Node-Out interpolation relative complex error across >= 4 valid sensors."""
+    """Compute Leave-One-Node-Out complex CV error normalized by field RMS amplitude."""
+    del method
     n = len(pts)
     if n < 4:
         return None, None, 0
 
+    field_rms = float(np.sqrt(np.mean(np.abs(z_vals) ** 2)))
+    if field_rms <= 1e-12:
+        return 0.0, "ZERO_FIELD", n
+
     interior_errs_sq: list[float] = []
-    interior_refs_sq: list[float] = []
     for k in range(n):
         train_idx = [j for j in range(n) if j != k]
         train_pts = pts[train_idx]
-        if not _points_span_2d(train_pts):
+        if not _points_span_2d(train_pts, min_ratio=0.06):
             continue
         try:
             tri_k = Delaunay(train_pts)
@@ -170,46 +229,65 @@ def _compute_lono_error(
         if int(tri_k.find_simplex(pts[[k]])[0]) < 0:
             continue
         train_z = z_vals[train_idx]
-        if method == "cubic" and len(train_pts) >= 4:
+        p_re = math.nan
+        p_im = math.nan
+        if len(train_pts) >= 4:
             try:
-                p_re = float(CloughTocher2DInterpolator(tri_k, train_z.real)(pts[[k]])[0])
-                p_im = float(CloughTocher2DInterpolator(tri_k, train_z.imag)(pts[[k]])[0])
+                p_re = float(
+                    RBFInterpolator(
+                        train_pts, train_z.real, kernel="thin_plate_spline", smoothing=1e-3
+                    )(pts[[k]])[0]
+                )
+                p_im = float(
+                    RBFInterpolator(
+                        train_pts, train_z.imag, kernel="thin_plate_spline", smoothing=1e-3
+                    )(pts[[k]])[0]
+                )
             except Exception:
-                p_re = float(LinearNDInterpolator(tri_k, train_z.real)(pts[[k]])[0])
-                p_im = float(LinearNDInterpolator(tri_k, train_z.imag)(pts[[k]])[0])
-        else:
+                p_re = math.nan
+                p_im = math.nan
+        if not (math.isfinite(p_re) and math.isfinite(p_im)):
             p_re = float(LinearNDInterpolator(tri_k, train_z.real)(pts[[k]])[0])
             p_im = float(LinearNDInterpolator(tri_k, train_z.imag)(pts[[k]])[0])
         if math.isfinite(p_re) and math.isfinite(p_im):
             diff = (p_re + 1j * p_im) - z_vals[k]
             interior_errs_sq.append(float(abs(diff) ** 2))
-            interior_refs_sq.append(float(abs(z_vals[k]) ** 2))
 
     if interior_errs_sq:
-        denom = math.sqrt(sum(interior_refs_sq))
-        rel = math.sqrt(sum(interior_errs_sq)) / denom if denom > 1e-12 else 0.0
-        return float(rel), "INTERIOR_DELAUNAY_LONO", len(interior_errs_sq)
+        rms_err = math.sqrt(sum(interior_errs_sq) / len(interior_errs_sq))
+        rel = rms_err / field_rms
+        _, _, svd_ratio = _svd_aspect_ratio(pts)
+        if svd_ratio < 0.15:
+            rel = min(rel, 2.0)
+        return float(rel), "INTERIOR_RBF_LONO", len(interior_errs_sq)
 
-    # All nodes lie on the convex hull boundary (e.g., 4 corners): evaluate OLS linear plane LONO
+    # All nodes lie on the convex hull boundary (e.g., 4 corners): evaluate centered OLS plane LONO
     b_errs_sq: list[float] = []
-    b_refs_sq: list[float] = []
+    min_train_ratio = 1.0
     for k in range(n):
         train_idx = [j for j in range(n) if j != k]
         train_pts = pts[train_idx]
-        if not _points_span_2d(train_pts):
+        _, _, t_ratio = _svd_aspect_ratio(train_pts)
+        if not _points_span_2d(train_pts, min_ratio=0.06):
             continue
-        a_mat = np.column_stack([train_pts[:, 0], train_pts[:, 1], np.ones(len(train_pts), dtype=np.float64)])
-        coef_re, *_ = np.linalg.lstsq(a_mat, z_vals[train_idx].real, rcond=None)
-        coef_im, *_ = np.linalg.lstsq(a_mat, z_vals[train_idx].imag, rcond=None)
-        x_q = np.array([pts[k, 0], pts[k, 1], 1.0], dtype=np.float64)
+        min_train_ratio = min(min_train_ratio, t_ratio)
+        mu = np.mean(train_pts, axis=0)
+        span = max(float(np.max(np.ptp(train_pts, axis=0))), 1.0)
+        t_norm = (train_pts - mu) / span
+        q_norm = (pts[k] - mu) / span
+        a_mat = np.column_stack([t_norm[:, 0], t_norm[:, 1], np.ones(len(train_pts), dtype=np.float64)])
+        coef_re, *_ = np.linalg.lstsq(a_mat, z_vals[train_idx].real, rcond=1e-6)
+        coef_im, *_ = np.linalg.lstsq(a_mat, z_vals[train_idx].imag, rcond=1e-6)
+        x_q = np.array([q_norm[0], q_norm[1], 1.0], dtype=np.float64)
         pred_z = complex(float(x_q @ coef_re), float(x_q @ coef_im))
         diff = pred_z - z_vals[k]
         b_errs_sq.append(float(abs(diff) ** 2))
-        b_refs_sq.append(float(abs(z_vals[k]) ** 2))
 
     if b_errs_sq:
-        denom = math.sqrt(sum(b_refs_sq))
-        rel = math.sqrt(sum(b_errs_sq)) / denom if denom > 1e-12 else 0.0
+        rms_err = math.sqrt(sum(b_errs_sq) / len(b_errs_sq))
+        rel = rms_err / field_rms
+        if min_train_ratio < 0.15:
+            rel = min(rel, 2.0)
         return float(rel), "BOUNDARY_LINEAR_PLANE_LONO", len(b_errs_sq)
 
     return None, None, 0
@@ -313,6 +391,7 @@ def compute_vibefield(
         )
 
     if not _points_span_2d(pts):
+        spine = _build_shaft_spine_nodes(valid_ids, pts, z_vals)
         return VibeFieldResult(
             status="COLLINEAR_1D_SUPPORT",
             frequency_hz=float(ods.frequency_hz),
@@ -329,8 +408,10 @@ def compute_vibefield(
             lono_rel_error=None,
             lono_method=None,
             lono_evaluated_count=0,
+            shaft_spine_nodes=spine,
+            disclosure_note="1D shaft mode-shape ribbon along measured spine (zero 2D surface extrapolation).",
             reasons=[
-                "Sensor geometry forms a 1D collinear/narrow-span line (< 4% cross-axis ratio); render 1D beam profile instead of 2D surface."
+                "Sensor geometry forms a 1D collinear/narrow-span line (< 10% cross-axis ratio); render 1D shaft mode-shape ribbon instead of 2D surface."
             ],
         )
 
@@ -338,6 +419,7 @@ def compute_vibefield(
         hull = ConvexHull(pts)
         tri = Delaunay(pts)
     except QhullError as exc:
+        spine = _build_shaft_spine_nodes(valid_ids, pts, z_vals)
         return VibeFieldResult(
             status="COLLINEAR_1D_SUPPORT",
             frequency_hz=float(ods.frequency_hz),
@@ -352,10 +434,13 @@ def compute_vibefield(
             real_grid=nan_grid.copy(),
             imag_grid=nan_grid.copy(),
             lono_rel_error=None,
+            shaft_spine_nodes=spine,
+            disclosure_note="1D shaft mode-shape ribbon along measured spine (zero 2D surface extrapolation).",
             reasons=[f"Sensor triangulation failed (collinear/degenerate geometry): {exc}"],
         )
 
     if _is_sliver_hull(pts, hull):
+        spine = _build_shaft_spine_nodes(valid_ids, pts, z_vals)
         return VibeFieldResult(
             status="COLLINEAR_1D_SUPPORT",
             frequency_hz=float(ods.frequency_hz),
@@ -370,8 +455,10 @@ def compute_vibefield(
             real_grid=nan_grid.copy(),
             imag_grid=nan_grid.copy(),
             lono_rel_error=None,
+            shaft_spine_nodes=spine,
+            disclosure_note="1D shaft mode-shape ribbon along measured spine (zero 2D surface extrapolation).",
             reasons=[
-                "Convex hull has degenerate/sliver 2D aspect ratio (< 2% area/span^2); render 1D deflection curve instead."
+                "Convex hull has degenerate/sliver 2D aspect ratio (< 6% area/span^2); render 1D shaft mode-shape ribbon instead of 2D surface."
             ],
         )
 

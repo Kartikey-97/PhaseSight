@@ -67,7 +67,7 @@ def test_vibefield_respects_convex_hull_masks_outside_nan_and_computes_lono() ->
     )
 
     assert vf.status == "OK"
-    assert vf.lono_method == "INTERIOR_DELAUNAY_LONO"
+    assert vf.lono_method == "INTERIOR_RBF_LONO"
     assert vf.lono_evaluated_count == 1
     assert vf.lono_rel_error is not None and vf.lono_rel_error < 1e-6
 
@@ -168,6 +168,21 @@ def test_vibefield_sliver_collinear_and_metrology_gate_blocking() -> None:
     }
     vf_sliver = compute_vibefield(_ods_from_positions(sliver_shaft_pos), sliver_shaft_pos, grid_width=32, grid_height=20)
     assert vf_sliver.status == "COLLINEAR_1D_SUPPORT"
+    assert len(vf_sliver.shaft_spine_nodes) == 4
+    assert [n["sensor_id"] for n in vf_sliver.shaft_spine_nodes] == ["S1", "S2", "S3", "S4"]
+
+    # Real Kang rotor geometry (~5.5% cross-axis ratio, ~2.8% area/span^2) must trigger COLLINEAR_1D_SUPPORT + ordered spine
+    kang_shaft_pos = {
+        "auto_T1": (963.5, 483.5),
+        "auto_T2": (73.5, 483.5),
+        "auto_T4": (653.5, 473.5),
+        "auto_T5": (253.5, 433.5),
+    }
+    vf_kang = compute_vibefield(_ods_from_positions(kang_shaft_pos), kang_shaft_pos, frame_width=1280, frame_height=800)
+    assert vf_kang.status == "COLLINEAR_1D_SUPPORT"
+    assert np.all(np.isnan(vf_kang.amplitude_grid))
+    assert [n["sensor_id"] for n in vf_kang.shaft_spine_nodes] == ["auto_T2", "auto_T5", "auto_T4", "auto_T1"]
+    assert all("amp" in n and "phase_deg" in n and "real" in n and "imag" in n for n in vf_kang.shaft_spine_nodes)
 
     # Fewer than 3 valid sensors triggers INSUFFICIENT_VALID_SENSORS
     two_pos = {"A": (100.0, 100.0), "B": (400.0, 300.0)}
@@ -210,3 +225,43 @@ def test_vibefield_sliver_collinear_and_metrology_gate_blocking() -> None:
     )
     vf_blocked_par = compute_vibefield(ods_cur, positions, validity=val_par)
     assert vf_blocked_par.status == "BLOCKED_BY_METROLOGY_GATE"
+
+
+def test_vibefield_rbf_smooth_dome_and_near_zero_node_lono_stability() -> None:
+    """RBF thin-plate spline produces smooth C1 curved surface and field-RMS LONO never explodes near a zero node."""
+    positions = {
+        "C1": (100.0, 100.0),
+        "C2": (500.0, 100.0),
+        "C3": (500.0, 400.0),
+        "C4": (100.0, 400.0),
+        "Mid_peak": (300.0, 250.0),
+        "Near_zero_node": (200.0, 200.0),
+    }
+    # Deliberately give Near_zero_node a tiny 0.005 px amplitude next to a 2.0 px peak
+    sids = ["C1", "C2", "C3", "C4", "Mid_peak", "Near_zero_node"]
+    amps = [0.2, 0.2, 0.2, 0.2, 2.0, 0.005]
+    phases = [180.0, 180.0, 180.0, 180.0, 0.0, 10.0]
+    ods = OdsResult(
+        frequency_hz=22.0,
+        order_multiple=None,
+        reference_sensor_id="Mid_peak",
+        sensor_ids=sids,
+        amplitudes=amps,
+        phases_deg=phases,
+        phase_unc_deg=[0.4] * 6,
+        coherences=[0.98] * 6,
+        valid_mask=[True] * 6,
+    )
+    vf = compute_vibefield(ods, positions, grid_width=65, grid_height=49, frame_width=640, frame_height=480)
+    assert vf.status == "OK"
+    assert vf.lono_method == "INTERIOR_RBF_LONO"
+    assert vf.lono_evaluated_count == 2
+    # Must stay well-behaved (normalized by field RMS, never ~100x blowup!)
+    assert vf.lono_rel_error is not None and 0.0 <= vf.lono_rel_error < 2.0
+    # Strict zero outside hull
+    assert np.isnan(vf.amplitude_grid[0, 0])
+    assert np.isnan(vf.real_grid[-1, -1])
+    # Finite interior & smooth peak inside center region
+    fin = np.isfinite(vf.real_grid)
+    assert np.any(fin)
+    assert float(np.nanmax(vf.amplitude_grid)) > 1.2

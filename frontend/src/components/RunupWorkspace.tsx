@@ -1,0 +1,621 @@
+"use client";
+
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import type {
+  CameraCalibrationV2,
+  Preset,
+  TransientAnalyzeResponseV3,
+  TransientOdsSliceResponseV3,
+  VirtualSensorSpecV2,
+} from "@/lib/types";
+import { api } from "@/lib/api";
+import { OSLO_LUT_256, sampleColormapLut } from "@/lib/colormaps";
+import { VibeFieldCanvas, type ViewfinderOverlayMode } from "./VibeFieldCanvas";
+import { Activity, Loader2, Play, Sparkles } from "lucide-react";
+
+const CAMPBELL_PAD = { l: 46, r: 18, t: 18, b: 32 } as const;
+
+interface RunupWorkspaceProps {
+  presets: Preset[];
+  selectedPresetId: string;
+  onSelectPresetId: (id: string) => void;
+  sensors: VirtualSensorSpecV2[];
+  activeCalibration: CameraCalibrationV2 | null;
+  transientResult: TransientAnalyzeResponseV3 | null;
+  onTransientResultChange: (res: TransientAnalyzeResponseV3 | null) => void;
+  sliceResult: TransientOdsSliceResponseV3 | null;
+  onSliceResultChange: (slice: TransientOdsSliceResponseV3 | null) => void;
+  previewImageBase64?: string | null;
+  theme?: "dark" | "light";
+}
+
+export const RunupWorkspace: React.FC<RunupWorkspaceProps> = ({
+  presets,
+  selectedPresetId,
+  onSelectPresetId,
+  sensors,
+  activeCalibration,
+  transientResult,
+  onTransientResultChange,
+  sliceResult,
+  onSliceResultChange,
+  previewImageBase64,
+  theme = "dark",
+}) => {
+  const campbellWrapRef = useRef<HTMLDivElement | null>(null);
+  const campbellCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const debounceTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const [tachAssisted, setTachAssisted] = useState<boolean>(false);
+  const [rpmStart, setRpmStart] = useState<string>("600");
+  const [rpmEnd, setRpmEnd] = useState<string>("3000");
+  const [nperseg, setNperseg] = useState<number>(128);
+  const [fpsOverride, setFpsOverride] = useState<string>("500");
+
+  const [cursorTimeS, setCursorTimeS] = useState<number>(0);
+  const [cursorFreqHz, setCursorFreqHz] = useState<number>(20);
+  const [isDragging, setIsDragging] = useState<boolean>(false);
+
+  const [busy, setBusy] = useState<boolean>(false);
+  const [sliceBusy, setSliceBusy] = useState<boolean>(false);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+
+  const [vfOverlayMode, setVfOverlayMode] = useState<ViewfinderOverlayMode>("phase");
+  const [phaseDeg, setPhaseDeg] = useState<number>(0);
+  const [isPlaying, setIsPlaying] = useState<boolean>(false);
+  const [magGain, setMagGain] = useState<number>(15);
+  const [canvasSize, setCanvasSize] = useState<{ w: number; h: number }>({ w: 680, h: 380 });
+
+  useEffect(() => {
+    const el = campbellWrapRef.current;
+    if (!el || typeof ResizeObserver === "undefined") return;
+    const ro = new ResizeObserver((entries) => {
+      for (const e of entries) {
+        if (e.contentRect.width > 20 && e.contentRect.height > 20) {
+          setCanvasSize({
+            w: Math.floor(e.contentRect.width),
+            h: Math.floor(e.contentRect.height),
+          });
+        }
+      }
+    });
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
+
+  // Choose sensible default preset for transient analysis (4s runup if present)
+  const effectivePresetId = useMemo(() => {
+    if (selectedPresetId === "rotor_4s_unb1") return selectedPresetId;
+    const has4s = presets.some((p) => p.preset_id === "rotor_4s_unb1" && p.exists);
+    return has4s ? selectedPresetId : selectedPresetId;
+  }, [selectedPresetId, presets]);
+
+  const queryOdsSlice = useCallback(
+    async (tS: number, fHz: number, tId?: string) => {
+      const targetId = tId || transientResult?.transient_id;
+      if (!targetId || fHz <= 0.1) return;
+      setSliceBusy(true);
+      try {
+        const res = await api.extractTransientOdsSlice({
+          transient_id: targetId,
+          time_s: Math.max(0, tS),
+          freq_hz: Math.max(0.5, fHz),
+          neighbor_time_bins: 4,
+          min_coherence: 0.4,
+        });
+        onSliceResultChange(res);
+      } catch {
+        // Ignore transient edge bins gracefully
+      } finally {
+        setSliceBusy(false);
+      }
+    },
+    [transientResult?.transient_id, onSliceResultChange],
+  );
+
+  const handleRunCampbell = async () => {
+    if (sensors.length === 0) {
+      setErrorMsg("At least one TARGET virtual sensor is needed (run AutoMesh first).");
+      return;
+    }
+    setBusy(true);
+    setErrorMsg(null);
+    try {
+      const preset = presets.find((p) => p.preset_id === effectivePresetId);
+      const fpsVal =
+        fpsOverride.trim() !== "" && Number(fpsOverride) > 0
+          ? Number(fpsOverride)
+          : preset?.recommended_fps_override || undefined;
+
+      const rpmT = tachAssisted ? [0, 10] : undefined;
+      const rpmV = tachAssisted
+        ? [Math.max(60, Number(rpmStart) || 600), Math.max(120, Number(rpmEnd) || 3000)]
+        : undefined;
+
+      const res = await api.analyzeTransient({
+        preset_id: effectivePresetId,
+        sensors,
+        calibration_id: activeCalibration?.homography_px_to_mm
+          ? activeCalibration.calibration_id
+          : undefined,
+        calibration: activeCalibration || undefined,
+        fps_override: fpsVal,
+        shutter_mode: "GLOBAL",
+        nperseg,
+        overlap_frac: 0.75,
+        rpm_trace_t_s: rpmT,
+        rpm_trace_rpm: rpmV,
+      });
+      onTransientResultChange(res);
+
+      // Snap cursor onto primary resonance crossing or peak ridge bin
+      const cross = res.campbell.candidate_crossings[0];
+      const midIdx = Math.floor((res.stft.times_s.length || 1) / 2);
+      const initT = cross?.time_s ?? res.stft.times_s[midIdx] ?? 0;
+      const initF = cross?.frequency_hz ?? res.stft.ridge_freqs_hz[midIdx] ?? 20;
+      setCursorTimeS(initT);
+      setCursorFreqHz(initF);
+      await queryOdsSlice(initT, initF, res.transient_id);
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : "Transient Campbell analysis failed.");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  // Pre-build spectrogram ImageData in Crameri oslo
+  const spectroImg = useMemo(() => {
+    if (typeof document === "undefined" || !transientResult) return null;
+    const mat = transientResult.stft.magnitude_spectrogram; // (F, K_t)
+    const nF = mat.length;
+    const nT = nF > 0 ? mat[0].length : 0;
+    if (nF < 2 || nT < 2) return null;
+
+    let maxLog = -12;
+    let minLog = 12;
+    for (let f = 0; f < nF; f++) {
+      for (let t = 0; t < nT; t++) {
+        const v = Math.log10(Math.max(1e-8, mat[f][t]));
+        if (v > maxLog) maxLog = v;
+        if (v < minLog) minLog = v;
+      }
+    }
+    const span = Math.max(1.5, maxLog - Math.max(minLog, maxLog - 4.5));
+    const lowFloor = maxLog - span;
+
+    const off = document.createElement("canvas");
+    off.width = nT;
+    off.height = nF;
+    const ctx = off.getContext("2d");
+    if (!ctx) return null;
+    const id = ctx.createImageData(nT, nF);
+    for (let f = 0; f < nF; f++) {
+      const py = nF - 1 - f; // low Hz at bottom, high Hz at top
+      for (let t = 0; t < nT; t++) {
+        const norm = Math.max(
+          0,
+          Math.min(1, (Math.log10(Math.max(1e-8, mat[f][t])) - lowFloor) / span),
+        );
+        const [r, g, b] = sampleColormapLut(OSLO_LUT_256, norm);
+        const idx = (py * nT + t) * 4;
+        id.data[idx] = r;
+        id.data[idx + 1] = g;
+        id.data[idx + 2] = b;
+        id.data[idx + 3] = 255;
+      }
+    }
+    ctx.putImageData(id, 0, 0);
+    return off;
+  }, [transientResult]);
+
+  const pad = CAMPBELL_PAD;
+  const tMin = transientResult?.stft.times_s[0] ?? 0;
+  const tMax =
+    transientResult?.stft.times_s[transientResult.stft.times_s.length - 1] ?? 4;
+  const fMin = 0;
+  const fMax =
+    transientResult?.stft.freqs_hz[transientResult.stft.freqs_hz.length - 1] ?? 100;
+
+  useEffect(() => {
+    const canvas = campbellCanvasRef.current;
+    if (!canvas) return;
+    const dpr = typeof window !== "undefined" ? Math.min(window.devicePixelRatio || 1, 2) : 1;
+    const { w, h } = canvasSize;
+    canvas.width = w * dpr;
+    canvas.height = h * dpr;
+    const ctx = canvas.getContext("2d");
+    if (!ctx) return;
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+
+    const isLight = theme === "light";
+    ctx.fillStyle = isLight ? "#F1F5F9" : "#0D0F14";
+    ctx.fillRect(0, 0, w, h);
+
+    const pw = Math.max(40, w - pad.l - pad.r);
+    const ph = Math.max(40, h - pad.t - pad.b);
+
+    const xOfT = (t: number) =>
+      pad.l + ((t - tMin) / Math.max(1e-6, tMax - tMin)) * pw;
+    const yOfF = (f: number) =>
+      pad.t + (1 - (f - fMin) / Math.max(1e-6, fMax - fMin)) * ph;
+
+    if (spectroImg) {
+      ctx.save();
+      ctx.imageSmoothingEnabled = true;
+      ctx.drawImage(spectroImg, pad.l, pad.t, pw, ph);
+      ctx.restore();
+    } else if (isLight) {
+      ctx.fillStyle = "#FFFFFF";
+      ctx.fillRect(pad.l, pad.t, pw, ph);
+    }
+
+    // Axes & gridlines
+    ctx.strokeStyle = isLight ? "rgba(15, 23, 42, 0.14)" : "rgba(255,255,255,0.12)";
+    ctx.lineWidth = 1;
+    ctx.strokeRect(pad.l, pad.t, pw, ph);
+    ctx.font = "10px monospace";
+    ctx.fillStyle = isLight ? "#475569" : "#94A3B8";
+
+    for (let k = 0; k <= 5; k++) {
+      const f = fMin + ((fMax - fMin) * k) / 5;
+      const y = yOfF(f);
+      ctx.fillText(`${f.toFixed(0)}`, 6, y + 3);
+      ctx.strokeStyle = "rgba(255,255,255,0.06)";
+      ctx.beginPath();
+      ctx.moveTo(pad.l, y);
+      ctx.lineTo(pad.l + pw, y);
+      ctx.stroke();
+
+      const t = tMin + ((tMax - tMin) * k) / 5;
+      const x = xOfT(t);
+      ctx.fillText(`${t.toFixed(2)}s`, Math.max(pad.l, Math.min(w - 38, x - 12)), h - 10);
+    }
+
+    if (transientResult) {
+      const campbell = transientResult.campbell;
+
+      // Structural dominant ridge trace
+      if (campbell.ridge_freqs_hz.length > 1) {
+        ctx.save();
+        ctx.strokeStyle = "rgba(56, 189, 248, 0.85)";
+        ctx.lineWidth = 1.6;
+        ctx.beginPath();
+        campbell.times_s.forEach((t, idx) => {
+          const f = campbell.ridge_freqs_hz[idx];
+          const x = xOfT(t);
+          const y = yOfF(f);
+          if (idx === 0) ctx.moveTo(x, y);
+          else ctx.lineTo(x, y);
+        });
+        ctx.stroke();
+        ctx.restore();
+      }
+
+      // Dashed 1X..4X order rays
+      campbell.order_curves.forEach((ord) => {
+        ctx.save();
+        ctx.strokeStyle = "rgba(255,255,255,0.5)";
+        ctx.setLineDash([4, 4]);
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ord.times_s.forEach((t, i) => {
+          const x = xOfT(t);
+          const y = yOfF(ord.order_freqs_hz[i]);
+          if (i === 0) ctx.moveTo(x, y);
+          else ctx.lineTo(x, y);
+        });
+        ctx.stroke();
+        const lastIdx = ord.times_s.length - 1;
+        if (lastIdx >= 0) {
+          ctx.fillStyle = "#F8FAFC";
+          ctx.fillText(
+            `${ord.order_multiple}X`,
+            Math.min(w - 22, xOfT(ord.times_s[lastIdx]) - 18),
+            Math.max(pad.t + 10, yOfF(ord.order_freqs_hz[lastIdx]) - 3),
+          );
+        }
+        ctx.restore();
+      });
+
+      // Candidate resonance crossing markers
+      campbell.candidate_crossings.forEach((cr) => {
+        const cx = xOfT(cr.time_s);
+        const cy = yOfF(cr.frequency_hz);
+        ctx.save();
+        ctx.fillStyle = "#F59E0B";
+        ctx.strokeStyle = "#0A0B0E";
+        ctx.lineWidth = 1.5;
+        ctx.beginPath();
+        ctx.arc(cx, cy, 4.5, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+        ctx.restore();
+      });
+
+      // Draggable Brass Crosshair Cursor (t, f)
+      const curX = Math.max(pad.l, Math.min(pad.l + pw, xOfT(cursorTimeS)));
+      const curY = Math.max(pad.t, Math.min(pad.t + ph, yOfF(cursorFreqHz)));
+      ctx.save();
+      ctx.strokeStyle = "#F59E0B";
+      ctx.lineWidth = 1.4;
+      ctx.beginPath();
+      ctx.moveTo(curX, pad.t);
+      ctx.lineTo(curX, pad.t + ph);
+      ctx.moveTo(pad.l, curY);
+      ctx.lineTo(pad.l + pw, curY);
+      ctx.stroke();
+      ctx.fillStyle = "#F59E0B";
+      ctx.beginPath();
+      ctx.arc(curX, curY, 5, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+    }
+  }, [canvasSize, spectroImg, transientResult, cursorTimeS, cursorFreqHz, tMin, tMax, fMin, fMax, pad, theme]);
+
+  const updateCursorFromPointer = (clientX: number, clientY: number) => {
+    const canvas = campbellCanvasRef.current;
+    if (!canvas || !transientResult) return;
+    const rect = canvas.getBoundingClientRect();
+    const pw = Math.max(40, canvasSize.w - pad.l - pad.r);
+    const ph = Math.max(40, canvasSize.h - pad.t - pad.b);
+    const nx = Math.max(0, Math.min(1, (clientX - rect.left - pad.l) / pw));
+    const ny = Math.max(0, Math.min(1, (clientY - rect.top - pad.t) / ph));
+    const t = tMin + nx * (tMax - tMin);
+    const f = Math.max(0.5, fMin + (1 - ny) * (fMax - fMin));
+    setCursorTimeS(t);
+    setCursorFreqHz(f);
+
+    if (debounceTimerRef.current) clearTimeout(debounceTimerRef.current);
+    debounceTimerRef.current = setTimeout(() => {
+      queryOdsSlice(t, f);
+    }, 55);
+  };
+
+  const activeMode = transientResult?.campbell.mode;
+
+  return (
+    <div
+      data-testid="runup-workspace"
+      className="flex-1 min-h-0 flex flex-col lg:flex-row overflow-hidden"
+    >
+      {/* LEFT STAGE: Synchronized STFT / Campbell Spectrogram */}
+      <section className="lg:w-[62%] flex flex-col min-h-0 min-w-0 border-r border-[var(--border-hairline)] p-2.5 gap-2">
+        <div className="surface-card rounded-lg px-2.5 py-1.5 flex flex-wrap items-center justify-between gap-2 shrink-0 text-xs">
+          <div className="flex flex-wrap items-center gap-1.5">
+            <select
+              data-testid="select-runup-preset"
+              value={effectivePresetId}
+              onChange={(e) => onSelectPresetId(e.target.value)}
+              className="font-mono text-[11px] px-2 py-1 rounded border border-[var(--border-hairline)] bg-[var(--bg-subtle)] max-w-[230px]"
+            >
+              {presets.map((p) => (
+                <option key={p.preset_id} value={p.preset_id} disabled={!p.exists}>
+                  {p.label}
+                </option>
+              ))}
+            </select>
+
+            <button
+              type="button"
+              onClick={() => setTachAssisted((v) => !v)}
+              className={`px-2 py-1 rounded border text-[11px] font-mono cursor-pointer ${
+                tachAssisted
+                  ? "bg-[var(--accent-telemetry-dim)] border-[var(--accent-telemetry)] text-[var(--accent-telemetry)] font-semibold"
+                  : "border-[var(--border-hairline)] bg-[var(--bg-subtle)] text-[var(--text-secondary)]"
+              }`}
+            >
+              {tachAssisted ? "Tachometer-Assisted (RPM)" : "Ridge Only (Tach-Less)"}
+            </button>
+
+            {tachAssisted && (
+              <div className="flex items-center gap-1 font-mono text-[10px]">
+                <input
+                  type="number"
+                  value={rpmStart}
+                  onChange={(e) => setRpmStart(e.target.value)}
+                  className="w-14 px-1 py-0.5 rounded border border-[var(--border-hairline)] bg-[var(--bg-subtle)]"
+                  title="Start RPM"
+                />
+                <span>→</span>
+                <input
+                  type="number"
+                  value={rpmEnd}
+                  onChange={(e) => setRpmEnd(e.target.value)}
+                  className="w-14 px-1 py-0.5 rounded border border-[var(--border-hairline)] bg-[var(--bg-subtle)]"
+                  title="End RPM"
+                />
+              </div>
+            )}
+
+            <label className="flex items-center gap-1 font-mono text-[10px] text-[var(--text-secondary)]">
+              <span>FPS</span>
+              <input
+                type="number"
+                value={fpsOverride}
+                onChange={(e) => setFpsOverride(e.target.value)}
+                className="w-12 px-1 py-0.5 rounded border border-[var(--border-hairline)] bg-[var(--bg-subtle)] text-[var(--text-primary)]"
+              />
+            </label>
+
+            <select
+              value={nperseg}
+              onChange={(e) => setNperseg(Number(e.target.value))}
+              className="font-mono text-[10px] px-1.5 py-1 rounded border border-[var(--border-hairline)] bg-[var(--bg-subtle)]"
+            >
+              <option value={64}>STFT N=64</option>
+              <option value={128}>STFT N=128</option>
+              <option value={256}>STFT N=256</option>
+            </select>
+          </div>
+
+          <button
+            type="button"
+            data-testid="btn-run-campbell"
+            onClick={handleRunCampbell}
+            disabled={busy}
+            className="flex items-center gap-1.5 px-3 py-1 rounded-md bg-[var(--accent-telemetry)] text-slate-950 font-semibold text-xs cursor-pointer hover:opacity-90 disabled:opacity-50"
+          >
+            {busy ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Play className="w-3.5 h-3.5" />}
+            <span>{busy ? "Computing STFT..." : "Compute Campbell"}</span>
+          </button>
+        </div>
+
+        {errorMsg && (
+          <div className="px-3 py-1.5 rounded border border-rose-500/40 bg-rose-500/10 text-rose-400 text-[11px] shrink-0">
+            {errorMsg}
+          </div>
+        )}
+
+        {/* Campbell Diagram Viewfinder */}
+        <div
+          ref={campbellWrapRef}
+          data-testid="campbell-canvas-container"
+          className="viewfinder-surface relative flex-1 min-h-0 rounded-lg border border-white/10 overflow-hidden"
+        >
+          <canvas
+            ref={campbellCanvasRef}
+            className="w-full h-full block cursor-crosshair"
+            onMouseDown={(e) => {
+              setIsDragging(true);
+              updateCursorFromPointer(e.clientX, e.clientY);
+            }}
+            onMouseMove={(e) => {
+              if (isDragging) updateCursorFromPointer(e.clientX, e.clientY);
+            }}
+            onMouseUp={() => setIsDragging(false)}
+            onMouseLeave={() => setIsDragging(false)}
+          />
+
+          <div className="pointer-events-none absolute top-2.5 left-12 right-3 flex items-center justify-between gap-2">
+            <div
+              data-testid="campbell-mode-disclosure"
+              className={`${theme === "light" ? "glass-pill-light text-slate-800" : "glass-pill text-slate-100"} px-2.5 py-1 rounded text-[10px] font-mono`}
+            >
+              {activeMode === "TACHOMETER_ASSISTED"
+                ? "Tachometer-Assisted (RPM Sliced Order Tracking)"
+                : "TACHOMETER_LESS_RIDGE_ESTIMATE (Ridge Only — No External Tachometer)"}
+            </div>
+            <div
+              className={`${theme === "light" ? "glass-pill-light text-amber-700" : "glass-pill text-amber-300"} px-2 py-1 rounded text-[10px] font-mono shrink-0`}
+            >
+              Cursor t={cursorTimeS.toFixed(2)} s · f={cursorFreqHz.toFixed(1)} Hz
+              {sliceBusy ? " · slicing..." : ""}
+            </div>
+          </div>
+
+          {!transientResult && (
+            <div className="pointer-events-none absolute inset-0 flex items-center justify-center">
+              <div
+                className={`${theme === "light" ? "glass-pill-light text-slate-700" : "glass-pill text-zinc-300"} px-4 py-2 rounded-lg text-xs`}
+              >
+                Click <strong>Compute Campbell</strong> to map non-stationary time-frequency ridges &amp; resonance crossings
+              </div>
+            </div>
+          )}
+        </div>
+      </section>
+
+      {/* RIGHT STAGE (~38%): Slice Readouts + Paired Time-Localized VibeField */}
+      <aside className="lg:w-[38%] flex flex-col min-h-0 min-w-0 p-3 gap-2.5 overflow-hidden">
+        {/* Slice Telemetry Header */}
+        <div className="surface-card rounded-lg p-3 flex flex-col gap-1 shrink-0">
+          <div className="flex items-center justify-between text-[10px] font-mono text-[var(--text-secondary)]">
+            <span className="flex items-center gap-2">
+              LOCALIZED TRANSIENT SLICE (t, f)
+              {transientResult && sliceResult && !busy && !sliceBusy && (
+                <span data-testid="campbell-result-ready" className="text-[var(--accent-valid)] font-semibold">
+                  READY
+                </span>
+              )}
+            </span>
+            <span className="text-[var(--accent-telemetry)]">
+              {transientResult ? `${transientResult.frames_analysed} frames @ ${transientResult.fps_used.toFixed(0)} FPS` : "IDLE"}
+            </span>
+          </div>
+          <div className="flex items-baseline justify-between font-mono tabular-nums">
+            <span className="text-lg font-bold">
+              {sliceResult
+                ? `${Math.max(...sliceResult.ods.amplitudes, 0).toFixed(4)} @ ${sliceResult.freq_hz.toFixed(1)} Hz`
+                : "--"}
+            </span>
+            <span className="text-xs text-[var(--text-secondary)]">
+              t = {cursorTimeS.toFixed(2)} s
+            </span>
+          </div>
+          {transientResult && (
+            <div className="text-[11px] font-mono text-[var(--text-secondary)]">
+              {transientResult.campbell.mode_disclosure}
+            </div>
+          )}
+        </div>
+
+        {/* Paired Instantaneous VibeField at Slice (t, f) */}
+        <div className="flex-1 min-h-[200px] overflow-hidden">
+          <VibeFieldCanvas
+            previewImageBase64={previewImageBase64}
+            nativeWidth={transientResult?.frame_width || 1280}
+            nativeHeight={transientResult?.frame_height || 800}
+            sensors={sensors}
+            vibefield={sliceResult?.vibefield || null}
+            ods={sliceResult?.ods || null}
+            validity={transientResult?.measurement_validity || null}
+            calibration={activeCalibration}
+            overlayMode={vfOverlayMode}
+            onOverlayModeChange={setVfOverlayMode}
+            phaseDeg={phaseDeg}
+            onPhaseDegChange={setPhaseDeg}
+            isPlaying={isPlaying}
+            onTogglePlaying={() => setIsPlaying((p) => !p)}
+            magGain={magGain}
+            onMagGainChange={setMagGain}
+            showTransport={true}
+            theme={theme}
+            emptyPrompt="Instantaneous Convex-Hull VibeField updates live as you drag across the spectrogram"
+          />
+        </div>
+
+        {/* Resonance Crossings List */}
+        <div className="surface-card rounded-lg p-2.5 h-[148px] shrink-0 flex flex-col overflow-hidden">
+          <div className="flex items-center justify-between text-[10px] font-mono text-[var(--text-secondary)] pb-1 border-b border-[var(--border-hairline)]">
+            <span className="flex items-center gap-1">
+              <Sparkles className="w-3 h-3 text-[var(--accent-degraded)]" />
+              CANDIDATE RESONANCE CROSSINGS ({transientResult?.campbell.candidate_crossings.length ?? 0})
+            </span>
+            <span>Click to snap cursor</span>
+          </div>
+
+          <div className="flex-1 overflow-y-auto pt-1 space-y-1">
+            {transientResult?.campbell.candidate_crossings.length ? (
+              transientResult.campbell.candidate_crossings.map((cr, idx) => (
+                <button
+                  key={`${cr.time_s}-${idx}`}
+                  type="button"
+                  onClick={() => {
+                    setCursorTimeS(cr.time_s);
+                    setCursorFreqHz(cr.frequency_hz);
+                    queryOdsSlice(cr.time_s, cr.frequency_hz);
+                  }}
+                  className="w-full text-left px-2 py-1 rounded border border-[var(--border-hairline)] hover:bg-[var(--bg-subtle-hover)] text-[11px] font-mono flex items-center justify-between gap-2 cursor-pointer"
+                >
+                  <span>
+                    <strong className="text-[var(--accent-degraded)]">{cr.frequency_hz.toFixed(1)} Hz</strong>{" "}
+                    @ {cr.time_s.toFixed(2)}s
+                    {cr.order_multiple ? ` (${cr.order_multiple}X)` : ""}
+                  </span>
+                  <span className="text-[var(--text-secondary)]">
+                    +{cr.prominence_db.toFixed(1)} dB
+                  </span>
+                </button>
+              ))
+            ) : (
+              <div className="h-full flex items-center justify-center text-[11px] text-[var(--text-muted)] gap-1.5">
+                <Activity className="w-3.5 h-3.5" />
+                <span>No crossings detected or awaiting STFT run</span>
+              </div>
+            )}
+          </div>
+        </div>
+      </aside>
+    </div>
+  );
+};
