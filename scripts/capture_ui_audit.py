@@ -204,7 +204,7 @@ async def main() -> None:
         async with async_playwright() as pw:
             browser = await pw.chromium.launch(
                 headless=True,
-                args=["--no-sandbox", "--disable-setuid-sandbox"],
+                args=["--no-sandbox", "--disable-setuid-sandbox", "--disable-dev-shm-usage"],
             )
             context = await browser.new_context(
                 viewport={"width": 1440, "height": 900},
@@ -302,7 +302,7 @@ async def main() -> None:
                 await page.fill(f"[data-testid='cal-row-{i}-y']", y)
             await page.click("[data-testid='btn-fit-planar-homography']")
             await page.locator("[data-testid='cal-wizard-status']").wait_for(state="visible", timeout=8000)
-            await page.screenshot(path=str(out_dir / "08_calibrate_modal_loupe.png"))
+            await page.screenshot(path=str(out_dir / "08_calibrate_modal_loupe.png"), animations="disabled", timeout=60000)
             await page.click("[data-testid='btn-close-cal-wizard']")
 
             # Trigger AutoMesh on real 2D plate -> Confirm Stationary Anchors & Commit
@@ -337,7 +337,7 @@ async def main() -> None:
             await page.click("[data-testid='btn-overlay-phase']")
             await page.wait_for_timeout(350)
             await assert_layout_clean("01_inspect_dark")
-            await page.screenshot(path=str(out_dir / "01_inspect_dark_vibefield.png"))
+            await page.screenshot(path=str(out_dir / "01_inspect_dark_vibefield.png"), animations="disabled", timeout=60000)
 
             # Screen 02: Toggle Spatial Alabaster Light Theme & verify #F1F5F9 matte viewfinder
             await page.click("[data-testid='btn-theme-toggle']")
@@ -349,7 +349,7 @@ async def main() -> None:
             )
             assert "241, 245, 249" in vf_bg, f"Expected #F1F5F9 matte light viewfinder, got {vf_bg}"
             await assert_layout_clean("02_inspect_light")
-            await page.screenshot(path=str(out_dir / "02_inspect_light_alabaster.png"))
+            await page.screenshot(path=str(out_dir / "02_inspect_light_alabaster.png"), animations="disabled", timeout=60000)
 
             # Restore Spatial Obsidian Dark Theme
             await page.click("[data-testid='btn-theme-toggle']")
@@ -394,11 +394,25 @@ async def main() -> None:
                 )
                 await page.wait_for_timeout(2000)
                 await assert_layout_clean("01b_inspect_real_rotor")
-                await page.screenshot(path=str(out_dir / "01b_inspect_real_rotor.png"))
+                await page.screenshot(path=str(out_dir / "01b_inspect_real_rotor.png"), animations="disabled", timeout=60000)
 
             # Screen 03: Rejectable Camera-Shake Run (portable_camera_only) -> Channels Tab + Layer 2 AI Lock
             await page.select_option("[data-testid='select-inspect-preset']", "portable_camera_only")
             await page.wait_for_timeout(600)
+
+            # Verify Camera Compatibility Preflight pill + amber RPM exceedance warning (60 FPS -> Max 1X 1,512 RPM)
+            preflight_txt = await page.locator("[data-testid='camera-preflight-pill']").text_content()
+            assert preflight_txt and "Usable Band" in preflight_txt and "Max 1X:" in preflight_txt, (
+                f"Expected Camera Preflight pill text, got {preflight_txt!r}"
+            )
+            rpm_input = page.locator("[data-testid='inspect-workspace'] label:has-text('RPM') input")
+            await rpm_input.fill("1800")
+            await page.locator("[data-testid='camera-preflight-warning']").wait_for(state="visible", timeout=3000)
+            warn_txt = await page.locator("[data-testid='camera-preflight-warning']").text_content()
+            assert warn_txt and "exceeds camera" in warn_txt, f"Unexpected preflight warning: {warn_txt!r}"
+            await rpm_input.fill("510")
+            await page.locator("[data-testid='camera-preflight-warning']").wait_for(state="hidden", timeout=3000)
+
             await page.click("[data-testid='btn-topbar-automesh']")
             await page.locator("[data-testid='automesh-confirm-banner']").wait_for(state="visible", timeout=15000)
             await page.click("[data-testid='btn-confirm-automesh-anchors']")
@@ -408,6 +422,12 @@ async def main() -> None:
             await page.locator("[data-testid='mesh-channel-table']").wait_for(state="visible", timeout=5000)
             await page.click("[data-testid='tab-layer2-ml']")
             await page.locator("[data-testid='layer2-ml-locked-banner']").wait_for(state="visible", timeout=5000)
+            l2_title = await page.locator("[data-testid='layer2-ml-title']").text_content()
+            assert l2_title and "Candidate Fault Ranking (Accelerometer-Trained Prior)" in l2_title, l2_title
+            footer_txt = await page.locator("[data-testid='diagnostic-scope-footer']").text_content()
+            assert footer_txt and "Optical vibration screening only" in footer_txt, footer_txt
+            body_txt = await page.locator("body").text_content()
+            assert body_txt and "Not Monitored" not in body_txt, "Unexpected Not Monitored badge in UI"
 
             # Verify Trust Annunciator popover opens with structured reasons & closes on Escape
             await page.click("[data-testid='trust-annunciator-pill']")
@@ -418,7 +438,7 @@ async def main() -> None:
             await page.locator("[data-testid='trust-reasons-popover']").wait_for(state="hidden", timeout=3000)
 
             await assert_layout_clean("03_inspect_channels_ai_lock")
-            await page.screenshot(path=str(out_dir / "03_inspect_channels_and_ai_lock.png"))
+            await page.screenshot(path=str(out_dir / "03_inspect_channels_and_ai_lock.png"), animations="disabled", timeout=60000)
 
             # Screen 04: Run-Up Campbell STFT on rotor_4s_unb1 (or portable_changed)
             await page.click("[data-testid='nav-tab-runup']")
@@ -437,7 +457,7 @@ async def main() -> None:
             await page.locator("[data-testid='campbell-result-ready']").wait_for(state="visible", timeout=65000)
             await page.wait_for_timeout(500)
             await assert_layout_clean("04_runup_campbell")
-            await page.screenshot(path=str(out_dir / "04_runup_campbell_dark.png"))
+            await page.screenshot(path=str(out_dir / "04_runup_campbell_dark.png"), animations="disabled", timeout=60000)
 
             # Screen 05: Live Multi-Sensor Stream (real Kang 1000 RPM rotor default -> GLOBAL shutter; verify ROLLING webcam gate first)
             await page.click("[data-testid='nav-tab-live']")
@@ -463,7 +483,7 @@ async def main() -> None:
             )
             await page.wait_for_timeout(600)
             await assert_layout_clean("05_live_monitor_mesh")
-            await page.screenshot(path=str(out_dir / "05_live_monitor_mesh.png"))
+            await page.screenshot(path=str(out_dir / "05_live_monitor_mesh.png"), animations="disabled", timeout=60000)
             await page.click("[data-testid='btn-stop-mesh-session']")
             await page.wait_for_timeout(500)
 
@@ -477,7 +497,7 @@ async def main() -> None:
             await page.click("[data-testid='btn-run-disturbance-sweep']")
             await page.wait_for_timeout(14000)
             await assert_layout_clean("06_disturbance_lab")
-            await page.screenshot(path=str(out_dir / "06_disturbance_lab_rejected.png"))
+            await page.screenshot(path=str(out_dir / "06_disturbance_lab_rejected.png"), animations="disabled", timeout=60000)
 
             # Screen 07: Assets History Ledger + Audit ZIP Verification + Right Drawer
             await page.click("[data-testid='nav-tab-assets']")
@@ -498,7 +518,56 @@ async def main() -> None:
                 assert "manifest.json" in names and "displacements.csv" in names, f"Incomplete ZIP: {names}"
 
             await assert_layout_clean("07_assets_history_drawer")
-            await page.screenshot(path=str(out_dir / "07_assets_history_drawer.png"))
+            await page.screenshot(path=str(out_dir / "07_assets_history_drawer.png"), animations="disabled", timeout=60000)
+
+            # Screen 10: Operator Mode + Before/After Repair Verification (1440x900)
+            await page.click("[data-testid='nav-tab-inspect']")
+            await page.locator("[data-testid='inspect-workspace']").wait_for(state="visible", timeout=5000)
+
+            changed_run_id = None
+            for preset_id in ("portable_changed", "portable_baseline"):
+                await page.select_option("[data-testid='select-inspect-preset']", preset_id)
+                await page.wait_for_timeout(500)
+                await page.click("[data-testid='btn-topbar-automesh']")
+                await page.locator("[data-testid='automesh-confirm-banner']").wait_for(state="visible", timeout=20000)
+                await page.click("[data-testid='btn-confirm-automesh-anchors']")
+                await page.wait_for_timeout(250)
+                await page.locator("[data-testid='inspect-workspace'] label:has-text('RPM') input").fill("510")
+                await page.select_option("[data-testid='select-welch-n']", "64")
+                async with page.expect_response(
+                    lambda r: r.url.endswith("/api/runs/mesh") and r.request.method == "POST" and r.status < 400,
+                    timeout=60000,
+                ) as resp_info:
+                    await page.click("[data-testid='btn-run-mesh-analysis']")
+                resp = await resp_info.value
+                payload = await resp.json()
+                if preset_id == "portable_changed":
+                    changed_run_id = payload.get("run_id") or (payload.get("run") or {}).get("run_id")
+                await page.wait_for_timeout(700)
+
+            assert changed_run_id, "Failed to capture portable_changed run_id from /api/runs/mesh"
+            await page.click("[data-testid='nav-tab-assets']")
+            await page.locator("[data-testid='assets-workspace']").wait_for(state="visible", timeout=5000)
+            changed_ref_btn = page.locator(f"[data-testid='btn-row-ref-{changed_run_id}']")
+            await changed_ref_btn.wait_for(state="visible", timeout=10000)
+            await changed_ref_btn.click()
+            await page.locator("[data-testid='inspect-workspace']").wait_for(state="visible", timeout=5000)
+            await page.click("[data-testid='btn-view-operator']")
+            await page.locator("[data-testid='operator-summary-panel']").wait_for(state="visible", timeout=5000)
+            await page.locator("[data-testid='operator-status-headline']").wait_for(state="visible", timeout=5000)
+            await page.locator("[data-testid='operator-maintenance-steps']").wait_for(state="visible", timeout=5000)
+            await page.locator("[data-testid='repair-verification-card']").wait_for(state="visible", timeout=5000)
+            outcome_txt = (await page.locator("[data-testid='repair-outcome-tag']").text_content()) or ""
+            assert any(
+                tag in outcome_txt
+                for tag in ("REPAIR_VERIFIED", "DEGRADATION_DETECTED", "INCONCLUSIVE_MEASUREMENT")
+            ), f"Unexpected repair outcome tag: {outcome_txt!r}"
+            await page.click("[data-testid='btn-operator-spotlight']")
+            await page.wait_for_timeout(2600)
+            await assert_layout_clean("10_inspect_operator_repair_mode")
+            await page.screenshot(path=str(out_dir / "10_inspect_operator_repair_mode.png"), animations="disabled", timeout=60000)
+            await page.click("[data-testid='btn-view-engineer']")
+            await page.wait_for_timeout(250)
 
             # Screen 09: 1280x800 Guided Demo Ribbon Single-Row Command Bar Verification
             await page.set_viewport_size({"width": 1280, "height": 800})
@@ -508,7 +577,7 @@ async def main() -> None:
             await page.locator("[data-testid='panel-layer1-physics']").wait_for(state="visible", timeout=45000)
             await page.wait_for_timeout(1800)
             await assert_layout_clean("09_guided_demo_1280")
-            await page.screenshot(path=str(out_dir / "09_guided_demo_ribbon_1280.png"))
+            await page.screenshot(path=str(out_dir / "09_guided_demo_ribbon_1280.png"), animations="disabled", timeout=60000)
 
             await browser.close()
 

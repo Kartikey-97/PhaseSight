@@ -24,9 +24,11 @@ from phasesight.metrology import (
     REASON_DEGRADED_PARALLAX_UNVERIFIED,
     REASON_EXCESSIVE_CAMERA_SHAKE,
     REASON_EXPOSURE_UNQUANTIFIED,
+    REASON_INSUFFICIENT_BANDWIDTH,
     REASON_PARALLAX_EXCEEDS_SNR,
     REASON_PIXEL_ONLY_UNCALIBRATED,
     REASON_ROLLING_SHUTTER_PHASE_GATED,
+    REASON_ROLLING_SHUTTER_UNQUANTIFIED,
     REASON_TIMESTAMP_JITTER_EXCESSIVE,
     apply_exposure_sinc_correction,
     compute_coverage_report,
@@ -675,3 +677,92 @@ def test_polito_camelot_xlsx_schema_parser_and_blocked_report(tmp_path: Path):
     assert rc_blk == 0
     assert (out_rep / "POLITO_CAMELOT_VALIDATION.md").is_file()
     assert (out_rep / "polito_camelot_validation.json").is_file()
+
+
+def test_global_shutter_never_emits_rolling_shutter_gated():
+    """Global-shutter cameras must never emit rolling-shutter reason codes under above-fmax peaks or jitter."""
+    cal = _sample_planar_cal()
+    sensors = [
+        VirtualSensorSpec(
+            sensor_id="t_top",
+            label="Top",
+            role="TARGET",
+            asset_id="a",
+            bbox_xywh=(120, 40, 31, 31),
+            ref_center_px=(135.5, 55.5),
+            plane_relation="COPLANAR_VERIFIED",
+        ),
+        VirtualSensorSpec(
+            sensor_id="t_bot",
+            label="Bot",
+            role="TARGET",
+            asset_id="a",
+            bbox_xywh=(120, 440, 31, 31),
+            ref_center_px=(135.5, 455.5),
+            plane_relation="COPLANAR_VERIFIED",
+        ),
+    ]
+    ego_clean = EgoMotionResult(
+        tier_used="NONE",
+        compensated_px=np.zeros((2, 120, 2), dtype=np.float64),
+        ego_predicted_px=np.zeros((2, 120, 2), dtype=np.float64),
+        anchor_rms_px=0.0,
+        loao_rmse_px=None,
+        contaminated_anchor_ids=[],
+        used_anchor_ids=[],
+        parallax_assessment=ParallaxAssessment(status="OK_COPLANAR", u_parallax_px=0.0),
+    )
+
+    # 1. Global shutter with peak between f_max (25.2 Hz) and Nyquist (30 Hz) -> bandwidth gated, NEVER rolling-shutter gated
+    meta_global = AcquisitionMetadata(
+        camera_id="global_60fps",
+        width=640,
+        height=520,
+        nominal_fps=60.0,
+        measured_fps=60.0,
+        timestamp_jitter_ratio=0.002,
+        dropped_frame_fraction=0.0,
+        shutter_mode="GLOBAL",
+        exposure_us=500.0,
+    )
+    env_global = compute_frequency_envelope(meta_global, window_duration_s=2.0, max_vertical_sensor_span_px=400.0)
+    val_bw, _, _ = evaluate_mesh_metrology(
+        meta_global,
+        env_global,
+        sensors,
+        ego_motion=ego_clean,
+        calibration=cal,
+        target_frequencies_hz=[26.67],
+    )
+    assert val_bw.validity_state == "DEGRADED"
+    assert REASON_ROLLING_SHUTTER_PHASE_GATED not in val_bw.reasons
+    assert REASON_ROLLING_SHUTTER_UNQUANTIFIED not in val_bw.reasons
+    assert REASON_INSUFFICIENT_BANDWIDTH in val_bw.reasons
+    assert CROSS_PHASE not in val_bw.permitted_analyses
+    assert ODS not in val_bw.permitted_analyses
+
+    # 2. Global shutter with moderate timing jitter (phase_f_max_hz=None) -> jitter reason only, NEVER rolling-shutter unquantified
+    meta_jitter = AcquisitionMetadata(
+        camera_id="global_jitter",
+        width=640,
+        height=520,
+        nominal_fps=60.0,
+        measured_fps=60.0,
+        timestamp_jitter_ratio=0.08,
+        dropped_frame_fraction=0.0,
+        shutter_mode="GLOBAL",
+        exposure_us=500.0,
+    )
+    env_jitter = compute_frequency_envelope(meta_jitter, window_duration_s=2.0, max_vertical_sensor_span_px=400.0)
+    assert env_jitter.phase_f_max_hz is None
+    val_jit, _, _ = evaluate_mesh_metrology(
+        meta_jitter,
+        env_jitter,
+        sensors,
+        ego_motion=ego_clean,
+        calibration=cal,
+        target_frequencies_hz=[16.0],
+    )
+    assert REASON_TIMESTAMP_JITTER_EXCESSIVE in val_jit.reasons
+    assert REASON_ROLLING_SHUTTER_UNQUANTIFIED not in val_jit.reasons
+    assert REASON_ROLLING_SHUTTER_PHASE_GATED not in val_jit.reasons

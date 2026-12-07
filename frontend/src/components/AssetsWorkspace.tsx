@@ -25,8 +25,10 @@ interface AssetsWorkspaceProps {
   onSelectActiveAsset: (asset: Asset | null) => void;
   meshRuns: StoredMeshRunV2[];
   spatialBaselines: StoredSpatialBaselineV2[];
+  referenceRunId?: string | null;
   onRefresh: () => void;
   onOpenRunInInspect: (run: StoredMeshRunV2) => void;
+  onCompareAsReference?: (run: StoredMeshRunV2) => void;
 }
 
 export const AssetsWorkspace: React.FC<AssetsWorkspaceProps> = ({
@@ -35,8 +37,10 @@ export const AssetsWorkspace: React.FC<AssetsWorkspaceProps> = ({
   onSelectActiveAsset,
   meshRuns,
   spatialBaselines,
+  referenceRunId,
   onRefresh,
   onOpenRunInInspect,
+  onCompareAsReference,
 }) => {
   const [filterState, setFilterState] = useState<"ALL" | ValidityStateV2>("ALL");
   const [searchQuery, setSearchQuery] = useState<string>("");
@@ -201,18 +205,37 @@ export const AssetsWorkspace: React.FC<AssetsWorkspaceProps> = ({
                         </span>
                       </td>
                       <td className="py-2 px-3 text-right">
-                        <button
-                          type="button"
-                          data-testid={`btn-history-zip-${run.run_id}`}
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            handleDownloadZip(run.run_id);
-                          }}
-                          className="inline-flex items-center gap-1 px-2 py-1 rounded border border-[var(--border-hairline)] hover:bg-[var(--bg-subtle-hover)] text-[11px] cursor-pointer"
-                        >
-                          <Download className="w-3 h-3" />
-                          {downloadingId === run.run_id ? "..." : ".zip"}
-                        </button>
+                        <div className="inline-flex items-center justify-end gap-1.5">
+                          {onCompareAsReference && (
+                            <button
+                              type="button"
+                              data-testid={`btn-row-ref-${run.run_id}`}
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                onCompareAsReference(run);
+                              }}
+                              className={`inline-flex items-center gap-1 px-2 py-1 rounded border text-[11px] cursor-pointer ${
+                                referenceRunId === run.run_id
+                                  ? "border-[var(--accent-valid)] bg-[var(--accent-valid-dim)] text-[var(--accent-valid)] font-semibold"
+                                  : "border-[var(--border-hairline)] hover:bg-[var(--bg-subtle-hover)]"
+                              }`}
+                            >
+                              {referenceRunId === run.run_id ? "Ref Pinned" : "Pre-Repair Ref"}
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            data-testid={`btn-history-zip-${run.run_id}`}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              handleDownloadZip(run.run_id);
+                            }}
+                            className="inline-flex items-center gap-1 px-2 py-1 rounded border border-[var(--border-hairline)] hover:bg-[var(--bg-subtle-hover)] text-[11px] cursor-pointer"
+                          >
+                            <Download className="w-3 h-3" />
+                            {downloadingId === run.run_id ? "..." : ".zip"}
+                          </button>
+                        </div>
                       </td>
                     </tr>
                   );
@@ -327,6 +350,18 @@ export const AssetsWorkspace: React.FC<AssetsWorkspaceProps> = ({
               <ExternalLink className="w-3.5 h-3.5" />
               Open Run in Inspect
             </button>
+
+            {onCompareAsReference && (
+              <button
+                type="button"
+                data-testid="btn-compare-as-reference"
+                onClick={() => onCompareAsReference(drawerRun)}
+                className="w-full py-2 px-3 rounded-lg border border-[var(--accent-telemetry)]/50 bg-[var(--accent-telemetry-dim)] text-[var(--accent-telemetry)] hover:opacity-90 font-semibold text-xs flex items-center justify-center gap-1.5 cursor-pointer"
+              >
+                <BookmarkCheck className="w-3.5 h-3.5" />
+                Compare as Pre-Repair Reference
+              </button>
+            )}
 
             <button
               type="button"

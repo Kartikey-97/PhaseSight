@@ -2,7 +2,7 @@
 
 **Audit Date:** December 6, 2026  
 **Environment:** `.venv` (`Python 3.13.15`) · Hardware Reference: `macOS-26.7.1-arm64` (Apple Silicon 8 GB CPU-Only)  
-**Test Suite Status:** `264 passed, 0 failed, 0 skipped` (`tests/`, 25 test files)  
+**Test Suite Status:** `265 passed, 0 failed, 0 skipped` (`tests/`, 25 test files)  
 **Document Scope:** Unified baseline technical specification, empirical verification scorecard, current UI visual audit, commercial comparison, and pre-submission readiness checklist. No fabricated metrics; all figures are taken directly from local codebase analysis and committed benchmark reports.
 
 ---
@@ -17,7 +17,7 @@ PhaseSight is a local-first, CPU-only non-contact optical vibration and operatio
 |---|---:|---:|---|
 | Core scientific package (`phasesight/`) | 48 `.py` files | 24,294 LOC | Python 3.13, NumPy, SciPy, OpenCV, scikit-learn, LightGBM |
 | FastAPI server & routes (`backend/`) | 18 `.py` files | 5,399 LOC | FastAPI, Pydantic v2, Uvicorn, WebSockets |
-| Automated test suite (`tests/`) | 25 `.py` files | 10,974 LOC (`264` tests) | pytest, Starlette TestClient |
+| Automated test suite (`tests/`) | 25 `.py` files | 11,029 LOC (`265` tests) | pytest, Starlette TestClient |
 | Browser workstation UI (`frontend/src/`) | 32 `.ts`/`.tsx`/`.css` files | 19,219 LOC (`20` components) | Next.js 16, React 19, Tailwind CSS 4, TypeScript |
 | HTTP & WebSocket API surface | 50 OpenAPI paths | `55` HTTP ops + `4` WS channels | `54` REST `/api*` endpoints + `GET /` root + `4` `/ws/v1/*` sockets |
 | Command-line interface (`phasesight/cli.py`) | 1 CLI entrypoint | `11` top-level commands (`14` actions) | Synthetic validation, batch CLI, live capture, DB & baseline ops |
@@ -26,7 +26,7 @@ PhaseSight is a local-first, CPU-only non-contact optical vibration and operatio
 
 - **Compute & Memory Budget:** Runs strictly on local CPU (`arm64` Apple Silicon M1, 8 GB RAM) with zero GPU, cloud, or external database dependency. Verified H.264 `1080p` end-to-end decode + IC-GN DIC tracking sustains `228.95 FPS` (`M = 4` sensors, `173.8 MB` peak RSS), `168.37 FPS` (`M = 8` sensors, `175.3 MB` peak RSS), and `29.62 FPS` (`M = 64` sensors, `174.9 MB` peak RSS).
 - **Current Readiness Tier:**
-  - **Scientific Core & Backend APIs:** Production-hardened across calibration, IC-GN/1D DIC, LOAO ego-motion & parallax gating, CSD/ODS/FDD, AutoMesh adaptive placement, Transient STFT/Campbell order slicing, Convex-Hull VibeField complex interpolation, physical Disturbance Lab perturbations, JCGM uncertainty propagation, SQLite+NPZ storage, and strict ML refusal gates (`264/264` tests passing).
+  - **Scientific Core & Backend APIs:** Production-hardened across calibration, IC-GN/1D DIC, LOAO ego-motion & parallax gating, CSD/ODS/FDD, AutoMesh adaptive placement, Transient STFT/Campbell order slicing, Convex-Hull VibeField complex interpolation, physical Disturbance Lab perturbations, JCGM uncertainty propagation, SQLite+NPZ storage, and strict ML refusal gates (`265/265` tests passing).
   - **Frontend UI Workstation:** Functional single-ROI screening mode, multi-sensor calibrated mesh workstation, geometric calibration wizard, spatial ODS viewer, real-time multi-channel live mesh streaming, and assets/history inspector. Newly audited engines (`AutoMesh`, `Transient STFT/Campbell`, `VibeField`, `Disturbance Lab`) and dedicated Judge Mode views are operational on the backend REST API and await UI wiring.
 
 ---
@@ -152,7 +152,7 @@ PhaseSight is a local-first, CPU-only non-contact optical vibration and operatio
 
 ### 3.1 Automated Software Verification
 - **Command Executed:** `.venv/bin/pytest -v` (uncontended after all edits)
-- **Result:** **`264 passed, 0 failed, 0 skipped`** in `283.99s` across 25 test modules (`test_analysis` 23, `test_api` 16, `test_automesh` 3, `test_baseline` 24, `test_calibration` 5, `test_capture` 18, `test_dic_trackers` 13, `test_disturbance_lab` 3, `test_ego_motion` 14, `test_magnifier` 7, `test_metrology` 9, `test_ml_features` 8, `test_ml_inference` 8, `test_modal_ods` 6, `test_monitoring` 16, `test_spatial_diagnostics` 2, `test_storage` 16, `test_tracker` 22, `test_transient` 3, `test_v2_models` 7, `test_validation_matrix` 13, `test_validation_suite` 1, `test_vibefield` 3, `test_video_pipeline` 18, `test_virtual_sensors` 6; 1 existing Starlette `HTTP_422_UNPROCESSABLE_ENTITY` deprecation warning).
+- **Result:** **`265 passed, 0 failed, 0 skipped`** in `303.08s` across 25 test modules (`test_analysis` 23, `test_api` 16, `test_automesh` 3, `test_baseline` 24, `test_calibration` 5, `test_capture` 18, `test_dic_trackers` 13, `test_disturbance_lab` 3, `test_ego_motion` 14, `test_magnifier` 7, `test_metrology` 9, `test_ml_features` 8, `test_ml_inference` 8, `test_modal_ods` 6, `test_monitoring` 16, `test_spatial_diagnostics` 2, `test_storage` 16, `test_tracker` 22, `test_transient` 3, `test_v2_models` 7, `test_validation_matrix` 13, `test_validation_suite` 1, `test_vibefield` 4, `test_video_pipeline` 18, `test_virtual_sensors` 6; 1 existing Starlette `HTTP_422_UNPROCESSABLE_ENTITY` deprecation warning).
 
 ### 3.2 Controlled Synthetic Stress & Mode Comparison ([`v1_vs_v2_audit.json`](v2_benchmark/v1_vs_v2_audit.json), [`V1_VS_V2_AUDIT_SCORECARD.md`](v2_benchmark/V1_VS_V2_AUDIT_SCORECARD.md))
 

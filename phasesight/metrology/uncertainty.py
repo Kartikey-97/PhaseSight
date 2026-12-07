@@ -552,10 +552,19 @@ def evaluate_mesh_metrology(
             f_min_hz=frequency_envelope.f_min_hz,
             f_max_hz=frequency_envelope.f_max_hz,
         )
-    if span_y > 0.0:
+    if acquisition.shutter_mode == "GLOBAL":
+        if any(f > frequency_envelope.f_max_hz for f in inferred_freqs):
+            degraded = True
+            _append_unique(reasons, REASON_INSUFFICIENT_BANDWIDTH)
+            _strip(CROSS_PHASE, ODS)
+    elif span_y > 0.0:
         if frequency_envelope.phase_f_max_hz is None:
             degraded = True
-            _append_unique(reasons, REASON_ROLLING_SHUTTER_UNQUANTIFIED)
+            if (
+                acquisition.timestamp_jitter_ratio <= 0.05
+                and acquisition.dropped_frame_fraction <= 0.02
+            ):
+                _append_unique(reasons, REASON_ROLLING_SHUTTER_UNQUANTIFIED)
             _strip(CROSS_PHASE, ODS)
         else:
             phase_limit = float(frequency_envelope.phase_f_max_hz)
@@ -565,7 +574,10 @@ def evaluate_mesh_metrology(
             )
             if phase_limit < frequency_envelope.f_min_hz or freq_exceeds or envelope_phase_limited:
                 degraded = True
-                _append_unique(reasons, REASON_ROLLING_SHUTTER_PHASE_GATED)
+                if acquisition.shutter_mode == "ROLLING" or phase_limit < frequency_envelope.f_max_hz:
+                    _append_unique(reasons, REASON_ROLLING_SHUTTER_PHASE_GATED)
+                else:
+                    _append_unique(reasons, REASON_INSUFFICIENT_BANDWIDTH)
                 _strip(CROSS_PHASE, ODS)
 
     # 5. Ego-motion & parallax gating

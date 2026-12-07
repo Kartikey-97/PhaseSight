@@ -135,6 +135,7 @@ export default function PhaseSightWorkstationPage() {
 
   const [previewImg, setPreviewImg] = useState<string | null>(null);
   const [nativeDims, setNativeDims] = useState<{ w: number; h: number }>({ w: 640, h: 480 });
+  const [previewFps, setPreviewFps] = useState<number>(60);
   const [fpsOverride, setFpsOverride] = useState<string>("");
 
   const [sensors, setSensors] = useState<VirtualSensorSpecV2[]>(() =>
@@ -151,6 +152,7 @@ export default function PhaseSightWorkstationPage() {
   const [meshRuns, setMeshRuns] = useState<StoredMeshRunV2[]>([]);
   const [spatialBaselines, setSpatialBaselines] = useState<StoredSpatialBaselineV2[]>([]);
   const [activeRun, setActiveRun] = useState<StoredMeshRunV2 | null>(null);
+  const [referenceRun, setReferenceRun] = useState<StoredMeshRunV2 | null>(null);
   const [activeVibeField, setActiveVibeField] = useState<VibeFieldResultV3 | null>(null);
   const [activeOdsQuery, setActiveOdsQuery] = useState<OdsQueryResponseV2 | null>(null);
   const [overlayMode, setOverlayMode] = useState<ViewfinderOverlayMode>("nodes");
@@ -245,6 +247,10 @@ export default function PhaseSightWorkstationPage() {
         const h = res.frame_height || res.height || 480;
         setNativeDims({ w, h });
         setPreviewImg(res.preview_image_base64 || res.preview_png_base64 || null);
+        const rawContainerFps = Number(res.container_fps || res.fps || 0);
+        if (Number.isFinite(rawContainerFps) && rawContainerFps > 0) {
+          setPreviewFps(rawContainerFps);
+        }
         if (res.recommended_fps_override) {
           setFpsOverride(String(res.recommended_fps_override));
         } else {
@@ -675,12 +681,17 @@ export default function PhaseSightWorkstationPage() {
           previewImageBase64={previewImg}
           nativeWidth={nativeDims.w}
           nativeHeight={nativeDims.h}
+          previewFps={previewFps}
           fpsOverride={fpsOverride}
           onFpsOverrideChange={setFpsOverride}
           sensors={sensors}
           onSensorsChange={setSensors}
           activeCalibration={activeCalibration}
           activeSpatialBaselineId={activeSpatialBaselineId}
+          spatialBaselines={spatialBaselines}
+          meshRuns={meshRuns}
+          referenceRun={referenceRun}
+          onSelectReferenceRun={setReferenceRun}
           autoMeshProposal={autoMeshProposal}
           onAcceptAutoMesh={handleAcceptAutoMesh}
           onDiscardAutoMesh={() => setAutoMeshProposal(null)}
@@ -757,8 +768,16 @@ export default function PhaseSightWorkstationPage() {
           onSelectActiveAsset={setActiveAsset}
           meshRuns={meshRuns}
           spatialBaselines={spatialBaselines}
+          referenceRunId={referenceRun?.run_id ?? null}
           onRefresh={refreshMetadata}
           onOpenRunInInspect={handleOpenRunInInspect}
+          onCompareAsReference={(run) => {
+            setReferenceRun(run);
+            showToast(`Pre-repair reference pinned: ${run.run_id}`);
+            if (activeRun && activeRun.run_id !== run.run_id) {
+              setTab("inspect");
+            }
+          }}
         />
       )}
 

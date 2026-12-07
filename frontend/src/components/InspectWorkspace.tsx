@@ -10,16 +10,22 @@ import type {
   Preset,
   ShutterModeV2,
   StoredMeshRunV2,
+  StoredSpatialBaselineV2,
   TexturePreviewItemV2,
   VibeFieldResultV3,
   VirtualSensorSpecV2,
 } from "@/lib/types";
+import { computeRepairComparison } from "@/lib/repairComparison";
 import { api, computeWelchSpectralMetrics, fetchMeshDisplacementsFromBundle, type ParsedMeshDisplacements } from "@/lib/api";
 import { OKABE_ITO_PALETTE } from "@/lib/colormaps";
 import { VibeFieldCanvas, type ViewfinderOverlayMode } from "./VibeFieldCanvas";
 import { SpectrumCanvas, type SpectrumSeries } from "./SpectrumCanvas";
 import { HarmonicFingerprint } from "./HarmonicFingerprint";
-import { StructuredDiagnosticLedger } from "./StructuredDiagnosticLedger";
+import {
+  OperatorSummaryPanel,
+  RepairVerificationCard,
+  StructuredDiagnosticLedger,
+} from "./StructuredDiagnosticLedger";
 import {
   Activity,
   AlertTriangle,
@@ -42,12 +48,17 @@ interface InspectWorkspaceProps {
   previewImageBase64: string | null;
   nativeWidth: number;
   nativeHeight: number;
+  previewFps?: number | null;
   fpsOverride: string;
   onFpsOverrideChange: (val: string) => void;
   sensors: VirtualSensorSpecV2[];
   onSensorsChange: (next: VirtualSensorSpecV2[]) => void;
   activeCalibration: CameraCalibrationV2 | null;
   activeSpatialBaselineId: string | null;
+  spatialBaselines?: StoredSpatialBaselineV2[];
+  meshRuns?: StoredMeshRunV2[];
+  referenceRun?: StoredMeshRunV2 | null;
+  onSelectReferenceRun?: (run: StoredMeshRunV2 | null) => void;
   autoMeshProposal: AutoMeshProposalV3 | null;
   onAcceptAutoMesh: () => void;
   onDiscardAutoMesh: () => void;
@@ -76,12 +87,17 @@ export const InspectWorkspace: React.FC<InspectWorkspaceProps> = ({
   previewImageBase64,
   nativeWidth,
   nativeHeight,
+  previewFps = 60,
   fpsOverride,
   onFpsOverrideChange,
   sensors,
   onSensorsChange,
   activeCalibration,
   activeSpatialBaselineId,
+  spatialBaselines = [],
+  meshRuns = [],
+  referenceRun = null,
+  onSelectReferenceRun,
   autoMeshProposal,
   onAcceptAutoMesh,
   onDiscardAutoMesh,
@@ -102,6 +118,10 @@ export const InspectWorkspace: React.FC<InspectWorkspaceProps> = ({
 
   const [shutterMode, setShutterMode] = useState<ShutterModeV2>("GLOBAL");
   const [exposureUs, setExposureUs] = useState<string>("500");
+  const [uploadedFpsState, setUploadedFpsState] = useState<{
+    uploadId: string;
+    fps: number;
+  } | null>(null);
   const [nominalRpmOverride, setNominalRpmOverride] = useState<{
     presetId: string;
     val: string;
@@ -125,6 +145,7 @@ export const InspectWorkspace: React.FC<InspectWorkspaceProps> = ({
 
   const [selectedSensorId, setSelectedSensorId] = useState<string | null>(null);
   const [spotlightSensorId, setSpotlightSensorId] = useState<string | null>(null);
+  const [inspectorView, setInspectorView] = useState<"engineer" | "operator">("engineer");
   const [dockTab, setDockTab] = useState<DockTab>("spectrum");
 
   const [phaseDeg, setPhaseDeg] = useState<number>(0);
@@ -184,6 +205,17 @@ export const InspectWorkspace: React.FC<InspectWorkspaceProps> = ({
     activeCalibration?.level === "PLANAR_CALIBRATED" ||
     activeCalibration?.level === "SCALAR_LEGACY" ||
     Object.values(uncertaintyBudgets).some((b) => b.u_expanded_95_disp_mm != null);
+
+  const linkedSpatialBaseline = useMemo(() => {
+    const sbId = activeRun?.spatial_baseline_id || activeSpatialBaselineId;
+    if (!sbId) return null;
+    return spatialBaselines.find((b) => b.spatial_baseline.baseline_id === sbId) || null;
+  }, [activeRun?.spatial_baseline_id, activeSpatialBaselineId, spatialBaselines]);
+
+  const repairComparison = useMemo(
+    () => computeRepairComparison(activeRun, activeOds, referenceRun, linkedSpatialBaseline),
+    [activeRun, activeOds, referenceRun, linkedSpatialBaseline],
+  );
 
   // Build Welch PSD series from real CSV time histories inside bundle
   const spectrumSeries: SpectrumSeries[] = useMemo(() => {
@@ -274,6 +306,10 @@ export const InspectWorkspace: React.FC<InspectWorkspaceProps> = ({
     setRunError(null);
     try {
       const prev = await api.getPreview({ file });
+      const detectedFps = Number(prev.container_fps || prev.fps || 0);
+      if (prev.upload_id && Number.isFinite(detectedFps) && detectedFps > 0) {
+        setUploadedFpsState({ uploadId: prev.upload_id, fps: detectedFps });
+      }
       onUploadIdChange(prev.upload_id || null);
     } catch (err) {
       setRunError(err instanceof Error ? err.message : "Failed to preview uploaded video");
@@ -455,14 +491,47 @@ export const InspectWorkspace: React.FC<InspectWorkspaceProps> = ({
   }, [sensorSummaries, uncertaintyBudgets, isCalibrated, activeOds, validity, summary]);
 
   const nyquistHz = useMemo(() => {
-    const fps = Number(summary?.fps_used || fpsOverride || 60);
+    const fps = Number(summary?.fps_used || fpsOverride || previewFps || 60);
     return fps > 0 ? fps * 0.5 : 30;
-  }, [summary, fpsOverride]);
+  }, [summary, fpsOverride, previewFps]);
 
   const fMaxHz = useMemo(() => {
-    const fps = Number(summary?.fps_used || fpsOverride || 60);
-    return heroStats.usableMaxHz || (fps > 0 ? fps * 0.45 : null);
-  }, [heroStats.usableMaxHz, summary, fpsOverride]);
+    const fps = Number(summary?.fps_used || fpsOverride || previewFps || 60);
+    return heroStats.usableMaxHz || (fps > 0 ? fps * 0.42 : null);
+  }, [heroStats.usableMaxHz, summary, fpsOverride, previewFps]);
+
+  const cameraPreflight = useMemo(() => {
+    const ovr = Number(fpsOverride);
+    const upFps =
+      uploadId && uploadedFpsState?.uploadId === uploadId ? uploadedFpsState.fps : null;
+    const effFps =
+      Number.isFinite(ovr) && ovr > 0
+        ? ovr
+        : upFps && upFps > 0
+          ? upFps
+          : Number(previewFps || 60);
+
+    const fNyqGuard = 0.42 * effFps;
+    const expNum = Number(exposureUs);
+    const fExp =
+      Number.isFinite(expNum) && expNum > 0 ? 0.443 / (expNum * 1e-6) : Infinity;
+    const fMaxPreflight = Math.min(fNyqGuard, fExp);
+    const max1xRpm = Math.floor(fMaxPreflight * 60);
+    const max2xRpm = Math.floor((fMaxPreflight / 2) * 60);
+    const rpmVal = Number(nominalRpm);
+    const hasRpm = Number.isFinite(rpmVal) && rpmVal > 0;
+    const exceeds1x = hasRpm && rpmVal > max1xRpm;
+    const exceeds2x = hasRpm && !exceeds1x && rpmVal > max2xRpm;
+    return {
+      effFps,
+      fMaxPreflight,
+      max1xRpm,
+      max2xRpm,
+      exceeds1x,
+      exceeds2x,
+      warn: exceeds1x || exceeds2x,
+    };
+  }, [fpsOverride, uploadId, uploadedFpsState, previewFps, exposureUs, nominalRpm]);
 
   return (
     <div
@@ -608,6 +677,33 @@ export const InspectWorkspace: React.FC<InspectWorkspaceProps> = ({
               )}
               <span>{isRunning ? "Tracking..." : "Analyze Mesh"}</span>
             </button>
+          </div>
+
+          {/* Single-Line Camera Compatibility Preflight */}
+          <div
+            data-testid="camera-preflight-pill"
+            className={`w-full flex flex-wrap items-center justify-between gap-2 pt-1.5 border-t border-[var(--border-hairline)] text-[10px] font-mono ${
+              cameraPreflight.warn
+                ? "text-[var(--accent-degraded)]"
+                : "text-[var(--text-secondary)]"
+            }`}
+          >
+            <span className="truncate">
+              Usable Band &lt;= {cameraPreflight.fMaxPreflight.toFixed(1)} Hz · Max 1X:{" "}
+              {cameraPreflight.max1xRpm.toLocaleString("en-US")} RPM · Max 2X:{" "}
+              {cameraPreflight.max2xRpm.toLocaleString("en-US")} RPM
+            </span>
+            {cameraPreflight.warn && (
+              <span
+                data-testid="camera-preflight-warning"
+                className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded border border-amber-500/40 bg-amber-500/10 text-[var(--accent-degraded)] font-semibold shrink-0"
+              >
+                <AlertTriangle className="w-3 h-3 shrink-0" />
+                {cameraPreflight.exceeds1x
+                  ? "RPM exceeds camera 1X ceiling — harmonics aliased/unobservable"
+                  : "RPM exceeds camera 2X ceiling — 2X harmonic unobservable"}
+              </span>
+            )}
           </div>
         </div>
 
@@ -908,96 +1004,175 @@ export const InspectWorkspace: React.FC<InspectWorkspaceProps> = ({
         </div>
       </section>
 
-      {/* RIGHT INSPECTOR (~38%): Strictly 3 Structured Groups */}
-      <aside className="lg:w-[38%] flex flex-col min-h-0 min-w-0 p-3 gap-3 bg-[var(--bg-canvas)] overflow-hidden">
-        {/* 1. Hero Tabular Readout */}
-        <div
-          data-testid="hero-tabular-readout"
-          className="surface-card rounded-lg p-3 flex flex-col gap-1 shrink-0"
-        >
-          <div className="flex items-center justify-between text-[10px] font-mono text-[var(--text-secondary)]">
-            <span>PEAK STRUCTURAL RESPONSE</span>
-            <span
-              data-testid="uncertainty-state-pill"
-              className={`px-1.5 py-0.5 rounded border ${
-                validity?.calibration_state === "PIXEL_ONLY"
-                  ? "border-sky-500/30 bg-sky-500/10 text-sky-400"
-                  : "border-amber-500/30 bg-amber-500/10 text-amber-400"
+      {/* RIGHT INSPECTOR (~38%): View Switch + Engineer / Operator Modes */}
+      <aside className="lg:w-[38%] flex flex-col min-h-0 min-w-0 p-3 gap-2.5 bg-[var(--bg-canvas)] overflow-hidden">
+        <div className="flex items-center justify-between gap-2 shrink-0">
+          <div
+            role="tablist"
+            aria-label="Inspector View Mode"
+            className="grid grid-cols-2 p-0.5 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-subtle)] w-48"
+          >
+            <button
+              type="button"
+              role="tab"
+              data-testid="btn-view-engineer"
+              aria-selected={inspectorView === "engineer"}
+              onClick={() => setInspectorView("engineer")}
+              className={`px-2 py-1 rounded-md text-[11px] font-semibold cursor-pointer transition-colors ${
+                inspectorView === "engineer"
+                  ? "bg-[var(--bg-surface-solid)] text-[var(--accent-telemetry)] border border-[var(--border-hairline)]"
+                  : "text-[var(--text-secondary)] hover:text-[var(--text-primary)] border border-transparent"
               }`}
             >
-              {validity?.calibration_state === "PIXEL_ONLY"
-                ? "PIXEL_ONLY · Uncalibrated"
-                : "U95 Model-Est. · Lab Unvalidated"}
+              Engineer
+            </button>
+            <button
+              type="button"
+              role="tab"
+              data-testid="btn-view-operator"
+              aria-selected={inspectorView === "operator"}
+              onClick={() => setInspectorView("operator")}
+              className={`px-2 py-1 rounded-md text-[11px] font-semibold cursor-pointer transition-colors ${
+                inspectorView === "operator"
+                  ? "bg-[var(--bg-surface-solid)] text-[var(--accent-telemetry)] border border-[var(--border-hairline)]"
+                  : "text-[var(--text-secondary)] hover:text-[var(--text-primary)] border border-transparent"
+              }`}
+            >
+              Operator
+            </button>
+          </div>
+
+          {referenceRun && (
+            <span className="px-2 py-0.5 rounded border border-[var(--accent-telemetry)]/35 bg-[var(--accent-telemetry-dim)] text-[var(--accent-telemetry)] font-mono text-[10px] truncate max-w-[180px]">
+              Ref: {referenceRun.run_id}
             </span>
-          </div>
-
-          <div className="flex items-baseline gap-2 font-mono tabular-nums pt-0.5">
-            <span className="text-2xl font-bold tracking-tight">
-              {heroStats.ampStr}
-            </span>
-            {heroStats.u95Str && (
-              <span className="text-sm font-medium text-[var(--accent-telemetry)]">
-                {heroStats.u95Str} {heroStats.unit}
-              </span>
-            )}
-          </div>
-
-          <div className="flex flex-wrap items-center gap-2 text-[11px] font-mono text-[var(--text-secondary)]">
-            <span>{heroStats.freqStr}</span>
-            <span>·</span>
-            <span>Sensor {heroStats.sensorId}</span>
-            {activeOds?.baseline_mac != null && (
-              <>
-                <span>·</span>
-                <span
-                  className={
-                    activeOds.baseline_mac < 0.85
-                      ? "text-amber-400 font-semibold"
-                      : "text-emerald-400"
-                  }
-                >
-                  MAC {activeOds.baseline_mac.toFixed(3)}
-                </span>
-              </>
-            )}
-          </div>
-        </div>
-
-        {/* 2. Zero-Line Harmonic Phase-Reticle Fingerprint */}
-        <div className="shrink-0">
-          <HarmonicFingerprint
-            evidence={diagnosticsV2?.layer2_ml?.physical_evidence}
-            indicators={diagnosticsV2?.layer1_physics?.indicators ?? null}
-            spectrum={spectrumSeries[0] ?? null}
-            ods={activeOds}
-            fMaxHz={fMaxHz}
-            nominalRpm={Number(nominalRpm) || null}
-            theme={theme}
-          />
-        </div>
-
-        {/* 3. Structured Diagnostic Ledger */}
-        <div className="surface-card rounded-lg p-3 flex-1 min-h-0 flex flex-col overflow-hidden">
-          {diagnosticsV2 ? (
-            <StructuredDiagnosticLedger
-              diagnosticsV2={diagnosticsV2}
-              validityV2={validity}
-              spotlightSensorId={spotlightSensorId}
-              onSpotlightSensor={(sid) => {
-                setSpotlightSensorId(sid);
-                if (sid) setSelectedSensorId(sid);
-              }}
-            />
-          ) : (
-            <div className="flex-1 flex flex-col items-center justify-center text-center p-4 gap-2 text-xs text-[var(--text-secondary)]">
-              <Activity className="w-6 h-6 text-[var(--accent-telemetry)] opacity-60" />
-              <span className="font-medium">No diagnostic evidence loaded yet</span>
-              <span className="text-[11px] text-[var(--text-muted)] max-w-[260px]">
-                Click <strong>AutoMesh</strong> in the command bar or run <strong>Analyze Mesh</strong> to inspect spatial physics and gated ML triage.
-              </span>
-            </div>
           )}
         </div>
+
+        {inspectorView === "operator" ? (
+          <OperatorSummaryPanel
+            activeRun={activeRun}
+            validity={validity}
+            diagnosticsV2={diagnosticsV2}
+            activeOds={activeOds}
+            hotspotSensorId={heroStats.sensorId}
+            ampStr={heroStats.ampStr}
+            u95Str={heroStats.u95Str}
+            unit={heroStats.unit}
+            freqStr={heroStats.freqStr}
+            sensors={sensors}
+            spotlightSensorId={spotlightSensorId}
+            onSpotlightSensor={(sid) => {
+              setSpotlightSensorId(sid);
+              if (sid) setSelectedSensorId(sid);
+            }}
+            meshRuns={meshRuns}
+            referenceRun={referenceRun}
+            onSelectReferenceRun={onSelectReferenceRun}
+            repairComparison={repairComparison}
+          />
+        ) : (
+          <>
+            {/* 1. Hero Tabular Readout */}
+            <div
+              data-testid="hero-tabular-readout"
+              className="surface-card rounded-lg p-3 flex flex-col gap-1 shrink-0"
+            >
+              <div className="flex items-center justify-between text-[10px] font-mono text-[var(--text-secondary)]">
+                <span>PEAK STRUCTURAL RESPONSE</span>
+                <span
+                  data-testid="uncertainty-state-pill"
+                  className={`px-1.5 py-0.5 rounded border ${
+                    validity?.calibration_state === "PIXEL_ONLY"
+                      ? "border-sky-500/30 bg-sky-500/10 text-sky-400"
+                      : "border-amber-500/30 bg-amber-500/10 text-amber-400"
+                  }`}
+                >
+                  {validity?.calibration_state === "PIXEL_ONLY"
+                    ? "PIXEL_ONLY · Uncalibrated"
+                    : "U95 Model-Est. · Lab Unvalidated"}
+                </span>
+              </div>
+
+              <div className="flex items-baseline gap-2 font-mono tabular-nums pt-0.5">
+                <span className="text-2xl font-bold tracking-tight">
+                  {heroStats.ampStr}
+                </span>
+                {heroStats.u95Str && (
+                  <span className="text-sm font-medium text-[var(--accent-telemetry)]">
+                    {heroStats.u95Str} {heroStats.unit}
+                  </span>
+                )}
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2 text-[11px] font-mono text-[var(--text-secondary)]">
+                <span>{heroStats.freqStr}</span>
+                <span>·</span>
+                <span>Sensor {heroStats.sensorId}</span>
+                {activeOds?.baseline_mac != null && (
+                  <>
+                    <span>·</span>
+                    <span
+                      className={
+                        activeOds.baseline_mac < 0.85
+                          ? "text-amber-400 font-semibold"
+                          : "text-emerald-400"
+                      }
+                    >
+                      MAC {activeOds.baseline_mac.toFixed(3)}
+                    </span>
+                  </>
+                )}
+              </div>
+            </div>
+
+            {referenceRun && repairComparison && (
+              <RepairVerificationCard
+                compact
+                comparison={repairComparison}
+                onClearReference={
+                  onSelectReferenceRun ? () => onSelectReferenceRun(null) : undefined
+                }
+              />
+            )}
+
+            {/* 2. Zero-Line Harmonic Phase-Reticle Fingerprint */}
+            <div className="shrink-0">
+              <HarmonicFingerprint
+                evidence={diagnosticsV2?.layer2_ml?.physical_evidence}
+                indicators={diagnosticsV2?.layer1_physics?.indicators ?? null}
+                spectrum={spectrumSeries[0] ?? null}
+                ods={activeOds}
+                fMaxHz={fMaxHz}
+                nominalRpm={Number(nominalRpm) || null}
+                theme={theme}
+              />
+            </div>
+
+            {/* 3. Structured Diagnostic Ledger */}
+            <div className="surface-card rounded-lg p-3 flex-1 min-h-0 flex flex-col overflow-hidden">
+              {diagnosticsV2 ? (
+                <StructuredDiagnosticLedger
+                  diagnosticsV2={diagnosticsV2}
+                  validityV2={validity}
+                  spotlightSensorId={spotlightSensorId}
+                  onSpotlightSensor={(sid) => {
+                    setSpotlightSensorId(sid);
+                    if (sid) setSelectedSensorId(sid);
+                  }}
+                />
+              ) : (
+                <div className="flex-1 flex flex-col items-center justify-center text-center p-4 gap-2 text-xs text-[var(--text-secondary)]">
+                  <Activity className="w-6 h-6 text-[var(--accent-telemetry)] opacity-60" />
+                  <span className="font-medium">No diagnostic evidence loaded yet</span>
+                  <span className="text-[11px] text-[var(--text-muted)] max-w-[260px]">
+                    Click <strong>AutoMesh</strong> in the command bar or run <strong>Analyze Mesh</strong> to inspect spatial physics and gated ML triage.
+                  </span>
+                </div>
+              )}
+            </div>
+          </>
+        )}
       </aside>
     </div>
   );
