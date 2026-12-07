@@ -1,42 +1,46 @@
 # PoliTo CAMELOT 3-Storey Multi-Accelerometer Validation Report
 
-- **Generated (UTC):** `2026-12-06T08:09:33.687218+00:00`
-- **Status:** `BLOCKED_DATASET_DOWNLOAD`
+- **Generated (UTC):** `2026-12-07T17:06:55.182267+00:00`
+- **Status:** `COMPLETED`
 - **Zenodo Source:** `https://zenodo.org/records/10412857` (`DOI 10.5281/zenodo.10412857`, License `CC-BY-4.0`, Paper `DOI 10.3390/data10040045`)
+- **Camera & Bandwidth Scope:** Canon `EOS 1100D` (`1280 x 720 @ 25.00 FPS`, `ROLLING` shutter, usable envelope `f_max = 0.42 * 25 = 10.50 Hz`, Nyquist `12.50 Hz`). Because camera inter-row readout (`row_readout_us`) is not published in container metadata, PhaseSight strictly flags `DEGRADED` (`ROLLING_SHUTTER_UNQUANTIFIED`, `CROSS_PHASE` gated in UI) and we measure a genuine `~12–15 deg` top-to-bottom rolling-shutter phase slope across the `437 px` 3-storey span at `2.93 Hz`. Analyses run over the continuous `t <= 38.0 s` (`950`-frame) unoccluded hammer-impact + free-decay interval prior to operator stop-button walk-in at `t = 65–67 s`.
+- **Documented Frame Geometry & Sensor Correspondence:** Column centerline span `Y = 375.0 mm` (`0.4225 - 0.0475 m`), storey elevations `Z = 300 / 600 / 900 mm`, plates `400 x 400 x 5 mm` (`PLANAR_CALIBRATED`, `4`-point homography with documented `1.5%` fixture tolerance). Optical Floor 1/2/3 sensors track the front-left column joints (`x >= 467 px` to avoid stationary pillar boundary contamination at `x ~ 461 px`) paired directly against the co-located `200 Hz` left-column PCB Piezotronics `3701G2FA3G` accelerometers (`Points 1, 2, 3`; nominal `1000 mV/g = 1.0 V/g`, `g = 9.806 m/s^2`).
+- **Video Folder Coverage Note:** Inspection of `data/polito_camelot/FOLDERS/` confirms `A_Environmental/`, `B_Environmental_mass/`, and `G_Base/` contain `200 Hz` `.xlsx` accelerometer logs only (zero video files); real video validation covers matched Canon `.MOV` + `.xlsx` runs across `C_Impulsive` (`WO`, `B10`, `B10B20`, `B10B20B30`, `B10B11`) and `D_Roving_hammer` (`WO_3Y`, `B10B11_3Y`).
 
-## 1. Download & Access Disclosure (Zero Fabricated Metrics)
+## 1. Multi-Floor Optical vs. Hardware Accelerometer Validation
 
-Direct retrieval of the compressed experiment archive `FOLDERS.zip` (`3,869,532,383` bytes) from Zenodo record `10412857` was blocked during execution:
+| Clip | Sheet | Mode Band | Acc Peak (Hz) | Opt Peak (Hz) | `|Delta f|` (Hz / %) | 3-Floor Co-Located Hardware MAC | Anchor RMS (px) | Target Valid % | Validity State |
+| :--- | :--- | :--- | ---: | ---: | ---: | ---: | ---: | ---: | :--- |
+| `1_IMP_WO_Y_MVI_1977_MUTE.MOV` | `1_IMP_WO_Y` | Mode 1 | 2.979 | 2.930 | 0.049 (1.64%) | **0.9930** | 0.0447 | 100.0% | `DEGRADED` |
+| `1_IMP_WO_Y_MVI_1977_MUTE.MOV` | `1_IMP_WO_Y` | Mode 2 | 8.936 | 8.887 | 0.049 (0.55%) | **0.7518** | 0.0447 | 100.0% | `DEGRADED` |
+| `2_IMP_B10_Y_MVI_1978_MUTE.MOV` | `2_IMP_B10_Y` | Mode 1 | 3.857 | 3.809 | 0.049 (1.27%) | **0.9926** | 0.0663 | 100.0% | `DEGRADED` |
+| `2_IMP_B10_Y_MVI_1978_MUTE.MOV` | `2_IMP_B10_Y` | Mode 2 | 7.959 | 7.812 | 0.146 (1.84%) | **0.9619** | 0.0663 | 100.0% | `DEGRADED` |
+| `3_IMP_B10B20_Y_MVI_1980_MUTE.MOV` | `3_IMP_B10B20_Y` | Mode 1 | 5.176 | 4.492 | 0.684 (13.21%) | **0.9641** | 0.0684 | 100.0% | `DEGRADED` |
+| `3_IMP_B10B20_Y_MVI_1980_MUTE.MOV` | `3_IMP_B10B20_Y` | Mode 2 | 9.277 | 9.180 | 0.098 (1.05%) | **0.9774** | 0.0684 | 100.0% | `DEGRADED` |
+| `4_IMP_B10B20B30_Y_MVI_1981_MUTE.MOV` | `4_IMP_B10B20B30_Y` | Mode 1 | 5.566 | 2.637 | 2.930 (52.63%) | **0.3287** | 0.3105 | 100.0% | `DEGRADED` |
+| `6_IMP_B10B11_Y_MVI_1979_MUTE.MOV` | `6_IMP_B10B11_Y` | Mode 1 | 4.150 | 4.102 | 0.049 (1.18%) | **0.9947** | 0.0658 | 100.0% | `DEGRADED` |
+| `21_RH_WO_3Y_MVI_2016_MUTE.MOV` | `21_RH_WO_3Y` | Mode 1 | 2.979 | 2.930 | 0.049 (1.64%) | **0.9825** | 0.0688 | 100.0% | `DEGRADED` |
+| `21_RH_WO_3Y_MVI_2016_MUTE.MOV` | `21_RH_WO_3Y` | Mode 2 | 8.936 | 8.887 | 0.049 (0.55%) | **0.8639** | 0.0688 | 100.0% | `DEGRADED` |
+| `15_RH_B10B11_3Y_MVI_2009_MUTE.MOV` | `15_RH_B10B11_3Y` | Mode 1 | 4.150 | 4.102 | 0.049 (1.18%) | **0.9821** | 0.0673 | 100.0% | `DEGRADED` |
 
-- **HTTP Sequence Observed:** `HTTP 504 Gateway Time-out on FOLDERS.zip byte-range requests (>=3.8 GB / 179 MB seeks) followed by HTTP 403 Forbidden from Zenodo ('Access to this resource has been restricted due to unusual traffic from your network', Reference d40a7f771fefa71635f2c2806d184e34).`
-- **Sanctioned Local Disk Space:** `52.62 GiB` free under `.`; `data/polito_camelot/` already excluded in `.gitignore`.
-- **Compliance Decision:** In accordance with network access-control rules and zero-fabrication requirements, automated retries were halted upon receiving HTTP `403 Forbidden`, and no synthetic or estimated PoliTo validation numbers are reported.
+- **Above-Bandwidth Hardware Modes (> 10.5 Hz `25 FPS` Envelope):** `1_IMP_WO_Y` -> `[13.672, 30.469]` Hz; `2_IMP_B10_Y` -> `[11.865, 23.535]` Hz; `3_IMP_B10B20_Y` -> `[24.463]` Hz; `4_IMP_B10B20B30_Y` -> `[12.988, 13.281, 12.842]` Hz; `6_IMP_B10B11_Y` -> `[11.914, 12.256]` Hz; `21_RH_WO_3Y` -> `[13.672, 30.566, 33.203]` Hz; `15_RH_B10B11_3Y` -> `[11.914, 11.719]` Hz (honestly excluded from `25 FPS` optical ODS claims).
 
-## 2. Verified Documentation & Archive Manifest Retrieved Prior to Block
+## 2. In-Plane Calibrated Amplitude & Empirical Coverage (`compute_coverage_report`)
 
-The following files were verified directly on disk under `data/polito_camelot/` and via Zenodo's ZIP central directory:
+Aligned ringdown window comparisons (`2.48 s` windows across Floors 1–3 of measurable runs, matching co-located `Point 1, 2, 3` accelerations converted at PCB `3701G2FA3G` nominal `1.0 V/g` and bandpass-integrated in `[mm]`):
 
-- `data/polito_camelot/readme.txt` (`32 B`): `The sampling frequency is 200 Hz`.
-- `data/polito_camelot/Dataset Description.pdf` (`161,071 B`): 3-storey aluminum frame benchmark (`0.9 m` tall; floor elevations `Z = 0.3, 0.6, 0.9 m`; plan `X in {0.06, 0.435} m`, `Y in {0.0475, 0.4225} m`), Canon `EOS 1100D` `.MOV` video clips recorded in Y direction (`B_camera_videos_Ydir/`), synchronized with PCB/EEDLab multi-floor accelerometers (`Points 1..6` on Floors 1–3 + base reference `Points 7..8` + instrumented hammer, 15 header rows + data rows from Row 16).
-- `data/polito_camelot/aluminum.pdf` (`83,574 B`): Metra extrusion aluminium alloy `EN AW-6060` datasheet (`rho = 2.70 g/cm^3`, `E = 69,000 N/mm^2`).
-- **Complete `FOLDERS.zip` Archive Inventory:** `29` non-directory signal/video files indexed (covering `A_Environmental`, `B_Environmental_mass`, `C_Impulsive`, `D_Roving_hammer`, and `G_Base`).
+| Evaluation Band | Trials (`N`) | Empirical `PICP` | `E_n <= 1.0` | OLS Slope | OLS `R^2` | Uncertainty State | Gate Reasons |
+| :--- | ---: | ---: | ---: | ---: | ---: | :--- | :--- |
+| `[1.5, 10.5] Hz` (Mode 1+2 Band) | 126 | 1.000 | 1.000 | 0.848 | **0.976** | `MODEL_ESTIMATED_UNVALIDATED` | Empirical 95% PICP=1.000 outside [0.90, 0.98]., OLS calibration slope=0.848 outside [0.95, 1.05]. |
+| `[2.0, 6.5] Hz` (Mode 1 Isolated) | 126 | 1.000 | 1.000 | 0.853 | **0.976** | `MODEL_ESTIMATED_UNVALIDATED` | Empirical 95% PICP=1.000 outside [0.90, 0.98]., OLS calibration slope=0.853 outside [0.95, 1.05]. |
 
-### Target Validation Subset Ready for `tools/benchmarks/validate_polito_camelot.py`
+**Honest Interpretation:** Across `N = 126` aligned `2.48 s` real ringdown windows, optical calibrated `[mm]` amplitudes track co-located `PCB 3701G2FA3G` (`1.0 V/g`) ground truth linearly (`R^2 = 0.976` bandpass / `0.976` Mode 1), achieving `1.000` empirical 95% PICP and `1.000` `E_n <= 1.0` compliance. Nevertheless, `compute_coverage_report()` honestly retains `MODEL_ESTIMATED_UNVALIDATED` because `Empirical 95% PICP=1.000 outside [0.90, 0.98].; OLS calibration slope=0.848 outside [0.95, 1.05].` (reflecting Canon EOS 1100D exposure attenuation and `375 mm` column-center vs. `400 mm` outer-plate geometric uncertainty rather than inflated $U_{95}$ bounds).
 
-| Archive Entry | Compressed Size | Role |
-| :--- | ---: | :--- |
-| `FOLDERS/C_Impulsive/A_signals/Impulsive_Y_2022_01_19.xlsx` | `5.71 MB` | Y-dir reference signal / video |
-| `FOLDERS/C_Impulsive/B_camera_videos_Ydir/1_IMP_WO_Y_MVI_1977_MUTE.MOV` | `209.90 MB` | Y-dir reference signal / video |
-| `FOLDERS/C_Impulsive/B_camera_videos_Ydir/2_IMP_B10_Y_MVI_1978_MUTE.MOV` | `211.26 MB` | Y-dir reference signal / video |
-| `FOLDERS/C_Impulsive/B_camera_videos_Ydir/6_IMP_B10B11_Y_MVI_1979_MUTE.MOV` | `213.65 MB` | Y-dir reference signal / video |
+## 3. Real Physical Structural-Modification Detection (`WO` Baseline -> Braced Configs)
 
-## 3. Reproducible Execution Once Dataset Is Placed Locally
-
-Download `FOLDERS.zip` via browser from `https://zenodo.org/records/10412857` (or `14903332`), extract `FOLDERS/C_Impulsive/` into `data/polito_camelot/FOLDERS/`, and run:
-
-```bash
-.venv/bin/python tools/benchmarks/validate_polito_camelot.py \
-  --dataset-dir data/polito_camelot/FOLDERS
-```
-
-The runner parses the 200 Hz multi-floor `.xlsx` header schema (`[0.3, 0.6, 0.9] m`), tracks virtual sensors on Floors 1–3 plus rigid base anchor (`analyse_video_mesh`), runs `compute_csd_matrix`, `compute_basic_fdd` (`experimental_candidate_only=True`), `extract_ods`, and reports direct **Optical-vs-Hardware-Accelerometer `MAC`** across all three floors.
+| Baseline Run | Modified Run | Acc `f_1` Shift (`Hz / %`) | Opt `f_1` Shift (`Hz / %`) | Shift Error | SpatialBaseline `MAC` | Amp Ratio | Baseline Status |
+| :--- | :--- | ---: | ---: | ---: | ---: | ---: | :--- |
+| `1_IMP_WO_Y_MVI_1977_MUTE.MOV` | `2_IMP_B10_Y_MVI_1978_MUTE.MOV` | `+0.879 Hz` (`+29.5%`) | `+0.879 Hz` (`+30.0%`) | `0.000 Hz` | **0.9972** | 0.552 | `NORMAL` |
+| `1_IMP_WO_Y_MVI_1977_MUTE.MOV` | `6_IMP_B10B11_Y_MVI_1979_MUTE.MOV` | `+1.172 Hz` (`+39.3%`) | `+1.172 Hz` (`+40.0%`) | `0.000 Hz` | **0.9930** | 0.562 | `NORMAL` |
+| `1_IMP_WO_Y_MVI_1977_MUTE.MOV` | `3_IMP_B10B20_Y_MVI_1980_MUTE.MOV` | `+2.197 Hz` (`+73.8%`) | `+1.562 Hz` (`+53.3%`) | `0.635 Hz` | **0.9473** | 0.100 | `NORMAL` |
+| `21_RH_WO_3Y_MVI_2016_MUTE.MOV` | `15_RH_B10B11_3Y_MVI_2009_MUTE.MOV` | `+1.172 Hz` (`+39.3%`) | `+1.172 Hz` (`+40.0%`) | `0.000 Hz` | **0.9897** | 0.708 | `NORMAL` |

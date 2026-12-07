@@ -766,3 +766,64 @@ def test_global_shutter_never_emits_rolling_shutter_gated():
     assert REASON_TIMESTAMP_JITTER_EXCESSIVE in val_jit.reasons
     assert REASON_ROLLING_SHUTTER_UNQUANTIFIED not in val_jit.reasons
     assert REASON_ROLLING_SHUTTER_PHASE_GATED not in val_jit.reasons
+
+
+def test_camelot_merged_xlsx_forward_fill_and_hammer_skip(tmp_path):
+    """Merged (X, Y) CAMELOT headers must forward-fill Floor/Point onto Y channels, skip HAMMER, and ignore empty trailing rows."""
+    import math
+    import zipfile
+    from tools.benchmarks.validate_polito_camelot import parse_camelot_xlsx_sheet
+
+    ns_main = "http://schemas.openxmlformats.org/spreadsheetml/2006/main"
+    ns_rel = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
+    xlsx_path = tmp_path / "merged_camelot.xlsx"
+
+    wb_xml = (
+        f'<?xml version="1.0" encoding="UTF-8"?>'
+        f'<workbook xmlns="{ns_main}" xmlns:r="{ns_rel}">'
+        f'<sheets><sheet name="1_IMP_WO_Y" sheetId="1" r:id="rId1"/></sheets></workbook>'
+    )
+    rels_xml = (
+        '<?xml version="1.0" encoding="UTF-8"?>'
+        '<Relationships xmlns="http://schemas.openxmlformats.org/package/relationships">'
+        '<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/>'
+        '</Relationships>'
+    )
+    # Columns B/C = Floor 1 (X,Y), D/E = Floor 2 (X,Y), F/G = Floor 3 (X,Y), H = HAMMER
+    row_xml = [
+        '<row r="2"><c r="G2"><v>9.806</v></c></row>',
+        '<row r="4"><c r="B4"><v>1</v></c><c r="D4"><v>2</v></c><c r="F4"><v>3</v></c><c r="H4"><v>3</v></c></row>',
+        '<row r="5"><c r="B5"><v>1</v></c><c r="D5"><v>2</v></c><c r="F5"><v>3</v></c><c r="H5"><v>3</v></c></row>',
+        '<row r="9"><c r="B9"><v>1</v></c><c r="C9"><v>2</v></c><c r="D9"><v>1</v></c><c r="E9"><v>2</v></c><c r="F9"><v>1</v></c><c r="G9"><v>2</v></c><c r="H9"><v>2</v></c></row>',
+        '<row r="12"><c r="H12" t="inlineStr"><is><t>HAMMER</t></is></c></row>',
+        '<row r="13"><c r="B13"><v>1</v></c><c r="C13"><v>2</v></c><c r="D13"><v>3</v></c><c r="E13"><v>4</v></c><c r="F13"><v>5</v></c><c r="G13"><v>6</v></c><c r="H13"><v>7</v></c></row>',
+        '<row r="14"><c r="B14"><v>-1</v></c><c r="C14"><v>1</v></c><c r="D14"><v>-1</v></c><c r="E14"><v>1</v></c><c r="F14"><v>-1</v></c><c r="G14"><v>1</v></c><c r="H14"><v>1</v></c></row>',
+    ]
+    for idx in range(70):
+        r_num = 16 + idx
+        t_val = idx / 200.0
+        s_val = math.sin(2.0 * math.pi * 3.0 * t_val)
+        row_xml.append(
+            f'<row r="{r_num}"><c r="A{r_num}"><v>{t_val:.6f}</v></c>'
+            f'<c r="C{r_num}"><v>{s_val:.6f}</v></c>'
+            f'<c r="E{r_num}"><v>{2.0 * s_val:.6f}</v></c>'
+            f'<c r="G{r_num}"><v>{3.0 * s_val:.6f}</v></c>'
+            f'<c r="H{r_num}"><v>{50.0 if idx == 5 else 0.0:.6f}</v></c></row>'
+        )
+    # Trailing formatted empty cell row (as seen in real CAMELOT Excel exports)
+    row_xml.append('<row r="86"><c r="A86"/></row>')
+    sh_xml = (
+        f'<?xml version="1.0" encoding="UTF-8"?>'
+        f'<worksheet xmlns="{ns_main}"><sheetData>{"".join(row_xml)}</sheetData></worksheet>'
+    )
+    with zipfile.ZipFile(xlsx_path, "w") as zf:
+        zf.writestr("xl/workbook.xml", wb_xml)
+        zf.writestr("xl/_rels/workbook.xml.rels", rels_xml)
+        zf.writestr("xl/worksheets/sheet1.xml", sh_xml)
+
+    parsed = parse_camelot_xlsx_sheet(xlsx_path, sheet_name="1_IMP_WO_Y")
+    assert parsed.floor_ids == [1, 1, 2, 2, 3, 3]
+    assert parsed.point_ids == [1, 1, 2, 2, 3, 3]
+    assert parsed.directions == [1, 2, 1, 2, 1, 2]
+    assert parsed.signals_scaled.shape == (6, 70)
+    assert float(np.max(np.abs(parsed.signals_scaled))) < 4000.0  # HAMMER 50.0 excluded
