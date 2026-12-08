@@ -9,9 +9,6 @@ import time
 from typing import Any, Callable, Literal, Mapping, Sequence
 
 import cv2
-import matplotlib
-matplotlib.use("Agg")
-import matplotlib.pyplot as plt
 import numpy as np
 
 from .analysis import (
@@ -248,21 +245,28 @@ def analyse_video(
                 sample.valid, sample.rejection_reason or "",
             ])
 
-    fig, axes = plt.subplots(2, 1, figsize=(10, 7), constrained_layout=True)
-    axes[0].plot(timestamps, dx, linewidth=0.8, label="relative X")
-    axes[0].plot(timestamps, dy, linewidth=0.8, label="relative Y", alpha=0.7)
-    axes[0].set(title="Measured relative displacement", xlabel="Time (s)", ylabel="Pixels")
-    axes[0].legend()
-    axes[0].grid(True, alpha=0.25)
-    axes[1].semilogy(x_result.frequencies_hz, x_result.psd_px2_per_hz, label="X PSD")
-    axes[1].semilogy(y_result.frequencies_hz, y_result.psd_px2_per_hz, label="Y PSD", alpha=0.7)
-    axes[1].axvline(x_result.dominant_frequency_hz, linestyle="--", linewidth=1, label=f"X peak {x_result.dominant_frequency_hz:.2f} Hz")
-    axes[1].set(title="Welch power spectral density", xlabel="Frequency (Hz)", ylabel="PSD (px²/Hz)")
-    axes[1].legend()
-    axes[1].grid(True, alpha=0.25)
-    plot_path = output_dir / f"{video_path.stem}_spectrum.png"
-    fig.savefig(plot_path, dpi=160)
-    plt.close(fig)
+    try:
+        import matplotlib
+        matplotlib.use("Agg")
+        import matplotlib.pyplot as plt
+
+        fig, axes = plt.subplots(2, 1, figsize=(10, 7), constrained_layout=True)
+        axes[0].plot(timestamps, dx, linewidth=0.8, label="relative X")
+        axes[0].plot(timestamps, dy, linewidth=0.8, label="relative Y", alpha=0.7)
+        axes[0].set(title="Measured relative displacement", xlabel="Time (s)", ylabel="Pixels")
+        axes[0].legend()
+        axes[0].grid(True, alpha=0.25)
+        axes[1].semilogy(x_result.frequencies_hz, x_result.psd_px2_per_hz, label="X PSD")
+        axes[1].semilogy(y_result.frequencies_hz, y_result.psd_px2_per_hz, label="Y PSD", alpha=0.7)
+        axes[1].axvline(x_result.dominant_frequency_hz, linestyle="--", linewidth=1, label=f"X peak {x_result.dominant_frequency_hz:.2f} Hz")
+        axes[1].set(title="Welch power spectral density", xlabel="Frequency (Hz)", ylabel="PSD (px²/Hz)")
+        axes[1].legend()
+        axes[1].grid(True, alpha=0.25)
+        plot_path = output_dir / f"{video_path.stem}_spectrum.png"
+        fig.savefig(plot_path, dpi=160)
+        plt.close(fig)
+    except ImportError:
+        pass
 
     valid_response = np.asarray([min(s.target_response, s.anchor_response) for s in samples])
     mean_response = float(np.mean(np.clip(valid_response, 0.0, 1.0)))
