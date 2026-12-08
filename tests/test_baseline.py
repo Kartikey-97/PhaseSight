@@ -340,3 +340,73 @@ def test_spatial_baseline_roundtrip_and_shape_deviation():
     )
     cmp_incoh = compare_ods_to_spatial_baseline(cur_incoh, rebuilt)
     assert cmp_incoh.status == "INSUFFICIENT_COHERENCE"
+
+
+def test_spatial_baseline_flags_stiffness_and_loosening_frequency_shifts():
+    """Relative modal frequency shifts >= freq_shift_alert_threshold flag FREQUENCY_SHIFT."""
+    from phasesight.baseline import SpatialBaseline, compare_ods_to_spatial_baseline
+    from phasesight.virtual_sensors import OdsResult
+
+    base_ods = OdsResult(
+        frequency_hz=4.0,
+        order_multiple=1.0,
+        reference_sensor_id="s0",
+        sensor_ids=["s0", "s1", "s2"],
+        amplitudes=[0.30, 0.20, 0.10],
+        phases_deg=[0.0, 2.0, 4.0],
+        phase_unc_deg=[0.0, 0.8, 1.0],
+        coherences=[1.0, 0.99, 0.98],
+        valid_mask=[True, True, True],
+    )
+    sb = SpatialBaseline(
+        baseline_id="sb_frame01",
+        asset_id="frame_01",
+        sensor_ids=["s0", "s1", "s2"],
+        reference_ods_by_freq={"4.00": base_ods},
+        mac_alert_threshold=0.85,
+        amp_ratio_alert_threshold=1.5,
+        freq_shift_alert_threshold=0.05,
+    )
+
+    # Stiffening bracing added: +25% frequency shift (4.0 -> 5.0 Hz) with smaller deflection & high MAC
+    cur_stiff = OdsResult(
+        frequency_hz=5.0,
+        order_multiple=1.0,
+        reference_sensor_id="s0",
+        sensor_ids=["s0", "s1", "s2"],
+        amplitudes=[0.24, 0.16, 0.08],
+        phases_deg=[0.0, 2.0, 4.0],
+        phase_unc_deg=[0.0, 0.8, 1.0],
+        coherences=[1.0, 0.99, 0.98],
+        valid_mask=[True, True, True],
+    )
+    cmp_stiff = compare_ods_to_spatial_baseline(
+        cur_stiff, sb, freq_key="4.00", freq_tolerance_hz=2.0
+    )
+    assert cmp_stiff.status == "FREQUENCY_SHIFT"
+    assert cmp_stiff.mac is not None and cmp_stiff.mac > 0.99
+    assert any("+25.0%" in r and "4.000 Hz -> 5.000 Hz" in r for r in cmp_stiff.reasons)
+
+    # Structural loosening/crack: -15% frequency drop (4.0 -> 3.4 Hz)
+    cur_loose = OdsResult(
+        frequency_hz=3.4,
+        order_multiple=1.0,
+        reference_sensor_id="s0",
+        sensor_ids=["s0", "s1", "s2"],
+        amplitudes=[0.30, 0.20, 0.10],
+        phases_deg=[0.0, 2.0, 4.0],
+        phase_unc_deg=[0.0, 0.8, 1.0],
+        coherences=[1.0, 0.99, 0.98],
+        valid_mask=[True, True, True],
+    )
+    cmp_loose = compare_ods_to_spatial_baseline(
+        cur_loose, sb, freq_key="4.00", freq_tolerance_hz=2.0
+    )
+    assert cmp_loose.status == "FREQUENCY_SHIFT"
+    assert any("-15.0%" in r and "4.000 Hz -> 3.400 Hz" in r for r in cmp_loose.reasons)
+
+    # Custom higher threshold allows 25% shift to remain NORMAL when requested
+    cmp_relaxed = compare_ods_to_spatial_baseline(
+        cur_stiff, sb, freq_key="4.00", freq_shift_alert_threshold=0.30
+    )
+    assert cmp_relaxed.status == "NORMAL"

@@ -1311,3 +1311,72 @@ def test_v3_endpoints_automesh_vibefield_transient_and_disturbance_lab(
     assert latest.status_code == 200
 
 
+def test_presets_hosted_samples_fallback_when_rotor_dataset_absent(tmp_path: Path):
+    """When full data/rotor_dataset is absent, rotor_1000rpm_unb1 and rotor_4s_unb1 fall back cleanly to data/hosted_samples/."""
+    from backend.presets import get_preset, list_presets, resolve_video_path
+
+    data_root = tmp_path / "data"
+    data_root.mkdir()
+    hosted_src = Path("data/hosted_samples").resolve()
+    portable_src = Path("data/portable").resolve()
+    assert (hosted_src / "kang_1000rpm_demo.mp4").is_file()
+    assert (hosted_src / "kang_4s_rampup_demo.mp4").is_file()
+
+    (data_root / "hosted_samples").symlink_to(hosted_src)
+    (data_root / "portable").symlink_to(portable_src)
+
+    presets = {p.preset_id: p for p in list_presets(base_dir=tmp_path)}
+    assert presets["rotor_1000rpm_unb1"].exists is True
+    assert presets["rotor_1000rpm_unb1"].rel_path == "data/hosted_samples/kang_1000rpm_demo.mp4"
+    assert presets["rotor_1000rpm_unb1"].recommended_fps_override == 500.0
+
+    assert presets["rotor_4s_unb1"].exists is True
+    assert presets["rotor_4s_unb1"].rel_path == "data/hosted_samples/kang_4s_rampup_demo.mp4"
+    assert presets["rotor_4s_unb1"].recommended_fps_override == 250.0
+    assert presets["rotor_4s_unb1"].default_target_roi["x"] == 425
+
+    assert presets["rotor_2000rpm_unb1"].exists is False
+
+    p1 = resolve_video_path("rotor_1000rpm_unb1", None, tmp_path / "uploads", base_dir=tmp_path)
+    p2 = resolve_video_path("rotor_4s_unb1", None, tmp_path / "uploads", base_dir=tmp_path)
+    assert p1.name == "kang_1000rpm_demo.mp4"
+    assert p2.name == "kang_4s_rampup_demo.mp4"
+
+    p4_meta = get_preset("rotor_4s_unb1", base_dir=tmp_path)
+    assert p4_meta is not None and p4_meta["recommended_fps_override"] == 250.0
+
+
+def test_cloud_cors_vercel_origin_and_hosted_demo_health(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    """create_app permits *.vercel.app origins and reports PHASESIGHT_HOSTED_DEMO=1 in /api/v1/health."""
+    from backend.deps import reset_dependencies
+    from backend.main import create_app
+
+    reset_dependencies()
+    monkeypatch.setenv("PHASESIGHT_STORAGE_ROOT", str(tmp_path / "storage"))
+    monkeypatch.setenv("PHASESIGHT_HOSTED_DEMO", "1")
+    monkeypatch.setenv("PHASESIGHT_CORS_ORIGINS", "https://phasesight-ui.vercel.app,https://*.vercel.app")
+    cloud_app = create_app()
+    try:
+        with TestClient(cloud_app) as tc:
+            h = tc.get("/api/v1/health")
+            assert h.status_code == 200
+            assert h.json()["hosted_demo_mode"] is True
+
+            pre = tc.options(
+                "/api/v1/videos/presets",
+                headers={
+                    "Origin": "https://phasesight-git-preview-team.vercel.app",
+                    "Access-Control-Request-Method": "GET",
+                },
+            )
+            assert pre.status_code == 200
+            assert (
+                pre.headers.get("access-control-allow-origin")
+                == "https://phasesight-git-preview-team.vercel.app"
+            )
+    finally:
+        reset_dependencies()
+
+

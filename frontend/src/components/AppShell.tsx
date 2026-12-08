@@ -12,6 +12,7 @@ import {
   Database,
   Download,
   FlaskConical,
+  Loader2,
   Play,
   Radio,
   Ruler,
@@ -126,6 +127,7 @@ export const AppShell: React.FC<AppShellProps> = ({
   children,
 }) => {
   const [health, setHealth] = useState<HealthStatus | null>(null);
+  const [engineEverReady, setEngineEverReady] = useState<boolean>(false);
   const [trustPopoverOpen, setTrustPopoverOpen] = useState<boolean>(false);
   const trustWrapRef = useRef<HTMLDivElement | null>(null);
 
@@ -149,19 +151,26 @@ export const AppShell: React.FC<AppShellProps> = ({
 
   useEffect(() => {
     let cancelled = false;
+    let timer: ReturnType<typeof setTimeout> | null = null;
     const poll = async () => {
       try {
         const h = await api.getHealth();
-        if (!cancelled) setHealth(h);
+        if (!cancelled) {
+          setHealth(h);
+          setEngineEverReady(true);
+          timer = setTimeout(poll, 8000);
+        }
       } catch {
-        if (!cancelled) setHealth(null);
+        if (!cancelled) {
+          setHealth(null);
+          timer = setTimeout(poll, 2500);
+        }
       }
     };
     poll();
-    const id = setInterval(poll, 8000);
     return () => {
       cancelled = true;
-      clearInterval(id);
+      if (timer) clearTimeout(timer);
     };
   }, []);
 
@@ -424,6 +433,28 @@ export const AppShell: React.FC<AppShellProps> = ({
           </button>
         </div>
       </header>
+
+      {/* Non-intrusive cold-start wake-up banner while FastAPI backend warms up */}
+      {health === null && (
+        <div
+          role="status"
+          data-testid="engine-wakeup-banner"
+          className="h-7 shrink-0 border-b border-amber-500/30 bg-amber-500/10 px-3 lg:px-4 flex items-center justify-between gap-2 text-[11px] font-mono text-amber-300 z-30"
+        >
+          <div className="flex items-center gap-2 min-w-0">
+            <Loader2 className="w-3 h-3 animate-spin shrink-0 text-amber-400" />
+            <span className="truncate">
+              Connecting to analysis engine...
+              {engineEverReady
+                ? " Re-establishing telemetry link."
+                : " Initial cold container wake-up can take 15–30 s."}
+            </span>
+          </div>
+          <span className="hidden sm:inline text-[10px] opacity-80 shrink-0">
+            Polling /api/v1/health
+          </span>
+        </div>
+      )}
 
       {/* Optional 36px Guided Demo Ribbon */}
       {guidedDemoActive && (

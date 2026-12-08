@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import type {
   Asset,
   CameraCalibrationV2,
@@ -49,15 +49,27 @@ interface LiveWorkspaceProps {
   onOpenRunInInspect?: (run: StoredMeshRunV2) => void;
 }
 
-function buildRotor1000LiveSensors(assetId: string): VirtualSensorSpecV2[] {
+function buildRotor1000LiveSensors(assetId: string, fw = 1280, fh = 800): VirtualSensorSpecV2[] {
+  const sx = fw > 0 ? fw / 1280 : 1;
+  const sy = fh > 0 ? fh / 800 : 1;
+  const scaleBox = (x: number, y: number, w: number, h: number): [number, number, number, number] => [
+    Math.round(x * sx),
+    Math.round(y * sy),
+    Math.max(21, Math.round(w * sx)),
+    Math.max(21, Math.round(h * sy)),
+  ];
+  const t1 = scaleBox(58, 463, 45, 45);
+  const t2 = scaleBox(958, 463, 45, 45);
+  const t3 = scaleBox(231, 411, 45, 45);
+  const a1 = scaleBox(598, 703, 45, 45);
   return [
     {
       sensor_id: "T1",
       label: "Drive Flywheel (Left Disk)",
       role: "TARGET",
       asset_id: assetId,
-      bbox_xywh: [58, 463, 45, 45],
-      ref_center_px: [80.5, 485.5],
+      bbox_xywh: t1,
+      ref_center_px: [t1[0] + t1[2] / 2, t1[1] + t1[3] / 2],
       tracker_algo: "AUTO",
       dof_mode: "2D_FULL",
       plane_relation: "UNKNOWN_DEPTH",
@@ -67,8 +79,8 @@ function buildRotor1000LiveSensors(assetId: string): VirtualSensorSpecV2[] {
       label: "Coupling Bearing (Right)",
       role: "TARGET",
       asset_id: assetId,
-      bbox_xywh: [958, 463, 45, 45],
-      ref_center_px: [980.5, 485.5],
+      bbox_xywh: t2,
+      ref_center_px: [t2[0] + t2[2] / 2, t2[1] + t2[3] / 2],
       tracker_algo: "AUTO",
       dof_mode: "2D_FULL",
       plane_relation: "UNKNOWN_DEPTH",
@@ -78,8 +90,8 @@ function buildRotor1000LiveSensors(assetId: string): VirtualSensorSpecV2[] {
       label: "Rotor Inertia Hub",
       role: "TARGET",
       asset_id: assetId,
-      bbox_xywh: [231, 411, 45, 45],
-      ref_center_px: [253.5, 433.5],
+      bbox_xywh: t3,
+      ref_center_px: [t3[0] + t3[2] / 2, t3[1] + t3[3] / 2],
       tracker_algo: "AUTO",
       dof_mode: "2D_FULL",
       plane_relation: "UNKNOWN_DEPTH",
@@ -89,14 +101,16 @@ function buildRotor1000LiveSensors(assetId: string): VirtualSensorSpecV2[] {
       label: "Bench Pedestal Anchor",
       role: "STATIC_ANCHOR",
       asset_id: assetId,
-      bbox_xywh: [598, 703, 45, 45],
-      ref_center_px: [620.5, 725.5],
+      bbox_xywh: a1,
+      ref_center_px: [a1[0] + a1[2] / 2, a1[1] + a1[3] / 2],
       tracker_algo: "AUTO",
       dof_mode: "2D_FULL",
       plane_relation: "COPLANAR_VERIFIED",
     },
   ];
 }
+
+const emptySubscribe = () => () => {};
 
 export const LiveWorkspace: React.FC<LiveWorkspaceProps> = ({
   presets,
@@ -124,6 +138,13 @@ export const LiveWorkspace: React.FC<LiveWorkspaceProps> = ({
   const [viewfinderSize, setViewfinderSize] = useState<{ w: number; h: number }>({ w: 640, h: 480 });
 
   const [sourceType, setSourceType] = useState<MeshLiveSourceTypeV2>("replay");
+  const isHostedOrigin = useSyncExternalStore(
+    emptySubscribe,
+    () =>
+      typeof window !== "undefined" &&
+      !/^(localhost|127\.0\.0\.1|\[::1\])$/.test(window.location.hostname),
+    () => false,
+  );
   const [presetId, setPresetId] = useState<string>("rotor_1000rpm_unb1");
   const [uploadId, setUploadId] = useState<string | null>(null);
   const [streamUrl, setStreamUrl] = useState<string>("");
@@ -244,8 +265,8 @@ export const LiveWorkspace: React.FC<LiveWorkspaceProps> = ({
         return bx >= 0 && by >= 0 && bx + bw <= fw && by + bh <= fh;
       });
     if (fitsAll && inspectSourceKey === liveSourceKey) return cappedSensors;
-    if (sourceType === "replay" && !uploadId && effectivePresetId.startsWith("rotor_") && fw >= 1000) {
-      return buildRotor1000LiveSensors(activeAsset?.asset_id || "default_asset");
+    if (sourceType === "replay" && !uploadId && effectivePresetId.startsWith("rotor_") && fw >= 600) {
+      return buildRotor1000LiveSensors(activeAsset?.asset_id || "default_asset", fw, fh);
     }
     const preset = presets.find((p) => p.preset_id === effectivePresetId);
     const tRoi = preset?.default_target_roi || { x: Math.round(fw * 0.48), y: Math.round(fh * 0.3), width: 64, height: 64 };
@@ -630,7 +651,10 @@ export const LiveWorkspace: React.FC<LiveWorkspaceProps> = ({
 
     try {
       if (sourceType === "browser_webcam" && webcamRef.current) {
-        const info = await webcamRef.current.openCamera();
+        const info = await webcamRef.current.openCamera(
+          undefined,
+          isHostedOrigin ? { maxWidth: 480, maxHeight: 360, maxFps: 15 } : undefined,
+        );
         if (videoRef.current) {
           webcamRef.current.attachVideoElement(videoRef.current);
         }
@@ -669,7 +693,10 @@ export const LiveWorkspace: React.FC<LiveWorkspaceProps> = ({
       setLiveState(started.state);
 
       if (sourceType === "browser_webcam" && webcamRef.current) {
-        webcamRef.current.startStreaming(sendBinary);
+        webcamRef.current.startStreaming(
+          sendBinary,
+          isHostedOrigin ? { maxWidth: 480, maxFps: 15 } : undefined,
+        );
       }
     } catch (err) {
       setErrMsg(err instanceof Error ? err.message : "Failed to start live mesh session.");
@@ -828,24 +855,42 @@ export const LiveWorkspace: React.FC<LiveWorkspaceProps> = ({
                 ["browser_webcam", "Webcam", Camera],
                 ["rtsp", "RTSP", Radio],
               ] as const
-            ).map(([id, lbl, Icon]) => (
-              <button
-                key={id}
-                type="button"
-                data-testid={`live-source-${id}`}
-                onClick={() => setSourceType(id)}
-                disabled={Boolean(sessionId)}
-                className={`flex items-center gap-1 px-2 py-0.5 rounded text-[11px] font-medium cursor-pointer ${
-                  sourceType === id
-                    ? "bg-[var(--accent-telemetry-dim)] text-[var(--accent-telemetry)] font-semibold"
-                    : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
-                }`}
-              >
-                <Icon className="w-3 h-3" />
-                <span>{lbl}</span>
-              </button>
-            ))}
+            ).map(([id, lbl, Icon]) => {
+              const rtspRemoteBlocked = id === "rtsp" && isHostedOrigin;
+              return (
+                <button
+                  key={id}
+                  type="button"
+                  data-testid={`live-source-${id}`}
+                  onClick={() => !rtspRemoteBlocked && setSourceType(id)}
+                  disabled={Boolean(sessionId) || rtspRemoteBlocked}
+                  title={
+                    rtspRemoteBlocked
+                      ? "Local workstation only — RTSP ingestion is disabled on remote hosted deployments"
+                      : undefined
+                  }
+                  className={`flex items-center gap-1 px-2 py-0.5 rounded text-[11px] font-medium ${
+                    rtspRemoteBlocked
+                      ? "opacity-45 cursor-not-allowed text-[var(--text-muted)]"
+                      : sourceType === id
+                        ? "bg-[var(--accent-telemetry-dim)] text-[var(--accent-telemetry)] font-semibold cursor-pointer"
+                        : "text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
+                  }`}
+                >
+                  <Icon className="w-3 h-3" />
+                  <span>{lbl}</span>
+                  {rtspRemoteBlocked && (
+                    <span className="text-[9px] font-mono opacity-80">Local workstation only</span>
+                  )}
+                </button>
+              );
+            })}
           </div>
+          {isHostedOrigin && sourceType === "browser_webcam" && (
+            <span className="font-mono text-[10px] text-[var(--text-secondary)] px-1.5 py-0.5 rounded border border-[var(--border-hairline)] bg-[var(--bg-subtle)]">
+              Hosted cap: 480p · 15 FPS
+            </span>
+          )}
 
           {sourceType === "replay" && (
             <>

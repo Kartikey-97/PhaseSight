@@ -497,10 +497,11 @@ export default function PhaseSightWorkstationPage() {
           ...prop.anchors.map((c) => ({ ...c.spec, plane_relation: "COPLANAR_VERIFIED" as const })),
         ];
         setSensors(transientSensors);
+        const targetPresetMeta = presets.find((p) => p.preset_id === targetPreset);
         const tr = await api.analyzeTransient({
           preset_id: targetPreset,
           sensors: transientSensors,
-          fps_override: use4s ? 500 : undefined,
+          fps_override: targetPresetMeta?.recommended_fps_override ?? (use4s ? 500 : undefined),
           shutter_mode: "GLOBAL",
           nperseg: 128,
           overlap_frac: 0.75,

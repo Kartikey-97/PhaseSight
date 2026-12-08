@@ -416,6 +416,9 @@ export class MeshWebcamStreamer {
   private frameCount = 0;
   private droppedFrames = 0;
   private lastStatsTime = 0;
+  private lastPushTime = 0;
+  private maxFpsCap: number | null = null;
+  private maxWidthCap: number | null = null;
   private binarySender: ((buf: ArrayBuffer) => { sent: boolean; bufferedAmount: number }) | null = null;
 
   public onStatsUpdate?: (stats: {
@@ -436,14 +439,20 @@ export class MeshWebcamStreamer {
     return this.offscreenCtx !== null;
   }
 
-  async openCamera(deviceId?: string): Promise<MediaStream> {
+  async openCamera(
+    deviceId?: string,
+    opts?: { maxWidth?: number; maxHeight?: number; maxFps?: number },
+  ): Promise<MediaStream> {
     this.stopCamera();
+    const targetW = opts?.maxWidth ? Math.min(1280, opts.maxWidth) : 1280;
+    const targetH = opts?.maxHeight ? Math.min(720, opts.maxHeight) : 720;
+    const targetFps = opts?.maxFps ? Math.min(30, opts.maxFps) : 30;
     const constraints: MediaStreamConstraints = {
       video: {
         deviceId: deviceId ? { exact: deviceId } : undefined,
-        width: { ideal: 1280 },
-        height: { ideal: 720 },
-        frameRate: { ideal: 30 },
+        width: { ideal: targetW },
+        height: { ideal: targetH },
+        frameRate: { ideal: targetFps },
       },
       audio: false,
     };
@@ -503,9 +512,13 @@ export class MeshWebcamStreamer {
 
   startStreaming(
     binarySender: (buf: ArrayBuffer) => { sent: boolean; bufferedAmount: number },
+    opts?: { maxFps?: number; maxWidth?: number },
   ) {
     this.stopStreaming();
     this.binarySender = binarySender;
+    this.maxFpsCap = opts?.maxFps && opts.maxFps > 0 ? opts.maxFps : null;
+    this.maxWidthCap = opts?.maxWidth && opts.maxWidth > 0 ? opts.maxWidth : null;
+    this.lastPushTime = 0;
     this.isStreaming = true;
     this.frameCount = 0;
     this.droppedFrames = 0;
@@ -558,12 +571,21 @@ export class MeshWebcamStreamer {
     const vh = this.videoEl.videoHeight || 720;
     if (vw <= 0 || vh <= 0) return;
 
-    if (this.offscreenCanvas.width !== vw || this.offscreenCanvas.height !== vh) {
-      this.offscreenCanvas.width = vw;
-      this.offscreenCanvas.height = vh;
+    const nowMs = performance.now();
+    if (this.maxFpsCap && nowMs - this.lastPushTime < 1000 / this.maxFpsCap) {
+      return;
+    }
+    this.lastPushTime = nowMs;
+
+    const outW = this.maxWidthCap && vw > this.maxWidthCap ? this.maxWidthCap : vw;
+    const outH = Math.max(2, Math.round((vh * outW) / vw));
+
+    if (this.offscreenCanvas.width !== outW || this.offscreenCanvas.height !== outH) {
+      this.offscreenCanvas.width = outW;
+      this.offscreenCanvas.height = outH;
     }
 
-    this.offscreenCtx.drawImage(this.videoEl, 0, 0, vw, vh);
+    this.offscreenCtx.drawImage(this.videoEl, 0, 0, outW, outH);
     this.isEncoding = true;
     const flags = this.recalibrateRequested ? 1 : 0;
     this.recalibrateRequested = false;

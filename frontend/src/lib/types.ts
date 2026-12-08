@@ -643,6 +643,7 @@ export interface SpatialBaselineV2 {
   reference_ods_by_freq: Record<string, OdsResultV2>;
   mac_alert_threshold: number;
   amp_ratio_alert_threshold: number;
+  freq_shift_alert_threshold?: number;
   notes: string;
   created_at: string;
 }

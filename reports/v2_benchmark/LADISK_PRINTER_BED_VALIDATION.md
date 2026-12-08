@@ -37,6 +37,8 @@
 | `view_1` mode_2_nominal_126_5_hz | 126.5 | 126.5 | 0.0 | **0.9955** | 0.00744 | 0.00894 | **0.833x** (FRF 0.975x) | 8.17x |
 | `view_1` mode_3_nominal_214_5_hz | 215.5 | 215.5 | 0.0 | **0.9780** | 0.00258 | 0.00256 | **1.010x** (FRF 1.198x) | 9.90x |
 
+- **Sign Convention Note:** Band-limited waveform Pearson correlations against the PCB accelerometer (`-0.8717` on `view_0`, `-0.9569` on `view_1`; `|r| = 0.87–0.96` in [`ladisk_printer_bed_validation.json`](ladisk_printer_bed_validation.json)) carry a negative sign solely due to opposite camera-normal (`+dZ`) vs. accelerometer mounting polarity.
+
 ## 4. Empirical Coverage (`compute_coverage_report`) & Explicit Physical Mismatches
 
 - **Window Coverage (`N = 34` swept-sine windows across both views, `acc` interpreted as `[g]` = `9.80665 m/s^2`):** `PICP = 0.765`, `E_n <= 1.0 = 0.765`, `OLS slope = 1.153` (`R^2 = 0.911`) -> `MODEL_ESTIMATED_UNVALIDATED`.

@@ -1,51 +1,77 @@
-# PhaseSight Public Hosted Demo Deployment Guide (3 Minutes)
+# PhaseSight Hosted Demo Deployment Guide
 
-Deploy the full PhaseSight workstation live for free in ~3 minutes using **Render Free Web Service** (`Dockerfile.render`, `render.yaml`) + **Vercel** (`frontend/vercel.json`), or **Hugging Face Spaces (16 GB RAM)**.
+PhaseSight splits cleanly into a **static/SSR Next.js 16 frontend** (Vercel) and a **containerized Python FastAPI + OpenCV compute engine** (Railway or Render, `>= 512 MB` RAM), with automatic WebSocket upgrade (`https://` -> `wss://`) and bundled real-hardware fallback clips under `data/hosted_samples/`.
 
 ---
 
-## Option A · Render Free Tier (3-Minute Backend) + Vercel Frontend
+## Architecture Overview
 
-### 1. Deploy Backend on Render (`512 MB RAM`, Free)
-1. Push branch `feat/ml-diagnostics` (or merge to `main`).
-2. In **Render**, choose **New → Blueprint** (or **New → Web Service** pointing at `Kartikey-97/PhaseSight`), select [`render.yaml`](../render.yaml) (uses [`Dockerfile.render`](../Dockerfile.render)).
-3. Preconfigured settings in `render.yaml` & `Dockerfile.render`:
-   - Headless `opencv-python-headless` + `SoftVotingEnsemble` (`scikit-learn` + `lightgbm`)
-   - Single-worker Uvicorn (`--workers 1 --port ${PORT:-8000}`), `OMP_NUM_THREADS=1`, `OPENBLAS_NUM_THREADS=1`
-   - `PHASESIGHT_DB_PATH=/tmp/phasesight_demo.db` & `PHASESIGHT_STORAGE_ROOT=/tmp/phasesight_storage`
-   - `PHASESIGHT_ALLOWED_ORIGINS=*`
-   - `PHASESIGHT_HOSTED_DEMO=true` (caps motion magnification to `90` frames × `192 px` + `gc.collect()`, keeping peak RAM cleanly under `512 MB`)
-   - Health check path: `/api/v1/health`
-4. Verify `https://<your-render-service>.onrender.com/api/v1/health` returns:
-   ```json
-   {
-     "status": "ok",
-     "model_loaded": true,
-     "architecture": "SoftVotingEnsemble",
-     "hosted_demo_mode": true
-   }
+| Layer | Host | Build File | Key Requirements |
+|---|---|---|---|
+| **Backend API + WS** | Railway or Render (`>= 512 MB` RAM) | [`Dockerfile.render`](../Dockerfile.render) (or [`Dockerfile.backend`](../Dockerfile.backend)) | Bundles `phasesight/`, `backend/`, `models/`, `data/portable/`, and `data/hosted_samples/` (`~5.4 MB`). Listens on `0.0.0.0:${PORT:-8000}` and health-checks `/api/v1/health`. |
+| **Frontend UI** | Vercel | Root Directory `frontend` | Next.js 16 + Tailwind v4. Connects via `NEXT_PUBLIC_API_BASE_URL` and shows a non-intrusive *"Connecting to analysis engine..."* wake-up banner while cold containers start. |
+
+---
+
+## 1. Deploy the Backend (Railway or Render)
+
+### Option A — Railway (Recommended: Zero Sleep / Fast Docker Builds)
+
+1. Push this repository to GitHub.
+2. Create a new project in Railway -> **Deploy from GitHub repo**.
+3. Set **Builder** to Dockerfile and point **Dockerfile Path** to `Dockerfile.render`.
+4. Add environment variables:
+   ```env
+   PHASESIGHT_HOSTED_DEMO=1
+   PHASESIGHT_CORS_ORIGINS=https://your-app.vercel.app,https://*.vercel.app
+   PHASESIGHT_STORAGE_ROOT=/app/data/db
+   ```
+5. Enable **Healthcheck Path** `/api/v1/health` and copy the public HTTPS domain (for example, `https://phasesight-api.up.railway.app`).
+
+### Option B — Render (`render.yaml` Blueprint)
+
+1. Click **New + -> Blueprint** in Render and select this repository (`render.yaml` is already configured with `dockerfilePath: ./Dockerfile.render` and `healthCheckPath: /api/v1/health`).
+2. Once deployed, update `PHASESIGHT_ALLOWED_ORIGINS` (or `PHASESIGHT_CORS_ORIGINS`) from `*` to your exact Vercel domain once live:
+   ```env
+   PHASESIGHT_HOSTED_DEMO=1
+   PHASESIGHT_CORS_ORIGINS=https://your-app.vercel.app,https://*.vercel.app
    ```
 
-### 2. Deploy Next.js 16 Frontend on Vercel
-1. Import `Kartikey-97/PhaseSight` into **Vercel** (`frontend/vercel.json`).
-2. Set **Root Directory** = `frontend`.
-3. Add Environment Variables:
-   - `NEXT_PUBLIC_API_BASE` = `https://<your-render-service>.onrender.com`
-   - `NEXT_PUBLIC_DEMO_MODE` = `true` (opens directly on **Batch Inspect** with **Guided screening demos** and shows a calm `"Waking hosted analysis engine (~30s on free tier)..."` status pill during Render cold starts)
-4. Click **Deploy**.
+> **Note on Hosted Sample Clips (`data/hosted_samples/`):**
+> Because full multi-GB high-speed datasets (`data/rotor_dataset/`, `data/polito_camelot/`, `data/ladisk_printer_bed/`) are gitignored, `backend/presets.py` automatically falls back to two compact real-hardware clips tracked in `data/hosted_samples/` (`kang_1000rpm_demo.mp4` at `1.76 MB` and `kang_4s_rampup_demo.mp4` at `3.68 MB`, `~5.43 MB` total) alongside `data/portable/` (`~2.0 MB`).
 
 ---
 
-## Option B · Hugging Face Spaces (`16 GB RAM`, Free) + Vercel
+## 2. Deploy the Frontend (Vercel)
 
-For heavy concurrent traffic or higher-resolution magnification without the 512 MB limit:
-1. Create a Space (**SDK = Docker (Blank)**, **CPU basic · 16 GB RAM Free**).
-2. Copy [`deploy/hf_space/Dockerfile`](../deploy/hf_space/Dockerfile) to `Dockerfile`, merge [`deploy/hf_space/README.md`](../deploy/hf_space/README.md) YAML header, and push (`pyproject.toml`, `phasesight/`, `backend/`, `models/`, `data/portable/`, `reports/`).
-3. Point `NEXT_PUBLIC_API_BASE` in Vercel to `https://<your-hf-space>.hf.space`.
+1. Import the same GitHub repository in **Vercel -> Add New Project**.
+2. Set **Root Directory** to `frontend`.
+3. Add environment variable (no trailing slash):
+   ```env
+   NEXT_PUBLIC_API_BASE_URL=https://phasesight-api.up.railway.app
+   ```
+   *(All REST fetches automatically hit `${NEXT_PUBLIC_API_BASE_URL}/api/...` and live telemetry sockets automatically upgrade to `wss://.../ws/v1/sessions/mesh/{id}` via `frontend/src/lib/config.ts`.)*
+4. Deploy and open the live URL.
 
 ---
 
-## 10-Second Smoke Check
-1. Open your Vercel URL → lands on **Guided screening demos**.
-2. Click **Case 1: Shaft Misalignment Fault** → confirms `Shaft Misalignment` verdict, 2D Rotor Orbit, and auto-rendered `20x` animated `2X` WebP loop.
-3. Click **Case 2: Camera-Shake Refusal** → confirms `Safe Refusal` (`Measurement rejected — Camera shake detected`).
+## 3. Environment Variable Reference
+
+| Variable | Where Set | Purpose |
+|---|---|---|
+| `PHASESIGHT_HOSTED_DEMO=1` | Backend (Railway / Render) | Enables conservative memory bounds (bounded magnification frames and `hosted_demo_mode: true` in `/api/v1/health`). |
+| `PHASESIGHT_CORS_ORIGINS` | Backend (Railway / Render) | Comma-separated allowed origins (supports wildcards such as `https://*.vercel.app`; `*.vercel.app` and `localhost` are also permitted by regex). |
+| `PHASESIGHT_STORAGE_ROOT` | Backend (optional) | Writable storage path for assets, calibrations, SpatialBaselines, and run bundles (defaults to `/app/data/db` in Docker). |
+| `NEXT_PUBLIC_API_BASE_URL` | Frontend (Vercel) | Public HTTPS URL of the backend service (auto-upgrades `https://` -> `wss://` for live WebSockets). |
+
+---
+
+## 4. Hosted vs. Local Workstation Capabilities
+
+| Capability | Local Workstation (`localhost`) | Hosted Cloud (`*.vercel.app`) |
+|---|---|---|
+| **Inspect (AutoMesh, ODS, VibeField, Band-Selective Magnification)** | Full datasets + uploads | Bundled `data/portable/` + `data/hosted_samples/` + uploads |
+| **Run-Up Campbell Spectrogram** | Full `500 FPS` `4s-Unb1.avi` (`7.44 s`) | Compact `250 FPS` `kang_4s_rampup_demo.mp4` (`4.4 s`, crosses `35.56 Hz` resonance) |
+| **Live Replay (`wss://`)** | Enabled | Enabled (`kang_1000rpm_demo.mp4` & `portable_*`) |
+| **Live Browser Webcam (`getUserMedia`)** | Uncapped resolution & FPS | Automatically capped to **`480p · 15 FPS`** to stay comfortably within `512 MB` container RAM |
+| **Live RTSP Camera Ingest** | Enabled (`rtsp://...`) | Disabled (**"Local workstation only"** — private LAN RTSP cameras are unreachable from cloud containers) |

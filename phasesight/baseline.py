@@ -697,6 +697,7 @@ SpatialBaselineStatus = Literal[
     "NORMAL",
     "AMPLITUDE_GROWTH",
     "SPATIAL_SHAPE_SHIFT",
+    "FREQUENCY_SHIFT",
     "INSUFFICIENT_COHERENCE",
 ]
 
@@ -718,6 +719,7 @@ class SpatialBaseline:
     reference_ods_by_freq: dict[str, OdsResult]
     mac_alert_threshold: float = 0.85
     amp_ratio_alert_threshold: float = 1.5
+    freq_shift_alert_threshold: float = 0.05
     created_at: str = ""
     notes: str = ""
 
@@ -746,10 +748,13 @@ class SpatialBaseline:
 
         mac_t = float(self.mac_alert_threshold)
         amp_t = float(self.amp_ratio_alert_threshold)
+        freq_t = float(self.freq_shift_alert_threshold)
         if not math.isfinite(mac_t) or mac_t <= 0.0 or mac_t > 1.0:
             raise ValueError(f"mac_alert_threshold must be in (0, 1], got {self.mac_alert_threshold}")
         if not math.isfinite(amp_t) or amp_t <= 0.0:
             raise ValueError(f"amp_ratio_alert_threshold must be > 0, got {self.amp_ratio_alert_threshold}")
+        if not math.isfinite(freq_t) or freq_t <= 0.0:
+            raise ValueError(f"freq_shift_alert_threshold must be > 0, got {self.freq_shift_alert_threshold}")
 
         object.__setattr__(self, "baseline_id", bid)
         object.__setattr__(self, "asset_id", aid)
@@ -757,6 +762,7 @@ class SpatialBaseline:
         object.__setattr__(self, "reference_ods_by_freq", clean_refs)
         object.__setattr__(self, "mac_alert_threshold", mac_t)
         object.__setattr__(self, "amp_ratio_alert_threshold", amp_t)
+        object.__setattr__(self, "freq_shift_alert_threshold", freq_t)
 
     @property
     def sensor_layout_hash(self) -> str:
@@ -775,6 +781,7 @@ class SpatialBaseline:
             },
             "mac_alert_threshold": self.mac_alert_threshold,
             "amp_ratio_alert_threshold": self.amp_ratio_alert_threshold,
+            "freq_shift_alert_threshold": self.freq_shift_alert_threshold,
             "created_at": str(self.created_at),
             "notes": str(self.notes),
         }
@@ -796,6 +803,7 @@ class SpatialBaseline:
             reference_ods_by_freq=refs,
             mac_alert_threshold=float(data.get("mac_alert_threshold", 0.85)),
             amp_ratio_alert_threshold=float(data.get("amp_ratio_alert_threshold", 1.5)),
+            freq_shift_alert_threshold=float(data.get("freq_shift_alert_threshold", 0.05)),
             created_at=str(data.get("created_at", "")),
             notes=str(data.get("notes", "")),
         )
@@ -897,6 +905,7 @@ def compare_ods_to_spatial_baseline(
     *,
     freq_key: str | None = None,
     freq_tolerance_hz: float = 2.0,
+    freq_shift_alert_threshold: float | None = None,
 ) -> SpatialBaselineComparison:
     """Compare a current complex ODS snapshot against a healthy SpatialBaseline."""
     matched_key, base_ods = _match_baseline_ods(
@@ -969,6 +978,27 @@ def compare_ods_to_spatial_baseline(
 
     mac = compute_mac(v_cur, v_base)
     amp_ratio = float(norm_cur / norm_base)
+    freq_tol_rel = (
+        float(freq_shift_alert_threshold)
+        if freq_shift_alert_threshold is not None
+        else spatial_baseline.freq_shift_alert_threshold
+    )
+    if not math.isfinite(freq_tol_rel) or freq_tol_rel <= 0.0:
+        raise ValueError(f"freq_shift_alert_threshold must be > 0, got {freq_tol_rel}")
+
+    signed_freq_shift: float | None = None
+    freq_shifted = False
+    if (
+        math.isfinite(current_ods.frequency_hz)
+        and math.isfinite(base_ods.frequency_hz)
+        and current_ods.frequency_hz > 0.0
+        and base_ods.frequency_hz > 0.0
+    ):
+        signed_freq_shift = (
+            float(current_ods.frequency_hz) - float(base_ods.frequency_hz)
+        ) / float(base_ods.frequency_hz)
+        freq_shifted = abs(signed_freq_shift) >= freq_tol_rel
+
     reasons: list[str] = []
 
     if mac < spatial_baseline.mac_alert_threshold:
@@ -976,6 +1006,23 @@ def compare_ods_to_spatial_baseline(
         reasons.append(
             f"Spatial ODS MAC={mac:.3f} dropped below alert threshold {spatial_baseline.mac_alert_threshold:.3f}."
         )
+        if freq_shifted and signed_freq_shift is not None:
+            reasons.append(
+                f"Modal frequency shifted by {signed_freq_shift:+.1%} "
+                f"({base_ods.frequency_hz:.3f} Hz -> {current_ods.frequency_hz:.3f} Hz >= "
+                f"{freq_tol_rel:.1%} threshold; structural stiffness/mass change)."
+            )
+    elif freq_shifted and signed_freq_shift is not None:
+        status = "FREQUENCY_SHIFT"
+        reasons.append(
+            f"Modal frequency shifted by {signed_freq_shift:+.1%} "
+            f"({base_ods.frequency_hz:.3f} Hz -> {current_ods.frequency_hz:.3f} Hz >= "
+            f"{freq_tol_rel:.1%} threshold; structural stiffness/mass change)."
+        )
+        if amp_ratio >= spatial_baseline.amp_ratio_alert_threshold:
+            reasons.append(
+                f"Spatial ODS amplitude ratio={amp_ratio:.2f}x also reached >= {spatial_baseline.amp_ratio_alert_threshold:.2f}x."
+            )
     elif amp_ratio >= spatial_baseline.amp_ratio_alert_threshold:
         status = "AMPLITUDE_GROWTH"
         reasons.append(

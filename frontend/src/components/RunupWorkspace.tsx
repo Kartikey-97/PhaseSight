@@ -50,7 +50,10 @@ export const RunupWorkspace: React.FC<RunupWorkspaceProps> = ({
   const [rpmStart, setRpmStart] = useState<string>("600");
   const [rpmEnd, setRpmEnd] = useState<string>("3000");
   const [nperseg, setNperseg] = useState<number>(128);
-  const [fpsOverride, setFpsOverride] = useState<string>("500");
+  const [fpsOverrideByPreset, setFpsOverrideByPreset] = useState<{
+    presetId: string;
+    val: string;
+  } | null>(null);
 
   const [cursorTimeS, setCursorTimeS] = useState<number>(0);
   const [cursorFreqHz, setCursorFreqHz] = useState<number>(20);
@@ -89,6 +92,15 @@ export const RunupWorkspace: React.FC<RunupWorkspaceProps> = ({
     const has4s = presets.some((p) => p.preset_id === "rotor_4s_unb1" && p.exists);
     return has4s ? selectedPresetId : selectedPresetId;
   }, [selectedPresetId, presets]);
+
+  const selectedPresetMeta = useMemo(
+    () => presets.find((p) => p.preset_id === effectivePresetId),
+    [presets, effectivePresetId],
+  );
+  const fpsOverride =
+    fpsOverrideByPreset?.presetId === effectivePresetId
+      ? fpsOverrideByPreset.val
+      : String(selectedPresetMeta?.recommended_fps_override ?? 500);
 
   const queryOdsSlice = useCallback(
     async (tS: number, fHz: number, tId?: string) => {
@@ -432,7 +444,9 @@ export const RunupWorkspace: React.FC<RunupWorkspaceProps> = ({
               <input
                 type="number"
                 value={fpsOverride}
-                onChange={(e) => setFpsOverride(e.target.value)}
+                onChange={(e) =>
+                  setFpsOverrideByPreset({ presetId: effectivePresetId, val: e.target.value })
+                }
                 className="w-12 px-1 py-0.5 rounded border border-[var(--border-hairline)] bg-[var(--bg-subtle)] text-[var(--text-primary)]"
               />
             </label>

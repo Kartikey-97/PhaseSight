@@ -46,7 +46,11 @@ def create_app() -> FastAPI:
         lifespan=lifespan,
     )
 
-    # CORS configuration (supports PHASESIGHT_ALLOWED_ORIGINS=* or comma-separated origins)
+    # CORS configuration (supports PHASESIGHT_ALLOWED_ORIGINS=* or comma-separated origins + *.vercel.app)
+    default_origin_regex = (
+        r"^https?://(localhost|127\.0\.0\.1)(:[0-9]+)?$"
+        r"|^https://[a-zA-Z0-9-]+\.vercel\.app$"
+    )
     cors_env = os.environ.get("PHASESIGHT_ALLOWED_ORIGINS") or os.environ.get(
         "PHASESIGHT_CORS_ORIGINS"
     )
@@ -54,14 +58,23 @@ def create_app() -> FastAPI:
         origins: list[str] = []
         origin_regex = r".*"
     elif cors_env:
-        origins = [o.strip() for o in cors_env.split(",") if o.strip()]
-        origin_regex = r"^https?://(localhost|127\.0\.0\.1)(:[0-9]+)?$"
+        import re as _re
+
+        origins = []
+        regex_parts: list[str] = [default_origin_regex]
+        for entry in (o.strip() for o in cors_env.split(",") if o.strip()):
+            if "*" in entry:
+                escaped = _re.escape(entry).replace(r"\*", r"[^/]+")
+                regex_parts.append(f"^{escaped}$")
+            else:
+                origins.append(entry)
+        origin_regex = "|".join(regex_parts)
     else:
         origins = [
             "http://localhost:3000",
             "http://127.0.0.1:3000",
         ]
-        origin_regex = r"^https?://(localhost|127\.0\.0\.1)(:[0-9]+)?$"
+        origin_regex = default_origin_regex
 
     app.add_middleware(
         CORSMiddleware,

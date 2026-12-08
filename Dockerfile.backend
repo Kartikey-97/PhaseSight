@@ -24,6 +24,7 @@ COPY phasesight ./phasesight
 COPY backend ./backend
 COPY models ./models
 COPY data/portable ./data/portable
+COPY data/hosted_samples ./data/hosted_samples
 
 RUN python -m pip install --no-cache-dir --upgrade pip \
     && pip install --no-cache-dir -e ".[backend]" \
@@ -31,4 +32,4 @@ RUN python -m pip install --no-cache-dir --upgrade pip \
 
 EXPOSE 8000
 
-CMD ["uvicorn", "backend.main:app", "--host", "0.0.0.0", "--port", "8000"]
+CMD ["sh", "-c", "uvicorn backend.main:app --host 0.0.0.0 --port ${PORT:-8000}"]
