@@ -41,7 +41,6 @@ COPY backend ./backend
 COPY models ./models
 COPY data/portable ./data/portable
 COPY data/hosted_samples ./data/hosted_samples
-COPY reports ./reports
 
 RUN pip install --no-cache-dir --no-deps -e . \
     && mkdir -p /tmp/phasesight_storage
