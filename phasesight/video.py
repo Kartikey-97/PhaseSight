@@ -17,6 +17,7 @@ from .analysis import (
     classify_signal_quality,
     compute_calibrated_axis_metrics,
     compute_synchronous_1x_metrics as _compute_synchronous_1x_metrics,
+    compute_welch_effective_segments as _compute_welch_effective_segments,
     interpolate_short_gaps as _interpolate_short_gaps,
     is_anchor_contaminated,
     max_false_run as _max_false_run,
@@ -779,6 +780,7 @@ def analyse_video_mesh(
         if s_info["spec"]["role"] != "TARGET":
             continue
         ax_qualities: list[str] = []
+        valid_axes: list[tuple[float, float]] = []
         for ax_key in ("x_axis", "y_axis"):
             ax_data = s_info.get(ax_key)
             if isinstance(ax_data, dict):
@@ -787,8 +789,12 @@ def analyse_video_mesh(
                 if q == "VALID":
                     has_uncontaminated_target_signal = True
                     f_dom = ax_data.get("dominant_frequency_hz")
+                    rms_val = float(ax_data.get("rms_displacement_px") or 0.0)
                     if f_dom is not None and np.isfinite(f_dom) and float(f_dom) > 0.0:
-                        detected_freqs.append(float(f_dom))
+                        valid_axes.append((rms_val, float(f_dom)))
+        if valid_axes:
+            valid_axes.sort(key=lambda pair: pair[0], reverse=True)
+            detected_freqs.append(valid_axes[0][1])
         if ax_qualities and "VALID" not in ax_qualities and "CONTAMINATED" in ax_qualities:
             contaminated_target_ids.append(str(s_info["spec"]["sensor_id"]))
     if ods_frequencies_hz:
@@ -845,11 +851,26 @@ def analyse_video_mesh(
             mask_mat[ti] = valid_t
 
         try:
+            from scipy import signal as _scipy_signal
+
+            csd_nperseg = min(int(nperseg), n_frames)
+            if n_frames >= 64:
+                while csd_nperseg > 32:
+                    win_vals = np.asarray(
+                        _scipy_signal.get_window("hann", csd_nperseg, fftbins=True),
+                        dtype=np.float64,
+                    )
+                    _, n_eff = _compute_welch_effective_segments(
+                        n_frames, csd_nperseg, csd_nperseg // 2, win_vals
+                    )
+                    if n_eff >= 4.0:
+                        break
+                    csd_nperseg = max(32, csd_nperseg - 16)
             csd_res = compute_csd_matrix(
                 signal_mat,
                 fs_hz=fps,
                 sensor_ids=target_sensor_ids,
-                nperseg=min(int(nperseg), n_frames),
+                nperseg=csd_nperseg,
                 axis_valid_mask=mask_mat,
             )
         except ValueError:
@@ -882,7 +903,19 @@ def analyse_video_mesh(
                 if f is not None and np.isfinite(f) and 0.0 < float(f) < 0.5 * fps
             ]
         elif detected_freqs:
-            query_freqs = [float(np.median(detected_freqs))]
+            if nominal_rpm is not None and float(nominal_rpm) > 0.0:
+                f1_nom = float(nominal_rpm) / 60.0
+                near_1x = [f for f in detected_freqs if abs(f - f1_nom) <= max(0.15 * f1_nom, 1.5)]
+                query_freqs = [float(np.median(near_1x))] if near_1x else [float(np.median(detected_freqs))]
+            else:
+                band = (csd_res.freqs_hz >= freq_env.f_min_hz) & (csd_res.freqs_hz <= freq_env.f_max_hz)
+                if np.any(band):
+                    sum_psd = np.sum(csd_res.psd_matrix, axis=1)
+                    band_idx = np.flatnonzero(band)
+                    pk = int(band_idx[np.argmax(sum_psd[band_idx])])
+                    query_freqs = [float(csd_res.freqs_hz[pk])] if csd_res.freqs_hz[pk] > 0.0 else [float(np.median(detected_freqs))]
+                else:
+                    query_freqs = [float(np.median(detected_freqs))]
         else:
             band = (csd_res.freqs_hz >= freq_env.f_min_hz) & (csd_res.freqs_hz <= freq_env.f_max_hz)
             if np.any(band):

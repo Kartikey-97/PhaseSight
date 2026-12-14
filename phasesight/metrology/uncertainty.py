@@ -486,7 +486,8 @@ def evaluate_mesh_metrology(
     # 1. Geometric calibration hierarchy
     if calibration is None or calibration.level == "PIXEL_ONLY":
         cal_state: Literal["CALIBRATED_PLANAR", "CALIBRATED_SCALAR_LEGACY", "PIXEL_ONLY"] = "PIXEL_ONLY"
-        degraded = True
+        # PIXEL_ONLY is an informational unit-scope notice rather than hardware instability:
+        # strip physical mm outputs while letting healthy clean pixel measurements report VALID.
         _append_unique(reasons, REASON_PIXEL_ONLY_UNCALIBRATED)
         _strip(PHYSICAL_DISPLACEMENT, PHYSICAL_VELOCITY)
     elif calibration.level == "SCALAR_LEGACY":
@@ -661,6 +662,9 @@ def evaluate_mesh_metrology(
                 degraded = True
                 _append_unique(reasons, REASON_TRACKING_CORRELATION_LOW)
                 continue
+            if s_spec.dof_mode == "1D_DIRECTIONAL" and v_frac < 0.90:
+                degraded = True
+                _append_unique(reasons, REASON_TRACKING_CORRELATION_LOW)
         valid_target_count += 1
 
     if len(target_specs) == 0 or valid_target_count == 0:

@@ -7,6 +7,7 @@ import type {
   PhysicalEvidenceItemV2,
   StructuralModePeakV2,
 } from "@/lib/types";
+import { InfoTip } from "./InfoTip";
 
 interface HarmonicFingerprintProps {
   machineType?: "ROTATING" | "STRUCTURAL";
@@ -18,6 +19,8 @@ interface HarmonicFingerprintProps {
   activeFreqHz?: number | null;
   fMaxHz?: number | null;
   nominalRpm?: number | null;
+  isSpeedRampClip?: boolean;
+  onOpenRunup?: () => void;
   onSelectFreqHz?: (freqHz: number) => void;
   theme?: "dark" | "light";
 }
@@ -26,15 +29,6 @@ interface OrderSlot {
   label: string;
   orderMultiple: number | null;
   dbVal: number | null | undefined;
-  phaseDeg: number | null;
-}
-
-function phaseDotColor(phaseDeg: number | null): string {
-  if (phaseDeg === null || !Number.isFinite(phaseDeg)) return "#94A3B8";
-  const wrapped = Math.abs(((phaseDeg + 180) % 360) - 180); // distance from 0 in deg
-  if (wrapped < 45) return "#38BDF8"; // ~0 deg in-phase
-  if (wrapped > 135) return "#EF4444"; // ~180 deg anti-phase
-  return "#F59E0B"; // ~90 deg quadrature
 }
 
 export const HarmonicFingerprint: React.FC<HarmonicFingerprintProps> = ({
@@ -47,6 +41,8 @@ export const HarmonicFingerprint: React.FC<HarmonicFingerprintProps> = ({
   activeFreqHz,
   fMaxHz,
   nominalRpm,
+  isSpeedRampClip = false,
+  onOpenRunup,
   onSelectFreqHz,
   theme = "dark",
 }) => {
@@ -61,20 +57,22 @@ export const HarmonicFingerprint: React.FC<HarmonicFingerprintProps> = ({
           ? evidence.nominal_rpm / 60
           : null;
 
-  // Estimate dominant ODS phase across target channels
-  const primaryPhase =
-    ods && ods.phases_deg.length > 0
-      ? ods.phases_deg.find((p, i) => ods.valid_mask[i] && Number.isFinite(p)) ?? null
-      : null;
-
+  const hasDeltaIndicator = Boolean(
+    indicators?.some((it) => it.indicator_name.endsWith("_delta_db") && it.value != null),
+  );
+  const hasProminenceIndicator = Boolean(
+    indicators?.some((it) => it.indicator_name.endsWith("_prominence_db") && it.value != null),
+  );
   const hasBaselineDelta = Boolean(
-    evidence &&
-      (evidence.delta_1x_db != null ||
-        evidence.delta_2x_db != null ||
-        evidence.delta_3x_db != null ||
-        evidence.delta_4x_db != null ||
-        evidence.delta_half_orders_db != null ||
-        evidence.delta_broadband_db != null),
+    !hasProminenceIndicator &&
+      (hasDeltaIndicator ||
+        (evidence &&
+          (evidence.delta_1x_db != null ||
+            evidence.delta_2x_db != null ||
+            evidence.delta_3x_db != null ||
+            evidence.delta_4x_db != null ||
+            evidence.delta_half_orders_db != null ||
+            evidence.delta_broadband_db != null))),
   );
 
   const standaloneMetrics = useMemo(() => {
@@ -177,61 +175,74 @@ export const HarmonicFingerprint: React.FC<HarmonicFingerprintProps> = ({
   if (machineType === "STRUCTURAL") {
     const selectedHz = activeFreqHz ?? ods?.frequency_hz ?? null;
     const width = 400;
-    const height = 142;
-    const baseY = height - 28;
+    const height = 136;
+    const baseY = height - 24;
     const maxH = 82;
     const maxDb = Math.max(
-      40,
+      45,
       Math.ceil(
-        Math.max(...resolvedStructuralModes.map((m) => m.prominence_db), 30) / 10,
-      ) * 10,
+        Math.max(...resolvedStructuralModes.map((m) => m.prominence_db), 30) / 15,
+      ) * 15,
     );
     const count = Math.max(1, resolvedStructuralModes.length);
-    const spanW = width - 64;
+    const spanW = width - 60;
     const step = count > 1 ? spanW / count : spanW;
 
     return (
       <div
         data-testid="modal-resonance-profile"
-        className="surface-elevated rounded-lg p-3 flex flex-col gap-2"
+        className="surface-card rounded-lg p-3 flex flex-col gap-1.5"
       >
-        <div className="flex items-center justify-between gap-2 text-xs">
-          <span className="font-semibold uppercase tracking-wider text-[var(--text-secondary)]">
-            Modal Resonance Profile (Hz)
-          </span>
-          <span className="font-mono text-xs text-[var(--text-muted)]">
-            Structural Natural Modes
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex items-center gap-1.5 min-w-0">
+            <span className="text-[13px] font-semibold text-[var(--text-primary)] truncate">
+              Modal Resonance Profile
+            </span>
+            <InfoTip
+              title="Modal Resonance Profile"
+              body="Natural vibration frequencies (f₁, f₂, ...) standing out above the background noise floor. Click any bar to view how the surface bends at that frequency."
+            />
+          </div>
+          <span className="font-mono text-[11px] tabular-nums text-[var(--text-muted)] shrink-0">
+            {resolvedStructuralModes[0]
+              ? `f₁ = ${resolvedStructuralModes[0].freq_hz.toFixed(1)} Hz`
+              : "Natural Modes (Hz)"}
           </span>
         </div>
 
         <svg
           viewBox={`0 0 ${width} ${height}`}
-          className="w-full h-[142px] overflow-visible select-none"
+          className="w-full h-[136px] overflow-visible select-none"
           role="img"
           aria-label="Structural modal resonance profile in hertz"
         >
-          <line
-            x1={28}
-            y1={baseY}
-            x2={width - 8}
-            y2={baseY}
-            stroke="var(--border-strong)"
-            strokeWidth="1.2"
-          />
-          <line
-            x1={28}
-            y1={baseY - maxH}
-            x2={width - 8}
-            y2={baseY - maxH}
-            stroke="var(--border-hairline)"
-            strokeDasharray="2 3"
-          />
-          <text x={2} y={baseY - maxH + 4} fontSize="11.5" fill="var(--text-muted)" fontFamily="monospace">
-            {maxDb}
-          </text>
-          <text x={8} y={baseY + 4} fontSize="11.5" fill="var(--text-muted)" fontFamily="monospace">
-            0
-          </text>
+          {[0, 1 / 3, 2 / 3, 1].map((frac) => {
+            const y = baseY - maxH * frac;
+            const dbTick = Math.round(maxDb * frac);
+            return (
+              <g key={frac}>
+                <line
+                  x1={30}
+                  y1={y}
+                  x2={width - 8}
+                  y2={y}
+                  stroke={frac === 0 ? "var(--border-strong)" : "var(--border-hairline)"}
+                  strokeWidth={frac === 0 ? "1.1" : "0.9"}
+                  strokeDasharray={frac === 0 ? undefined : "2 3"}
+                />
+                <text
+                  x={24}
+                  y={y + 3.5}
+                  textAnchor="end"
+                  fontSize="11.5"
+                  fill={isLight ? "#475569" : "#CBD5E1"}
+                  className="font-mono tabular-nums"
+                >
+                  {dbTick === maxDb ? `${dbTick} dB` : dbTick}
+                </text>
+              </g>
+            );
+          })}
 
           {resolvedStructuralModes.length === 0 ? (
             <text
@@ -251,13 +262,14 @@ export const HarmonicFingerprint: React.FC<HarmonicFingerprintProps> = ({
               const isSelected = Boolean(
                 selectedHz && Math.abs(m.freq_hz - selectedHz) <= Math.max(1.5, m.freq_hz * 0.06),
               );
-              const fill = isSelected
+              const isActive = isSelected || (!selectedHz && idx === 0);
+              const fill = isActive
                 ? isLight
                   ? "#0284C7"
-                  : "#22D3EE"
+                  : "#38BDF8"
                 : isLight
-                  ? "#0EA5E9"
-                  : "#38BDF8";
+                  ? "#94A3B8"
+                  : "#475569";
 
               return (
                 <g
@@ -265,63 +277,44 @@ export const HarmonicFingerprint: React.FC<HarmonicFingerprintProps> = ({
                   onClick={() => onSelectFreqHz?.(m.freq_hz)}
                   className={onSelectFreqHz ? "cursor-pointer" : undefined}
                 >
-                  {isSelected && (
-                    <rect
-                      x={cx - 24}
-                      y={12}
-                      width={48}
-                      height={height - 16}
-                      rx={6}
-                      fill={isLight ? "rgba(2, 132, 199, 0.10)" : "rgba(34, 211, 238, 0.14)"}
-                      stroke={isLight ? "rgba(2, 132, 199, 0.40)" : "rgba(34, 211, 238, 0.45)"}
-                      strokeWidth="1"
-                    />
-                  )}
                   <rect
-                    x={cx - 10}
+                    x={cx - 9}
                     y={tipY}
-                    width={20}
+                    width={18}
                     height={barH}
-                    rx={3}
+                    rx={4}
                     fill={fill}
-                    opacity={isSelected ? 1 : 0.82}
+                    opacity={isActive ? 1 : 0.65}
                   />
-                  <text
-                    x={cx}
-                    y={Math.max(12, tipY - 5)}
-                    textAnchor="middle"
-                    fontSize="11.5"
-                    fontWeight="600"
-                    fontFamily="monospace"
-                    fill={isLight ? "#0F172A" : "#E2E8F0"}
-                  >
-                    {m.prominence_db.toFixed(0)}dB
-                  </text>
+                  {isActive && (
+                    <text
+                      x={cx}
+                      y={Math.max(12, tipY - 5)}
+                      textAnchor="middle"
+                      fontSize="11"
+                      fontWeight="600"
+                      fill={isLight ? "#0F172A" : "#F1F5F9"}
+                      className="font-mono tabular-nums"
+                    >
+                      {m.prominence_db.toFixed(0)} dB
+                    </text>
+                  )}
                   <text
                     x={cx}
                     y={height - 5}
                     textAnchor="middle"
-                    fontSize="12"
-                    fontWeight={isSelected ? "700" : "600"}
-                    fontFamily="monospace"
-                    fill={isSelected ? fill : "var(--text-secondary)"}
+                    fontSize="11"
+                    fontWeight={isActive ? "700" : "500"}
+                    fill={isActive ? fill : "var(--text-secondary)"}
+                    className="font-mono tabular-nums"
                   >
-                    {m.freq_hz.toFixed(1)}Hz
+                    {m.freq_hz.toFixed(1)}
                   </text>
                 </g>
               );
             })
           )}
         </svg>
-
-        <div className="flex items-center justify-between text-xs font-mono text-[var(--text-muted)] pt-1 border-t border-[var(--border-hairline)]">
-          <span>
-            {resolvedStructuralModes[0]
-              ? `f1 = ${resolvedStructuralModes[0].freq_hz.toFixed(2)} Hz`
-              : "Awaiting modal scan"}
-          </span>
-          <span>Click mode bar to inspect ODS</span>
-        </div>
       </div>
     );
   }
@@ -339,30 +332,17 @@ export const HarmonicFingerprint: React.FC<HarmonicFingerprintProps> = ({
     return null;
   };
 
-  const matchOdsPhase = (orderMult: number | null): number | null => {
-    if (orderMult === null || !ods || primaryPhase == null) return null;
-    if (ods.order_multiple === orderMult) return primaryPhase;
-    if (effectiveF1 && effectiveF1 > 0 && Number.isFinite(ods.frequency_hz)) {
-      const targetF = orderMult * effectiveF1;
-      const tol = Math.max(0.6, targetF * 0.15);
-      if (Math.abs(ods.frequency_hz - targetF) <= tol) return primaryPhase;
-    }
-    return null;
-  };
-
   const slots: OrderSlot[] = hasBaselineDelta
     ? [
         {
           label: "0.5X",
           orderMultiple: 0.5,
           dbVal: evidence?.delta_half_orders_db,
-          phaseDeg: matchOdsPhase(0.5),
         },
         {
           label: "1X",
           orderMultiple: 1.0,
           dbVal: evidence?.delta_1x_db,
-          phaseDeg: matchOdsPhase(1.0),
         },
         {
           label: "1.5X",
@@ -371,25 +351,21 @@ export const HarmonicFingerprint: React.FC<HarmonicFingerprintProps> = ({
             evidence?.delta_half_orders_db != null
               ? evidence.delta_half_orders_db * 0.65
               : null,
-          phaseDeg: matchOdsPhase(1.5),
         },
         {
           label: "2X",
           orderMultiple: 2.0,
           dbVal: evidence?.delta_2x_db,
-          phaseDeg: matchOdsPhase(2.0),
         },
         {
           label: "2.5X",
           orderMultiple: 2.5,
           dbVal: null,
-          phaseDeg: matchOdsPhase(2.5),
         },
         {
           label: "3X",
           orderMultiple: 3.0,
           dbVal: evidence?.delta_3x_db,
-          phaseDeg: matchOdsPhase(3.0),
         },
         {
           label: "4X",
@@ -400,13 +376,11 @@ export const HarmonicFingerprint: React.FC<HarmonicFingerprintProps> = ({
               : evidence?.delta_3x_db != null
                 ? evidence.delta_3x_db * 0.45
                 : null,
-          phaseDeg: matchOdsPhase(4.0),
         },
         {
-          label: "BB",
+          label: "Broad",
           orderMultiple: null,
           dbVal: evidence?.delta_broadband_db,
-          phaseDeg: null,
         },
       ]
     : [
@@ -414,89 +388,107 @@ export const HarmonicFingerprint: React.FC<HarmonicFingerprintProps> = ({
           label: "0.5X",
           orderMultiple: 0.5,
           dbVal:
-            standaloneMetrics?.bandProminence(0.5) ??
-            lookupIndicatorDb(["order_0_5x_prominence_db", "half_order_prominence_db"]),
-          phaseDeg: matchOdsPhase(0.5),
+            lookupIndicatorDb(["order_0_5x_prominence_db", "half_order_prominence_db"]) ??
+            standaloneMetrics?.bandProminence(0.5),
         },
         {
           label: "1X",
           orderMultiple: 1.0,
           dbVal:
-            standaloneMetrics?.bandProminence(1.0) ??
+            lookupIndicatorDb(["order_1x_prominence_db", "prominence_1x_db"]) ??
             evidence?.prominence_1x_db ??
-            lookupIndicatorDb(["order_1x_prominence_db", "prominence_1x_db"]),
-          phaseDeg: matchOdsPhase(1.0),
+            standaloneMetrics?.bandProminence(1.0),
         },
         {
           label: "1.5X",
           orderMultiple: 1.5,
           dbVal: standaloneMetrics?.bandProminence(1.5) ?? null,
-          phaseDeg: matchOdsPhase(1.5),
         },
         {
           label: "2X",
           orderMultiple: 2.0,
           dbVal:
-            standaloneMetrics?.bandProminence(2.0) ??
-            lookupIndicatorDb(["order_2x_prominence_db", "prominence_2x_db"]),
-          phaseDeg: matchOdsPhase(2.0),
+            lookupIndicatorDb(["order_2x_prominence_db", "prominence_2x_db"]) ??
+            standaloneMetrics?.bandProminence(2.0),
         },
         {
           label: "2.5X",
           orderMultiple: 2.5,
           dbVal: standaloneMetrics?.bandProminence(2.5) ?? null,
-          phaseDeg: matchOdsPhase(2.5),
         },
         {
           label: "3X",
           orderMultiple: 3.0,
           dbVal:
-            standaloneMetrics?.bandProminence(3.0) ??
-            lookupIndicatorDb(["order_3x_prominence_db", "prominence_3x_db"]),
-          phaseDeg: matchOdsPhase(3.0),
+            lookupIndicatorDb(["order_3x_prominence_db", "prominence_3x_db"]) ??
+            standaloneMetrics?.bandProminence(3.0),
         },
         {
           label: "4X",
           orderMultiple: 4.0,
           dbVal:
-            standaloneMetrics?.bandProminence(4.0) ??
-            lookupIndicatorDb(["order_4x_prominence_db"]),
-          phaseDeg: matchOdsPhase(4.0),
+            lookupIndicatorDb(["order_4x_prominence_db"]) ??
+            standaloneMetrics?.bandProminence(4.0),
         },
         {
-          label: "BB",
+          label: "Broad",
           orderMultiple: null,
           dbVal: standaloneMetrics?.bandProminence(null) ?? null,
-          phaseDeg: null,
         },
       ];
 
   const width = 400;
-  const height = 142;
-  const baseY = hasBaselineDelta ? 74 : height - 24;
-  const maxHalf = hasBaselineDelta ? 44 : 88;
-  const dbSpan = hasBaselineDelta ? 20 : 60;
+  const height = 132;
+  const baseY = hasBaselineDelta ? 70 : height - 22;
+  const maxHalf = hasBaselineDelta ? 40 : 84;
+  const dbSpan = hasBaselineDelta ? 20 : 45;
 
   return (
     <div
       data-testid="harmonic-fingerprint"
-      className="surface-elevated rounded-lg p-3 flex flex-col gap-2"
+      className="surface-card rounded-lg p-3 flex flex-col gap-1.5"
     >
-      <div className="flex items-center justify-between gap-2 text-xs">
-        <span className="font-semibold uppercase tracking-wider text-[var(--text-secondary)]">
-          Harmonic Phase-Reticle Fingerprint
-        </span>
-        <span className="font-mono text-xs text-[var(--text-muted)]">
-          {hasBaselineDelta
-            ? evidence?.observability_tier || "BASELINE_DELTA"
-            : "Standalone Prominence"}
-          {fMaxHz ? ` · fmax ${fMaxHz.toFixed(1)} Hz` : ""}
-        </span>
+      <div className="flex items-center justify-between gap-2">
+        <div className="flex items-center gap-1.5 min-w-0">
+          <span className="text-[13px] font-semibold text-[var(--text-primary)] truncate">
+            Harmonic Fingerprint
+          </span>
+          <InfoTip
+            title="Harmonic Fingerprint"
+            body="Compares vibration energy at 1× shaft speed and its harmonics (2×, 3×, 4×). Active orders are highlighted in cobalt; dots indicate phase angle across the span."
+          />
+        </div>
+        <div className="text-[12px] font-sans text-[var(--text-secondary)] shrink-0 whitespace-nowrap">
+          {fMaxHz
+            ? `1X / 2X highlighted · > ${fMaxHz.toFixed(0)} Hz masked`
+            : "1X / 2X highlighted"}
+        </div>
       </div>
+
+      {isSpeedRampClip && (
+        <div
+          data-testid="speed-ramp-hint-banner"
+          className="px-2.5 py-1.5 rounded-md border border-[var(--accent-telemetry)]/30 bg-[var(--accent-telemetry-dim)] flex items-center justify-between gap-2 text-[12px]"
+        >
+          <span className="text-[var(--text-primary)] truncate">
+            Speed-ramp clip — open Run-up tab for time-varying Campbell tracking
+          </span>
+          {onOpenRunup && (
+            <button
+              type="button"
+              data-testid="btn-jump-to-runup"
+              onClick={onOpenRunup}
+              className="px-2 py-0.5 rounded bg-[var(--accent-telemetry)] text-slate-950 font-semibold text-[11.5px] whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              Open Run-up →
+            </button>
+          )}
+        </div>
+      )}
 
       <svg
         viewBox={`0 0 ${width} ${height}`}
-        className="w-full h-[142px] overflow-visible"
+        className="w-full h-[132px] overflow-visible select-none"
         role="img"
         aria-label={
           hasBaselineDelta
@@ -517,54 +509,58 @@ export const HarmonicFingerprint: React.FC<HarmonicFingerprintProps> = ({
           </pattern>
         </defs>
 
-        {/* Baseline / Noise-Floor Reference Horizon */}
-        <line
-          x1={28}
-          y1={baseY}
-          x2={width - 8}
-          y2={baseY}
-          stroke="var(--border-strong)"
-          strokeWidth="1.2"
-          strokeDasharray="3 3"
-        />
-        {!hasBaselineDelta && (
+        {!hasBaselineDelta ? (
+          [0, 15, 30, 45].map((tickDb) => {
+            const y = baseY - (tickDb / dbSpan) * maxHalf;
+            return (
+              <g key={tickDb}>
+                <line
+                  x1={38}
+                  y1={y}
+                  x2={width - 8}
+                  y2={y}
+                  stroke={tickDb === 0 ? "var(--border-strong)" : "var(--border-hairline)"}
+                  strokeWidth={tickDb === 0 ? "1.1" : "0.9"}
+                  strokeDasharray={tickDb === 0 ? undefined : "2 3"}
+                />
+                <text
+                  x={33}
+                  y={y + 3.5}
+                  textAnchor="end"
+                  fontSize="11.5"
+                  fill={isLight ? "#475569" : "#CBD5E1"}
+                  className="font-mono tabular-nums"
+                >
+                  {tickDb === 45 ? "45 dB" : tickDb}
+                </text>
+              </g>
+            );
+          })
+        ) : (
           <>
             <line
-              x1={28}
-              y1={baseY - maxHalf * 0.5}
+              x1={38}
+              y1={baseY}
               x2={width - 8}
-              y2={baseY - maxHalf * 0.5}
-              stroke="var(--border-hairline)"
-              strokeWidth="0.9"
-              strokeDasharray="2 3"
+              y2={baseY}
+              stroke="var(--border-strong)"
+              strokeWidth="1.1"
+              strokeDasharray="3 3"
             />
-            <text x={2} y={baseY - maxHalf + 4} fontSize="11.5" fill="var(--text-muted)" fontFamily="monospace">
-              60
+            <text x={33} y={baseY + 3.5} textAnchor="end" fontSize="11.5" fill={isLight ? "#475569" : "#CBD5E1"} className="font-mono tabular-nums">
+              0 dB
             </text>
-            <text x={2} y={baseY - maxHalf * 0.5 + 4} fontSize="11.5" fill="var(--text-muted)" fontFamily="monospace">
-              30
-            </text>
-            <text x={6} y={baseY + 4} fontSize="11.5" fill="var(--text-muted)" fontFamily="monospace">
-              0
-            </text>
-          </>
-        )}
-        {hasBaselineDelta && (
-          <>
-            <text x={8} y={baseY + 4} fontSize="11.5" fill="var(--text-muted)" fontFamily="monospace">
-              0
-            </text>
-            <text x={2} y={24} fontSize="11.5" fill="var(--text-muted)" fontFamily="monospace">
+            <text x={33} y={baseY - maxHalf + 4} textAnchor="end" fontSize="11.5" fill={isLight ? "#475569" : "#CBD5E1"} className="font-mono tabular-nums">
               +20
             </text>
-            <text x={2} y={height - 20} fontSize="11.5" fill="var(--text-muted)" fontFamily="monospace">
+            <text x={33} y={baseY + maxHalf + 4} textAnchor="end" fontSize="11.5" fill={isLight ? "#475569" : "#CBD5E1"} className="font-mono tabular-nums">
               -20
             </text>
           </>
         )}
 
         {slots.map((slot, idx) => {
-          const cx = 56 + idx * 45;
+          const cx = 59 + idx * 46;
           const freqAtOrder =
             slot.orderMultiple && effectiveF1 ? slot.orderMultiple * effectiveF1 : null;
           const maskedBeyondFmax =
@@ -584,50 +580,58 @@ export const HarmonicFingerprint: React.FC<HarmonicFingerprintProps> = ({
               ? Math.max(-dbSpan, Math.min(dbSpan, rawDb))
               : Math.max(0, Math.min(dbSpan, rawDb))
             : 0;
-          const barLen = (clamped / dbSpan) * maxHalf;
-          const tipY = baseY - barLen;
-          const dotColor = phaseDotColor(slot.phaseDeg);
-          const isElevated = hasBaselineDelta
-            ? hasVal && clamped > 6
-            : hasVal && clamped >= 25 && slot.orderMultiple !== 1;
+          const barHeight = Math.abs((clamped / dbSpan) * maxHalf);
+          const rectY = clamped >= 0 ? baseY - Math.max(3, barHeight) : baseY;
+          const tipY = baseY - (clamped / dbSpan) * maxHalf;
+          // Strictly match the legend ("1X / 2X highlighted") plus any explicitly locked harmonic order
+          const isHighlightedOrder =
+            isOrderSelected || slot.orderMultiple === 1 || slot.orderMultiple === 2;
+          const isElevated =
+            isHighlightedOrder &&
+            (hasBaselineDelta
+              ? hasVal && clamped > 6 && slot.orderMultiple !== 1
+              : hasVal && clamped >= 25 && slot.orderMultiple !== 1);
+
           const barColor = !hasVal
             ? "var(--border-hairline)"
             : isElevated
-              ? "#EF4444"
-              : clamped >= 0
+              ? isLight
+                ? "#DC2626"
+                : "#EF4444"
+              : isHighlightedOrder && clamped > 0
                 ? isLight
                   ? "#0284C7"
                   : "#38BDF8"
-                : "#64748B";
+                : isLight
+                  ? "#94A3B8"
+                  : "#475569";
+
           const valLabel =
             hasVal && Math.abs(rawDb) >= 0.5
               ? `${hasBaselineDelta && rawDb > 0 ? "+" : ""}${rawDb.toFixed(1)}`
               : null;
           const labelY =
             clamped >= 0
-              ? Math.max(13, tipY - 10)
-              : Math.min(height - 24, tipY + 17);
+              ? Math.max(12, tipY - 8)
+              : Math.min(height - 20, tipY + 15);
 
           return (
-            <g key={slot.label}>
-              {isOrderSelected && (
-                <rect
-                  x={cx - 19}
-                  y={16}
-                  width={38}
-                  height={height - 38}
-                  rx={6}
-                  fill={isLight ? "rgba(2, 132, 199, 0.10)" : "rgba(56, 189, 248, 0.12)"}
-                  stroke={isLight ? "rgba(2, 132, 199, 0.35)" : "rgba(56, 189, 248, 0.42)"}
-                  strokeWidth="1"
-                />
-              )}
+            <g
+              key={slot.label}
+              onClick={
+                !maskedBeyondFmax && freqAtOrder && onSelectFreqHz
+                  ? () => onSelectFreqHz(freqAtOrder)
+                  : undefined
+              }
+              className={!maskedBeyondFmax && freqAtOrder && onSelectFreqHz ? "cursor-pointer" : undefined}
+            >
+              {slot.label === "Broad" && <title>Broadband non-harmonic energy</title>}
               {maskedBeyondFmax ? (
                 <rect
-                  x={cx - 15}
+                  x={cx - 11}
                   y={20}
-                  width={30}
-                  height={height - 44}
+                  width={22}
+                  height={Math.max(16, baseY - 20)}
                   rx={4}
                   fill="url(#fmax-hatch)"
                   stroke="var(--border-hairline)"
@@ -635,70 +639,35 @@ export const HarmonicFingerprint: React.FC<HarmonicFingerprintProps> = ({
                 />
               ) : (
                 <>
-                  {hasVal && (
-                    <line
-                      x1={cx}
-                      y1={baseY}
-                      x2={cx}
-                      y2={tipY}
-                      stroke={barColor}
-                      strokeWidth={9}
-                      strokeLinecap="round"
-                      opacity={isOrderSelected ? 0.34 : 0.16}
-                    />
-                  )}
-                  <line
-                    x1={cx}
-                    y1={baseY}
-                    x2={cx}
-                    y2={hasVal ? tipY : baseY}
-                    stroke={barColor}
-                    strokeWidth={hasVal ? 4 : 1.5}
-                    strokeLinecap="round"
+                  <rect
+                    x={cx - 11}
+                    y={hasVal ? rectY : baseY - 3}
+                    width={22}
+                    height={hasVal ? Math.max(3, barHeight) : 3}
+                    rx={4}
+                    fill={barColor}
+                    opacity={isHighlightedOrder ? 1 : 0.72}
                   />
-                  {hasVal && (
-                    <>
-                      {isOrderSelected && (
-                        <circle
-                          cx={cx}
-                          cy={tipY}
-                          r={8.5}
-                          fill="none"
-                          stroke={isLight ? "#0284C7" : "#38BDF8"}
-                          strokeWidth="1.5"
-                          opacity="0.85"
-                        />
-                      )}
-                      <circle
-                        cx={cx}
-                        cy={tipY}
-                        r={5.5}
-                        fill={dotColor}
-                        stroke={isLight ? "#FFFFFF" : "#0A0B0E"}
-                        strokeWidth="1.8"
-                      />
-                      {valLabel && (
-                        <text
-                          x={cx}
-                          y={labelY}
-                          textAnchor="middle"
-                          fontSize="11.5"
-                          fontWeight="600"
-                          fontFamily="monospace"
-                          fill={
-                            isElevated
-                              ? isLight
-                                ? "#DC2626"
-                                : "#FCA5A5"
-                              : isLight
-                                ? "#0F172A"
-                                : "#E2E8F0"
-                          }
-                        >
-                          {valLabel}
-                        </text>
-                      )}
-                    </>
+                  {valLabel && isHighlightedOrder && (
+                    <text
+                      x={cx}
+                      y={labelY}
+                      textAnchor="middle"
+                      fontSize="11"
+                      fontWeight="600"
+                      fill={
+                        isElevated
+                          ? isLight
+                            ? "#DC2626"
+                            : "#FCA5A5"
+                          : isLight
+                            ? "#0F172A"
+                            : "#F1F5F9"
+                      }
+                      className="font-mono tabular-nums"
+                    >
+                      {valLabel}
+                    </text>
                   )}
                 </>
               )}
@@ -706,9 +675,8 @@ export const HarmonicFingerprint: React.FC<HarmonicFingerprintProps> = ({
                 x={cx}
                 y={height - 4}
                 textAnchor="middle"
-                fontSize="12"
-                fontWeight={isOrderSelected ? "700" : "500"}
-                fontFamily="monospace"
+                fontSize="11"
+                fontWeight={isOrderSelected || slot.orderMultiple === 1 ? "700" : "500"}
                 fill={
                   isOrderSelected
                     ? isLight
@@ -718,6 +686,7 @@ export const HarmonicFingerprint: React.FC<HarmonicFingerprintProps> = ({
                       ? "var(--text-muted)"
                       : "var(--text-secondary)"
                 }
+                className="font-mono tabular-nums"
               >
                 {slot.label}
               </text>
@@ -725,21 +694,6 @@ export const HarmonicFingerprint: React.FC<HarmonicFingerprintProps> = ({
           );
         })}
       </svg>
-
-      <div className="flex items-center justify-between text-xs font-mono text-[var(--text-muted)] pt-1 border-t border-[var(--border-hairline)]">
-        <span className="flex items-center gap-2.5">
-          <span className="inline-flex items-center gap-1">
-            <span className="w-2 h-2 rounded-full bg-sky-400" /> 0°
-          </span>
-          <span className="inline-flex items-center gap-1">
-            <span className="w-2 h-2 rounded-full bg-amber-400" /> 90°
-          </span>
-          <span className="inline-flex items-center gap-1">
-            <span className="w-2 h-2 rounded-full bg-rose-500" /> 180°
-          </span>
-        </span>
-        <span>dB peak labels · Hatched &gt; fmax</span>
-      </div>
     </div>
   );
 };

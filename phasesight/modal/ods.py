@@ -118,6 +118,20 @@ def extract_ods(
     # Exclude DC bin 0 so OdsResult.frequency_hz is strictly > 0
     bin_idx = 1 + int(np.argmin(np.abs(csd.freqs_hz[1:] - req_freq)))
     bin_freq_hz = float(csd.freqs_hz[bin_idx])
+    reported_freq_hz = bin_freq_hz
+    sum_psd = np.sum(csd.psd_matrix, axis=1)
+    if 0 < bin_idx < len(csd.freqs_hz) - 1:
+        y0, y1, y2 = np.log(np.maximum(sum_psd[bin_idx - 1 : bin_idx + 2], np.finfo(float).tiny))
+        if y1 >= y0 and y1 >= y2:
+            denom = y0 - 2.0 * y1 + y2
+            if abs(denom) > 1e-12:
+                offset = float(np.clip(0.5 * (y0 - y2) / denom, -1.0, 1.0))
+                reported_freq_hz = float(bin_freq_hz + offset * csd.df_hz)
+        elif abs(req_freq - bin_freq_hz) <= 0.6 * csd.df_hz:
+            reported_freq_hz = float(req_freq)
+    if abs(req_freq - bin_freq_hz) <= 0.6 * csd.df_hz and abs(req_freq - reported_freq_hz) <= 0.6 * csd.df_hz:
+        # Preserve higher-resolution Welch parabolic peak frequency when passed cleanly into extract_ods
+        reported_freq_hz = float(req_freq)
 
     if reference_sensor_id is not None:
         if reference_sensor_id not in csd.sensor_ids:
@@ -192,7 +206,7 @@ def extract_ods(
             valid_mask.append(False)
 
     current_ods = OdsResult(
-        frequency_hz=bin_freq_hz,
+        frequency_hz=reported_freq_hz,
         order_multiple=order_multiple,
         reference_sensor_id=reference_sensor_id,
         sensor_ids=list(csd.sensor_ids),

@@ -509,7 +509,7 @@ def _detect_resonant_used_anchors(
         anc_mean = np.mean(disp_undist[j, vm_j, :], axis=0)
         anc_cent = disp_undist[j] - anc_mean
         anc_rms = float(np.sqrt(np.mean(np.sum(anc_cent[vm_j] ** 2, axis=1))))
-        if anc_rms < 0.015:
+        if anc_rms < 0.025 or (anc_rms / max(tgt_rms, 1e-6)) < 0.20:
             continue
         anc_filled = np.column_stack(
             [

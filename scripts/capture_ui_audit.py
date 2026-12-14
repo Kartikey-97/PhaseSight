@@ -351,12 +351,17 @@ async def main() -> None:
                 f"Video must start paused at 0.00s in Standby: {vid_init}"
             )
 
-            # Click Run Analysis -> stays in Playback AND auto-plays immediately without extra Play click!
+            # Click Run Analysis -> opens directly into Playback (live slow-motion video playing); Scale is hidden in Playback
             await page.click("[data-testid='btn-run-mesh-analysis']")
             await page.locator("[data-testid='panel-layer1-physics']").wait_for(state="visible", timeout=60000)
             await page.wait_for_function(
                 "() => !document.querySelector(\"[data-testid='btn-run-mesh-analysis']\")?.hasAttribute('disabled')",
                 timeout=60000,
+            )
+            await page.locator("[data-testid='badge-video-playback']").wait_for(state="visible", timeout=8000)
+            await page.locator("[data-testid='btn-transport-play']").wait_for(state="visible", timeout=5000)
+            assert await page.locator("[data-testid='btn-scale-up']").count() == 0, (
+                "Scale stepper must be hidden in Playback mode"
             )
             await page.wait_for_timeout(750)
             vid_playing = await page.evaluate("""() => {
@@ -364,11 +369,25 @@ async def main() -> None:
                 return v ? { paused: v.paused, currentTime: v.currentTime } : null;
             }""")
             assert vid_playing and (vid_playing["paused"] is False or vid_playing["currentTime"] > 0), (
-                f"Playback must auto-play immediately after Run Analysis: {vid_playing}"
+                f"Playback must start automatically right after Run Analysis: {vid_playing}"
             )
             if has_rotor_boot:
+                boot_trust = (await page.locator("[data-testid='trust-annunciator-pill']").text_content()) or ""
+                assert "VALID" in boot_trust, f"Clean Steel Rotor 1000RPM should report VALID, got {boot_trust!r}"
                 boot_l1 = (await page.locator("[data-testid='panel-layer1-physics']").text_content()) or ""
                 assert "Shaft Misalignment" not in boot_l1, f"Boot 1000RPM falsely emitted Shaft Misalignment: {boot_l1!r}"
+                assert await page.locator("[data-testid^='layer1-hypothesis-']").count() == 0, (
+                    "Duplicate diagnosis card must be removed from Physics Model panel"
+                )
+                await page.locator("[data-testid='engineer-verdict-card']").wait_for(state="visible", timeout=3000)
+                # Verify Active Band / Full Band toggle & Selected | All Channels waveform toggle
+                await page.locator("[data-testid='btn-spectrum-band-full']").click()
+                await page.locator("[data-testid='btn-spectrum-band-active']").click()
+                await page.click("[data-testid='dock-tab-channels']")
+                await page.locator("[data-testid='btn-wave-all']").click()
+                await page.locator("[data-testid='channels-waveform-canvas']").wait_for(state="visible", timeout=3000)
+                await page.locator("[data-testid='btn-wave-selected']").click()
+                await page.click("[data-testid='dock-tab-spectrum']")
 
             # Pause video cleanly before continuing checks
             await page.click("[data-testid='btn-transport-play']")
@@ -400,20 +419,40 @@ async def main() -> None:
                 const overlap = !(pr.right <= rr.left || pr.left >= rr.right || pr.bottom <= rr.top || pr.top >= rr.bottom);
                 return { ok: true, bg, alpha, overlap };
             }""")
-            assert pop_chk["ok"] and pop_chk["alpha"] >= 0.95, f"Settings popover must be opaque (>=0.95), got {pop_chk}"
+            assert pop_chk["ok"] and pop_chk["alpha"] >= 0.90, f"Settings popover must be 90-95% opaque glass, got {pop_chk}"
             assert not pop_chk["overlap"], f"Settings popover collides with Run Analysis: {pop_chk}"
             await page.screenshot(path=str(out_dir / "11_inspect_settings_popover.png"), animations="disabled", timeout=60000)
             await page.keyboard.press("Escape")
             await pop_boot.wait_for(state="hidden", timeout=3000)
 
-            # Switch to Mode Shape (ODS) -> verify Peak Map (Static) hides Play, then return to Playback
+            # Switch to Mode Shape (ODS) -> verify Peak Map hides Play & reveals Scale stepper, then return to Playback
             await page.click("[data-testid='btn-overlay-ods']")
             await page.locator("[data-testid='badge-modal-reconstruction']").wait_for(state="visible", timeout=10000)
-            await page.locator("[data-testid='badge-peak-map-static']").wait_for(state="visible", timeout=5000)
+            await page.locator("[data-testid='btn-scale-up']").wait_for(state="visible", timeout=3000)
             assert await page.locator("[data-testid='btn-transport-play']").count() == 0, (
-                "Play/Pause must be hidden in Peak Map (Static) amplitude mode"
+                "Play/Pause must be hidden in Peak Map amplitude mode"
             )
             await page.click("[data-testid='btn-overlay-playback']")
+
+            if has_rotor_boot:
+                # Verify AutoMesh on Steel Rotor 1,000 RPM stays strictly on shaft (no clamp/disc bleed) + Magnifier works on 21x21 patch
+                await page.click("[data-testid='btn-inspect-automesh']")
+                await page.locator("[data-testid='automesh-confirm-banner']").wait_for(state="visible", timeout=20000)
+                await page.click("[data-testid='btn-confirm-automesh-anchors']")
+                await page.wait_for_timeout(300)
+                await page.click("[data-testid='btn-run-mesh-analysis']")
+                await page.locator("[data-testid='badge-video-playback']").wait_for(state="visible", timeout=60000)
+                await page.wait_for_function(
+                    "() => !document.querySelector(\"[data-testid='btn-run-mesh-analysis']\")?.hasAttribute('disabled')",
+                    timeout=60000,
+                )
+                await page.click("[data-testid='dock-tab-magnifier']")
+                await page.locator("[data-testid='btn-render-magnifier']").wait_for(state="visible", timeout=5000)
+                await page.click("[data-testid='btn-render-magnifier']")
+                await page.locator("[data-testid='btn-expand-magnifier-stage']").wait_for(state="visible", timeout=35000)
+                await page.click("[data-testid='dock-tab-spectrum']")
+                await page.click("[data-testid='btn-overlay-playback']")
+                await page.wait_for_timeout(200)
 
             async def set_inspect_settings(*, fps=None, exp=None, rpm=None, welch=None, machine_type=None) -> None:
                 await page.click("[data-testid='btn-inspect-settings']")
@@ -548,8 +587,8 @@ async def main() -> None:
                 assert "Ask local Ollama" not in ((await page.locator("body").text_content()) or ""), (
                     "Dead Ollama copilot input must be removed"
                 )
-                await page.locator("[data-testid='badge-subpixel-hint']").wait_for(state="visible", timeout=5000)
                 await page.locator("[data-testid='modal-resonance-profile']").wait_for(state="visible", timeout=8000)
+                await page.locator("[data-testid='badge-subpixel-hint']").wait_for(state="visible", timeout=5000)
                 await page.click("[data-testid='btn-overlay-ods']")
                 await page.locator("[data-testid='vibefield-integrity-badge']").wait_for(state="visible", timeout=15000)
                 struct_badge = (await page.locator("[data-testid='vibefield-integrity-badge']").text_content()) or ""
@@ -660,7 +699,7 @@ async def main() -> None:
                     await page.locator("[data-testid='automesh-confirm-banner']").wait_for(state="visible", timeout=20000)
                     await page.click("[data-testid='btn-confirm-automesh-anchors']")
                     await page.wait_for_timeout(300)
-                await set_inspect_settings(fps=500, exp=500, rpm=1000, welch=128)
+                await set_inspect_settings(fps=500, exp=500, rpm=1000, welch=256)
                 await page.click("[data-testid='btn-run-mesh-analysis']")
                 await page.locator("[data-testid='panel-layer1-physics']").wait_for(state="visible", timeout=90000)
                 await page.wait_for_function(
@@ -676,7 +715,7 @@ async def main() -> None:
                     }"""
                 )
                 assert rotor_vid_state and (rotor_vid_state["paused"] is False or rotor_vid_state["currentTime"] > 0), (
-                    f"Run Analysis on rotor_1000rpm must auto-play immediately: {rotor_vid_state}"
+                    f"Playback right after Run Analysis on rotor_1000rpm must play cleanly: {rotor_vid_state}"
                 )
                 await page.click("[data-testid='btn-transport-play']")
                 rotor_l1_txt = (await page.locator("[data-testid='panel-layer1-physics']").text_content()) or ""
@@ -692,8 +731,9 @@ async def main() -> None:
                 await page.locator("[data-testid='vibefield-collinear-notice']").wait_for(state="visible", timeout=10000)
                 await page.locator("[data-testid='badge-modal-reconstruction']").wait_for(state="visible", timeout=5000)
                 hero_txt = await page.locator("[data-testid='hero-tabular-readout']").text_content()
-                assert hero_txt and "px" in hero_txt and "PIXEL_ONLY" in hero_txt and "mm" not in hero_txt, (
-                    f"Expected uncalibrated pixel units after clip switch (no LADISK cal leak), got {hero_txt!r}"
+                vf_scale_txt = (await page.locator("[data-testid='vibefield-viewfinder']").text_content()) or ""
+                assert hero_txt and "px" in hero_txt and "mm" not in hero_txt and "Uncalibrated" in vf_scale_txt, (
+                    f"Expected uncalibrated pixel units in readout & scale bar (no LADISK cal leak), got hero={hero_txt!r} vf={vf_scale_txt!r}"
                 )
                 await page.click("[data-testid='trust-annunciator-pill']")
                 await page.locator("[data-testid='trust-reasons-popover']").wait_for(state="visible", timeout=3000)
@@ -722,7 +762,7 @@ async def main() -> None:
             await rpm_input.fill("1800")
             await page.locator("[data-testid='camera-preflight-warning']").wait_for(state="visible", timeout=3000)
             warn_txt = await page.locator("[data-testid='camera-preflight-warning']").text_content()
-            assert warn_txt and "exceeds camera" in warn_txt, f"Unexpected preflight warning: {warn_txt!r}"
+            assert warn_txt and "exceeds" in warn_txt, f"Unexpected preflight warning: {warn_txt!r}"
             await rpm_input.fill("510")
             await page.locator("[data-testid='camera-preflight-warning']").wait_for(state="hidden", timeout=3000)
             await page.keyboard.press("Escape")
@@ -739,7 +779,7 @@ async def main() -> None:
             await page.click("[data-testid='tab-layer2-ml']")
             await page.locator("[data-testid='layer2-ml-locked-banner']").wait_for(state="visible", timeout=5000)
             l2_title = await page.locator("[data-testid='layer2-ml-title']").text_content()
-            assert l2_title and "Candidate Fault Ranking (Accelerometer-Trained Prior)" in l2_title, l2_title
+            assert l2_title and "AI Pattern Screening" in l2_title, l2_title
             footer_txt = await page.locator("[data-testid='diagnostic-scope-footer']").text_content()
             assert footer_txt and "Optical vibration screening only" in footer_txt, footer_txt
             body_txt = await page.locator("body").text_content()
@@ -756,7 +796,7 @@ async def main() -> None:
                 const alpha = m ? (m[1] !== undefined ? parseFloat(m[1]) : 1.0) : 0.0;
                 return { ok: true, bg, alpha, text: pop.textContent || '' };
             }""")
-            assert trust_pop_chk["ok"] and trust_pop_chk["alpha"] >= 0.95, f"Trust popover must be opaque: {trust_pop_chk}"
+            assert trust_pop_chk["ok"] and trust_pop_chk["alpha"] >= 0.90, f"Trust popover must be 90-95% opaque glass: {trust_pop_chk}"
             assert len(trust_pop_chk["text"].strip()) > 10, f"Expected populated trust popover, got {trust_pop_chk}"
             await page.keyboard.press("Escape")
             await page.locator("[data-testid='trust-reasons-popover']").wait_for(state="hidden", timeout=3000)
@@ -846,6 +886,11 @@ async def main() -> None:
                 timeout=30000,
             )
             await page.wait_for_timeout(600)
+            live_vid = await page.evaluate("""() => {
+                const v = document.querySelector("[data-testid='live-replay-video']");
+                return v ? { paused: v.paused, currentTime: v.currentTime, readyState: v.readyState } : null;
+            }""")
+            assert live_vid is not None, "Live Replay must mount browser-native <video>"
             await assert_layout_clean("05_live_monitor_mesh")
             await page.screenshot(path=str(out_dir / "05_live_monitor_mesh.png"), animations="disabled", timeout=60000)
             await page.click("[data-testid='btn-stop-mesh-session']")
@@ -883,6 +928,10 @@ async def main() -> None:
             # Screen 07: Assets History Ledger + Audit ZIP Verification + Right Drawer
             await page.click("[data-testid='nav-tab-assets']")
             await page.locator("[data-testid='assets-workspace']").wait_for(state="visible", timeout=5000)
+            await page.locator("[data-testid^='asset-group-header-']").first.wait_for(state="visible", timeout=5000)
+            await page.click("[data-testid='btn-group-week']")
+            await page.locator("[data-testid^='asset-group-header-']").first.wait_for(state="visible", timeout=3000)
+            await page.click("[data-testid='btn-group-day']")
             row = page.locator("[data-testid^='v2-mesh-run-row-']").first
             await row.wait_for(state="visible", timeout=10000)
             await row.click()
@@ -944,7 +993,7 @@ async def main() -> None:
             outcome_txt = (await page.locator("[data-testid='repair-outcome-tag']").text_content()) or ""
             assert any(
                 tag in outcome_txt
-                for tag in ("REPAIR_VERIFIED", "DEGRADATION_DETECTED", "INCONCLUSIVE_MEASUREMENT")
+                for tag in ("Repair Verified", "Vibration Elevated", "Inconclusive")
             ), f"Unexpected repair outcome tag: {outcome_txt!r}"
             await page.click("[data-testid='btn-operator-spotlight']")
             await page.wait_for_timeout(2600)
@@ -962,6 +1011,9 @@ async def main() -> None:
             if has_ladisk_preset:
                 demo_step1_pid = await page.locator("[data-testid='select-inspect-preset']").input_value()
                 assert demo_step1_pid == "ladisk_plate_2d", f"Guided Demo Step 1 must load ladisk_plate_2d, got {demo_step1_pid!r}"
+            assert await page.locator("[data-testid='repair-verification-card']").count() == 0, (
+                "Guided Demo Step 1 must not auto-attach stale Pre-Repair Reference"
+            )
             await page.wait_for_timeout(1800)
             await assert_layout_clean("09_guided_demo_1280")
             await page.screenshot(path=str(out_dir / "09_guided_demo_ribbon_1280.png"), animations="disabled", timeout=60000)

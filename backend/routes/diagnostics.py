@@ -551,6 +551,33 @@ def _default_upload_target_roi(video_path: Path) -> ROI:
     return ROI(x=rx, y=ry, width=rw, height=rh)
 
 
+def _pad_roi_min_size(
+    roi: ROI | None,
+    video_path: Path,
+    min_dim: int = 48,
+) -> ROI | None:
+    """Expand small AutoMesh ROIs centered on the sensor to satisfy >=32x32 tracker requirement."""
+    if roi is None:
+        return None
+    if roi.width >= min_dim and roi.height >= min_dim:
+        return roi
+    cap = cv2.VideoCapture(str(video_path))
+    w_img, h_img = 1280, 720
+    if cap.isOpened():
+        try:
+            w_img = max(min_dim, int(cap.get(cv2.CAP_PROP_FRAME_WIDTH) or 1280))
+            h_img = max(min_dim, int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT) or 720))
+        finally:
+            cap.release()
+    new_w = min(w_img, max(min_dim, int(roi.width)))
+    new_h = min(h_img, max(min_dim, int(roi.height)))
+    cx = float(roi.x) + 0.5 * float(roi.width)
+    cy = float(roi.y) + 0.5 * float(roi.height)
+    new_x = max(0, min(w_img - new_w, int(round(cx - 0.5 * new_w))))
+    new_y = max(0, min(h_img - new_h, int(round(cy - 0.5 * new_h))))
+    return ROI(x=new_x, y=new_y, width=new_w, height=new_h)
+
+
 @router.post("/magnify")
 async def magnify_saved_run(
     request: DiagnosticsMagnifyRequest,
@@ -636,11 +663,17 @@ async def magnify_saved_run(
             detail="Target ROI coordinates missing for this inspection run.",
         )
 
+    target_roi = _pad_roi_min_size(target_roi, v_path, min_dim=48)
+    anchor_roi = _pad_roi_min_size(anchor_roi, v_path, min_dim=48)
+
     if not math.isfinite(fps) or fps <= 0:
         raise HTTPException(
             status_code=422,
             detail="Measured FPS unavailable for Nyquist verification.",
         )
+
+    target_roi = _pad_roi_min_size(target_roi, v_path, min_dim=48)
+    anchor_roi = _pad_roi_min_size(anchor_roi, v_path, min_dim=48)
 
     if request.target_freq_hz is not None:
         target_freq_hz = float(request.target_freq_hz)
@@ -779,6 +812,9 @@ async def magnify_curated_preset(
                 status_code=422,
                 detail="Preset missing default_target_roi.",
             )
+
+    target_roi = _pad_roi_min_size(target_roi, v_path, min_dim=48)
+    anchor_roi = _pad_roi_min_size(anchor_roi, v_path, min_dim=48)
 
     if request.target_freq_hz is not None:
         target_freq_hz = float(request.target_freq_hz)

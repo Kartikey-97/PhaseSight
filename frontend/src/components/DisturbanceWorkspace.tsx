@@ -12,6 +12,7 @@ import type {
 } from "@/lib/types";
 import { api } from "@/lib/api";
 import { AlertTriangle, FlaskConical, Loader2, Lock, Play, ShieldCheck } from "lucide-react";
+import { InfoTip } from "./InfoTip";
 
 interface DisturbanceWorkspaceProps {
   presets: Preset[];
@@ -631,7 +632,9 @@ export const DisturbanceWorkspace: React.FC<DisturbanceWorkspaceProps> = ({
               data-testid="btn-run-disturbance-single"
               onClick={() => runSingle()}
               disabled={busySingle}
-              className="flex items-center gap-1 px-3 py-1 rounded bg-[var(--accent-telemetry)] text-slate-950 font-semibold text-xs cursor-pointer disabled:opacity-50"
+              className={`h-8 flex items-center gap-1.5 px-3 rounded-lg bg-[var(--accent-telemetry)] font-semibold text-xs cursor-pointer hover:opacity-90 disabled:opacity-50 ${
+                theme === "light" ? "text-white" : "text-slate-950"
+              }`}
             >
               {busySingle ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Play className="w-3.5 h-3.5" />}
               <span>Inject &amp; Test</span>
@@ -843,11 +846,16 @@ export const DisturbanceWorkspace: React.FC<DisturbanceWorkspaceProps> = ({
             className="hatch-lock-surface rounded-xl border border-rose-500/45 p-3.5 flex flex-col gap-2 shrink-0 text-xs"
           >
             <div className="flex items-center justify-between gap-2">
-              <span className="flex items-center gap-2 font-semibold text-rose-400 text-sm">
+              <span className="flex items-center gap-2 font-semibold text-[var(--accent-fault)] text-sm">
                 <Lock className="w-4 h-4 shrink-0" />
                 Hard AI Interlock Engaged — Diagnostics Locked
+                <InfoTip
+                  align="right"
+                  title="Hard AI Interlock"
+                  body="Whenever severe camera shake, rotation, motion blur, or lighting instability compromises measurement SNR, AI fault prediction locks automatically to eliminate false positives."
+                />
               </span>
-              <span className="px-2 py-0.5 rounded font-mono text-xs bg-rose-950/60 border border-rose-500/40 text-rose-300">
+              <span className="px-2 py-0.5 rounded font-mono text-xs bg-[var(--accent-fault-dim)] border border-[var(--accent-fault)]/40 text-[var(--accent-fault)]">
                 {experimentResult?.layer2_ml_status}
               </span>
             </div>

@@ -38,6 +38,7 @@ function getLocalDevOrigins(): string[] {
 }
 
 const nextConfig: NextConfig = {
+  devIndicators: false,
   allowedDevOrigins: getLocalDevOrigins(),
   images: {
     unoptimized: true,

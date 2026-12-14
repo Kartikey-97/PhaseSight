@@ -319,29 +319,29 @@ def _magnify_from_stabilized_crops(
         )
         canvas[ly0 : ly0 + display_h, rx0 : rx0 + display_w] = mag_vis
 
-        # Clean header strip above imagery
-        left_label = "ORIGINAL (ANCHOR-STABILIZED)" if stabilized else "ORIGINAL ROI"
-        right_label = f"{gain_val:.0f}X MAGNIFIED @ {target_freq_hz:.1f} Hz ({harm_tag})"
-        cv2.putText(
-            canvas,
-            left_label,
-            (lx0, 16),
-            cv2.FONT_HERSHEY_SIMPLEX,
-            0.39,
-            (180, 196, 214),
-            1,
-            cv2.LINE_AA,
-        )
-        cv2.putText(
-            canvas,
-            right_label,
-            (rx0, 16),
-            cv2.FONT_HERSHEY_SIMPLEX,
-            0.39,
-            (238, 211, 34),  # BGR #22D3EE cyan
-            1,
-            cv2.LINE_AA,
-        )
+        # Clean, centered non-overlapping header strips above each pane
+        left_label = "ORIGINAL"
+        right_label = f"{gain_val:.0f}X @ {target_freq_hz:.1f} Hz"
+        for text, pane_x0, color in (
+            (left_label, lx0, (180, 196, 214)),
+            (right_label, rx0, (238, 211, 34)),
+        ):
+            font_scale = 0.42
+            (tw, _), _ = cv2.getTextSize(text, cv2.FONT_HERSHEY_SIMPLEX, font_scale, 1)
+            if tw > max(24, display_w - 8):
+                font_scale = max(0.28, font_scale * (max(24, display_w - 8) / float(tw)))
+                (tw, _), _ = cv2.getTextSize(text, cv2.FONT_HERSHEY_SIMPLEX, font_scale, 1)
+            tx = int(round(pane_x0 + max(2, (display_w - tw) * 0.5)))
+            cv2.putText(
+                canvas,
+                text,
+                (tx, 16),
+                cv2.FONT_HERSHEY_SIMPLEX,
+                font_scale,
+                color,
+                1,
+                cv2.LINE_AA,
+            )
 
         rgb = cv2.cvtColor(canvas, cv2.COLOR_BGR2RGB)
         pil_frames.append(Image.fromarray(rgb))

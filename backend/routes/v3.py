@@ -14,6 +14,7 @@ from fastapi import APIRouter, Body, Depends, HTTPException, Query, Request
 
 from backend.deps import get_manager, get_storage
 from backend.manager import MonitoringManager
+from backend.presets import CURATED_PRESETS
 from backend.routes.mesh import _resolve_mesh_video_source
 from backend.schemas import (
     AutoMeshProposeRequest,
@@ -139,6 +140,33 @@ def propose_automesh_route(
 ) -> dict[str, Any]:
     """Propose adaptive 21/31/45 virtual targets and confirmation-gated anchors from texture/CRLB/burst RMS."""
     frames_gray = _load_preview_frames(request, manager.uploads_dir)
+    target_y_band: tuple[float, float] | None = None
+    target_x_bands: tuple[tuple[float, float], ...] | None = None
+    radial_axis: tuple[float, float] | None = None
+    anchor_y_exclude: tuple[float, float] | None = None
+    if request.preset_id and request.preset_id.startswith("rotor_") and frames_gray:
+        pmeta = CURATED_PRESETS.get(request.preset_id)
+        if pmeta:
+            h_f, w_f = int(frames_gray[0].shape[0]), int(frames_gray[0].shape[1])
+            roi = (
+                pmeta.get("fallback_default_target_roi")
+                if w_f < 1000 and pmeta.get("fallback_default_target_roi")
+                else pmeta.get("default_target_roi")
+            )
+            if request.preset_id == "rotor_4s_unb1":
+                # 4s-Unb1 shaft centerline sits around y/H ≈ 0.506
+                cy_norm = 0.506
+                anchor_y_exclude = (0.38, 0.59)
+            elif roi and h_f > 0:
+                cy_norm = (float(roi["y"]) + 0.5 * float(roi["height"])) / float(h_f)
+                anchor_y_exclude = (max(0.0, cy_norm - 0.14), min(1.0, cy_norm + 0.14))
+            else:
+                cy_norm = 0.610
+                anchor_y_exclude = (0.45, 0.72)
+            target_y_band = (max(0.0, cy_norm - 0.042), min(1.0, cy_norm + 0.042))
+            # Keep targets strictly on straight shaft spans (exclude flywheel disc, coupling seam & bench clamps)
+            target_x_bands = ((0.23, 0.49), (0.53, 0.65), (0.78, 0.88))
+            radial_axis = (0.0, 1.0)
     try:
         proposal = propose_virtual_sensor_mesh(
             frames_gray,
@@ -151,6 +179,10 @@ def propose_automesh_route(
             asset_id=request.asset_id,
             preview_frame_limit=request.preview_frames,
             motion_threshold_px=request.motion_threshold_px,
+            target_y_range_norm=target_y_band,
+            target_x_ranges_norm=target_x_bands,
+            force_radial_axis=radial_axis,
+            anchor_y_exclude_range_norm=anchor_y_exclude,
         )
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc))

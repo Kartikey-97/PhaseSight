@@ -2,8 +2,9 @@
 
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { OKABE_ITO_PALETTE } from "@/lib/colormaps";
+import { shortSensorCode } from "@/lib/labels";
 
-const SPECTRUM_PAD = { l: 44, r: 14, t: 14, b: 24 } as const;
+const SPECTRUM_PAD = { l: 46, r: 14, t: 24, b: 24 } as const;
 
 export interface SpectrumSeries {
   id: string;
@@ -44,6 +45,20 @@ export const SpectrumCanvas: React.FC<SpectrumCanvasProps> = ({
   const [hoverInfo, setHoverInfo] = useState<{ freq: number; val: number; x: number } | null>(
     null,
   );
+  const canUseActiveBand = Boolean(
+    nominalRpm &&
+      nominalRpm > 0 &&
+      (usableMaxHz || nyquistHz || 30) > Math.max(5 * (nominalRpm / 60), 100) * 1.15,
+  );
+  const [bandOverride, setBandOverride] = useState<{ key: string; mode: "active" | "full" } | null>(
+    null,
+  );
+  const bandKey = `${nominalRpm ?? "none"}:${nyquistHz ?? "none"}`;
+  const bandMode: "active" | "full" = !canUseActiveBand
+    ? "full"
+    : bandOverride?.key === bandKey
+      ? bandOverride.mode
+      : "active";
 
   useEffect(() => {
     const el = wrapRef.current;
@@ -63,7 +78,7 @@ export const SpectrumCanvas: React.FC<SpectrumCanvasProps> = ({
   }, []);
 
   const fBounds = useMemo(() => {
-    let maxF = nyquistHz || 30;
+    let fullMaxF = nyquistHz || 30;
     let minVal = Infinity;
     let maxVal = -Infinity;
     const all = [
@@ -75,7 +90,7 @@ export const SpectrumCanvas: React.FC<SpectrumCanvasProps> = ({
       for (let i = 0; i < s.freqsHz.length; i++) {
         const f = s.freqsHz[i];
         const v = s.psd[i];
-        if (Number.isFinite(f) && f > maxF) maxF = f;
+        if (Number.isFinite(f) && f > fullMaxF) fullMaxF = f;
         if (Number.isFinite(v) && v > 0) {
           const db = 10 * Math.log10(Math.max(1e-12, v));
           if (db < minVal) minVal = db;
@@ -87,12 +102,25 @@ export const SpectrumCanvas: React.FC<SpectrumCanvasProps> = ({
       minVal = -100;
       maxVal = 0;
     }
+    const f1 = nominalRpm && nominalRpm > 0 ? nominalRpm / 60 : 0;
+    const activeCap =
+      bandMode === "active" && f1 > 0
+        ? Math.min(
+            usableMaxHz && usableMaxHz > 0 ? usableMaxHz : fullMaxF,
+            Math.max(5 * f1, 100),
+          )
+        : fullMaxF;
+    const viewMaxF =
+      bandMode === "active" && activeFreqHz && activeFreqHz > activeCap * 0.95
+        ? Math.min(fullMaxF, Math.max(activeCap, activeFreqHz * 1.15))
+        : activeCap;
     return {
-      maxF: Math.max(5, maxF),
+      fullMaxF: Math.max(5, fullMaxF),
+      maxF: Math.max(5, viewMaxF),
       minDb: Math.floor(minVal / 10) * 10,
-      maxDb: Math.ceil(maxVal / 10) * 10 + 5,
+      maxDb: Math.ceil(maxVal / 10) * 10 + 8,
     };
-  }, [series, referenceSeries, liveSliceSeries, nyquistHz]);
+  }, [series, referenceSeries, liveSliceSeries, nyquistHz, bandMode, nominalRpm, usableMaxHz, activeFreqHz]);
 
   const pad = SPECTRUM_PAD;
 
@@ -117,19 +145,19 @@ export const SpectrumCanvas: React.FC<SpectrumCanvasProps> = ({
     const ph = Math.max(20, h - pad.t - pad.b);
     const isLight = theme === "light";
 
-    // Theme-aligned substrate inside plot for clean spectral contrast in both Obsidian & Alabaster
-    ctx.fillStyle = isLight ? "#FFFFFF" : "#0D0F14";
+    // Theme-aligned substrate inside plot for clean spectral contrast in both Obsidian Dark & Ceramic Light
+    ctx.fillStyle = isLight ? "#FFFFFF" : "#0A0D12";
     ctx.fillRect(0, 0, w, h);
 
     const xOfF = (f: number) => pad.l + (f / fBounds.maxF) * pw;
     const yOfDb = (db: number) =>
       pad.t + (1 - (db - fBounds.minDb) / Math.max(1, fBounds.maxDb - fBounds.minDb)) * ph;
 
-    // Horizontal dB gridlines
-    ctx.strokeStyle = isLight ? "rgba(15, 23, 42, 0.08)" : "rgba(255, 255, 255, 0.06)";
+    // Horizontal dB gridlines (projector-safe contrast >= 11.5px)
+    ctx.strokeStyle = isLight ? "rgba(15, 23, 42, 0.09)" : "rgba(241, 245, 249, 0.08)";
     ctx.lineWidth = 1;
-    ctx.font = "12px monospace";
-    ctx.fillStyle = isLight ? "#475569" : "#94A3B8";
+    ctx.font = "11.5px monospace";
+    ctx.fillStyle = isLight ? "#334155" : "#CBD5E1";
     const dbStep = 20;
     for (let db = fBounds.minDb; db <= fBounds.maxDb; db += dbStep) {
       const y = yOfDb(db);
@@ -171,8 +199,20 @@ export const SpectrumCanvas: React.FC<SpectrumCanvasProps> = ({
         ctx.stroke();
       }
       ctx.restore();
-      ctx.fillStyle = isLight ? "#475569" : "rgba(251, 191, 36, 0.90)";
-      ctx.fillText(`fmax ${usableMaxHz.toFixed(1)}Hz`, Math.min(w - 92, ux + 4), pad.t + 12);
+      ctx.save();
+      ctx.fillStyle = isLight ? "#334155" : "rgba(251, 191, 36, 0.95)";
+      ctx.font = "600 11px sans-serif";
+      const zoneW = w - 6 - ux;
+      const singleLine = `Above Usable Band (> ${usableMaxHz.toFixed(0)} Hz)`;
+      const singleW = ctx.measureText(singleLine).width;
+      if (zoneW >= singleW + 12) {
+        ctx.fillText(singleLine, ux + 6, pad.t + 14);
+      } else {
+        ctx.textAlign = "right";
+        ctx.fillText("Above Usable Band", w - 8, pad.t + 13);
+        ctx.fillText(`> ${usableMaxHz.toFixed(0)} Hz`, w - 8, pad.t + 26);
+      }
+      ctx.restore();
     }
 
     // Nominal 1X..3X markers (hide if beyond usableMaxHz to avoid colliding with fmax label)
@@ -184,15 +224,15 @@ export const SpectrumCanvas: React.FC<SpectrumCanvasProps> = ({
         if (f <= limitHz && f <= fBounds.maxF) {
           const x = xOfF(f);
           ctx.save();
-          ctx.strokeStyle = isLight ? "rgba(100, 116, 139, 0.30)" : "rgba(148, 163, 184, 0.28)";
+          ctx.strokeStyle = isLight ? "rgba(71, 85, 105, 0.34)" : "rgba(148, 163, 184, 0.34)";
           ctx.setLineDash([2, 3]);
           ctx.beginPath();
           ctx.moveTo(x, pad.t);
           ctx.lineTo(x, pad.t + ph);
           ctx.stroke();
           ctx.restore();
-          ctx.fillStyle = isLight ? "#64748B" : "#94A3B8";
-          ctx.fillText(`${ord}X`, x + 2, pad.t + 11);
+          ctx.fillStyle = isLight ? "#475569" : "#CBD5E1";
+          ctx.fillText(`${ord}X`, x + 3, pad.t + ph - 6);
         }
       });
     }
@@ -217,32 +257,40 @@ export const SpectrumCanvas: React.FC<SpectrumCanvasProps> = ({
 
     const hasLiveSlice = Boolean(liveSliceSeries && liveSliceSeries.freqsHz.length > 1);
 
-    // Active sensor PSD curves (primary gets translucent vertical gradient area fill; softened when live STFT slice overlays)
+    // Active sensor PSD curves (selected sensor bold cobalt/cyan; others dimmed cleanly)
     series.forEach((s, idx) => {
       if (s.freqsHz.length < 2) return;
       const strokeColor =
-        idx === 0 && isLight
-          ? "#111827"
+        idx === 0
+          ? isLight
+            ? "#0284C7"
+            : "#38BDF8"
           : s.color || OKABE_ITO_PALETTE[idx % OKABE_ITO_PALETTE.length];
       ctx.save();
       ctx.beginPath();
+      ctx.rect(pad.l, pad.t - 4, pw, ph + 6);
+      ctx.clip();
+      ctx.beginPath();
       let firstX: number = pad.l;
       let lastX: number = pad.l;
+      let started = false;
       s.freqsHz.forEach((f, j) => {
+        if (f > fBounds.maxF * 1.05) return;
         const db = 10 * Math.log10(Math.max(1e-12, s.psd[j] || 1e-12));
         const x = xOfF(f);
         const y = yOfDb(db);
-        if (j === 0) {
+        if (!started) {
           firstX = x;
           ctx.moveTo(x, y);
+          started = true;
         } else {
           ctx.lineTo(x, y);
         }
         lastX = x;
       });
       ctx.strokeStyle = strokeColor;
-      ctx.globalAlpha = hasLiveSlice ? (idx === 0 ? 0.36 : 0.22) : idx === 0 ? 1.0 : 0.58;
-      ctx.lineWidth = idx === 0 ? (hasLiveSlice ? 1.5 : 2.3) : 1.15;
+      ctx.globalAlpha = hasLiveSlice ? (idx === 0 ? 0.36 : 0.16) : idx === 0 ? 1.0 : 0.35;
+      ctx.lineWidth = idx === 0 ? (hasLiveSlice ? 1.6 : 2.4) : 1.1;
       ctx.stroke();
       ctx.globalAlpha = 1.0;
 
@@ -299,7 +347,7 @@ export const SpectrumCanvas: React.FC<SpectrumCanvasProps> = ({
       ctx.restore();
     }
 
-    // Selected Active Frequency Cursor
+    // Selected Active Frequency Cursor + In-Chart Callout Tag on Peak
     if (activeFreqHz && activeFreqHz <= fBounds.maxF) {
       const ax = xOfF(activeFreqHz);
       const cursorColor = isLight ? "#0284C7" : "#38BDF8";
@@ -310,10 +358,60 @@ export const SpectrumCanvas: React.FC<SpectrumCanvasProps> = ({
       ctx.moveTo(ax, pad.t);
       ctx.lineTo(ax, pad.t + ph);
       ctx.stroke();
+
+      // Lookup PSD magnitude near activeFreqHz for clean in-chart callout
+      const primary = series[0];
+      let peakDb: number | null = null;
+      if (primary && primary.freqsHz.length > 0) {
+        let bestIdx = 0;
+        let bestDiff = Infinity;
+        for (let i = 0; i < primary.freqsHz.length; i++) {
+          const d = Math.abs(primary.freqsHz[i] - activeFreqHz);
+          if (d < bestDiff) {
+            bestDiff = d;
+            bestIdx = i;
+          }
+        }
+        const v = primary.psd[bestIdx];
+        if (Number.isFinite(v) && v > 0) {
+          peakDb = 10 * Math.log10(Math.max(1e-12, v));
+        }
+      }
+      const py = peakDb != null ? Math.max(pad.t + 12, Math.min(pad.t + ph - 6, yOfDb(peakDb))) : pad.t + 14;
       ctx.fillStyle = cursorColor;
       ctx.beginPath();
-      ctx.arc(ax, pad.t + 4, 3, 0, Math.PI * 2);
+      ctx.arc(ax, py, 3.5, 0, Math.PI * 2);
       ctx.fill();
+
+      // Order label if rotating speed matches
+      let ordPrefix = "Peak";
+      if (nominalRpm && nominalRpm > 0) {
+        const f1 = nominalRpm / 60;
+        const ratio = activeFreqHz / f1;
+        const nearInt = Math.round(ratio);
+        if (nearInt >= 1 && nearInt <= 4 && Math.abs(ratio - nearInt) <= 0.12) {
+          ordPrefix = `${nearInt}X`;
+        }
+      }
+      const tagText =
+        peakDb != null
+          ? `${ordPrefix} = ${peakDb.toFixed(1)} dB @ ${activeFreqHz.toFixed(1)} Hz`
+          : `${activeFreqHz.toFixed(1)} Hz`;
+      ctx.font = "600 11px monospace";
+      const tagW = ctx.measureText(tagText).width + 12;
+      const tagH = 18;
+      // Place peak annotation strictly above the peak in open headroom so it never covers the curve
+      const tagX = Math.max(pad.l + 4, Math.min(w - tagW - 8, ax - tagW * 0.5));
+      const tagY = Math.max(3, Math.min(pad.t + ph - tagH - 6, py - tagH - 8));
+      ctx.fillStyle = isLight ? "rgba(255, 255, 255, 0.94)" : "rgba(23, 29, 40, 0.94)";
+      ctx.strokeStyle = cursorColor;
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.roundRect(tagX, tagY, tagW, tagH, 4);
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = isLight ? "#0F172A" : "#F1F5F9";
+      ctx.fillText(tagText, tagX + 6, tagY + 12.5);
       ctx.restore();
     }
 
@@ -340,7 +438,18 @@ export const SpectrumCanvas: React.FC<SpectrumCanvasProps> = ({
       if (usableMaxHz && f > usableMaxHz) continue;
       const v = primary.psd[i];
       if (v > primary.psd[i - 1] && v >= primary.psd[i + 1]) {
-        peaks.push({ f, v });
+        // 3-bin parabolic log-PSD peak interpolation so peak chips match backend 16.67 Hz precision
+        let fInterp = f;
+        const y0 = Math.log(Math.max(1e-30, primary.psd[i - 1]));
+        const y1 = Math.log(Math.max(1e-30, v));
+        const y2 = Math.log(Math.max(1e-30, primary.psd[i + 1]));
+        const denom = y0 - 2 * y1 + y2;
+        if (Math.abs(denom) > 1e-12) {
+          const offset = Math.max(-0.5, Math.min(0.5, (0.5 * (y0 - y2)) / denom));
+          const df = primary.freqsHz[i + 1] - f;
+          fInterp = f + offset * df;
+        }
+        peaks.push({ f: fInterp, v });
       }
     }
     peaks.sort((a, b) => b.v - a.v);
@@ -371,7 +480,7 @@ export const SpectrumCanvas: React.FC<SpectrumCanvasProps> = ({
 
   return (
     <div className="flex flex-col gap-1.5 h-full min-h-0">
-      <div className="flex items-center justify-between gap-2 text-xs min-h-[24px] shrink-0 overflow-hidden">
+      <div className="flex items-center justify-between gap-2 text-xs min-h-[26px] shrink-0 overflow-hidden">
         <div className="flex items-center gap-1.5 min-w-0 overflow-hidden whitespace-nowrap">
           {topPeaks.map((pk, idx) => (
             <button
@@ -379,30 +488,61 @@ export const SpectrumCanvas: React.FC<SpectrumCanvasProps> = ({
               type="button"
               data-testid={`spectrum-peak-btn-${idx}`}
               onClick={() => onSelectFreqHz?.(pk.f)}
-              className={`px-2 py-0.5 rounded font-mono text-xs border cursor-pointer transition-colors shrink-0 ${
+              title={`Lock Mode ODS to ${pk.f.toFixed(2)} Hz`}
+              className={`px-2.5 py-0.5 rounded-md font-mono text-xs border cursor-pointer transition-all shrink-0 ${
                 activeFreqHz && Math.abs(activeFreqHz - pk.f) < 0.3
-                  ? "bg-[var(--accent-telemetry-dim)] border-[var(--accent-telemetry)] text-[var(--accent-telemetry)] font-semibold"
-                  : "border-[var(--border-hairline)] bg-[var(--bg-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                  ? "bg-[var(--accent-telemetry-dim)] border-[var(--accent-telemetry)] text-[var(--accent-telemetry)] font-semibold shadow-xs"
+                  : "border-[var(--border-strong)] bg-[var(--bg-subtle)] text-[var(--text-primary)] hover:bg-[var(--bg-subtle-hover)] hover:border-[var(--accent-telemetry)]/60"
               }`}
             >
               {pk.f.toFixed(2)} Hz
             </button>
           ))}
-          {topPeaks.length > 0 && (
-            <span className="text-xs text-[var(--text-muted)] hidden sm:inline truncate">
-              Click any peak to switch mode shape
-            </span>
-          )}
         </div>
 
-        <span className="font-mono text-xs text-[var(--text-muted)] whitespace-nowrap tabular-nums shrink-0">
-          {hoverInfo
-            ? `${hoverInfo.freq.toFixed(2)} Hz · ${(10 * Math.log10(Math.max(1e-12, hoverInfo.val))).toFixed(1)} dB (${unitsLabel})`
-            : `Welch PSD (${unitsLabel})`}
-        </span>
+        <div className="flex items-center gap-2 shrink-0">
+          {series.length > 1 && (
+            <span className="hidden xl:inline font-sans text-[12px] text-[var(--text-secondary)] whitespace-nowrap">
+              Selected: <strong className="font-mono text-[var(--accent-telemetry)]">{shortSensorCode(series[0].id)}</strong> · Others dimmed
+            </span>
+          )}
+          {canUseActiveBand && (
+            <div className="inline-flex items-center rounded-md border border-[var(--border-hairline)] bg-[var(--bg-subtle)] p-0.5">
+              <button
+                type="button"
+                data-testid="btn-spectrum-band-active"
+                onClick={() => setBandOverride({ key: bandKey, mode: "active" })}
+                className={`px-2 py-0.5 rounded text-[11.5px] font-sans cursor-pointer ${
+                  bandMode === "active"
+                    ? "bg-[var(--accent-telemetry-dim)] text-[var(--accent-telemetry)] font-semibold"
+                    : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                }`}
+              >
+                Active Band
+              </button>
+              <button
+                type="button"
+                data-testid="btn-spectrum-band-full"
+                onClick={() => setBandOverride({ key: bandKey, mode: "full" })}
+                className={`px-2 py-0.5 rounded text-[11.5px] font-sans cursor-pointer ${
+                  bandMode === "full"
+                    ? "bg-[var(--accent-telemetry-dim)] text-[var(--accent-telemetry)] font-semibold"
+                    : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                }`}
+              >
+                Full Band
+              </button>
+            </div>
+          )}
+          <span className="font-mono text-[12px] text-[var(--text-secondary)] whitespace-nowrap tabular-nums shrink-0">
+            {hoverInfo
+              ? `${hoverInfo.freq.toFixed(2)} Hz · ${(10 * Math.log10(Math.max(1e-12, hoverInfo.val))).toFixed(1)} dB (${unitsLabel})`
+              : `Welch PSD (${unitsLabel})`}
+          </span>
+        </div>
       </div>
 
-      <div ref={wrapRef} className="flex-1 min-h-[120px] rounded-lg overflow-hidden border border-[var(--border-hairline)]">
+      <div ref={wrapRef} className="flex-1 min-h-[154px] rounded-lg overflow-hidden border border-[var(--border-hairline)]">
         <canvas
           ref={canvasRef}
           className="w-full h-full block cursor-crosshair"

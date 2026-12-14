@@ -182,7 +182,7 @@ def test_evaluate_mesh_metrology_gates_and_welch_satterthwaite():
     assert 1.95 <= budgets_ok["s_top"].k_factor <= 2.30
     assert summary_ok["u_expanded_95_disp_mm_max"] > 0.0
 
-    # PIXEL_ONLY degrades cleanly and clears physical mm uncertainties
+    # PIXEL_ONLY emits an informational unit notice while keeping clean runs VALID (with mm outputs stripped)
     val_px, budgets_px, _ = evaluate_mesh_metrology(
         meta_global,
         env_global,
@@ -192,7 +192,7 @@ def test_evaluate_mesh_metrology_gates_and_welch_satterthwaite():
         compensated_px=comp_px,
         target_frequencies_hz=[20.0],
     )
-    assert val_px.validity_state == "DEGRADED"
+    assert val_px.validity_state == "VALID"
     assert REASON_PIXEL_ONLY_UNCALIBRATED in val_px.reasons
     assert PHYSICAL_DISPLACEMENT not in val_px.permitted_analyses
     assert PHYSICAL_VELOCITY not in val_px.permitted_analyses
@@ -827,3 +827,100 @@ def test_camelot_merged_xlsx_forward_fill_and_hammer_skip(tmp_path):
     assert parsed.directions == [1, 2, 1, 2, 1, 2]
     assert parsed.signals_scaled.shape == (6, 70)
     assert float(np.max(np.abs(parsed.signals_scaled))) < 4000.0  # HAMMER 50.0 excluded
+
+
+def test_contaminated_anchor_floor_guard_ignores_sub_0025_noise():
+    """Microscopic <=0.025 px H.264/bench floor noise must not falsely trigger CONTAMINATED_ANCHOR."""
+    from phasesight.analysis import analyse_displacement, is_anchor_contaminated
+
+    fs = 500.0
+    t = np.arange(500, dtype=np.float64) / fs
+    shaft = 0.155 * np.sin(2.0 * math.pi * 16.67 * t)  # ~0.110 px RMS
+    micro_anchor = 0.021 * np.sin(2.0 * math.pi * 16.67 * t)  # ~0.015 px RMS (< 0.025 px & < 20% ratio)
+    rel_spec = analyse_displacement(t, shaft, min_frequency_hz=1.0, max_frequency_hz=200.0, nperseg=256)
+    anc_micro = analyse_displacement(t, micro_anchor, min_frequency_hz=1.0, max_frequency_hz=200.0, nperseg=256)
+    assert not is_anchor_contaminated(rel_spec, anc_micro)
+
+    # Real structural base shake (>= 0.025 px RMS and >= 20% of target RMS) still triggers contamination
+    loud_anchor = 0.060 * np.sin(2.0 * math.pi * 16.67 * t)  # ~0.042 px RMS (>= 0.025 & ~0.39 ratio)
+    anc_loud = analyse_displacement(t, loud_anchor, min_frequency_hz=1.0, max_frequency_hz=200.0, nperseg=256)
+    assert is_anchor_contaminated(rel_spec, anc_loud)
+
+
+def test_1d_directional_high_snr_shaft_stays_valid_even_pixel_only():
+    """High-coverage 1D directional shaft tracking stays VALID with informational aperture/pixel scope notes."""
+    from phasesight.metrology import REASON_UNOBSERVABLE_APERTURE
+    from phasesight.virtual_sensors.mesh import VirtualSensorTimeSeries
+
+    fps = 500.0
+    n_frames = 500
+    t = np.arange(n_frames, dtype=np.float64) / fps
+    shaft_spec = VirtualSensorSpec(
+        sensor_id="auto_T1",
+        label="Shaft Radial",
+        role="TARGET",
+        asset_id="rotor_test",
+        bbox_xywh=(320, 456, 31, 31),
+        ref_center_px=(335.5, 471.5),
+        dof_mode="1D_DIRECTIONAL",
+        valid_axis_unit=(0.0, 1.0),
+        plane_relation="UNKNOWN_DEPTH",
+    )
+    anchor_spec = VirtualSensorSpec(
+        sensor_id="A1",
+        label="Bench Anchor",
+        role="STATIC_ANCHOR",
+        asset_id="rotor_test",
+        bbox_xywh=(597, 703, 60, 60),
+        ref_center_px=(627.0, 733.0),
+        dof_mode="2D_FULL",
+        plane_relation="COPLANAR_VERIFIED",
+    )
+    sensors = [shaft_spec, anchor_spec]
+    meta = AcquisitionMetadata(
+        camera_id="rotor_cam",
+        width=1280,
+        height=800,
+        nominal_fps=fps,
+        measured_fps=fps,
+        timestamp_jitter_ratio=0.001,
+        dropped_frame_fraction=0.0,
+        shutter_mode="GLOBAL",
+        exposure_us=500.0,
+    )
+    env = compute_frequency_envelope(meta, window_duration_s=1.0)
+    ego = EgoMotionResult(
+        tier_used="TIER1_TRANSLATION",
+        compensated_px=np.zeros((1, n_frames, 2), dtype=np.float64),
+        ego_predicted_px=np.zeros((1, n_frames, 2), dtype=np.float64),
+        anchor_rms_px=0.008,
+        loao_rmse_px=None,
+        contaminated_anchor_ids=[],
+        used_anchor_ids=["A1"],
+        parallax_assessment=ParallaxAssessment(status="OK_COPLANAR", u_parallax_px=0.0, reasons=[]),
+    )
+    ts = VirtualSensorTimeSeries(
+        timestamps_s=t,
+        sensor_ids=["auto_T1", "A1"],
+        roles=["TARGET", "STATIC_ANCHOR"],
+        raw_px=np.zeros((2, n_frames, 2), dtype=np.float32),
+        zncc=np.full((2, n_frames), 0.99, dtype=np.float32),
+        valid_mask=np.ones((2, n_frames), dtype=bool),
+        dof_mode=["1D_DIRECTIONAL", "2D_FULL"],
+        valid_axis=[(0.0, 1.0), None],
+        texture_scores=[],
+        resolved_bboxes_xywh=[(320, 456, 31, 31), (597, 703, 60, 60)],
+        unobservable_axis_reasons=[REASON_UNOBSERVABLE_APERTURE, None],
+    )
+    val, _, _ = evaluate_mesh_metrology(
+        meta,
+        env,
+        sensors,
+        ego_motion=ego,
+        timeseries=ts,
+        calibration=None,
+        target_frequencies_hz=[16.67],
+    )
+    assert val.validity_state == "VALID"
+    assert REASON_PIXEL_ONLY_UNCALIBRATED in val.reasons
+    assert REASON_UNOBSERVABLE_APERTURE in val.reasons

@@ -8,46 +8,46 @@
 :root {
   color-scheme: dark;
 
-  /* Spatial Obsidian (Default Dark Theme) */
-  --bg-canvas: #090A0D;
-  --bg-surface: rgba(20, 22, 27, 0.84);
-  --bg-surface-solid: #14161B;
-  --bg-elevated: rgba(28, 32, 39, 0.90);
-  --bg-elevated-solid: #1C2027;
-  --bg-popover: #111620;
-  --bg-subtle: rgba(255, 255, 255, 0.04);
-  --bg-subtle-hover: rgba(255, 255, 255, 0.075);
+  /* Obsidian Dark (Default Instrument Theme) */
+  --bg-canvas: #0A0D12;
+  --bg-surface: rgba(17, 22, 31, 0.92);
+  --bg-surface-solid: #11161F;
+  --bg-elevated: rgba(23, 29, 40, 0.96);
+  --bg-elevated-solid: #171D28;
+  --bg-popover: #171D28;
+  --bg-subtle: rgba(241, 245, 249, 0.04);
+  --bg-subtle-hover: rgba(241, 245, 249, 0.08);
 
-  /* Optical Viewfinder stays deep obsidian across ALL themes */
-  --bg-viewfinder: #0A0B0E;
-  --bg-viewfinder-panel: rgba(14, 16, 21, 0.86);
+  /* Optical Viewfinder stays deep obsidian in Dark theme */
+  --bg-viewfinder: #0A0D12;
+  --bg-viewfinder-panel: rgba(17, 22, 31, 0.90);
 
-  /* Hairlines & Glass */
-  --border-hairline: rgba(255, 255, 255, 0.09);
-  --border-strong: rgba(255, 255, 255, 0.17);
-  --border-highlight: rgba(255, 255, 255, 0.28);
+  /* Hairlines */
+  --border-hairline: #222A38;
+  --border-strong: #2E394B;
+  --border-highlight: #3D4B63;
 
   /* Typography */
-  --text-primary: #F3F4F6;
-  --text-secondary: #A1A6B3;
-  --text-muted: #6E7482;
+  --text-primary: #F1F5F9;
+  --text-secondary: #94A3B8;
+  --text-muted: #64748B;
 
-  /* Instrument Accents */
+  /* Strict Semantic Accents */
   --accent-telemetry: #38BDF8;
   --accent-telemetry-dim: rgba(56, 189, 248, 0.14);
   --accent-valid: #10B981;
   --accent-valid-dim: rgba(16, 185, 129, 0.14);
   --accent-degraded: #F59E0B;
-  --accent-degraded-dim: rgba(245, 158, 11, 0.15);
+  --accent-degraded-dim: rgba(245, 158, 11, 0.14);
   --accent-fault: #EF4444;
-  --accent-fault-dim: rgba(239, 68, 68, 0.15);
+  --accent-fault-dim: rgba(239, 68, 68, 0.14);
   --accent-rejected: #64748B;
-  --accent-rejected-dim: rgba(100, 116, 139, 0.18);
+  --accent-rejected-dim: rgba(100, 116, 139, 0.16);
 
   --hatch-pattern: repeating-linear-gradient(
     -45deg,
-    rgba(255, 255, 255, 0.05) 0px,
-    rgba(255, 255, 255, 0.05) 5px,
+    rgba(241, 245, 249, 0.045) 0px,
+    rgba(241, 245, 249, 0.045) 5px,
     transparent 5px,
     transparent 11px
   );
@@ -66,36 +66,36 @@
 html[data-theme="light"] {
   color-scheme: light;
 
-  /* Spatial Alabaster (Bright-Room Industrial Light Theme) */
-  --bg-canvas: #F3F4F6;
-  --bg-surface: rgba(255, 255, 255, 0.88);
+  /* Ceramic Light (Laboratory / Clean-Room Light Theme) */
+  --bg-canvas: #F4F6F9;
+  --bg-surface: rgba(255, 255, 255, 0.96);
   --bg-surface-solid: #FFFFFF;
-  --bg-elevated: rgba(248, 250, 252, 0.94);
-  --bg-elevated-solid: #F8FAFC;
+  --bg-elevated: #FFFFFF;
+  --bg-elevated-solid: #FFFFFF;
   --bg-popover: #FFFFFF;
-  --bg-subtle: rgba(15, 23, 42, 0.045);
-  --bg-subtle-hover: rgba(15, 23, 42, 0.08);
+  --bg-subtle: rgba(15, 23, 42, 0.035);
+  --bg-subtle-hover: rgba(15, 23, 42, 0.07);
 
-  /* Spatial Alabaster Viewfinder Well */
+  /* Ceramic Light Viewfinder Well (#F1F5F9 architectural matte) */
   --bg-viewfinder: #F1F5F9;
-  --bg-viewfinder-panel: rgba(255, 255, 255, 0.78);
+  --bg-viewfinder-panel: rgba(255, 255, 255, 0.92);
 
-  --border-hairline: rgba(15, 23, 42, 0.11);
-  --border-strong: rgba(15, 23, 42, 0.20);
-  --border-highlight: rgba(15, 23, 42, 0.32);
+  --border-hairline: #E2E8F0;
+  --border-strong: #CBD5E1;
+  --border-highlight: #94A3B8;
 
-  --text-primary: #111318;
+  --text-primary: #0F172A;
   --text-secondary: #475569;
   --text-muted: #64748B;
 
   --accent-telemetry: #0284C7;
-  --accent-telemetry-dim: rgba(2, 132, 199, 0.12);
+  --accent-telemetry-dim: rgba(2, 132, 199, 0.11);
   --accent-valid: #059669;
-  --accent-valid-dim: rgba(5, 150, 105, 0.12);
+  --accent-valid-dim: rgba(5, 150, 105, 0.11);
   --accent-degraded: #D97706;
-  --accent-degraded-dim: rgba(217, 119, 6, 0.13);
+  --accent-degraded-dim: rgba(217, 119, 6, 0.12);
   --accent-fault: #DC2626;
-  --accent-fault-dim: rgba(220, 38, 38, 0.12);
+  --accent-fault-dim: rgba(220, 38, 38, 0.11);
   --accent-rejected: #64748B;
   --accent-rejected-dim: rgba(100, 116, 139, 0.14);
 
@@ -133,79 +133,67 @@ body {
   font-variant-numeric: tabular-nums;
 }
 
-/* Genuine Apple Frosted Glassmorphism */
+/* Clean Precision Instrument Chrome */
 .glass-bar {
-  background: rgba(20, 22, 28, 0.68);
-  backdrop-filter: blur(24px) saturate(180%);
-  -webkit-backdrop-filter: blur(24px) saturate(180%);
-  border-color: rgba(255, 255, 255, 0.10);
-  box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.14),
-    0 8px 24px rgba(0, 0, 0, 0.35);
+  background: var(--bg-surface-solid);
+  border-color: var(--border-hairline);
 }
 
 html[data-theme="light"] .glass-bar {
-  background: rgba(255, 255, 255, 0.76);
-  border-color: rgba(15, 23, 42, 0.09);
-  box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.95),
-    0 4px 16px rgba(15, 23, 42, 0.08);
+  background: #FFFFFF;
+  border-color: #E2E8F0;
 }
 
 .glass-pill {
-  background: rgba(20, 22, 28, 0.68);
-  backdrop-filter: blur(24px) saturate(180%);
-  -webkit-backdrop-filter: blur(24px) saturate(180%);
-  border: 1px solid rgba(255, 255, 255, 0.14);
-  box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.14),
-    0 8px 24px rgba(0, 0, 0, 0.35);
-  color: #F3F4F6;
+  background: rgba(17, 22, 31, 0.91);
+  backdrop-filter: blur(18px);
+  -webkit-backdrop-filter: blur(18px);
+  border: 1px solid rgba(255, 255, 255, 0.11);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.44), inset 0 1px 0 rgba(255, 255, 255, 0.08);
+  color: #F1F5F9;
 }
 
 .glass-pill-light {
-  background: rgba(255, 255, 255, 0.85);
-  backdrop-filter: blur(24px) saturate(180%);
-  -webkit-backdrop-filter: blur(24px) saturate(180%);
-  border: 1px solid rgba(15, 23, 42, 0.11);
-  box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.95),
-    0 4px 16px rgba(15, 23, 42, 0.09);
-  color: #111827;
+  background: rgba(255, 255, 255, 0.92);
+  backdrop-filter: blur(18px);
+  -webkit-backdrop-filter: blur(18px);
+  border: 1px solid rgba(15, 23, 42, 0.10);
+  box-shadow: 0 8px 22px rgba(15, 23, 42, 0.10), inset 0 1px 0 rgba(255, 255, 255, 0.85);
+  color: #0F172A;
 }
 
-/* Recessed Segmented Glass Nav Track + Elevated Active Pill */
+/* Segmented Nav Track + Cobalt Active Pill */
 .segmented-track {
-  background: rgba(9, 10, 14, 0.56);
-  border: 1px solid rgba(255, 255, 255, 0.09);
-  box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.45);
+  background: rgba(10, 13, 18, 0.72);
+  border: 1px solid #222A38;
 }
 
 html[data-theme="light"] .segmented-track {
-  background: rgba(15, 23, 42, 0.06);
-  border: 1px solid rgba(15, 23, 42, 0.08);
-  box-shadow: inset 0 1px 2px rgba(15, 23, 42, 0.06);
+  background: #F4F6F9;
+  border: 1px solid #E2E8F0;
 }
 
 .segmented-pill-active {
-  background: rgba(54, 60, 76, 0.85);
-  color: #F9FAFB;
-  box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.22),
-    0 1px 4px rgba(0, 0, 0, 0.32);
+  background: rgba(56, 189, 248, 0.14);
+  color: #38BDF8;
+  border: 1px solid rgba(56, 189, 248, 0.34);
 }
 
 html[data-theme="light"] .segmented-pill-active {
   background: #FFFFFF;
-  color: #0F172A;
-  box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 1),
-    0 1px 4px rgba(15, 23, 42, 0.12);
+  color: #0284C7;
+  border: 1px solid rgba(2, 132, 199, 0.28);
+  box-shadow: 0 1px 3px rgba(15, 23, 42, 0.08);
 }
 
 .surface-card {
   background-color: var(--bg-surface-solid);
   border: 1px solid var(--border-hairline);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.055);
+}
+
+html[data-theme="light"] .surface-card {
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04);
 }
 
 .surface-elevated {
@@ -214,33 +202,37 @@ html[data-theme="light"] .segmented-pill-active {
 }
 
 .solid-popover {
-  background-color: var(--bg-popover);
-  border: 1px solid rgba(255, 255, 255, 0.16);
-  box-shadow: 0 18px 40px rgba(0, 0, 0, 0.55);
-  color: #F3F4F6;
+  background-color: rgba(23, 29, 40, 0.92);
+  backdrop-filter: blur(22px);
+  -webkit-backdrop-filter: blur(22px);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  box-shadow: 0 14px 36px rgba(0, 0, 0, 0.58), inset 0 1px 0 rgba(255, 255, 255, 0.08);
+  color: #F1F5F9;
 }
 
 html[data-theme="light"] .solid-popover {
-  background-color: #FFFFFF;
-  border: 1px solid rgba(15, 23, 42, 0.14);
-  box-shadow: 0 14px 32px rgba(15, 23, 42, 0.16);
+  background-color: rgba(255, 255, 255, 0.92);
+  backdrop-filter: blur(22px);
+  -webkit-backdrop-filter: blur(22px);
+  border: 1px solid #E2E8F0;
+  box-shadow: 0 10px 28px rgba(15, 23, 42, 0.12), inset 0 1px 0 rgba(255, 255, 255, 0.9);
   color: #0F172A;
 }
 
-/* Adaptive Optical Viewfinder Well (#0A0B0E dark / #F1F5F9 architectural light matte) */
+/* Adaptive Optical Viewfinder Well (#0A0D12 Obsidian Dark / #F1F5F9 Ceramic Light matte) */
 .viewfinder-surface {
   color-scheme: dark;
-  background-color: #0A0B0E;
-  color: #F3F4F6;
-  border: 1px solid rgba(255, 255, 255, 0.10);
+  background-color: #0A0D12;
+  color: #F1F5F9;
+  border: 1px solid #222A38;
   accent-color: #38BDF8;
 }
 
 html[data-theme="light"] .viewfinder-surface {
   color-scheme: light;
   background-color: #F1F5F9;
-  color: #111827;
-  border: 1px solid rgba(15, 23, 42, 0.10);
+  color: #0F172A;
+  border: 1px solid #E2E8F0;
   accent-color: #0284C7;
 }
 

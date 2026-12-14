@@ -21,7 +21,10 @@ import {
   VIK_OPTICAL_GLOW_LUT_256,
   sampleColormapLut,
 } from "@/lib/colormaps";
-import { ArrowLeft, Check, Film, Pause, Play, ShieldAlert, Sparkles, X } from "lucide-react";
+import { Activity, ArrowLeft, Check, Film, Pause, Play, ShieldAlert, X } from "lucide-react";
+import { InfoTip } from "./InfoTip";
+import { estimateCalibrationMmPerPx } from "@/lib/calibration";
+import { shortSensorCode } from "@/lib/labels";
 
 export type ViewfinderOverlayMode = "playback" | "amplitude" | "phase" | "delta" | "nodes";
 
@@ -326,6 +329,8 @@ export const VibeFieldCanvas: React.FC<VibeFieldCanvasProps> = ({
   const isLight = theme === "light";
   const pillClass = isLight ? "glass-pill-light" : "glass-pill";
   const containerRef = useRef<HTMLDivElement | null>(null);
+  const stageViewportRef = useRef<HTMLDivElement | null>(null);
+  const canvasWrapRef = useRef<HTMLDivElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const bgImgRef = useRef<HTMLImageElement | null>(null);
@@ -357,6 +362,7 @@ export const VibeFieldCanvas: React.FC<VibeFieldCanvasProps> = ({
     x: number;
     y: number;
   } | null>(null);
+  const [viewportSize, setViewportSize] = useState<{ w: number; h: number }>({ w: 800, h: 480 });
   const [stageSize, setStageSize] = useState<{ w: number; h: number }>({ w: 800, h: 480 });
 
   const imgSrc = useMemo(() => {
@@ -386,7 +392,22 @@ export const VibeFieldCanvas: React.FC<VibeFieldCanvasProps> = ({
   }, [imgSrc]);
 
   useEffect(() => {
-    const el = containerRef.current;
+    const vp = stageViewportRef.current;
+    if (!vp || typeof ResizeObserver === "undefined") return;
+    const ro = new ResizeObserver((entries) => {
+      for (const entry of entries) {
+        const cr = entry.contentRect;
+        if (cr.width > 20 && cr.height > 20) {
+          setViewportSize({ w: Math.floor(cr.width), h: Math.floor(cr.height) });
+        }
+      }
+    });
+    ro.observe(vp);
+    return () => ro.disconnect();
+  }, [magnifyOverride]);
+
+  useEffect(() => {
+    const el = canvasWrapRef.current;
     if (!el || typeof ResizeObserver === "undefined") return;
     const ro = new ResizeObserver((entries) => {
       for (const entry of entries) {
@@ -398,7 +419,7 @@ export const VibeFieldCanvas: React.FC<VibeFieldCanvasProps> = ({
     });
     ro.observe(el);
     return () => ro.disconnect();
-  }, []);
+  }, [magnifyOverride]);
 
   // Precompute VibeField field range & rasterized offscreen canvas for smooth 60 FPS phase playback
   const maxFieldAmp = useMemo(() => {
@@ -543,10 +564,37 @@ export const VibeFieldCanvas: React.FC<VibeFieldCanvasProps> = ({
     return m;
   }, [ods]);
 
-  // Fit frame geometry inside viewfinder canvas cleanly
+  const showColorbar = Boolean(
+    isOdsMode &&
+      (vibefield?.status === "OK" ||
+        (vibefield?.status === "COLLINEAR_1D_SUPPORT" && spineNodes.length >= 2)),
+  );
+
+  const fittedMediaBox = useMemo(() => {
+    const aspect = nativeWidth / Math.max(1, nativeHeight);
+    const availW = Math.max(120, viewportSize.w - (showColorbar ? 104 : 6));
+    const availH = Math.max(100, viewportSize.h - 2);
+    // Fill full width when it stays within viewport height; scale cleanly otherwise so Spectrum X-axis never clips
+    const widthDrivenScale = availW / Math.max(1, nativeWidth);
+    const heightDrivenScale = availH / Math.max(1, nativeHeight);
+    const fitScale =
+      aspect >= 1.25 && nativeWidth * widthDrivenScale / aspect <= availH * 1.01
+        ? widthDrivenScale
+        : Math.min(widthDrivenScale, heightDrivenScale);
+    return {
+      w: Math.max(120, Math.floor(nativeWidth * fitScale)),
+      h: Math.max(100, Math.floor(nativeHeight * fitScale)),
+    };
+  }, [viewportSize, nativeWidth, nativeHeight, showColorbar]);
+
+  const SCALE_STEPS = [1, 5, 15, 30, 50] as const;
+  const scaleIdx = SCALE_STEPS.findIndex((g) => g >= magGain);
+  const currentScaleIdx = scaleIdx === -1 ? SCALE_STEPS.length - 1 : scaleIdx;
+
+  // Fit frame geometry cleanly to aspect-matched media box (zero black pillarboxing)
   const fitRect = useMemo(() => {
-    const padX = 16;
-    const padY = 16;
+    const padX = 2;
+    const padY = 2;
     const availW = Math.max(40, stageSize.w - padX * 2);
     const availH = Math.max(40, stageSize.h - padY * 2);
     const scale = Math.min(availW / Math.max(1, nativeWidth), availH / Math.max(1, nativeHeight));
@@ -620,7 +668,8 @@ export const VibeFieldCanvas: React.FC<VibeFieldCanvasProps> = ({
                   buf[idx + 3] = 0;
                   continue;
                 }
-                const magNorm = Math.max(0, Math.min(1, (Math.abs(a) / ampDenom) * gainScale));
+                // Color physics are strictly invariant to visual Motion Scale (gainScale)
+                const magNorm = Math.max(0, Math.min(1, Math.abs(a) / ampDenom));
                 const alpha = Math.pow(magNorm, 0.85) * 0.52;
                 const [r, g, b] = sampleColormapLut(AMPLITUDE_OPTICAL_LUT_256, magNorm);
                 buf[idx] = r;
@@ -634,10 +683,11 @@ export const VibeFieldCanvas: React.FC<VibeFieldCanvasProps> = ({
                   buf[idx + 3] = 0;
                   continue;
                 }
-                const inst = (re * cosPhi - im * sinPhi) * gainScale;
-                const magNorm = Math.max(0, Math.min(1, Math.abs(inst) / ampDenom));
+                // Color hue & intensity stay locked to unscaled complex modal deflection
+                const unscaledInst = re * cosPhi - im * sinPhi;
+                const magNorm = Math.max(0, Math.min(1, Math.abs(unscaledInst) / ampDenom));
                 const alpha = Math.pow(magNorm, 0.85) * 0.52;
-                const signedNorm = Math.max(-1, Math.min(1, inst / ampDenom));
+                const signedNorm = Math.max(-1, Math.min(1, unscaledInst / ampDenom));
                 const [r, g, b] = sampleColormapLut(VIK_OPTICAL_GLOW_LUT_256, 0.5 + 0.5 * signedNorm);
                 buf[idx] = r;
                 buf[idx + 1] = g;
@@ -678,8 +728,8 @@ export const VibeFieldCanvas: React.FC<VibeFieldCanvasProps> = ({
         }
       }
 
-      // Outer viewfinder surround adapts between Spatial Obsidian (#0A0B0E) and Light Matte (#F1F5F9)
-      ctx.fillStyle = isLight ? "#F1F5F9" : "#0A0B0E";
+      // Outer viewfinder surround adapts between Obsidian Dark (#0A0D12) and Ceramic Light (#F1F5F9)
+      ctx.fillStyle = isLight ? "#F1F5F9" : "#0A0D12";
       ctx.fillRect(0, 0, cw, ch);
 
       const { ox, oy, drawW, drawH, scale } = fitRect;
@@ -873,12 +923,16 @@ export const VibeFieldCanvas: React.FC<VibeFieldCanvasProps> = ({
       ) {
         const denom = maxSpineAmp > 1e-9 ? maxSpineAmp : 1;
 
-        const sPts = spineNodes.map((n) => ({
-          sx: ox + n.x * scale,
-          sy: oy + n.y * scale,
-          inst: (n.real * cosPhi - n.imag * sinPhi) * gainScale,
-          amp: n.amp,
-        }));
+        const sPts = spineNodes.map((n) => {
+          const unscaledInst = n.real * cosPhi - n.imag * sinPhi;
+          return {
+            sx: ox + n.x * scale,
+            sy: oy + n.y * scale,
+            unscaledInst,
+            inst: unscaledInst * gainScale,
+            amp: n.amp,
+          };
+        });
         const p0 = sPts[0];
         const pN = sPts[sPts.length - 1];
         const spineDx = pN.sx - p0.sx;
@@ -890,7 +944,7 @@ export const VibeFieldCanvas: React.FC<VibeFieldCanvasProps> = ({
         const maxHalfPx = Math.max(12, Math.min(drawW, drawH) * 0.055);
         const maxCurvePx = Math.max(16, Math.min(drawW, drawH) * 0.075);
 
-        const sampled: Array<{ sx: number; sy: number; inst: number; amp: number }> = [];
+        const sampled: Array<{ sx: number; sy: number; unscaledInst: number; inst: number; amp: number }> = [];
         const stepsPerSpan = 16;
         for (let i = 0; i < sPts.length - 1; i++) {
           const a = sPts[i];
@@ -901,6 +955,7 @@ export const VibeFieldCanvas: React.FC<VibeFieldCanvasProps> = ({
             sampled.push({
               sx: a.sx + (b.sx - a.sx) * u,
               sy: a.sy + (b.sy - a.sy) * u,
+              unscaledInst: a.unscaledInst + (b.unscaledInst - a.unscaledInst) * mu,
               inst: a.inst + (b.inst - a.inst) * mu,
               amp: a.amp + (b.amp - a.amp) * mu,
             });
@@ -911,18 +966,19 @@ export const VibeFieldCanvas: React.FC<VibeFieldCanvasProps> = ({
         for (let i = 0; i < sampled.length - 1; i++) {
           const a = sampled[i];
           const b = sampled[i + 1];
-          const midInst = 0.5 * (a.inst + b.inst);
+          // Heatmap LUT color stays invariant to Motion Scale (gainScale only exaggerates curve/width geometry)
+          const midUnscaledInst = 0.5 * (a.unscaledInst + b.unscaledInst);
           const midAmp = 0.5 * (a.amp + b.amp);
-          const signedNorm = Math.max(-1, Math.min(1, midInst / denom));
-          const magNorm =
+          const signedColorNorm = Math.max(-1, Math.min(1, midUnscaledInst / denom));
+          const magColorNorm =
             overlayMode === "amplitude"
-              ? Math.max(0, Math.min(1, (midAmp * gainScale) / denom))
-              : Math.abs(signedNorm);
+              ? Math.max(0, Math.min(1, midAmp / denom))
+              : Math.abs(signedColorNorm);
           const [r, g, bl] =
             overlayMode === "amplitude"
-              ? sampleColormapLut(AMPLITUDE_OPTICAL_LUT_256, magNorm)
-              : sampleColormapLut(VIK_OPTICAL_GLOW_LUT_256, 0.5 + 0.5 * signedNorm);
-          const alpha = 0.14 + Math.pow(magNorm, 0.85) * 0.44;
+              ? sampleColormapLut(AMPLITUDE_OPTICAL_LUT_256, magColorNorm)
+              : sampleColormapLut(VIK_OPTICAL_GLOW_LUT_256, 0.5 + 0.5 * signedColorNorm);
+          const alpha = 0.14 + Math.pow(magColorNorm, 0.85) * 0.44;
           const hwA =
             4 +
             Math.min(
@@ -1228,7 +1284,8 @@ export const VibeFieldCanvas: React.FC<VibeFieldCanvasProps> = ({
 
         ctx.save();
         ctx.font = "600 10px var(--font-mono), monospace";
-        const labelTxt = isAnchor && autoMeshProposal ? `${spec.sensor_id} [CONFIRM]` : spec.sensor_id;
+        const displayId = shortSensorCode(spec.sensor_id);
+        const labelTxt = isAnchor && autoMeshProposal ? `${displayId} [CONFIRM]` : displayId;
         const tw = ctx.measureText(labelTxt).width;
         const lx = Math.max(ox + 2, Math.min(ox + drawW - tw - 10, sx));
         const ly = Math.max(oy + 2, sy - 16);
@@ -1518,6 +1575,29 @@ export const VibeFieldCanvas: React.FC<VibeFieldCanvasProps> = ({
       (paddedGrids?.signedDelta || paddedGrids?.magDelta),
   );
 
+  const activeTargets = useMemo(() => {
+    const list =
+      autoMeshProposal && autoMeshProposal.sensors.length > 0
+        ? autoMeshProposal.sensors
+        : sensors;
+    return list.filter((s) => s.role === "TARGET");
+  }, [autoMeshProposal, sensors]);
+
+  const effectiveUnit: "mm" | "px" =
+    odsUnits === "mm" || odsUnits === "px"
+      ? odsUnits
+      : calibration?.homography_px_to_mm != null || calibration?.scalar_mm_per_px != null
+        ? "mm"
+        : "px";
+
+  const trackingRangeLabel = useMemo(() => {
+    if (activeTargets.length === 0) return "No targets";
+    const first = shortSensorCode(activeTargets[0].sensor_id);
+    if (activeTargets.length === 1) return `Tracking ${first}`;
+    const last = shortSensorCode(activeTargets[activeTargets.length - 1].sensor_id);
+    return `Tracking ${first}–${last}`;
+  }, [activeTargets]);
+
   if (magnifyOverride) {
     return (
       <div
@@ -1526,12 +1606,14 @@ export const VibeFieldCanvas: React.FC<VibeFieldCanvasProps> = ({
         className="viewfinder-surface relative w-full h-full overflow-hidden rounded-lg flex flex-col p-3 gap-2 select-none"
       >
         <div className="flex items-center justify-between gap-2 shrink-0">
-          <div className={`${pillClass} px-3 py-1 rounded-full flex items-center gap-2 text-xs font-mono`}>
-            <Sparkles className="w-3.5 h-3.5 text-sky-400" />
+          <div className={`${pillClass} px-3 py-1 rounded-full flex items-center gap-2 text-xs font-sans`}>
+            <Activity className="w-3.5 h-3.5 text-[var(--accent-telemetry)]" />
             <span>
-              Main-Stage Motion Magnification · {magnifyOverride.gain.toFixed(0)}× @{" "}
-              {magnifyOverride.target_freq_hz.toFixed(2)} Hz
-              {magnifyOverride.harmonic_order > 0 ? ` (${magnifyOverride.harmonic_order}X)` : ""}
+              Motion Magnification ·{" "}
+              <span className="font-mono tabular-nums">
+                {magnifyOverride.gain.toFixed(0)}× @ {magnifyOverride.target_freq_hz.toFixed(2)} Hz
+                {magnifyOverride.harmonic_order > 0 ? ` (${magnifyOverride.harmonic_order}X)` : ""}
+              </span>
             </span>
           </div>
           {onExitMagnifyOverride && (
@@ -1596,7 +1678,7 @@ export const VibeFieldCanvas: React.FC<VibeFieldCanvasProps> = ({
     <div
       ref={containerRef}
       data-testid="vibefield-viewfinder"
-      className="viewfinder-surface relative w-full h-full overflow-hidden rounded-lg select-none"
+      className="viewfinder-surface relative w-full h-full overflow-hidden flex flex-col select-none"
     >
       {videoStreamUrl && (
         <video
@@ -1627,143 +1709,31 @@ export const VibeFieldCanvas: React.FC<VibeFieldCanvasProps> = ({
           className="hidden"
         />
       )}
-      <canvas
-        ref={canvasRef}
-        className="w-full h-full block cursor-crosshair"
-        onMouseMove={(e) => {
-          const hit = hitTestSensor(e.clientX, e.clientY);
-          if (hit?.sensor) {
-            setHoveredSensor({
-              id: hit.sensor.sensor_id,
-              x: hit.canvasX,
-              y: hit.canvasY,
-            });
-          } else {
-            setHoveredSensor(null);
-          }
-        }}
-        onMouseLeave={() => setHoveredSensor(null)}
-        onClick={(e) => {
-          const hit = hitTestSensor(e.clientX, e.clientY);
-          if (!hit) return;
-          if (hit.sensor) {
-            onSelectSensor?.(hit.sensor.sensor_id);
-          } else if (
-            onCanvasClickAdd &&
-            hit.frameX >= 0 &&
-            hit.frameX <= nativeWidth &&
-            hit.frameY >= 0 &&
-            hit.frameY <= nativeHeight
-          ) {
-            onCanvasClickAdd(Math.round(hit.frameX), Math.round(hit.frameY));
-          }
-        }}
-      />
 
-      {/* Empty prompt overlay if no frame loaded */}
-      {!imgSrc && (
-        <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center text-center px-6">
-          <div className={`${pillClass} px-4 py-2.5 rounded-xl text-xs`}>
-            {emptyPrompt}
-          </div>
-        </div>
-      )}
-
-      {/* Top-Left Mode Context / Integrity / Scale Bar / AutoMesh Confirmation Bar */}
-      <div className="absolute top-2.5 left-2.5 right-2.5 flex flex-wrap items-start justify-between gap-2 pointer-events-none">
-        <div className="flex flex-col items-start gap-1.5 pointer-events-auto">
-          {isPlaybackMode ? (
-            <>
-              <div
-                data-testid="badge-video-playback"
-                className={`${pillClass} px-2.5 py-1 rounded-md text-xs font-mono flex items-center gap-2`}
-              >
-                <Film className="w-3.5 h-3.5 text-sky-400 shrink-0" />
-                <span>Real Video Playback · Tracked ROIs ({playbackSpeed}×)</span>
-              </div>
-              {playbackSubpixelHint && (
-                <div
-                  data-testid="badge-subpixel-hint"
-                  className={`${pillClass} px-2.5 py-1 rounded-md text-[11px] font-mono opacity-90`}
-                >
-                  {playbackSubpixelHint}
-                </div>
-              )}
-            </>
-          ) : ods ? (
-            <div
-              data-testid="badge-modal-reconstruction"
-              className={`${pillClass} px-2.5 py-1 rounded-md text-xs font-mono flex items-center gap-2 border-sky-400/35`}
-            >
-              <Sparkles className="w-3.5 h-3.5 text-sky-400 shrink-0" />
-              <span>Modal Reconstruction @ {ods.frequency_hz.toFixed(2)} Hz</span>
-            </div>
-          ) : null}
-
-          {!isPlaybackMode && vibefield && vibefield.status === "OK" && (
-            <div
-              data-testid="vibefield-integrity-badge"
-              className={`${pillClass} px-2.5 py-1 rounded-md text-xs font-mono flex items-center gap-2`}
-            >
-              <span>Convex Hull Only · No Extrapolation</span>
-              {vibefield.lono_rel_error != null && (
-                <span className={isLight ? "text-sky-600 font-semibold" : "text-sky-400"}>
-                  LONO ±{(vibefield.lono_rel_error * 100).toFixed(1)}%
-                </span>
-              )}
-            </div>
-          )}
-
-          {!isPlaybackMode && isCollinear1D && (
-            <div
-              data-testid="vibefield-collinear-notice"
-              className={`${pillClass} px-2.5 py-1 rounded-md text-xs font-mono flex items-center gap-1.5 border-sky-400/35`}
-            >
-              <span className={`w-1.5 h-1.5 rounded-full ${isLight ? "bg-sky-600" : "bg-sky-400"}`} />
-              <span>1D Shaft Mode Shape · No 2D Extrapolation</span>
-            </div>
-          )}
-
-          {isBlockedGate && (
-            <div
-              data-testid="vibefield-gate-blocked-notice"
-              className="px-2.5 py-1 rounded-md bg-rose-500/20 border border-rose-400/40 text-rose-400 text-[11px] font-mono flex items-center gap-1.5"
-            >
-              <ShieldAlert className="w-3.5 h-3.5 shrink-0" />
-              <span>
-                Field Masked ({validity?.validity_state || "GATED"})
-              </span>
-            </div>
-          )}
-
-          {/* Non-overlapping Scale Bar parked neatly under top-left badge outside bottom sensor tags */}
-          <div className={`${pillClass} pointer-events-none px-2 py-0.5 rounded flex items-center gap-2 text-[10px] font-mono`}>
-            <div
-              className={`h-1.5 border-x border-b ${isLight ? "border-slate-700" : "border-white/90"}`}
-              style={{ width: `${scaleBar.widthPx}px` }}
-            />
-            <span>{scaleBar.label}</span>
-          </div>
-        </div>
-
-        {/* AutoMesh Confirmation Callout */}
-        {autoMeshProposal && (
-          <div
-            data-testid="automesh-confirm-banner"
-            className={`${pillClass} px-3 py-1.5 rounded-lg text-xs flex items-center gap-2.5 pointer-events-auto border-sky-400/40`}
-          >
-            <span className={`font-mono text-[11px] ${isLight ? "text-sky-700 font-medium" : "text-sky-300"}`}>
-              AutoMesh: {autoMeshProposal.targets.length} Targets · {autoMeshProposal.anchors.length}{" "}
-              Anchors ({autoMeshProposal.rejected_count} flat rejected)
+      {/* Optional AutoMesh Confirmation Callout Strip (docked above video — never occludes sensors) */}
+      {autoMeshProposal && (
+        <div
+          data-testid="automesh-confirm-banner"
+          className="shrink-0 border-b border-[var(--accent-telemetry)]/35 bg-[var(--accent-telemetry-dim)] px-3 py-1.5 text-xs flex items-center justify-between gap-2.5"
+        >
+          <span className="font-sans text-xs text-[var(--text-primary)]">
+            Proposed mesh:{" "}
+            <span className="font-mono tabular-nums font-medium">
+              {autoMeshProposal.targets.length} targets · {autoMeshProposal.anchors.length} anchors
+            </span>{" "}
+            <span className="text-[var(--text-secondary)]">
+              ({autoMeshProposal.rejected_count} flat regions filtered)
             </span>
+          </span>
+          <div className="flex items-center gap-1.5 shrink-0">
             {onAcceptAutoMesh && (
               <button
                 type="button"
                 data-testid="btn-confirm-automesh-anchors"
                 onClick={onAcceptAutoMesh}
-                className="flex items-center gap-1 px-2 py-0.5 rounded bg-emerald-500 text-slate-950 font-semibold text-[11px] cursor-pointer hover:bg-emerald-400"
+                className="flex items-center gap-1 px-2.5 py-1 rounded-md bg-[var(--accent-valid)] text-slate-950 font-semibold text-xs cursor-pointer hover:opacity-90"
               >
-                <Check className="w-3 h-3" />
+                <Check className="w-3.5 h-3.5" />
                 Confirm Anchors &amp; Commit
               </button>
             )}
@@ -1772,32 +1742,123 @@ export const VibeFieldCanvas: React.FC<VibeFieldCanvasProps> = ({
                 type="button"
                 data-testid="btn-discard-automesh"
                 onClick={onDiscardAutoMesh}
-                className="p-0.5 rounded opacity-70 hover:opacity-100 cursor-pointer"
+                className="p-1 rounded hover:bg-[var(--bg-subtle-hover)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
                 title="Discard AutoMesh proposal"
               >
                 <X className="w-3.5 h-3.5" />
               </button>
             )}
           </div>
-        )}
-      </div>
+        </div>
+      )}
 
-      {/* Right Edge Calibrated Physical Colormap Legend when Mode Shape (ODS) active */}
-      {isOdsMode &&
-        (vibefield?.status === "OK" || (vibefield?.status === "COLLINEAR_1D_SUPPORT" && spineNodes.length >= 2)) && (() => {
-          const effUnit: "mm" | "px" =
-            odsUnits === "mm" ||
-            odsUnits === "px"
-              ? odsUnits
-              : calibration?.homography_px_to_mm != null || calibration?.scalar_mm_per_px != null
-                ? "mm"
-                : "px";
-          const peakVal =
+      {/* Aspect-Matched Optical Hero Canvas + Docked Unclipped Colorbar Rail */}
+      <div
+        ref={stageViewportRef}
+        className="relative flex-1 min-h-0 flex items-center justify-center gap-2.5 overflow-hidden px-2 py-1"
+      >
+        <div
+          ref={canvasWrapRef}
+          style={{ width: `${fittedMediaBox.w}px`, height: `${fittedMediaBox.h}px` }}
+          className="relative shrink-0 overflow-hidden rounded-md border border-[var(--border-hairline)]"
+        >
+          <canvas
+            ref={canvasRef}
+            className="w-full h-full block cursor-crosshair"
+            onMouseMove={(e) => {
+              const hit = hitTestSensor(e.clientX, e.clientY);
+              if (hit?.sensor) {
+                setHoveredSensor({
+                  id: hit.sensor.sensor_id,
+                  x: hit.canvasX,
+                  y: hit.canvasY,
+                });
+              } else {
+                setHoveredSensor(null);
+              }
+            }}
+            onMouseLeave={() => setHoveredSensor(null)}
+            onClick={(e) => {
+              const hit = hitTestSensor(e.clientX, e.clientY);
+              if (!hit) return;
+              if (hit.sensor) {
+                onSelectSensor?.(hit.sensor.sensor_id);
+              } else if (
+                onCanvasClickAdd &&
+                hit.frameX >= 0 &&
+                hit.frameX <= nativeWidth &&
+                hit.frameY >= 0 &&
+                hit.frameY <= nativeHeight
+              ) {
+                onCanvasClickAdd(Math.round(hit.frameX), Math.round(hit.frameY));
+              }
+            }}
+          />
+
+          {/* Empty prompt overlay if no frame loaded */}
+          {!imgSrc && (
+            <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center text-center px-6">
+              <div className={`${pillClass} px-4 py-2.5 rounded-xl text-xs`}>
+                {emptyPrompt}
+              </div>
+            </div>
+          )}
+
+          {/* Gate-Blocked Alert Overlay only if measurement is gated */}
+          {isBlockedGate && (
+            <div
+              data-testid="vibefield-gate-blocked-notice"
+              className={`pointer-events-none absolute top-2.5 left-2.5 ${pillClass} px-2.5 py-1 rounded-md border-rose-400/45 text-rose-400 text-xs font-sans font-medium flex items-center gap-1.5`}
+            >
+              <ShieldAlert className="w-3.5 h-3.5 shrink-0" />
+              <span>Field Masked ({validity?.validity_state || "GATED"})</span>
+            </div>
+          )}
+
+          {/* Hover Tooltip */}
+          {hoveredSensor && hoveredSpec && (
+            <div
+              className={`pointer-events-none absolute ${pillClass} px-2.5 py-1.5 rounded-lg text-xs z-20 min-w-[165px]`}
+              style={{
+                left: `${Math.min(stageSize.w - 185, Math.max(8, hoveredSensor.x + 12))}px`,
+                top: `${Math.min(stageSize.h - 140, Math.max(8, hoveredSensor.y + 12))}px`,
+              }}
+            >
+              <div className="font-sans font-semibold">
+                Sensor {shortSensorCode(hoveredSpec.sensor_id)} · {hoveredSpec.label}
+              </div>
+              <div className="text-[var(--text-secondary)]">
+                Role: {hoveredSpec.role === "TARGET" ? "Target" : "Anchor"} · {hoveredEntry?.spec.dof_mode || hoveredSpec.dof_mode}
+              </div>
+              {hoveredTex && (
+                <div className="font-mono text-[11px] text-[var(--accent-telemetry)]">
+                  {hoveredTex.classification} · λ₂={hoveredTex.lambda_2.toFixed(1)}
+                </div>
+              )}
+              {hoveredEntry && (
+                <div className="font-mono text-[11px] tabular-nums text-[var(--text-secondary)]">
+                  Valid {(hoveredEntry.valid_frame_fraction * 100).toFixed(0)}% · ZNCC{" "}
+                  {(hoveredEntry.mean_valid_zncc ?? 0).toFixed(3)}
+                </div>
+              )}
+            </div>
+          )}
+        </div>
+
+        {/* Dedicated Docked Physical Colormap Legend (vertically centered, zero clipping) */}
+        {showColorbar && vibefield && (() => {
+          const rawPeakVal =
             overlayMode === "delta"
               ? maxDeltaAbs
               : vibefield.status === "COLLINEAR_1D_SUPPORT"
                 ? maxSpineAmp
                 : maxFieldAmp;
+          const runAlreadyMm = odsUnits === "mm";
+          const mmScale =
+            effectiveUnit === "mm" && !runAlreadyMm
+              ? estimateCalibrationMmPerPx(calibration, nativeWidth, nativeHeight)
+              : null;
+          const peakVal = mmScale ? rawPeakVal * mmScale : rawPeakVal;
           const isDiverging = overlayMode === "phase" || overlayMode === "delta";
           const footerLabel =
             overlayMode === "amplitude"
@@ -1806,13 +1867,16 @@ export const VibeFieldCanvas: React.FC<VibeFieldCanvasProps> = ({
                 ? "Δ BASELINE"
                 : "DEFLECTION";
           return (
-            <div className={`pointer-events-none absolute right-2.5 top-14 ${pillClass} px-2.5 py-2 rounded-lg flex flex-col items-center gap-1 text-xs font-mono`}>
-              <span>
-                {formatPhysicalMag(peakVal, effUnit, isDiverging ? "+" : "")}
+            <div
+              data-testid="vibefield-colorbar"
+              className={`my-auto shrink-0 ${pillClass} px-2 py-2 rounded-lg flex flex-col items-center gap-1 text-[11px] font-mono tabular-nums`}
+            >
+              <span className="whitespace-nowrap">
+                {formatPhysicalMag(peakVal, effectiveUnit, isDiverging ? "+" : "")}
               </span>
               <div className="relative flex items-center">
                 <div
-                  className="w-2.5 h-24 rounded-sm border border-current/25"
+                  className="w-2.5 h-20 rounded-sm border border-current/25"
                   style={{
                     background:
                       overlayMode === "amplitude"
@@ -1821,318 +1885,362 @@ export const VibeFieldCanvas: React.FC<VibeFieldCanvasProps> = ({
                   }}
                 />
                 {isDiverging && (
-                  <span className="ml-1.5 text-xs opacity-80 leading-none whitespace-nowrap">
+                  <span className="ml-1 text-[10px] font-sans text-[var(--text-secondary)] leading-none whitespace-nowrap">
                     0 Node
                   </span>
                 )}
               </div>
-              <span>
-                {isDiverging ? formatPhysicalMag(peakVal, effUnit, "-") : `0 ${effUnit}`}
+              <span className="whitespace-nowrap">
+                {isDiverging ? formatPhysicalMag(peakVal, effectiveUnit, "-") : `0 ${effectiveUnit}`}
               </span>
-              <span className="text-[11px] opacity-80 uppercase tracking-wider">
+              <span className="text-[10px] font-sans font-medium text-[var(--text-muted)] uppercase tracking-wider whitespace-nowrap">
                 {footerLabel}
               </span>
             </div>
           );
         })()}
+      </div>
 
-      {/* Floating Glass Transport Pill (Bottom-Center) */}
+      {/* Dedicated Slim Story Caption, Tracking Micro-Legend & Calibrated Scale Bar (below video) */}
+      <div className="shrink-0 border-t border-[var(--border-hairline)] bg-[var(--bg-surface-solid)] px-3 py-1 flex flex-wrap items-center justify-between gap-2 text-xs">
+        <div className="flex flex-wrap items-center gap-2 min-w-0">
+          {isPlaybackMode ? (
+            <span
+              data-testid="badge-video-playback"
+              className="inline-flex items-center gap-1.5 font-sans font-medium text-[var(--text-primary)] whitespace-nowrap"
+            >
+              <Film className="w-3.5 h-3.5 text-[var(--accent-telemetry)] shrink-0" />
+              <span>Playback</span>
+            </span>
+          ) : (
+            <span
+              data-testid="badge-modal-reconstruction"
+              className="inline-flex items-center gap-1.5 font-sans font-medium text-[var(--accent-telemetry)] whitespace-nowrap"
+            >
+              <Activity className="w-3.5 h-3.5 shrink-0" />
+              <span>Mode ODS</span>
+            </span>
+          )}
+
+          <InfoTip
+            title="Mode Shape (ODS)"
+            body="Operating Deflection Shape freezes or animates how tracked points move relative to each other at a selected frequency. Visual exaggeration (5×–50×) aids inspection without altering measured amplitudes."
+          />
+
+          <span
+            data-testid={isPlaybackMode && playbackSubpixelHint ? "badge-subpixel-hint" : undefined}
+            className="text-[12px] text-[var(--text-secondary)] truncate"
+          >
+            {isPlaybackMode
+              ? playbackSubpixelHint
+                ? "Real 1,000 FPS video · Physical motion is ~0.03 mm (sub-pixel) — switch to Mode ODS or Magnifier to see bending"
+                : `Real slow-motion playback (${playbackSpeed}×) · Tracking ${activeTargets.length} ${
+                    isCollinear1D ? "shaft points" : "points"
+                  }${ods ? ` · Click Mode ODS to isolate ${ods.frequency_hz.toFixed(2)} Hz bending` : ""}`
+              : isCollinear1D
+                ? `Steel shaft bending at ${ods ? `${ods.frequency_hz.toFixed(2)} Hz` : "selected mode"} · ${magGain}× visual scale`
+                : `Surface flexing at ${ods ? `${ods.frequency_hz.toFixed(2)} Hz` : "selected mode"} · ${magGain}× visual scale`}
+          </span>
+
+          {!isPlaybackMode && vibefield && vibefield.status === "OK" && (
+            <span
+              data-testid="vibefield-integrity-badge"
+              className="px-2 py-0.5 rounded border border-[var(--border-hairline)] bg-[var(--bg-subtle)] text-[11px] font-sans text-[var(--text-secondary)] whitespace-nowrap"
+            >
+              Convex Hull Only
+              {vibefield.lono_rel_error != null && (
+                <span className="ml-1.5 font-mono tabular-nums text-[var(--accent-telemetry)]">
+                  LONO ±{(vibefield.lono_rel_error * 100).toFixed(1)}%
+                </span>
+              )}
+            </span>
+          )}
+
+          {!isPlaybackMode && isCollinear1D && (
+            <span
+              data-testid="vibefield-collinear-notice"
+              className="px-2 py-0.5 rounded border border-[var(--border-hairline)] bg-[var(--bg-subtle)] text-[11px] font-sans text-[var(--text-secondary)] whitespace-nowrap"
+            >
+              1D Shaft Spine · No 2D Extrapolation
+            </span>
+          )}
+        </div>
+
+        <div className="flex items-center gap-3 shrink-0">
+          {activeTargets.length > 0 && (
+            <div className="hidden sm:flex items-center gap-1.5 text-[11px] text-[var(--text-secondary)]">
+              <span className="flex items-center gap-0.5">
+                {activeTargets.slice(0, 4).map((t, idx) => (
+                  <span
+                    key={t.sensor_id}
+                    className="w-2 h-2 rounded-full"
+                    style={{ backgroundColor: OKABE_ITO_PALETTE[idx % OKABE_ITO_PALETTE.length] }}
+                    title={`Sensor ${shortSensorCode(t.sensor_id)}`}
+                  />
+                ))}
+              </span>
+              <span className="font-sans whitespace-nowrap">{trackingRangeLabel}</span>
+            </div>
+          )}
+
+          <div className="flex items-center gap-1.5 text-[11px] font-mono tabular-nums text-[var(--text-secondary)]">
+            <div
+              className="h-1.5 border-x border-b border-[var(--text-secondary)]"
+              style={{ width: `${Math.min(90, scaleBar.widthPx)}px` }}
+            />
+            <span className="whitespace-nowrap">{scaleBar.label}</span>
+          </div>
+        </div>
+      </div>
+
+      {/* Separated 3-Group Transport & View Controls (below story footer) */}
       {showTransport && (
         <div
           data-testid="vibefield-transport-pill"
-          className={`${pillClass} absolute bottom-2.5 left-1/2 -translate-x-1/2 rounded-full flex items-center text-xs max-w-[98%] overflow-x-auto ${
-            stageSize.w < 920 ? "px-2 py-1 gap-1.5" : "px-3 py-1.5 gap-2"
-          }`}
+          className="shrink-0 border-t border-[var(--border-hairline)] bg-[var(--bg-surface-solid)] px-3 py-1 flex items-center justify-between gap-2 text-xs overflow-x-auto"
         >
-          {/* Primary View Mode: Real Video Playback vs Mode Shape (ODS) */}
-          <div
-            className={`flex items-center gap-0.5 border-r pr-1.5 shrink-0 ${
-              isLight ? "border-slate-900/12" : "border-white/15"
-            }`}
-          >
-            <button
-              type="button"
-              data-testid="btn-overlay-playback"
-              onClick={() => onOverlayModeChange("playback")}
-              className={`px-2 py-0.5 rounded-full font-medium whitespace-nowrap cursor-pointer transition-all ${
-                isPlaybackMode
-                  ? isLight
-                    ? "bg-white text-slate-950 font-semibold shadow-sm"
-                    : "bg-white/22 text-white font-semibold shadow-[inset_0_1px_0_rgba(255,255,255,0.25)]"
-                  : isLight
-                    ? "text-slate-600 hover:text-slate-950"
-                    : "text-zinc-300 hover:text-white"
-              }`}
-            >
-              {stageSize.w < 920 ? "Playback" : "Video Playback"}
-            </button>
+          {/* Group 1: View Mode + ODS Sub-Modes */}
+          <div className="flex items-center gap-1.5 shrink-0">
+            <div className="segmented-track inline-flex items-center p-0.5 rounded-lg gap-0.5">
+              <button
+                type="button"
+                data-testid="btn-overlay-playback"
+                onClick={() => onOverlayModeChange("playback")}
+                className={`px-2.5 py-1 rounded-md text-xs font-medium whitespace-nowrap cursor-pointer transition-colors ${
+                  isPlaybackMode
+                    ? "segmented-pill-active font-semibold"
+                    : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                }`}
+              >
+                Playback
+              </button>
+              <button
+                type="button"
+                data-testid="btn-overlay-ods"
+                onClick={() => onOverlayModeChange(lastOdsSubMode)}
+                className={`px-2.5 py-1 rounded-md text-xs font-medium whitespace-nowrap cursor-pointer transition-colors ${
+                  isOdsMode
+                    ? "segmented-pill-active font-semibold"
+                    : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                }`}
+              >
+                Mode ODS
+              </button>
+            </div>
 
-            <button
-              type="button"
-              data-testid="btn-overlay-ods"
-              onClick={() => onOverlayModeChange(lastOdsSubMode)}
-              className={`px-2 py-0.5 rounded-full font-medium whitespace-nowrap cursor-pointer transition-all ${
-                isOdsMode
-                  ? isLight
-                    ? "bg-white text-slate-950 font-semibold shadow-sm"
-                    : "bg-white/22 text-white font-semibold shadow-[inset_0_1px_0_rgba(255,255,255,0.25)]"
-                  : isLight
-                    ? "text-slate-600 hover:text-slate-950"
-                    : "text-zinc-300 hover:text-white"
-              }`}
-            >
-              {stageSize.w < 920 ? "Mode ODS" : "Mode Shape (ODS)"}
-            </button>
+            {isOdsMode && (
+              <div className="inline-flex items-center rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-subtle)] p-0.5 gap-0.5">
+                {(
+                  [
+                    ["amplitude", "Peak Map"],
+                    ["phase", "Signed Cycle"],
+                    ["delta", "Δ Base"],
+                  ] as const
+                ).map(([modeId, modeLabel]) => {
+                  const deltaDisabled = modeId === "delta" && !hasDeltaBaseline;
+                  return (
+                    <button
+                      key={modeId}
+                      type="button"
+                      data-testid={`btn-overlay-${modeId}`}
+                      disabled={deltaDisabled}
+                      title={
+                        deltaDisabled
+                          ? "Save a Baseline first to view Δ Baseline"
+                          : undefined
+                      }
+                      onClick={() => {
+                        if (!deltaDisabled) {
+                          setLastOdsSubMode(modeId);
+                          onOverlayModeChange(modeId);
+                        }
+                      }}
+                      className={`px-2 py-0.5 rounded-md text-xs font-medium whitespace-nowrap transition-colors ${
+                        deltaDisabled
+                          ? "opacity-40 cursor-not-allowed text-[var(--text-muted)]"
+                          : overlayMode === modeId
+                            ? "bg-[var(--accent-telemetry-dim)] text-[var(--accent-telemetry)] font-semibold cursor-pointer"
+                            : "text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
+                      }`}
+                    >
+                      {modeLabel}
+                    </button>
+                  );
+                })}
+              </div>
+            )}
           </div>
 
-          {/* ODS Sub-Layers when Mode Shape (ODS) active */}
-          {isOdsMode && (
-            <div
-              className={`flex items-center gap-0.5 border-r pr-1.5 shrink-0 ${
-                isLight ? "border-slate-900/12" : "border-white/15"
-              }`}
-            >
-              {(
-                [
-                  ["amplitude", stageSize.w < 960 ? "Amp" : "Amplitude"],
-                  ["phase", stageSize.w < 960 ? "Signed" : "Signed Deflection"],
-                  ["delta", stageSize.w < 960 ? "Δ Base" : "Δ Baseline"],
-                ] as const
-              ).map(([modeId, modeLabel]) => {
-                const deltaDisabled = modeId === "delta" && !hasDeltaBaseline;
-                return (
-                  <button
-                    key={modeId}
-                    type="button"
-                    data-testid={`btn-overlay-${modeId}`}
-                    disabled={deltaDisabled}
-                    title={
-                      deltaDisabled
-                        ? "Save a Baseline first to view Δ Baseline"
-                        : undefined
-                    }
-                    onClick={() => {
-                      if (!deltaDisabled) {
-                        setLastOdsSubMode(modeId);
-                        onOverlayModeChange(modeId);
-                      }
-                    }}
-                    className={`px-2 py-0.5 rounded-full font-medium whitespace-nowrap transition-all ${
-                      deltaDisabled
-                        ? "opacity-40 cursor-not-allowed text-[var(--text-muted)]"
-                        : overlayMode === modeId
-                          ? isLight
-                            ? "bg-sky-500/15 text-sky-700 font-semibold cursor-pointer"
-                            : "bg-sky-500/25 text-sky-300 font-semibold cursor-pointer"
-                          : isLight
-                            ? "text-slate-600 hover:text-slate-950 cursor-pointer"
-                            : "text-zinc-300 hover:text-white cursor-pointer"
-                    }`}
-                  >
-                    {modeLabel}
-                  </button>
-                );
-              })}
-            </div>
-          )}
-
-          {/* Play / Pause Button (only shown for Video Playback or Signed harmonic cycle) */}
-          {(isPlaybackMode || overlayMode === "phase") && (
-            <button
-              type="button"
-              data-testid="btn-transport-play"
-              onClick={() => {
-                if (isPlaying && !isPlaybackMode) {
-                  onPhaseDegChange(Math.round(animPhaseRef.current));
+          {/* Group 2: Playback / Cycle Transport */}
+          <div className="flex items-center gap-2 shrink-0">
+            {(isPlaybackMode || overlayMode === "phase") && (
+              <button
+                type="button"
+                data-testid="btn-transport-play"
+                onClick={() => {
+                  if (isPlaying && !isPlaybackMode) {
+                    onPhaseDegChange(Math.round(animPhaseRef.current));
+                  }
+                  onTogglePlaying();
+                }}
+                className="w-7 h-7 rounded-md border border-[var(--border-hairline)] bg-[var(--bg-subtle)] hover:bg-[var(--bg-subtle-hover)] text-[var(--text-primary)] flex items-center justify-center cursor-pointer shrink-0 transition-colors"
+                title={
+                  isPlaybackMode
+                    ? isPlaying
+                      ? "Pause video playback"
+                      : "Play real tracked footage"
+                    : isPlaying
+                      ? "Pause deflection cycle"
+                      : "Play calm 0.5 Hz mode-shape cycle"
                 }
-                onTogglePlaying();
-              }}
-              className={`w-6 h-6 rounded-full flex items-center justify-center cursor-pointer shrink-0 ${
-                isLight
-                  ? "bg-slate-900/8 hover:bg-slate-900/15 text-slate-800"
-                  : "bg-white/12 hover:bg-white/22 text-white"
-              }`}
-              title={
-                isPlaybackMode
-                  ? isPlaying
-                    ? "Pause video playback"
-                    : "Play real tracked footage"
-                  : isPlaying
-                    ? "Pause deflection cycle"
-                    : "Play calm 0.5 Hz mode-shape cycle"
-              }
-            >
-              {isPlaying ? <Pause className="w-3.5 h-3.5" /> : <Play className="w-3.5 h-3.5" />}
-            </button>
-          )}
+              >
+                {isPlaying ? <Pause className="w-3.5 h-3.5" /> : <Play className="w-3.5 h-3.5" />}
+              </button>
+            )}
 
-          {/* Playback Speed + Video Time Scrubber OR Signed Deflection Phase Scrubber */}
-          {isPlaybackMode ? (
+            {isPlaybackMode ? (
+              <div className="flex items-center gap-1.5 shrink-0">
+                <div className="inline-flex items-center rounded-md border border-[var(--border-hairline)] bg-[var(--bg-subtle)] p-0.5">
+                  {([0.25, 0.5, 1] as const).map((spd) => (
+                    <button
+                      key={spd}
+                      type="button"
+                      data-testid={`btn-speed-${spd}`}
+                      onClick={() => setPlaybackSpeed(spd)}
+                      className={`px-1.5 py-0.5 rounded font-mono text-[11px] tabular-nums cursor-pointer transition-colors ${
+                        playbackSpeed === spd
+                          ? "bg-[var(--accent-telemetry-dim)] text-[var(--accent-telemetry)] font-semibold"
+                          : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                      }`}
+                    >
+                      {spd}×
+                    </button>
+                  ))}
+                </div>
+
+                <input
+                  ref={timeRangeRef}
+                  type="range"
+                  aria-label="Playback timeline frame"
+                  data-testid="slider-playback-time"
+                  min={0}
+                  max={Math.max(1, totalTrackedFrames - 1)}
+                  step={1}
+                  defaultValue={0}
+                  onChange={(e) => {
+                    const fIdx = Math.max(
+                      0,
+                      Math.min(totalTrackedFrames - 1, Math.round(Number(e.target.value))),
+                    );
+                    const frac = fIdx / Math.max(1, totalTrackedFrames - 1);
+                    playbackProgressRef.current = frac;
+                    playbackFrameRef.current = fIdx;
+                    lastEmittedFrameRef.current = fIdx;
+                    const vid = videoRef.current;
+                    if (vid && Number.isFinite(vid.duration) && vid.duration > 0) {
+                      try {
+                        vid.currentTime = frac * vid.duration;
+                      } catch {
+                        // Ignore scrub error before metadata
+                      }
+                    }
+                    if (timeTextRef.current) {
+                      timeTextRef.current.textContent = `${(fIdx / effectiveFps).toFixed(2)}s / ${totalDurationS.toFixed(2)}s`;
+                    }
+                    onPlaybackFrameChangeRef.current?.(fIdx, frac);
+                    drawViewfinderFrame(animPhaseRef.current);
+                  }}
+                  className={stageSize.w < 700 ? "w-16 cursor-pointer" : "w-24 cursor-pointer"}
+                />
+                <span
+                  ref={timeTextRef}
+                  className="font-mono text-[11px] whitespace-nowrap tabular-nums text-[var(--text-secondary)]"
+                >
+                  0.00s / {totalDurationS.toFixed(2)}s
+                </span>
+              </div>
+            ) : overlayMode === "phase" ? (
+              <div className="flex items-center gap-1.5 shrink-0">
+                <input
+                  ref={phaseRangeRef}
+                  type="range"
+                  aria-label="Harmonic phase degrees"
+                  min={0}
+                  max={360}
+                  step={1}
+                  value={Math.round(phaseDeg)}
+                  onChange={(e) => {
+                    const v = Number(e.target.value);
+                    animPhaseRef.current = v;
+                    if (phaseTextRef.current) phaseTextRef.current.textContent = `${Math.round(v)}°`;
+                    onPhaseFrameRef.current?.(v);
+                    onPhaseDegChange(v);
+                  }}
+                  className={stageSize.w < 920 ? "w-16 cursor-pointer" : "w-20 cursor-pointer"}
+                />
+                <span ref={phaseTextRef} className="font-mono text-[11px] w-8 text-right tabular-nums text-[var(--text-secondary)]">
+                  {Math.round(phaseDeg)}°
+                </span>
+              </div>
+            ) : null}
+          </div>
+
+          {/* Group 3: Interactive Visual Scale Stepper & Wireframe Mesh (Mode ODS only) */}
+          {isOdsMode && (
             <div className="flex items-center gap-1.5 shrink-0">
-              <div className="flex items-center gap-0.5">
-                {([0.25, 0.5, 1] as const).map((spd) => (
-                  <button
-                    key={spd}
-                    type="button"
-                    data-testid={`btn-speed-${spd}`}
-                    onClick={() => setPlaybackSpeed(spd)}
-                    className={`px-1.5 py-0.5 rounded font-mono text-xs cursor-pointer ${
-                      playbackSpeed === spd
-                        ? isLight
-                          ? "bg-white text-slate-950 font-semibold shadow-sm"
-                          : "bg-white/20 text-white font-semibold"
-                        : isLight
-                          ? "text-slate-500 hover:text-slate-900"
-                          : "text-zinc-400 hover:text-white"
-                    }`}
-                  >
-                    {spd}×
-                  </button>
-                ))}
+              <div
+                className="inline-flex items-center rounded-md border border-[var(--border-strong)] bg-[var(--bg-subtle)] divide-x divide-[var(--border-hairline)] overflow-hidden"
+                title="Visual exaggeration of structural deflection — does not alter measured numbers or heatmap colors"
+              >
+                <button
+                  type="button"
+                  data-testid="btn-scale-down"
+                  aria-label="Decrease visual motion scale"
+                  disabled={currentScaleIdx <= 0}
+                  onClick={() => onMagGainChange(SCALE_STEPS[Math.max(0, currentScaleIdx - 1)])}
+                  className="h-7 px-2 text-xs font-mono font-semibold text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-subtle-hover)] disabled:opacity-35 cursor-pointer transition-colors"
+                >
+                  −
+                </button>
+                <select
+                  aria-label="Motion Scale exaggeration"
+                  value={magGain}
+                  onChange={(e) => onMagGainChange(Number(e.target.value))}
+                  className="h-7 px-2 bg-transparent hover:bg-[var(--bg-subtle-hover)] font-mono text-[11.5px] font-semibold text-[var(--text-primary)] cursor-pointer transition-colors"
+                >
+                  {SCALE_STEPS.map((g) => (
+                    <option key={g} value={g} className="bg-[var(--bg-surface-solid)] text-[var(--text-primary)]">
+                      Scale: {g}×
+                    </option>
+                  ))}
+                </select>
+                <button
+                  type="button"
+                  data-testid="btn-scale-up"
+                  aria-label="Increase visual motion scale"
+                  disabled={currentScaleIdx >= SCALE_STEPS.length - 1}
+                  onClick={() =>
+                    onMagGainChange(SCALE_STEPS[Math.min(SCALE_STEPS.length - 1, currentScaleIdx + 1)])
+                  }
+                  className="h-7 px-2 text-xs font-mono font-semibold text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-subtle-hover)] disabled:opacity-35 cursor-pointer transition-colors"
+                >
+                  +
+                </button>
               </div>
 
-              <input
-                ref={timeRangeRef}
-                type="range"
-                aria-label="Playback timeline frame"
-                data-testid="slider-playback-time"
-                min={0}
-                max={Math.max(1, totalTrackedFrames - 1)}
-                step={1}
-                defaultValue={0}
-                onChange={(e) => {
-                  const fIdx = Math.max(
-                    0,
-                    Math.min(totalTrackedFrames - 1, Math.round(Number(e.target.value))),
-                  );
-                  const frac = fIdx / Math.max(1, totalTrackedFrames - 1);
-                  playbackProgressRef.current = frac;
-                  playbackFrameRef.current = fIdx;
-                  lastEmittedFrameRef.current = fIdx;
-                  const vid = videoRef.current;
-                  if (vid && Number.isFinite(vid.duration) && vid.duration > 0) {
-                    try {
-                      vid.currentTime = frac * vid.duration;
-                    } catch {
-                      // Ignore scrub error before metadata
-                    }
-                  }
-                  if (timeTextRef.current) {
-                    timeTextRef.current.textContent = `${(fIdx / effectiveFps).toFixed(2)}s / ${totalDurationS.toFixed(2)}s`;
-                  }
-                  onPlaybackFrameChangeRef.current?.(fIdx, frac);
-                  drawViewfinderFrame(animPhaseRef.current);
-                }}
-                className={stageSize.w < 680 ? "w-16 cursor-pointer" : "w-24 cursor-pointer"}
-              />
-              <span
-                ref={timeTextRef}
-                className="font-mono text-xs whitespace-nowrap tabular-nums opacity-85"
+              <button
+                type="button"
+                data-testid="btn-toggle-wireframe-mesh"
+                onClick={() => setShowMesh((m) => !m)}
+                title="Toggle deformed wireframe lattice"
+                className={`h-7 px-2.5 rounded-md border text-xs font-medium cursor-pointer transition-colors shrink-0 ${
+                  showMesh
+                    ? "border-[var(--accent-telemetry)]/50 bg-[var(--accent-telemetry-dim)] text-[var(--accent-telemetry)] font-semibold"
+                    : "border-[var(--border-hairline)] bg-[var(--bg-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                }`}
               >
-                0.00s / {totalDurationS.toFixed(2)}s
-              </span>
-            </div>
-          ) : overlayMode === "amplitude" ? (
-            <span
-              data-testid="badge-peak-map-static"
-              className={`font-mono text-xs px-2 py-0.5 rounded-full whitespace-nowrap shrink-0 ${
-                isLight
-                  ? "bg-slate-900/8 text-slate-700"
-                  : "bg-white/10 text-zinc-200"
-              }`}
-            >
-              Peak Map (Static)
-            </span>
-          ) : overlayMode === "phase" ? (
-            <div className="flex items-center gap-1 shrink-0">
-              <input
-                ref={phaseRangeRef}
-                type="range"
-                aria-label="Harmonic phase degrees"
-                min={0}
-                max={360}
-                step={1}
-                value={Math.round(phaseDeg)}
-                onChange={(e) => {
-                  const v = Number(e.target.value);
-                  animPhaseRef.current = v;
-                  if (phaseTextRef.current) phaseTextRef.current.textContent = `${Math.round(v)}°`;
-                  onPhaseFrameRef.current?.(v);
-                  onPhaseDegChange(v);
-                }}
-                className={stageSize.w < 920 ? "w-14 cursor-pointer" : "w-20 cursor-pointer"}
-              />
-              <span ref={phaseTextRef} className="font-mono text-xs w-8 text-right tabular-nums opacity-80">
-                {Math.round(phaseDeg)}°
-              </span>
-            </div>
-          ) : null}
-
-          {/* Motion Exaggeration Scale */}
-          <select
-            aria-label="Motion Scale exaggeration"
-            title="Visual exaggeration of structural deflection — does not alter measured numbers"
-            value={magGain}
-            onChange={(e) => onMagGainChange(Number(e.target.value))}
-            className={`border-l pl-1.5 bg-transparent font-mono text-xs cursor-pointer shrink-0 ${
-              isLight ? "border-slate-900/12 text-slate-800" : "border-white/15 text-zinc-200"
-            }`}
-          >
-            {[1, 5, 15, 30, 50].map((g) => (
-              <option key={g} value={g} className={isLight ? "bg-white text-slate-900" : "bg-[#14161B] text-white"}>
-                {stageSize.w < 920 ? `${g}×` : `Motion: ${g}×`}
-              </option>
-            ))}
-          </select>
-
-          {isOdsMode && (
-            <button
-              type="button"
-              data-testid="btn-toggle-wireframe-mesh"
-              onClick={() => setShowMesh((m) => !m)}
-              title="Toggle deformed wireframe lattice"
-              className={`px-2 py-0.5 rounded-full font-mono text-xs border-l pl-2 cursor-pointer transition-all shrink-0 ${
-                isLight ? "border-slate-900/12" : "border-white/15"
-              } ${
-                showMesh
-                  ? isLight
-                    ? "text-sky-700 font-semibold"
-                    : "text-sky-300 font-semibold"
-                  : isLight
-                    ? "text-slate-500 hover:text-slate-900"
-                    : "text-zinc-400 hover:text-white"
-              }`}
-            >
-              Mesh
-            </button>
-          )}
-        </div>
-      )}
-
-      {/* Hover Tooltip */}
-      {hoveredSensor && hoveredSpec && (
-        <div
-          className={`pointer-events-none absolute ${pillClass} px-2.5 py-1.5 rounded-lg text-[10px] font-mono z-20 min-w-[165px]`}
-          style={{
-            left: `${Math.min(stageSize.w - 185, Math.max(8, hoveredSensor.x + 12))}px`,
-            top: `${Math.min(stageSize.h - 90, Math.max(8, hoveredSensor.y + 12))}px`,
-          }}
-        >
-          <div className="font-semibold">
-            {hoveredSpec.sensor_id} · {hoveredSpec.label}
-          </div>
-          <div className="opacity-80">
-            Role: {hoveredSpec.role} · DOF: {hoveredEntry?.spec.dof_mode || hoveredSpec.dof_mode}
-          </div>
-          {hoveredTex && (
-            <div className={isLight ? "text-sky-600 font-medium" : "text-sky-300"}>
-              {hoveredTex.classification} · λ₂={hoveredTex.lambda_2.toFixed(1)}
-            </div>
-          )}
-          {hoveredEntry && (
-            <div className="opacity-80">
-              Valid {(hoveredEntry.valid_frame_fraction * 100).toFixed(0)}% · ZNCC{" "}
-              {(hoveredEntry.mean_valid_zncc ?? 0).toFixed(3)}
+                Mesh
+              </button>
             </div>
           )}
         </div>

@@ -11,6 +11,7 @@ import type {
 import { api, downloadMeshAuditBundle } from "@/lib/api";
 import {
   BookmarkCheck,
+  ChevronDown,
   Database,
   Download,
   ExternalLink,
@@ -99,6 +100,80 @@ function formatRelativeTime(iso: string): string {
   });
 }
 
+function formatFriendlyAssetName(
+  run: StoredMeshRunV2,
+  assets: Asset[],
+  runTitle: string,
+): string {
+  const aid = (run.asset_id || "").toLowerCase();
+  const vPath = (run.video_path || "").toLowerCase();
+  if (aid.includes("ladisk") || vPath.includes("ladisk") || runTitle.startsWith("2D Structural")) {
+    return "2D Aluminum Plate Fixture";
+  }
+  if (
+    aid.includes("steel_rotor") ||
+    vPath.includes("rotor") ||
+    vPath.includes("kang_") ||
+    runTitle.startsWith("Steel Rotor")
+  ) {
+    return "Steel Rotor Test Rig";
+  }
+  const assetMatch = assets.find((a) => a.asset_id === run.asset_id);
+  if (
+    assetMatch?.name &&
+    !/^(quick[ _]?bench|default_asset|ad-hoc)$/i.test(assetMatch.name)
+  ) {
+    return assetMatch.name;
+  }
+  if (aid.includes("portable") || vPath.includes("portable")) {
+    return "Portable Rotor Bench (510 RPM)";
+  }
+  if (aid.includes("webcam") || vPath.includes("webcam")) {
+    return "Live Webcam Bench";
+  }
+  return "Optical Bench Fixture";
+}
+
+type HistoryGroupMode = "day" | "week" | "month" | "flat";
+
+function getHistoryGroupMeta(iso: string, mode: "day" | "week" | "month"): { key: string; label: string } {
+  const ts = Date.parse(iso);
+  if (!Number.isFinite(ts)) return { key: "other", label: "Earlier" };
+  const d = new Date(ts);
+  const now = new Date();
+  const startOfDay = (dt: Date) => new Date(dt.getFullYear(), dt.getMonth(), dt.getDate()).getTime();
+  const dayMs = 86400000;
+  const diffDays = Math.round((startOfDay(now) - startOfDay(d)) / dayMs);
+
+  if (mode === "day") {
+    const key = `${d.getFullYear()}-${d.getMonth() + 1}-${d.getDate()}`;
+    const shortDate = d.toLocaleDateString("en-US", { month: "short", day: "numeric" });
+    if (diffDays === 0) return { key, label: `Today · ${shortDate}` };
+    if (diffDays === 1) return { key, label: `Yesterday · ${shortDate}` };
+    return {
+      key,
+      label: d.toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" }),
+    };
+  }
+  if (mode === "week") {
+    const dayOfWeek = (d.getDay() + 6) % 7; // Mon=0
+    const monday = new Date(d.getFullYear(), d.getMonth(), d.getDate() - dayOfWeek);
+    const key = `${monday.getFullYear()}-W${monday.getMonth() + 1}-${monday.getDate()}`;
+    const nowMonDay = (now.getDay() + 6) % 7;
+    const nowMonday = new Date(now.getFullYear(), now.getMonth(), now.getDate() - nowMonDay);
+    const weekDiff = Math.round((nowMonday.getTime() - monday.getTime()) / (7 * dayMs));
+    const monStr = monday.toLocaleDateString("en-US", { month: "short", day: "numeric" });
+    if (weekDiff === 0) return { key, label: `This Week · ${monStr}` };
+    if (weekDiff === 1) return { key, label: `Last Week · ${monStr}` };
+    return { key, label: `Week of ${monStr}` };
+  }
+  const key = `${d.getFullYear()}-${d.getMonth() + 1}`;
+  return {
+    key,
+    label: d.toLocaleDateString("en-US", { month: "long", year: "numeric" }),
+  };
+}
+
 export const AssetsWorkspace: React.FC<AssetsWorkspaceProps> = ({
   assets,
   presets = [],
@@ -112,6 +187,9 @@ export const AssetsWorkspace: React.FC<AssetsWorkspaceProps> = ({
   onCompareAsReference,
 }) => {
   const [filterState, setFilterState] = useState<"ALL" | ValidityStateV2>("ALL");
+  const [filterAssetId, setFilterAssetId] = useState<string>("");
+  const [groupBy, setGroupBy] = useState<HistoryGroupMode>("day");
+  const [collapsedGroups, setCollapsedGroups] = useState<Record<string, boolean>>({});
   const [searchQuery, setSearchQuery] = useState<string>("");
   const [showEmptyRuns, setShowEmptyRuns] = useState<boolean>(false);
   const [clearing, setClearing] = useState<boolean>(false);
@@ -127,6 +205,7 @@ export const AssetsWorkspace: React.FC<AssetsWorkspaceProps> = ({
     const q = searchQuery.trim().toLowerCase();
     return meshRuns.filter((run) => {
       if (!showEmptyRuns && getRunTargetCount(run) === 0) return false;
+      if (filterAssetId && run.asset_id !== filterAssetId) return false;
       const val = run.validity?.validity_state || "DEGRADED";
       if (filterState !== "ALL" && val !== filterState) return false;
       if (q) {
@@ -136,13 +215,32 @@ export const AssetsWorkspace: React.FC<AssetsWorkspaceProps> = ({
       }
       return true;
     });
-  }, [meshRuns, filterState, searchQuery, showEmptyRuns, assets, presets]);
+  }, [meshRuns, filterAssetId, filterState, searchQuery, showEmptyRuns, assets, presets]);
+
+  const groupedRuns = useMemo(() => {
+    if (groupBy === "flat") {
+      return [{ key: "flat", label: "", runs: filteredRuns }];
+    }
+    const groups: Array<{ key: string; label: string; runs: StoredMeshRunV2[] }> = [];
+    const byKey = new Map<string, { key: string; label: string; runs: StoredMeshRunV2[] }>();
+    for (const run of filteredRuns) {
+      const meta = getHistoryGroupMeta(run.timestamp, groupBy);
+      let g = byKey.get(meta.key);
+      if (!g) {
+        g = { key: meta.key, label: meta.label, runs: [] };
+        byKey.set(meta.key, g);
+        groups.push(g);
+      }
+      g.runs.push(run);
+    }
+    return groups;
+  }, [filteredRuns, groupBy]);
 
   const handleClearHistory = async () => {
     setClearing(true);
     try {
       await api.clearMeshRuns({
-        asset_id: activeAsset?.asset_id,
+        asset_id: filterAssetId || undefined,
         preserve_pinned_baselines: true,
       });
       setDrawerRun(null);
@@ -221,10 +319,33 @@ export const AssetsWorkspace: React.FC<AssetsWorkspaceProps> = ({
           </div>
 
           <div className="flex items-center gap-2">
+            <div
+              role="group"
+              aria-label="Group runs by timeframe"
+              className="flex items-center p-0.5 rounded border border-[var(--border-hairline)] bg-[var(--bg-subtle)]"
+            >
+              {(["day", "week", "month", "flat"] as const).map((gm) => (
+                <button
+                  key={gm}
+                  type="button"
+                  data-testid={`btn-group-${gm}`}
+                  onClick={() => setGroupBy(gm)}
+                  className={`px-2 py-0.5 rounded text-[11px] font-sans capitalize cursor-pointer ${
+                    groupBy === gm
+                      ? "bg-[var(--accent-telemetry-dim)] text-[var(--accent-telemetry)] font-semibold"
+                      : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                  }`}
+                >
+                  {gm}
+                </button>
+              ))}
+            </div>
+
             <select
               data-testid="select-active-asset"
-              value={activeAsset?.asset_id || ""}
+              value={filterAssetId || activeAsset?.asset_id || ""}
               onChange={(e) => {
+                setFilterAssetId(e.target.value);
                 const found = assets.find((a) => a.asset_id === e.target.value) || null;
                 onSelectActiveAsset(found);
               }}
@@ -268,9 +389,9 @@ export const AssetsWorkspace: React.FC<AssetsWorkspaceProps> = ({
               className="w-full text-left border-collapse font-mono text-xs"
             >
               <thead>
-                <tr className="text-[10px] uppercase tracking-wider text-[var(--text-muted)] border-b border-[var(--border-hairline)] sticky top-0 bg-[var(--bg-surface-solid)]">
+                <tr className="text-[11px] font-sans font-semibold uppercase tracking-wider text-[var(--text-muted)] border-b border-[var(--border-hairline)] sticky top-0 bg-[var(--bg-surface-solid)]">
                   <th className="py-2 px-3">Inspection</th>
-                  <th className="py-2 px-3">Asset &amp; Cal</th>
+                  <th className="py-2 px-3">Asset &amp; Calibration</th>
                   <th className="py-2 px-3">Sensors</th>
                   <th className="py-2 px-3">Peak Freq</th>
                   <th className="py-2 px-3">Trust State</th>
@@ -278,99 +399,128 @@ export const AssetsWorkspace: React.FC<AssetsWorkspaceProps> = ({
                 </tr>
               </thead>
               <tbody className="divide-y divide-[var(--border-hairline)]">
-                {filteredRuns.map((run) => {
-                  const val = run.validity?.validity_state || "DEGRADED";
-                  const peakFreq = run.ods_results?.[0]?.frequency_hz;
-                  const targetCnt = getRunTargetCount(run);
-                  const selected = drawerRun?.run_id === run.run_id;
-                  const title = formatRunTitle(run, assets, presets);
-                  const relTime = formatRelativeTime(run.timestamp);
-                  const assetMatch = assets.find((a) => a.asset_id === run.asset_id);
-                  const friendlyAsset =
-                    assetMatch?.name && !/^quick[ _]?bench$/i.test(assetMatch.name)
-                      ? assetMatch.name
-                      : "Ad-hoc Inspection";
+                {groupedRuns.map((grp) => {
+                  const isCollapsed = groupBy !== "flat" && Boolean(collapsedGroups[grp.key]);
                   return (
-                    <tr
-                      key={run.run_id}
-                      data-testid={`v2-mesh-run-row-${run.run_id}`}
-                      onClick={() => setDrawerRun(run)}
-                      className={`cursor-pointer ${
-                        selected
-                          ? "bg-[var(--accent-telemetry-dim)]"
-                          : "hover:bg-[var(--bg-subtle)]"
-                      }`}
-                    >
-                      <td className="py-2 px-3">
-                        <div className="font-sans font-semibold text-[13px] text-[var(--text-primary)]">
-                          {title}
-                        </div>
-                        <div className="text-[10px] font-mono text-[var(--text-muted)]">
-                          {relTime} · {run.run_id}
-                        </div>
-                      </td>
-                      <td className="py-2 px-3 text-[11px] text-[var(--text-secondary)]">
-                        <div>{friendlyAsset}</div>
-                        <div className="text-[10px] text-[var(--text-muted)]">
-                          {run.calibration_id || "PIXEL_ONLY"}
-                        </div>
-                      </td>
-                      <td className="py-2 px-3 tabular-nums">{targetCnt} targets</td>
-                      <td className="py-2 px-3 tabular-nums">
-                        {peakFreq != null ? `${peakFreq.toFixed(2)} Hz` : "--"}
-                      </td>
-                      <td className="py-2 px-3">
-                        <span
-                          className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-semibold border ${
-                            val === "VALID"
-                              ? "border-emerald-500/35 bg-emerald-500/10 text-emerald-400"
-                              : val === "DEGRADED"
-                                ? "border-amber-500/35 bg-amber-500/10 text-amber-400"
-                                : "border-rose-500/35 bg-rose-500/10 text-rose-400"
-                          }`}
+                    <React.Fragment key={grp.key}>
+                      {groupBy !== "flat" && (
+                        <tr
+                          data-testid={`asset-group-header-${grp.key}`}
+                          onClick={() =>
+                            setCollapsedGroups((prev) => ({ ...prev, [grp.key]: !prev[grp.key] }))
+                          }
+                          className="bg-[var(--bg-subtle)] hover:bg-[var(--bg-subtle-hover)] cursor-pointer"
                         >
-                          {val === "VALID" ? (
-                            <ShieldCheck className="w-3 h-3" />
-                          ) : (
-                            <ShieldAlert className="w-3 h-3" />
-                          )}
-                          {val}
-                        </span>
-                      </td>
-                      <td className="py-2 px-3 text-right">
-                        <div className="inline-flex items-center justify-end gap-1.5">
-                          {onCompareAsReference && (
-                            <button
-                              type="button"
-                              data-testid={`btn-row-ref-${run.run_id}`}
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                onCompareAsReference(run);
-                              }}
-                              className={`inline-flex items-center gap-1 px-2 py-1 rounded border text-[11px] cursor-pointer ${
-                                referenceRunId === run.run_id
-                                  ? "border-[var(--accent-valid)] bg-[var(--accent-valid-dim)] text-[var(--accent-valid)] font-semibold"
-                                  : "border-[var(--border-hairline)] hover:bg-[var(--bg-subtle-hover)]"
+                          <td colSpan={6} className="py-1.5 px-3 font-sans text-[12px] font-semibold text-[var(--text-primary)]">
+                            <div className="flex items-center justify-between">
+                              <span className="inline-flex items-center gap-1.5">
+                                <ChevronDown
+                                  className={`w-3.5 h-3.5 text-[var(--text-secondary)] transition-transform ${
+                                    isCollapsed ? "-rotate-90" : ""
+                                  }`}
+                                />
+                                <span>{grp.label}</span>
+                              </span>
+                              <span className="font-mono text-[11px] font-normal text-[var(--text-secondary)]">
+                                {grp.runs.length} {grp.runs.length === 1 ? "run" : "runs"}
+                              </span>
+                            </div>
+                          </td>
+                        </tr>
+                      )}
+                      {!isCollapsed &&
+                        grp.runs.map((run) => {
+                          const val = run.validity?.validity_state || "DEGRADED";
+                          const peakFreq = run.ods_results?.[0]?.frequency_hz;
+                          const targetCnt = getRunTargetCount(run);
+                          const selected = drawerRun?.run_id === run.run_id;
+                          const title = formatRunTitle(run, assets, presets);
+                          const relTime = formatRelativeTime(run.timestamp);
+                          const friendlyAsset = formatFriendlyAssetName(run, assets, title);
+                          return (
+                            <tr
+                              key={run.run_id}
+                              data-testid={`v2-mesh-run-row-${run.run_id}`}
+                              onClick={() => setDrawerRun(run)}
+                              className={`cursor-pointer ${
+                                selected
+                                  ? "bg-[var(--accent-telemetry-dim)]"
+                                  : "hover:bg-[var(--bg-subtle)]"
                               }`}
                             >
-                              {referenceRunId === run.run_id ? "Ref Pinned" : "Pre-Repair Ref"}
-                            </button>
-                          )}
-                          <button
-                            type="button"
-                            data-testid={`btn-history-zip-${run.run_id}`}
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              handleDownloadZip(run.run_id);
-                            }}
-                            className="inline-flex items-center gap-1 px-2 py-1 rounded border border-[var(--border-hairline)] hover:bg-[var(--bg-subtle-hover)] text-[11px] cursor-pointer"
-                          >
-                            <Download className="w-3 h-3" />
-                            {downloadingId === run.run_id ? "..." : ".zip"}
-                          </button>
-                        </div>
-                      </td>
-                    </tr>
+                              <td className="py-2 px-3">
+                                <div className="font-sans font-semibold text-[13px] text-[var(--text-primary)]">
+                                  {title}
+                                </div>
+                                <div className="text-[11px] font-mono text-[var(--text-secondary)]">
+                                  {relTime} · {run.run_id}
+                                </div>
+                              </td>
+                              <td className="py-2 px-3 text-[12px] text-[var(--text-primary)]">
+                                <div>{friendlyAsset}</div>
+                                <div className="text-[11px] text-[var(--text-secondary)]">
+                                  {run.calibration_id || "Uncalibrated (px)"}
+                                </div>
+                              </td>
+                              <td className="py-2 px-3 tabular-nums">{targetCnt} targets</td>
+                              <td className="py-2 px-3 tabular-nums">
+                                {peakFreq != null ? `${peakFreq.toFixed(2)} Hz` : "--"}
+                              </td>
+                              <td className="py-2 px-3">
+                                <span
+                                  className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-semibold border ${
+                                    val === "VALID"
+                                      ? "border-emerald-500/35 bg-emerald-500/10 text-emerald-400"
+                                      : val === "DEGRADED"
+                                        ? "border-amber-500/35 bg-amber-500/10 text-amber-400"
+                                        : "border-rose-500/35 bg-rose-500/10 text-rose-400"
+                                  }`}
+                                >
+                                  {val === "VALID" ? (
+                                    <ShieldCheck className="w-3 h-3" />
+                                  ) : (
+                                    <ShieldAlert className="w-3 h-3" />
+                                  )}
+                                  {val}
+                                </span>
+                              </td>
+                              <td className="py-2 px-3 text-right">
+                                <div className="inline-flex items-center justify-end gap-1.5">
+                                  {onCompareAsReference && (
+                                    <button
+                                      type="button"
+                                      data-testid={`btn-row-ref-${run.run_id}`}
+                                      onClick={(e) => {
+                                        e.stopPropagation();
+                                        onCompareAsReference(run);
+                                      }}
+                                      className={`inline-flex items-center gap-1 px-2 py-1 rounded border text-[11px] cursor-pointer ${
+                                        referenceRunId === run.run_id
+                                          ? "border-[var(--accent-valid)] bg-[var(--accent-valid-dim)] text-[var(--accent-valid)] font-semibold"
+                                          : "border-[var(--border-hairline)] hover:bg-[var(--bg-subtle-hover)]"
+                                      }`}
+                                    >
+                                      {referenceRunId === run.run_id ? "Ref Pinned" : "Pre-Repair Ref"}
+                                    </button>
+                                  )}
+                                  <button
+                                    type="button"
+                                    data-testid={`btn-history-zip-${run.run_id}`}
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      handleDownloadZip(run.run_id);
+                                    }}
+                                    className="inline-flex items-center gap-1 px-2 py-1 rounded border border-[var(--border-hairline)] hover:bg-[var(--bg-subtle-hover)] text-[11px] cursor-pointer"
+                                  >
+                                    <Download className="w-3 h-3" />
+                                    {downloadingId === run.run_id ? "..." : ".zip"}
+                                  </button>
+                                </div>
+                              </td>
+                            </tr>
+                          );
+                        })}
+                    </React.Fragment>
                   );
                 })}
                 {filteredRuns.length === 0 && (
@@ -481,7 +631,7 @@ export const AssetsWorkspace: React.FC<AssetsWorkspaceProps> = ({
               type="button"
               data-testid="btn-open-drawer-in-inspect"
               onClick={() => onOpenRunInInspect(drawerRun)}
-              className="w-full py-2 px-3 rounded-lg bg-[var(--accent-telemetry)] text-slate-950 font-semibold text-xs flex items-center justify-center gap-1.5 cursor-pointer"
+              className="w-full py-2 px-3 rounded-lg bg-[var(--accent-telemetry)] text-slate-950 [html[data-theme=light]_&]:text-white font-semibold text-xs flex items-center justify-center gap-1.5 cursor-pointer hover:opacity-90"
             >
               <ExternalLink className="w-3.5 h-3.5" />
               Open Run in Inspect

@@ -11,7 +11,8 @@ import type {
 import { api, getVideoStreamUrl } from "@/lib/api";
 import { OSLO_LUT_256, sampleColormapLut } from "@/lib/colormaps";
 import { VibeFieldCanvas, type ViewfinderOverlayMode } from "./VibeFieldCanvas";
-import { Activity, Loader2, Play, Sparkles } from "lucide-react";
+import { Activity, LayoutGrid, Loader2, Play } from "lucide-react";
+import { InfoTip } from "./InfoTip";
 
 const CAMPBELL_PAD = { l: 46, r: 18, t: 18, b: 32 } as const;
 
@@ -577,12 +578,12 @@ export const RunupWorkspace: React.FC<RunupWorkspaceProps> = ({
               data-testid="btn-runup-automesh"
               onClick={handleRunupAutoMesh}
               disabled={autoMeshing || busy}
-              className="h-9 flex items-center gap-1.5 px-3 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-subtle)] hover:bg-[var(--bg-subtle-hover)] text-[13px] font-medium cursor-pointer disabled:opacity-50"
+              className="h-9 flex items-center gap-1.5 px-3 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-subtle)] hover:bg-[var(--bg-subtle-hover)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] text-[13px] font-medium cursor-pointer disabled:opacity-50 transition-colors"
             >
               {autoMeshing ? (
-                <Loader2 className="w-4 h-4 animate-spin text-[var(--accent-telemetry)]" />
+                <Loader2 className="w-4 h-4 animate-spin" />
               ) : (
-                <Sparkles className="w-4 h-4 text-[var(--accent-telemetry)]" />
+                <LayoutGrid className="w-4 h-4" />
               )}
               <span>{autoMeshing ? "Meshing..." : "AutoMesh"}</span>
             </button>
@@ -591,7 +592,9 @@ export const RunupWorkspace: React.FC<RunupWorkspaceProps> = ({
               data-testid="btn-run-campbell"
               onClick={handleRunCampbell}
               disabled={busy}
-              className="h-9 flex items-center gap-1.5 px-3.5 rounded-lg bg-[var(--accent-telemetry)] text-slate-950 font-semibold text-[13px] cursor-pointer hover:opacity-90 disabled:opacity-50"
+              className={`h-9 flex items-center gap-1.5 px-3.5 rounded-lg bg-[var(--accent-telemetry)] font-semibold text-[13px] cursor-pointer hover:opacity-90 disabled:opacity-50 ${
+                theme === "light" ? "text-white" : "text-slate-950"
+              }`}
             >
               {busy ? <Loader2 className="w-4 h-4 animate-spin" /> : <Play className="w-4 h-4" />}
               <span>{busy ? "Computing STFT..." : "Compute Campbell"}</span>
@@ -600,15 +603,19 @@ export const RunupWorkspace: React.FC<RunupWorkspaceProps> = ({
         </div>
 
         {errorMsg && (
-          <div className="px-3 py-1.5 rounded border border-rose-500/40 bg-rose-500/10 text-rose-400 text-[11px] shrink-0">
+          <div className="px-3 py-1.5 rounded border border-rose-500/40 bg-rose-500/10 text-rose-400 text-xs shrink-0">
             {errorMsg}
           </div>
         )}
 
-        <div className="px-1 flex items-center justify-between gap-2 text-xs text-[var(--text-muted)] shrink-0">
-          <span>
-            Transient Campbell spectrogram maps frequency-vs-time vibration ridges as rotor speed crosses structural resonances.
+        <div className="px-1 flex items-center gap-1.5 text-xs text-[var(--text-secondary)] shrink-0">
+          <span className="truncate">
+            Campbell spectrogram maps frequency vs. time ridges as rotor speed crosses structural resonances.
           </span>
+          <InfoTip
+            title="Campbell Spectrogram"
+            body="Shows how vibration frequencies evolve as machine speed ramps up or down. Bright diagonal bands follow shaft speed (1X, 2X); horizontal hot spots show structural resonances."
+          />
         </div>
 
         {/* Campbell Diagram Viewfinder */}
@@ -733,12 +740,12 @@ export const RunupWorkspace: React.FC<RunupWorkspaceProps> = ({
 
         {/* Resonance Crossings List */}
         <div className="surface-card rounded-lg p-2.5 h-[148px] shrink-0 flex flex-col overflow-hidden">
-          <div className="flex items-center justify-between text-[10px] font-mono text-[var(--text-secondary)] pb-1 border-b border-[var(--border-hairline)]">
-            <span className="flex items-center gap-1">
-              <Sparkles className="w-3 h-3 text-[var(--accent-degraded)]" />
-              CANDIDATE RESONANCE CROSSINGS ({transientResult?.campbell.candidate_crossings.length ?? 0})
+          <div className="flex items-center justify-between text-xs font-sans text-[var(--text-secondary)] pb-1 border-b border-[var(--border-hairline)]">
+            <span className="flex items-center gap-1.5 font-semibold text-[var(--text-primary)]">
+              <Activity className="w-3.5 h-3.5 text-[var(--accent-telemetry)]" />
+              Candidate Resonance Crossings ({transientResult?.campbell.candidate_crossings.length ?? 0})
             </span>
-            <span>Click to snap cursor</span>
+            <span className="text-[11px] text-[var(--text-muted)]">Click to snap cursor</span>
           </div>
 
           <div className="flex-1 overflow-y-auto pt-1 space-y-1">

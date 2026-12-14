@@ -44,7 +44,7 @@ function formatUncertaintyShort(uncState: string | undefined): string {
 function buildTrustAnnunciatorFromValidity(v: MeasurementValidityV2): TrustAnnunciator {
   const st = v.validity_state;
   const uShort = formatUncertaintyShort(v.uncertainty_state);
-  const calTag = v.calibration_state === "PIXEL_ONLY" ? "PIXEL_ONLY" : uShort;
+  const calTag = v.calibration_state === "PIXEL_ONLY" ? "px" : uShort;
   const nReasons = v.reasons?.length ?? 0;
   let label = `${st}`;
   if (st === "REJECTED") {
@@ -61,7 +61,9 @@ function buildTrustAnnunciatorFromValidity(v: MeasurementValidityV2): TrustAnnun
     v.frequency_envelope?.f_max_hz != null
       ? `fmax ${v.frequency_envelope.f_max_hz.toFixed(1)} Hz`
       : null;
-  const coverage = [v.calibration_state, v.uncertainty_state, fmaxTxt]
+  const calCoverage =
+    v.calibration_state === "PIXEL_ONLY" ? "Uncalibrated (px)" : "Calibrated (mm)";
+  const coverage = [calCoverage, uShort || null, fmaxTxt]
     .filter(Boolean)
     .join(" · ");
   return {
@@ -70,6 +72,42 @@ function buildTrustAnnunciatorFromValidity(v: MeasurementValidityV2): TrustAnnun
     detail: v.reasons.join(" · ") || coverage,
     reasons: v.reasons,
     coverage,
+  };
+}
+
+function resolvePresetAssetSpec(presetId: string): {
+  asset_id: string;
+  name: string;
+  nominal_rpm?: number;
+  expected_fps: number;
+} {
+  if (presetId.startsWith("rotor_")) {
+    const rpm = presetId.includes("2000")
+      ? 2000
+      : presetId.includes("3000")
+        ? 3000
+        : presetId.includes("4s")
+          ? 2100
+          : 1000;
+    return {
+      asset_id: "steel_rotor_rig",
+      name: "Steel Rotor Test Rig",
+      nominal_rpm: rpm,
+      expected_fps: 500,
+    };
+  }
+  if (presetId === "ladisk_plate_2d") {
+    return {
+      asset_id: "ladisk_plate_2d_fixture",
+      name: "2D Aluminum Plate Fixture",
+      expected_fps: 1000,
+    };
+  }
+  return {
+    asset_id: "portable_rotor_bench",
+    name: "Portable Rotor Bench (510 RPM)",
+    nominal_rpm: 510,
+    expected_fps: 60,
   };
 }
 
@@ -269,7 +307,6 @@ export default function PhaseSightWorkstationPage() {
         ]);
         if (cancelled) return;
         setAssets(assetList);
-        setActiveAsset((prev) => prev || assetList[0] || null);
         setPresets(presetList);
         setMeshRuns(runList);
         setSpatialBaselines(sbList);
@@ -285,6 +322,23 @@ export default function PhaseSightWorkstationPage() {
           null;
         if (!bootPreset) return;
 
+        const targetAssetSpec = resolvePresetAssetSpec(bootPreset.preset_id);
+        let matchedBootAsset =
+          assetList.find((a) => a.asset_id === targetAssetSpec.asset_id) || null;
+        if (!matchedBootAsset) {
+          matchedBootAsset = await api
+            .createAsset({
+              asset_id: targetAssetSpec.asset_id,
+              name: targetAssetSpec.name,
+              nominal_rpm: targetAssetSpec.nominal_rpm,
+              expected_fps: targetAssetSpec.expected_fps,
+              default_target_roi: bootPreset.default_target_roi || { x: 200, y: 120, width: 64, height: 64 },
+              default_anchor_roi: bootPreset.default_anchor_roi || { x: 60, y: 120, width: 64, height: 64 },
+            })
+            .catch(() => null);
+        }
+        setActiveAsset(matchedBootAsset || assetList[0] || null);
+
         setSelectedPresetId(bootPreset.preset_id);
         if (bootPreset.recommended_fps_override) {
           setFpsOverride(String(bootPreset.recommended_fps_override));
@@ -299,7 +353,7 @@ export default function PhaseSightWorkstationPage() {
           setCalibrationScope(null);
         }
 
-        const bootAssetId = assetList[0]?.asset_id || "default_asset";
+        const bootAssetId = (matchedBootAsset || assetList[0])?.asset_id || targetAssetSpec.asset_id;
         const curatedBoot = buildPresetFallbackSensors(bootPreset, bootAssetId);
         if (curatedBoot && curatedBoot.length > 0) {
           scaleSensorsNextPreviewRef.current = false;
@@ -551,9 +605,26 @@ export default function PhaseSightWorkstationPage() {
         // Step 1: Real 2D Structural Plate (1,000 FPS) AutoMesh + Bounded Convex Hull VibeField
         const ladPreset = presets.find((p) => p.preset_id === "ladisk_plate_2d" && p.exists);
         const step1PresetId = ladPreset ? "ladisk_plate_2d" : "portable_baseline";
+        const step1AssetSpec = resolvePresetAssetSpec(step1PresetId);
+        let step1Asset = assets.find((a) => a.asset_id === step1AssetSpec.asset_id) || null;
+        if (!step1Asset) {
+          step1Asset = await api
+            .createAsset({
+              asset_id: step1AssetSpec.asset_id,
+              name: step1AssetSpec.name,
+              nominal_rpm: step1AssetSpec.nominal_rpm,
+              expected_fps: step1AssetSpec.expected_fps,
+              default_target_roi: ladPreset?.default_target_roi || { x: 150, y: 145, width: 32, height: 32 },
+              default_anchor_roi: ladPreset?.default_anchor_roi || { x: 150, y: 145, width: 32, height: 32 },
+            })
+            .catch(() => null);
+        }
+        const step1AssetId = step1Asset?.asset_id || demoAssetId;
+        if (step1Asset) setActiveAsset(step1Asset);
         const step1Scope = `preset:${step1PresetId}`;
         setTab("inspect");
         setUploadId(null);
+        setReferenceRun(null);
         setSelectedPresetId(step1PresetId);
         if (ladPreset?.default_calibration) {
           setActiveCalibration(ladPreset.default_calibration);
@@ -573,7 +644,7 @@ export default function PhaseSightWorkstationPage() {
             max_targets: 6,
             max_anchors: 2,
             preview_frames: 24,
-            asset_id: demoAssetId,
+            asset_id: step1AssetId,
           });
           step1Sensors = [
             ...prop.targets.map((c) => c.spec),
@@ -583,7 +654,7 @@ export default function PhaseSightWorkstationPage() {
         setSensors(step1Sensors);
         setAutoMeshProposal(null);
         const run = await api.runMeshInspection({
-          asset_id: demoAssetId,
+          asset_id: step1AssetId,
           preset_id: step1PresetId,
           sensors: step1Sensors,
           calibration_id: ladPreset?.default_calibration?.homography_px_to_mm
@@ -778,9 +849,30 @@ export default function PhaseSightWorkstationPage() {
       userInteractedRef.current = true;
       const nextScope = `preset:${nextId}`;
       const nextMeta = presets.find((p) => p.preset_id === nextId) || null;
+      const spec = resolvePresetAssetSpec(nextId);
+      const matchedAsset = assets.find((a) => a.asset_id === spec.asset_id) || null;
+      if (!matchedAsset) {
+        api
+          .createAsset({
+            asset_id: spec.asset_id,
+            name: spec.name,
+            nominal_rpm: spec.nominal_rpm,
+            expected_fps: spec.expected_fps,
+            default_target_roi: nextMeta?.default_target_roi || { x: 200, y: 120, width: 64, height: 64 },
+            default_anchor_roi: nextMeta?.default_anchor_roi || { x: 60, y: 120, width: 64, height: 64 },
+          })
+          .then((created) => {
+            setAssets((prev) => (prev.some((a) => a.asset_id === created.asset_id) ? prev : [created, ...prev]));
+            setActiveAsset(created);
+          })
+          .catch(() => {});
+      } else {
+        setActiveAsset(matchedAsset);
+      }
       setUploadId(null);
       setSelectedPresetId(nextId);
       setActiveRun(null);
+      setReferenceRun(null);
       setActiveVibeField(null);
       setActiveOdsQuery(null);
       setAutoMeshProposal(null);
@@ -795,7 +887,7 @@ export default function PhaseSightWorkstationPage() {
 
       const curatedNext = buildPresetFallbackSensors(
         nextMeta,
-        activeAsset?.asset_id || "default_asset",
+        matchedAsset?.asset_id || spec.asset_id,
       );
       if (curatedNext && curatedNext.length > 0) {
         scaleSensorsNextPreviewRef.current = false;
@@ -812,7 +904,7 @@ export default function PhaseSightWorkstationPage() {
         setCalibrationScope(null);
       }
     },
-    [presets, activeAsset],
+    [presets, assets],
   );
 
   const handleInspectUploadChange = useCallback(
@@ -936,6 +1028,7 @@ export default function PhaseSightWorkstationPage() {
           onSaveBaseline={handleSaveBaseline}
           canSaveBaseline={Boolean(activeRun?.run_id && activeRun.ods_results?.length)}
           onOpenCalibrate={() => setIsCalModalOpen(true)}
+          onJumpToRunup={() => handleTabChange("runup")}
           calibrationLabel={scopedCalibration?.calibration_id}
           theme={theme}
         />

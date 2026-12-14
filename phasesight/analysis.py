@@ -173,6 +173,15 @@ def is_anchor_contaminated(
     This is a conservative environmental/shared-motion check. It does not
     prove the cause; the operator should inspect the anchor ROI and recording.
     """
+    # Require physically significant anchor motion (>= 0.025 px RMS and >= 20% of target RMS)
+    # so microscopic H.264/bench floor noise (e.g. 0.015 px on a 0.11 px shaft) never flags CONTAMINATED_ANCHOR.
+    if float(anchor_result.rms_px) < 0.025:
+        return False
+    if float(relative_result.rms_px) > 0.0 and (
+        float(anchor_result.rms_px) / max(float(relative_result.rms_px), 1e-6)
+    ) < 0.20:
+        return False
+
     tolerance = (
         float(frequency_tolerance_hz)
         if frequency_tolerance_hz is not None

@@ -15,6 +15,7 @@ import type {
   VibeFieldResultV3,
   VirtualSensorSpecV2,
 } from "@/lib/types";
+import { estimateCalibrationMmPerPx } from "@/lib/calibration";
 import { computeRepairComparison } from "@/lib/repairComparison";
 import {
   api,
@@ -29,6 +30,7 @@ import { VibeFieldCanvas, type ViewfinderOverlayMode } from "./VibeFieldCanvas";
 import { SpectrumCanvas, type SpectrumSeries } from "./SpectrumCanvas";
 import { HarmonicFingerprint } from "./HarmonicFingerprint";
 import {
+  EngineerVerdictCard,
   OperatorSummaryPanel,
   RepairVerificationCard,
   StructuredDiagnosticLedger,
@@ -39,16 +41,19 @@ import {
   BookmarkCheck,
   CheckCircle2,
   ChevronDown,
+  Crosshair,
+  LayoutGrid,
   Loader2,
   Play,
   Plus,
   Ruler,
   SlidersHorizontal,
-  Sparkles,
   Upload,
   X,
   XCircle,
 } from "lucide-react";
+import { InfoTip } from "./InfoTip";
+import { humanizeSensorName, shortSensorCode } from "@/lib/labels";
 
 interface InspectWorkspaceProps {
   presets: Preset[];
@@ -89,6 +94,7 @@ interface InspectWorkspaceProps {
   onSaveBaseline: () => void;
   canSaveBaseline: boolean;
   onOpenCalibrate: () => void;
+  onJumpToRunup?: () => void;
   calibrationLabel?: string | null;
   theme?: "dark" | "light";
 }
@@ -99,9 +105,14 @@ function pickDominantAxisSignal(
   ch: ParsedMeshDisplacements["channels"][string],
   entry: import("@/lib/types").MeshSensorSummaryEntryV2 | undefined,
   calibrated: boolean,
+  mmPerPx: number | null,
 ): number[] {
-  const xSig = calibrated && ch.dispDxMm ? ch.dispDxMm : ch.egoDxPx;
-  const ySig = calibrated && ch.dispDyMm ? ch.dispDyMm : ch.egoDyPx;
+  const scaleArr = (arr: number[]) =>
+    calibrated && mmPerPx && mmPerPx > 0 ? arr.map((v) => v * mmPerPx) : arr;
+  const xSig = calibrated && ch.dispDxMm ? ch.dispDxMm : scaleArr(ch.egoDxPx);
+  const ySig = calibrated && ch.dispDyMm ? ch.dispDyMm : scaleArr(ch.egoDyPx);
+  if (entry?.y_axis && !entry?.x_axis) return ySig;
+  if (entry?.x_axis && !entry?.y_axis) return xSig;
   if (entry?.x_axis && entry?.y_axis) {
     return entry.y_axis.rms_displacement_px > entry.x_axis.rms_displacement_px
       ? ySig
@@ -158,6 +169,7 @@ export const InspectWorkspace: React.FC<InspectWorkspaceProps> = ({
   onSaveBaseline,
   canSaveBaseline,
   onOpenCalibrate,
+  onJumpToRunup,
   calibrationLabel,
   theme = "dark",
 }) => {
@@ -289,6 +301,7 @@ export const InspectWorkspace: React.FC<InspectWorkspaceProps> = ({
   );
   const [inspectorView, setInspectorView] = useState<"engineer" | "operator">("engineer");
   const [dockTab, setDockTab] = useState<DockTab>("spectrum");
+  const [waveMode, setWaveMode] = useState<"selected" | "all">("selected");
 
   const [phaseDeg, setPhaseDeg] = useState<number>(0);
   const [playOverride, setPlayOverride] = useState<{
@@ -323,6 +336,7 @@ export const InspectWorkspace: React.FC<InspectWorkspaceProps> = ({
   const [lockedOdsState, setLockedOdsState] = useState<{
     runId: string;
     hz: number;
+    userPicked?: boolean;
   } | null>(null);
 
   const [bundleState, setBundleState] = useState<{
@@ -395,6 +409,11 @@ export const InspectWorkspace: React.FC<InspectWorkspaceProps> = ({
     activeOds?.frequency_hz ??
     null;
 
+  const effMmPerPx = useMemo(
+    () => estimateCalibrationMmPerPx(activeCalibration, nativeWidth, nativeHeight),
+    [activeCalibration, nativeWidth, nativeHeight],
+  );
+
   const isCalibrated =
     activeRun?.calibration_id != null ||
     activeCalibration?.level === "PLANAR_CALIBRATED" ||
@@ -437,7 +456,7 @@ export const InspectWorkspace: React.FC<InspectWorkspaceProps> = ({
         const ch = bundleData.channels[sid];
         if (!ch) return;
         const entry = sensorSummaries.find((s) => s.spec.sensor_id === sid);
-        const sig = pickDominantAxisSignal(ch, entry, isCalibrated);
+        const sig = pickDominantAxisSignal(ch, entry, isCalibrated, effMmPerPx);
         const nP = Math.min(welchN, sig.length >= 64 ? 256 : 64);
         const tsArr = bundleData.timestamps_s;
         const dtAvg = tsArr.length >= 2 ? (tsArr[tsArr.length - 1] - tsArr[0]) / (tsArr.length - 1) : 1 / 60;
@@ -455,7 +474,7 @@ export const InspectWorkspace: React.FC<InspectWorkspaceProps> = ({
       });
     }
     return out;
-  }, [bundleData, sensors, sensorSummaries, selectedSensorId, isCalibrated, welchN, summary?.fps_used, fpsOverride]);
+  }, [bundleData, sensors, sensorSummaries, selectedSensorId, isCalibrated, effMmPerPx, welchN, summary?.fps_used, fpsOverride]);
 
   const liveSliceSeries = useMemo(() => {
     if (!bundleData || bundleData.timestamps_s.length < 16) return null;
@@ -467,7 +486,7 @@ export const InspectWorkspace: React.FC<InspectWorkspaceProps> = ({
     if (!primarySid || !bundleData.channels[primarySid]) return null;
     const ch = bundleData.channels[primarySid];
     const entry = sensorSummaries.find((s) => s.spec.sensor_id === primarySid);
-    const sig = pickDominantAxisSignal(ch, entry, isCalibrated);
+    const sig = pickDominantAxisSignal(ch, entry, isCalibrated, effMmPerPx);
     const tsArr = bundleData.timestamps_s;
     const dtAvg = tsArr.length >= 2 ? (tsArr[tsArr.length - 1] - tsArr[0]) / (tsArr.length - 1) : 1 / 60;
     const estFps = Number(summary?.fps_used || fpsOverride || previewFps || (dtAvg > 0 ? 1 / dtAvg : 60));
@@ -479,27 +498,73 @@ export const InspectWorkspace: React.FC<InspectWorkspaceProps> = ({
     spectrumSeries,
     sensorSummaries,
     isCalibrated,
+    effMmPerPx,
     summary?.fps_used,
     fpsOverride,
     previewFps,
     playbackFrameIdx,
   ]);
 
-  // Draw waveform u(t) with synced moving vertical playhead for selected sensor inside bottom dock
-  useEffect(() => {
-    if (dockTab !== "channels" || !bundleData) return;
-    const canvas = waveformCanvasRef.current;
-    if (!canvas) return;
+  const activeWaveInfo = useMemo(() => {
+    if (!bundleData) return { sensorId: null as string | null, peakAbs: 0 };
     const targetId =
       selectedSensorId ||
       sensorSummaries.find((s) => s.spec.role === "TARGET")?.spec.sensor_id ||
       Object.keys(bundleData.channels)[0];
-    if (!targetId || !bundleData.channels[targetId]) return;
-
+    if (!targetId || !bundleData.channels[targetId]) {
+      return { sensorId: targetId ?? null, peakAbs: 0 };
+    }
     const ch = bundleData.channels[targetId];
     const entry = sensorSummaries.find((s) => s.spec.sensor_id === targetId);
-    const sig = pickDominantAxisSignal(ch, entry, isCalibrated);
-    if (sig.length < 4) return;
+    const sig = pickDominantAxisSignal(ch, entry, isCalibrated, effMmPerPx);
+    const peakAbs = sig.length > 0 ? Math.max(...sig.map(Math.abs), 1e-6) : 0;
+    return { sensorId: targetId, peakAbs };
+  }, [bundleData, selectedSensorId, sensorSummaries, isCalibrated, effMmPerPx]);
+
+  // Draw waveform u(t) with Selected | All Channels overlay & synced moving vertical playhead
+  useEffect(() => {
+    if (dockTab !== "channels" || !bundleData) return;
+    const canvas = waveformCanvasRef.current;
+    if (!canvas) return;
+    const targetIds = sensorSummaries
+      .filter((s) => s.spec.role === "TARGET" && s.spec.dof_mode !== "REJECTED")
+      .map((s) => s.spec.sensor_id)
+      .filter((sid) => Boolean(bundleData.channels[sid]));
+    const fallbackIds = Object.keys(bundleData.channels);
+    const allIds = targetIds.length > 0 ? targetIds : fallbackIds;
+    const drawIds =
+      waveMode === "all" && allIds.length > 0
+        ? allIds
+        : activeWaveInfo.sensorId && bundleData.channels[activeWaveInfo.sensorId]
+          ? [activeWaveInfo.sensorId]
+          : [];
+    if (drawIds.length === 0) return;
+
+    const traces: Array<{ id: string; sig: number[]; color: string }> = [];
+    let globalMax = 1e-6;
+    drawIds.forEach((sid, idx) => {
+      const ch = bundleData.channels[sid];
+      if (!ch) return;
+      const entry = sensorSummaries.find((s) => s.spec.sensor_id === sid);
+      const sig = pickDominantAxisSignal(ch, entry, isCalibrated, effMmPerPx);
+      if (sig.length < 4) return;
+      for (const v of sig) {
+        const av = Math.abs(v);
+        if (av > globalMax) globalMax = av;
+      }
+      const colorIdx = Math.max(0, allIds.indexOf(sid));
+      traces.push({
+        id: sid,
+        sig,
+        color:
+          drawIds.length === 1
+            ? theme === "light"
+              ? "#0284C7"
+              : "#38BDF8"
+            : OKABE_ITO_PALETTE[(colorIdx >= 0 ? colorIdx : idx) % OKABE_ITO_PALETTE.length],
+      });
+    });
+    if (traces.length === 0) return;
 
     const w = 320;
     const h = 88;
@@ -511,28 +576,40 @@ export const InspectWorkspace: React.FC<InspectWorkspaceProps> = ({
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
 
     const isLight = theme === "light";
-    ctx.fillStyle = isLight ? "#FFFFFF" : "#0D0F14";
+    ctx.fillStyle = isLight ? "#FFFFFF" : "#0A0D12";
     ctx.fillRect(0, 0, w, h);
 
-    const maxAbs = Math.max(...sig.map(Math.abs), 1e-6);
     ctx.strokeStyle = isLight ? "rgba(15,23,42,0.12)" : "rgba(255,255,255,0.1)";
     ctx.beginPath();
     ctx.moveTo(0, h * 0.5);
     ctx.lineTo(w, h * 0.5);
     ctx.stroke();
 
-    ctx.strokeStyle = isLight ? "#0284C7" : "#38BDF8";
-    ctx.lineWidth = 1.4;
-    ctx.beginPath();
-    const n = Math.min(sig.length, 320);
-    for (let i = 0; i < n; i++) {
-      const sampleIdx = Math.round((i / Math.max(1, n - 1)) * (sig.length - 1));
-      const x = (i / Math.max(1, n - 1)) * w;
-      const y = h * 0.5 - (sig[sampleIdx] / maxAbs) * (h * 0.4);
-      if (i === 0) ctx.moveTo(x, y);
-      else ctx.lineTo(x, y);
-    }
-    ctx.stroke();
+    traces.forEach((tr) => {
+      const isFocused = tr.id === activeWaveInfo.sensorId;
+      ctx.save();
+      ctx.strokeStyle = tr.color;
+      ctx.globalAlpha = traces.length === 1 ? 1.0 : isFocused ? 0.95 : 0.65;
+      ctx.lineWidth = traces.length === 1 || isFocused ? 1.5 : 1.1;
+      ctx.beginPath();
+      const n = Math.min(tr.sig.length, 320);
+      for (let i = 0; i < n; i++) {
+        const sampleIdx = Math.round((i / Math.max(1, n - 1)) * (tr.sig.length - 1));
+        const x = (i / Math.max(1, n - 1)) * w;
+        const y = h * 0.5 - (tr.sig[sampleIdx] / globalMax) * (h * 0.36);
+        if (i === 0) ctx.moveTo(x, y);
+        else ctx.lineTo(x, y);
+      }
+      ctx.stroke();
+      ctx.restore();
+    });
+
+    // Subtle Y-axis peak bounds inside canvas
+    const waveUnit = isCalibrated ? "mm" : "px";
+    ctx.font = "11px monospace";
+    ctx.fillStyle = isLight ? "#475569" : "#CBD5E1";
+    ctx.fillText(`+${globalMax.toFixed(2)} ${waveUnit}`, 4, 12);
+    ctx.fillText(`-${globalMax.toFixed(2)} ${waveUnit}`, 4, h - 4);
 
     // Live vertical playhead synced to video playback timestamp
     const px = Math.max(1, Math.min(w - 1, playbackProgress01 * w));
@@ -542,7 +619,7 @@ export const InspectWorkspace: React.FC<InspectWorkspaceProps> = ({
     ctx.moveTo(px, 2);
     ctx.lineTo(px, h - 2);
     ctx.stroke();
-  }, [dockTab, bundleData, selectedSensorId, sensorSummaries, isCalibrated, theme, playbackProgress01]);
+  }, [dockTab, bundleData, waveMode, activeWaveInfo, sensorSummaries, isCalibrated, effMmPerPx, theme, playbackProgress01]);
 
   const handleUploadFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -678,11 +755,11 @@ export const InspectWorkspace: React.FC<InspectWorkspaceProps> = ({
         machine_type: effectiveMachineType,
       });
       onRunCompleted(run);
-      // Auto-play immediately when Run Analysis completes so tracked sensors & live FFT come alive
+      // After Run Analysis returns, open directly into Playback (live slow-motion video playing) with Mode ODS 1 click away
       setPlayOverride({ runId: run.run_id, playing: true });
       setLockedOdsState(
         run.ods_results?.[0]?.frequency_hz != null
-          ? { runId: run.run_id, hz: run.ods_results[0].frequency_hz }
+          ? { runId: run.run_id, hz: run.ods_results[0].frequency_hz, userPicked: false }
           : null,
       );
       onOverlayModeChange("playback");
@@ -714,7 +791,7 @@ export const InspectWorkspace: React.FC<InspectWorkspaceProps> = ({
   const handleFrequencyClick = async (freqHz: number) => {
     setMagnifyFreqOverride({ scope: activeScope, hz: freqHz });
     if (!activeRun?.run_id) return;
-    setLockedOdsState({ runId: activeRun.run_id, hz: freqHz });
+    setLockedOdsState({ runId: activeRun.run_id, hz: freqHz, userPicked: true });
     const hasMultiTargetOds =
       (activeRun.ods_results?.length ?? 0) > 0 &&
       sensorSummaries.filter((s) => s.spec.role === "TARGET" && s.spec.dof_mode !== "REJECTED")
@@ -755,10 +832,15 @@ export const InspectWorkspace: React.FC<InspectWorkspaceProps> = ({
           explicitEntry.x_axis.rms_displacement_px >= explicitEntry.y_axis.rms_displacement_px)
           ? explicitEntry.x_axis
           : explicitEntry.y_axis;
+      const pxVal = ax?.rms_displacement_px ?? 0;
       bestAmp =
-        isCalibrated && ax?.rms_displacement_mm != null
-          ? ax.rms_displacement_mm
-          : ax?.rms_displacement_px ?? 0;
+        isCalibrated
+          ? ax?.rms_displacement_mm != null
+            ? ax.rms_displacement_mm
+            : effMmPerPx != null
+              ? pxVal * effMmPerPx
+              : pxVal
+          : pxVal;
       bestFreq = ax?.dominant_frequency_hz ?? null;
     } else {
       for (const entry of targets) {
@@ -766,7 +848,14 @@ export const InspectWorkspace: React.FC<InspectWorkspaceProps> = ({
           entry.x_axis && (!entry.y_axis || entry.x_axis.rms_displacement_px >= entry.y_axis.rms_displacement_px)
             ? entry.x_axis
             : entry.y_axis;
-        const val = isCalibrated && ax?.rms_displacement_mm != null ? ax.rms_displacement_mm : ax?.rms_displacement_px ?? 0;
+        const pxVal = ax?.rms_displacement_px ?? 0;
+        const val = isCalibrated
+          ? ax?.rms_displacement_mm != null
+            ? ax.rms_displacement_mm
+            : effMmPerPx != null
+              ? pxVal * effMmPerPx
+              : pxVal
+          : pxVal;
         if (val > bestAmp) {
           bestAmp = val;
           bestSensor = entry;
@@ -776,22 +865,47 @@ export const InspectWorkspace: React.FC<InspectWorkspaceProps> = ({
     }
 
     const budget = bestSensor ? uncertaintyBudgets[bestSensor.spec.sensor_id] : undefined;
-    const unit = isCalibrated && budget?.u_expanded_95_disp_mm != null ? "mm" : "px";
+    const rawU95Px = budget
+      ? Math.hypot(budget.u_tracking_px, budget.u_ego_residual_px, budget.u_parallax_px) * budget.k_factor
+      : null;
+    const hasMmConversion =
+      isCalibrated && (budget?.u_expanded_95_disp_mm != null || effMmPerPx != null || bestSensor?.x_axis?.rms_displacement_mm != null || bestSensor?.y_axis?.rms_displacement_mm != null);
+    const unit = hasMmConversion ? "mm" : "px";
     const u95 =
       unit === "mm"
-        ? budget?.u_expanded_95_disp_mm
-        : budget
-          ? Math.hypot(budget.u_tracking_px, budget.u_ego_residual_px, budget.u_parallax_px) * budget.k_factor
-          : null;
+        ? budget?.u_expanded_95_disp_mm != null
+          ? budget.u_expanded_95_disp_mm
+          : rawU95Px != null && effMmPerPx != null
+            ? rawU95Px * effMmPerPx
+            : null
+        : rawU95Px;
 
-    const dispFreq = explicitEntry
-      ? bestFreq ?? activeOds?.frequency_hz ?? null
-      : activeOds?.frequency_hz ?? bestFreq;
+    // Lockstep narrowband amplitude + frequency update when user clicks a spectrum peak/chip
+    const userPickedFreq = Boolean(
+      lockedOdsState?.runId === activeRun?.run_id && lockedOdsState?.userPicked,
+    );
+    const dispFreq = lockedOdsFreqHz ?? activeOds?.frequency_hz ?? bestFreq;
+    const sensorIdOut = bestSensor?.spec.sensor_id || "--";
+    let displayAmp = bestAmp >= 0 ? bestAmp : 0;
+    let ampKind: "RMS" | "Narrowband" = "RMS";
+    if (userPickedFreq && activeOds && dispFreq != null && Math.abs(activeOds.frequency_hz - dispFreq) <= 3.0) {
+      const odsIdx = activeOds.sensor_ids.indexOf(sensorIdOut);
+      if (odsIdx >= 0 && Number.isFinite(activeOds.amplitudes[odsIdx])) {
+        const rawOdsAmp = activeOds.amplitudes[odsIdx];
+        const runAlreadyMm = summary?.ods_units === "mm";
+        displayAmp =
+          unit === "mm" && !runAlreadyMm && effMmPerPx != null
+            ? rawOdsAmp * effMmPerPx
+            : rawOdsAmp;
+        ampKind = "Narrowband";
+      }
+    }
     return {
-      sensorId: bestSensor?.spec.sensor_id || "--",
+      sensorId: sensorIdOut,
       isExplicitFocus: Boolean(explicitEntry),
-      ampNum: bestAmp >= 0 ? bestAmp : 0,
-      ampStr: bestAmp >= 0 ? bestAmp.toFixed(4) : "--",
+      ampNum: displayAmp,
+      ampStr: bestAmp >= 0 ? displayAmp.toFixed(4) : "--",
+      ampKind,
       u95Str: u95 != null ? `± ${u95.toFixed(4)}` : "",
       unit,
       freqNum: dispFreq,
@@ -800,7 +914,7 @@ export const InspectWorkspace: React.FC<InspectWorkspaceProps> = ({
         validity?.uncertainty_state || "MODEL_ESTIMATED_UNVALIDATED",
       usableMaxHz: (summary?.usable_max_hz as number | undefined) ?? null,
     };
-  }, [sensorSummaries, selectedSensorId, uncertaintyBudgets, isCalibrated, activeOds, validity, summary]);
+  }, [sensorSummaries, selectedSensorId, uncertaintyBudgets, isCalibrated, effMmPerPx, lockedOdsFreqHz, activeOds, validity, summary, activeRun?.run_id, lockedOdsState]);
 
   const targetMagnifyHz =
     magnifyFreqOverride?.scope === activeScope
@@ -821,10 +935,24 @@ export const InspectWorkspace: React.FC<InspectWorkspaceProps> = ({
         (effectiveMachineType === "STRUCTURAL"
           ? targetMagnifyHz ?? (heroStats.usableMaxHz ? Math.min(20, heroStats.usableMaxHz * 0.5) : 20)
           : undefined);
-      const tSpec = sensors.find((s) => s.role === "TARGET");
+      const tSpec =
+        sensors.find(
+          (s) => s.sensor_id === selectedSensorId && s.role === "TARGET" && s.dof_mode !== "REJECTED",
+        ) || sensors.find((s) => s.role === "TARGET" && s.dof_mode !== "REJECTED") || sensors.find((s) => s.role === "TARGET");
       const aSpec = sensors.find((s) => s.role === "STATIC_ANCHOR");
-      const toRoi = (s?: VirtualSensorSpecV2) =>
-        s ? { x: s.bbox_xywh[0], y: s.bbox_xywh[1], width: s.bbox_xywh[2], height: s.bbox_xywh[3] } : undefined;
+      // Auto-pad small AutoMesh sensor ROIs (>=48x48 centered on sensor, clamped to frame) so tracker >=32px check passes
+      const toPaddedRoi = (s?: VirtualSensorSpecV2) => {
+        if (!s) return undefined;
+        const [bx, by, bw, bh] = s.bbox_xywh;
+        const minDim = 48;
+        const pw = Math.min(nativeWidth, Math.max(minDim, Math.round(bw)));
+        const ph = Math.min(nativeHeight, Math.max(minDim, Math.round(bh)));
+        const cx = bx + bw * 0.5;
+        const cy = by + bh * 0.5;
+        const px = Math.max(0, Math.min(nativeWidth - pw, Math.round(cx - pw * 0.5)));
+        const py = Math.max(0, Math.min(nativeHeight - ph, Math.round(cy - ph * 0.5)));
+        return { x: px, y: py, width: pw, height: ph };
+      };
 
       const res =
         activeRun?.run_id && (uploadId || effFreqHz != null)
@@ -844,8 +972,8 @@ export const InspectWorkspace: React.FC<InspectWorkspaceProps> = ({
               nominal_rpm_override: rpmVal,
               fps_override:
                 fpsOverride.trim() !== "" && Number(fpsOverride) > 0 ? Number(fpsOverride) : undefined,
-              target_roi: toRoi(tSpec),
-              anchor_roi: toRoi(aSpec),
+              target_roi: toPaddedRoi(tSpec),
+              anchor_roi: toPaddedRoi(aSpec),
             });
       setMagnifyState({
         scope: activeScope,
@@ -913,107 +1041,105 @@ export const InspectWorkspace: React.FC<InspectWorkspaceProps> = ({
       data-testid="inspect-workspace"
       className="flex-1 min-h-0 flex flex-col lg:flex-row overflow-hidden"
     >
-      {/* LEFT STAGE (~62%) */}
-      <section className="lg:w-[62%] flex flex-col min-h-0 min-w-0 border-r border-[var(--border-hairline)] p-2.5 gap-2">
-        {/* Unified Inspect Action Bar + Collapsible Settings Popover */}
+      {/* LEFT STAGE (~64%) */}
+      <section className="lg:w-[64%] flex flex-col min-h-0 min-w-0 border-r border-[var(--border-hairline)] p-2 gap-1.5 overflow-y-auto">
+        {/* Single-Row Unified Inspect Action Bar + Collapsible Settings Popover */}
         <div
           ref={settingsWrapRef}
-          className="surface-card rounded-lg px-3 py-2 flex flex-col gap-2 shrink-0 text-xs relative z-20"
+          className="surface-card rounded-lg px-2.5 py-1 flex items-center justify-between gap-2 shrink-0 relative z-20"
         >
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            {/* Left Group: Video Preset, Upload, Settings */}
-            <div className="flex flex-wrap items-center gap-2 min-w-0">
-              <select
-                data-testid="select-inspect-preset"
-                value={uploadId ? "__upload__" : selectedPresetId}
-                onChange={(e) => {
-                  if (e.target.value !== "__upload__") {
-                    onUploadIdChange(null);
-                    onSelectPresetId(e.target.value);
-                  }
-                }}
-                className="h-9 font-mono text-[13px] px-2.5 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-subtle)] max-w-[235px]"
-              >
-                {realPresets.length > 0 && (
-                  <optgroup label="Real Hardware Benchmarks">
-                    {realPresets.map((p) => (
-                      <option key={p.preset_id} value={p.preset_id} disabled={!p.exists}>
-                        {p.label} {!p.exists ? "(Missing)" : ""}
-                      </option>
-                    ))}
-                  </optgroup>
-                )}
-                {syntheticPresets.length > 0 && (
-                  <optgroup label="Synthetic Validation Fixtures (CI)">
-                    {syntheticPresets.map((p) => (
-                      <option key={p.preset_id} value={p.preset_id} disabled={!p.exists}>
-                        {p.label} {!p.exists ? "(Missing)" : ""}
-                      </option>
-                    ))}
-                  </optgroup>
-                )}
-                {uploadId && <option value="__upload__">Uploaded clip ({uploadId})</option>}
-              </select>
+          {/* Left Group: Full-width Readable Video Preset, Upload, Settings */}
+          <div className="flex items-center gap-1.5 min-w-0 flex-1 overflow-hidden">
+            <select
+              data-testid="select-inspect-preset"
+              value={uploadId ? "__upload__" : selectedPresetId}
+              onChange={(e) => {
+                if (e.target.value !== "__upload__") {
+                  onUploadIdChange(null);
+                  onSelectPresetId(e.target.value);
+                }
+              }}
+              className="h-9 font-sans text-[12.5px] font-medium px-2 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-subtle)] text-[var(--text-primary)] min-w-0 flex-1 max-w-[270px] truncate cursor-pointer"
+            >
+              {realPresets.length > 0 && (
+                <optgroup label="Real Hardware Benchmarks">
+                  {realPresets.map((p) => (
+                    <option key={p.preset_id} value={p.preset_id} disabled={!p.exists}>
+                      {p.label} {!p.exists ? "(Missing)" : ""}
+                    </option>
+                  ))}
+                </optgroup>
+              )}
+              {syntheticPresets.length > 0 && (
+                <optgroup label="Synthetic Validation Fixtures (CI)">
+                  {syntheticPresets.map((p) => (
+                    <option key={p.preset_id} value={p.preset_id} disabled={!p.exists}>
+                      {p.label} {!p.exists ? "(Missing)" : ""}
+                    </option>
+                  ))}
+                </optgroup>
+              )}
+              {uploadId && <option value="__upload__">Uploaded clip ({uploadId})</option>}
+            </select>
 
-              <input
-                ref={fileInputRef}
-                type="file"
-                accept="video/*"
-                onChange={handleUploadFile}
-                className="hidden"
-              />
+            <input
+              ref={fileInputRef}
+              type="file"
+              accept="video/*"
+              onChange={handleUploadFile}
+              className="hidden"
+            />
+            <button
+              type="button"
+              data-testid="btn-inspect-upload"
+              onClick={() => fileInputRef.current?.click()}
+              className="h-9 shrink-0 flex items-center gap-1.5 px-2.5 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-subtle)] hover:bg-[var(--bg-subtle-hover)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] text-[13px] font-medium whitespace-nowrap cursor-pointer transition-colors"
+            >
+              <Upload className="w-3.5 h-3.5 shrink-0" />
+              <span>Upload</span>
+            </button>
+
+            <button
+              type="button"
+              data-testid="btn-inspect-settings"
+              aria-expanded={settingsOpen}
+              onClick={() => setSettingsOpen((o) => !o)}
+              title={`${Math.round(cameraPreflight.effFps)} FPS · ${shutterMode} · N=${welchN}`}
+              className={`h-9 shrink-0 flex items-center gap-1.5 px-2.5 rounded-lg border text-[13px] font-medium whitespace-nowrap cursor-pointer transition-colors ${
+                settingsOpen
+                  ? "border-[var(--accent-telemetry)]/50 bg-[var(--accent-telemetry-dim)] text-[var(--accent-telemetry)]"
+                  : "border-[var(--border-hairline)] bg-[var(--bg-subtle)] hover:bg-[var(--bg-subtle-hover)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+              }`}
+            >
+              <SlidersHorizontal className="w-3.5 h-3.5 shrink-0" />
+              <span>Settings</span>
+              <ChevronDown className="w-3.5 h-3.5 opacity-75 shrink-0" />
+            </button>
+
+            {placeMode && (
               <button
                 type="button"
-                data-testid="btn-inspect-upload"
-                onClick={() => fileInputRef.current?.click()}
-                className="h-9 flex items-center gap-1.5 px-3 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-subtle)] hover:bg-[var(--bg-subtle-hover)] text-[13px] font-medium cursor-pointer transition-colors"
+                onClick={() => setPlaceMode(null)}
+                className="shrink-0 inline-flex items-center gap-1 px-2.5 py-1 rounded-full border border-[var(--accent-telemetry)] bg-[var(--accent-telemetry-dim)] text-[var(--accent-telemetry)] text-xs font-sans font-medium whitespace-nowrap cursor-pointer"
               >
-                <Upload className="w-4 h-4 shrink-0" />
-                <span>Upload</span>
+                <span>Click video to place {placeMode === "TARGET" ? "Target" : "Anchor"}</span>
+                <X className="w-3.5 h-3.5" />
               </button>
+            )}
+          </div>
 
-              <div>
-                <button
-                  type="button"
-                  data-testid="btn-inspect-settings"
-                  aria-expanded={settingsOpen}
-                  onClick={() => setSettingsOpen((o) => !o)}
-                  title={`${Math.round(cameraPreflight.effFps)} FPS · ${shutterMode} · N=${welchN}`}
-                  className={`h-9 flex items-center gap-1.5 px-3 rounded-lg border text-[13px] font-medium cursor-pointer transition-colors ${
-                    settingsOpen
-                      ? "border-[var(--accent-telemetry)] bg-[var(--accent-telemetry-dim)] text-[var(--accent-telemetry)]"
-                      : "border-[var(--border-hairline)] bg-[var(--bg-subtle)] hover:bg-[var(--bg-subtle-hover)] text-[var(--text-primary)]"
-                  }`}
-                >
-                  <SlidersHorizontal className="w-4 h-4 shrink-0" />
-                  <span>Settings</span>
-                  <ChevronDown className="w-3.5 h-3.5 opacity-75 shrink-0" />
-                </button>
-              </div>
-
-              {placeMode && (
-                <button
-                  type="button"
-                  onClick={() => setPlaceMode(null)}
-                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full border border-[var(--accent-telemetry)] bg-[var(--accent-telemetry-dim)] text-[var(--accent-telemetry)] text-xs font-mono cursor-pointer"
-                >
-                  <span>Click video to place {placeMode === "TARGET" ? "Target" : "Anchor"}</span>
-                  <X className="w-3.5 h-3.5" />
-                </button>
-              )}
-            </div>
-
-            {/* Right Group: Workspace Actions (AutoMesh, Calibrate, Baseline, Run Analysis) */}
-            <div className="flex flex-wrap items-center gap-2 shrink-0">
+          {/* Right Group: Monochrome Segmented Utilities (AutoMesh | Calibrate | Baseline) + Cobalt CTA */}
+          <div className="flex items-center gap-2 shrink-0">
+            <div className="inline-flex items-center rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-subtle)] divide-x divide-[var(--border-hairline)] overflow-hidden">
               <button
                 type="button"
                 data-testid="btn-inspect-automesh"
                 onClick={onAutoMesh}
                 disabled={isAutoMeshing || isRunning}
                 title="Propose adaptive 21/31/45 virtual sensor mesh via structure tensor & CRLB"
-                className="h-9 flex items-center gap-1.5 px-3 rounded-lg text-[13px] font-medium whitespace-nowrap cursor-pointer border border-[var(--border-hairline)] bg-[var(--bg-subtle)] hover:bg-[var(--bg-subtle-hover)] disabled:opacity-50 transition-colors"
+                className="h-9 flex items-center gap-1.5 px-2.5 text-[13px] font-medium whitespace-nowrap cursor-pointer text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-subtle-hover)] disabled:opacity-50 transition-colors"
               >
-                <Sparkles className="w-4 h-4 text-[var(--accent-telemetry)] shrink-0" />
+                <LayoutGrid className="w-3.5 h-3.5 shrink-0" />
                 <span>{isAutoMeshing ? "Meshing..." : "AutoMesh"}</span>
               </button>
 
@@ -1026,13 +1152,13 @@ export const InspectWorkspace: React.FC<InspectWorkspaceProps> = ({
                     ? `Active calibration: ${calibrationLabel}`
                     : "Open 4-point planar homography calibration modal"
                 }
-                className={`h-9 flex items-center gap-1.5 px-3 rounded-lg text-[13px] font-medium whitespace-nowrap cursor-pointer border transition-colors ${
+                className={`h-9 flex items-center gap-1.5 px-2.5 text-[13px] font-medium whitespace-nowrap cursor-pointer hover:bg-[var(--bg-subtle-hover)] transition-colors ${
                   calibrationLabel
-                    ? "border-[var(--accent-degraded)]/50 bg-[var(--accent-degraded-dim)] text-[var(--text-primary)]"
-                    : "border-[var(--border-hairline)] bg-[var(--bg-subtle)] hover:bg-[var(--bg-subtle-hover)]"
+                    ? "text-[var(--text-primary)] font-semibold"
+                    : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
                 }`}
               >
-                <Ruler className="w-4 h-4 text-[var(--accent-degraded)] shrink-0" />
+                <Ruler className="w-3.5 h-3.5 shrink-0" />
                 <span>Calibrate</span>
               </button>
 
@@ -1042,54 +1168,29 @@ export const InspectWorkspace: React.FC<InspectWorkspaceProps> = ({
                 onClick={onSaveBaseline}
                 disabled={!canSaveBaseline}
                 title="Register current measured ODS mesh as healthy SpatialBaseline"
-                className="h-9 flex items-center gap-1.5 px-3 rounded-lg text-[13px] font-medium whitespace-nowrap cursor-pointer border border-[var(--border-hairline)] bg-[var(--bg-subtle)] hover:bg-[var(--bg-subtle-hover)] disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
+                className="h-9 flex items-center gap-1.5 px-2.5 text-[13px] font-medium whitespace-nowrap cursor-pointer text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-subtle-hover)] disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
               >
-                <BookmarkCheck className="w-4 h-4 text-[var(--accent-valid)] shrink-0" />
+                <BookmarkCheck className="w-3.5 h-3.5 shrink-0" />
                 <span>Baseline</span>
               </button>
-
-              <button
-                type="button"
-                data-testid="btn-run-mesh-analysis"
-                onClick={handleRunMesh}
-                disabled={isRunning}
-                className="h-9 flex items-center gap-1.5 px-3.5 rounded-lg bg-[var(--accent-telemetry)] text-slate-950 font-semibold text-[13px] cursor-pointer hover:opacity-90 disabled:opacity-50 shadow-sm whitespace-nowrap"
-              >
-                {isRunning ? (
-                  <Loader2 className="w-4 h-4 animate-spin" />
-                ) : (
-                  <Play className="w-4 h-4" />
-                )}
-                <span>{isRunning ? "Running..." : "Run Analysis"}</span>
-              </button>
             </div>
-          </div>
 
-          {/* Single-Line Camera Compatibility Preflight Status Pill */}
-          <div
-            data-testid="camera-preflight-pill"
-            className={`w-full flex flex-wrap items-center justify-between gap-2 pt-1.5 border-t border-[var(--border-hairline)] text-xs font-mono ${
-              cameraPreflight.warn && effectiveMachineType === "ROTATING"
-                ? "text-[var(--accent-degraded)]"
-                : "text-[var(--text-secondary)]"
-            }`}
-          >
-            <span className="truncate">
-              {effectiveMachineType === "STRUCTURAL"
-                ? `Structural Band <= ${cameraPreflight.fMaxPreflight.toFixed(1)} Hz · Free Natural Modes`
-                : `Usable Band <= ${cameraPreflight.fMaxPreflight.toFixed(1)} Hz · Max 1X: ${cameraPreflight.max1xRpm.toLocaleString("en-US")} RPM · Max 2X: ${cameraPreflight.max2xRpm.toLocaleString("en-US")} RPM`}
-            </span>
-            {cameraPreflight.warn && effectiveMachineType === "ROTATING" && (
-              <span
-                data-testid="camera-preflight-warning"
-                className="inline-flex items-center gap-1 px-2 py-0.5 rounded border border-amber-500/40 bg-amber-500/10 text-[var(--accent-degraded)] font-semibold shrink-0"
-              >
-                <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
-                {cameraPreflight.exceeds1x
-                  ? "RPM exceeds camera 1X ceiling — harmonics aliased/unobservable"
-                  : "RPM exceeds camera 2X ceiling — 2X harmonic unobservable"}
-              </span>
-            )}
+            <button
+              type="button"
+              data-testid="btn-run-mesh-analysis"
+              onClick={handleRunMesh}
+              disabled={isRunning}
+              className={`h-9 flex items-center gap-1.5 px-3.5 rounded-lg bg-[var(--accent-telemetry)] font-semibold text-[13px] cursor-pointer hover:opacity-90 disabled:opacity-50 whitespace-nowrap ${
+                theme === "light" ? "text-white" : "text-slate-950"
+              }`}
+            >
+              {isRunning ? (
+                <Loader2 className="w-4 h-4 animate-spin" />
+              ) : (
+                <Play className="w-4 h-4" />
+              )}
+              <span>{isRunning ? "Running..." : "Run Analysis"}</span>
+            </button>
           </div>
 
           {settingsOpen && (
@@ -1274,9 +1375,44 @@ export const InspectWorkspace: React.FC<InspectWorkspaceProps> = ({
           </div>
         )}
 
-        {/* Primary Optical Viewfinder */}
-        <div className="flex-1 min-h-[220px] min-w-0">
-          <VibeFieldCanvas
+        {/* Primary Optical Viewfinder Stage (Preflight Status Header + Unobstructed Hero + Footer/Transport) */}
+        <div className="flex-1 min-h-[260px] min-w-0 flex flex-col rounded-lg border border-[var(--border-hairline)] overflow-hidden bg-[var(--bg-surface-solid)]">
+          {/* Subtle single-line camera preflight strip integrated into the stage header (projector-safe contrast) */}
+          <div
+            data-testid="camera-preflight-pill"
+            className={`h-6 px-3 shrink-0 border-b border-[var(--border-hairline)] flex items-center justify-between gap-2 text-[12px] font-mono tabular-nums ${
+              cameraPreflight.warn && effectiveMachineType === "ROTATING"
+                ? "text-[var(--accent-degraded)]"
+                : "text-[#CBD5E1] [html[data-theme=light]_&]:text-[#475569]"
+            }`}
+          >
+            <span className="truncate">
+              {effectiveMachineType === "STRUCTURAL"
+                ? `Structural Band ≤ ${cameraPreflight.fMaxPreflight.toFixed(1)} Hz · Free Natural Modes`
+                : `Usable Band ≤ ${cameraPreflight.fMaxPreflight.toFixed(1)} Hz · Max 1X: ${cameraPreflight.max1xRpm.toLocaleString("en-US")} RPM · Max 2X: ${cameraPreflight.max2xRpm.toLocaleString("en-US")} RPM`}
+            </span>
+            <div className="flex items-center gap-2 shrink-0">
+              {calibrationLabel && (
+                <span className="font-sans text-[11px] text-[var(--text-secondary)]">
+                  Calibrated: {calibrationLabel}
+                </span>
+              )}
+              {cameraPreflight.warn && effectiveMachineType === "ROTATING" && (
+                <span
+                  data-testid="camera-preflight-warning"
+                  className="inline-flex items-center gap-1 px-2 py-0.5 rounded border border-amber-500/40 bg-amber-500/10 text-[var(--accent-degraded)] font-sans font-semibold shrink-0"
+                >
+                  <AlertTriangle className="w-3 h-3 shrink-0" />
+                  {cameraPreflight.exceeds1x
+                    ? "RPM exceeds 1X ceiling"
+                    : "RPM exceeds 2X ceiling"}
+                </span>
+              )}
+            </div>
+          </div>
+
+          <div className="flex-1 min-h-0 min-w-0">
+            <VibeFieldCanvas
             previewImageBase64={previewImageBase64}
             videoStreamUrl={getVideoStreamUrl({
               presetId: uploadId ? null : selectedPresetId,
@@ -1335,12 +1471,13 @@ export const InspectWorkspace: React.FC<InspectWorkspaceProps> = ({
             onDiscardAutoMesh={onDiscardAutoMesh}
             onCanvasClickAdd={handleCanvasClickAdd}
           />
+          </div>
         </div>
 
-        {/* Bottom Dock Tabs: Spectrum | Channels | Magnifier */}
-        <div className="surface-card rounded-lg h-[215px] shrink-0 flex flex-col overflow-hidden">
-          <div className="h-9 px-3 border-b border-[var(--border-hairline)] flex items-center justify-between gap-2 shrink-0">
-            <div className="flex items-center gap-1.5">
+        {/* Bottom Dock Tabs: Spectrum | Channels | Magnifier | ?  +  ODS Locked Badge */}
+        <div className="surface-card rounded-lg h-[226px] shrink-0 flex flex-col overflow-hidden">
+          <div className="h-8 px-3 border-b border-[var(--border-hairline)] flex items-center justify-between gap-2 shrink-0 overflow-hidden">
+            <div className="flex items-center gap-1 shrink-0 whitespace-nowrap">
               {(
                 [
                   ["spectrum", "Spectrum"],
@@ -1353,7 +1490,7 @@ export const InspectWorkspace: React.FC<InspectWorkspaceProps> = ({
                   type="button"
                   data-testid={`dock-tab-${tid}`}
                   onClick={() => setDockTab(tid)}
-                  className={`px-2.5 py-1 rounded text-[13px] font-medium cursor-pointer transition-colors ${
+                  className={`px-2.5 py-1 rounded-md text-[13px] font-medium whitespace-nowrap shrink-0 cursor-pointer transition-colors ${
                     dockTab === tid
                       ? "bg-[var(--accent-telemetry-dim)] text-[var(--accent-telemetry)] font-semibold"
                       : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
@@ -1362,30 +1499,23 @@ export const InspectWorkspace: React.FC<InspectWorkspaceProps> = ({
                   {label}
                 </button>
               ))}
+              <InfoTip
+                title="Spectrum, Channels & Magnifier"
+                body="Spectrum maps vibration frequencies (in Playback, cyan shows live window FFT over faint Welch average; click any spike to inspect Mode ODS). Channels lists per-sensor amplitudes; Magnifier visually amplifies a single frequency band."
+              />
             </div>
 
-            {dockTab === "spectrum" && (
-              <div className="flex items-center gap-2 min-w-0 shrink-0">
-                <span className="text-xs font-mono text-[var(--text-muted)] whitespace-nowrap">
-                  {liveSliceSeries
-                    ? "Cyan: live window FFT · Faint: full Welch avg · Click peak for ODS"
-                    : activeRun
-                      ? "Click any peak to inspect Mode Shape (ODS)"
-                      : "Standby — run analysis to compute Welch PSD"}
-                </span>
-                {lockedOdsFreqHz != null && (
-                  <span
-                    data-testid="badge-ods-locked-freq"
-                    className="px-2 py-0.5 rounded border border-[var(--border-strong)] bg-[var(--bg-subtle)] text-[11px] font-mono text-[var(--accent-telemetry)] whitespace-nowrap tabular-nums"
-                  >
-                    ODS Locked: {lockedOdsFreqHz.toFixed(2)} Hz
-                  </span>
-                )}
-              </div>
+            {lockedOdsFreqHz != null && (
+              <span
+                data-testid="badge-ods-locked-freq"
+                className="px-2.5 py-0.5 rounded border border-[var(--accent-telemetry)]/35 bg-[var(--accent-telemetry-dim)] text-[11.5px] font-mono font-semibold text-[var(--accent-telemetry)] whitespace-nowrap tabular-nums shrink-0"
+              >
+                ODS Locked: {lockedOdsFreqHz.toFixed(2)} Hz
+              </span>
             )}
           </div>
 
-          <div className="flex-1 min-h-0 p-2.5 overflow-hidden">
+          <div className="flex-1 min-h-0 p-1.5 overflow-hidden">
             {dockTab === "spectrum" && (
               <div className="h-full min-h-0 flex overflow-hidden">
                 <div className="flex-1 min-w-0 h-full min-h-0">
@@ -1440,16 +1570,19 @@ export const InspectWorkspace: React.FC<InspectWorkspaceProps> = ({
                                 : entry.y_axis;
                             const isSelected = selectedSensorId === spec.sensor_id;
                             const rejected = spec.dof_mode === "REJECTED";
+                            const rawU95Px = budget
+                              ? Math.hypot(
+                                  budget.u_tracking_px,
+                                  budget.u_ego_residual_px,
+                                  budget.u_parallax_px,
+                                ) * budget.k_factor
+                              : null;
                             const u95Txt = budget
                               ? isCalibrated && budget.u_expanded_95_disp_mm != null
                                 ? `±${budget.u_expanded_95_disp_mm.toFixed(4)} mm`
-                                : `±${(
-                                    Math.hypot(
-                                      budget.u_tracking_px,
-                                      budget.u_ego_residual_px,
-                                      budget.u_parallax_px,
-                                    ) * budget.k_factor
-                                  ).toFixed(4)} px`
+                                : isCalibrated && effMmPerPx != null && rawU95Px != null
+                                  ? `±${(rawU95Px * effMmPerPx).toFixed(4)} mm`
+                                  : `±${(rawU95Px ?? 0).toFixed(4)} px`
                               : "--";
 
                             return (
@@ -1464,7 +1597,7 @@ export const InspectWorkspace: React.FC<InspectWorkspaceProps> = ({
                                 }`}
                               >
                                 <td className="py-1 px-1.5 font-semibold whitespace-nowrap">
-                                  {spec.sensor_id}
+                                  {humanizeSensorName(spec.sensor_id)}
                                 </td>
                                 <td className="py-1 px-1.5 whitespace-nowrap">
                                   <span
@@ -1499,8 +1632,12 @@ export const InspectWorkspace: React.FC<InspectWorkspaceProps> = ({
                                 </td>
                                 <td className="py-1 px-1.5 whitespace-nowrap tabular-nums">
                                   {primaryAxis
-                                    ? isCalibrated && primaryAxis.rms_displacement_mm != null
-                                      ? `${primaryAxis.rms_displacement_mm.toFixed(4)} mm`
+                                    ? isCalibrated
+                                      ? primaryAxis.rms_displacement_mm != null
+                                        ? `${primaryAxis.rms_displacement_mm.toFixed(4)} mm`
+                                        : effMmPerPx != null
+                                          ? `${(primaryAxis.rms_displacement_px * effMmPerPx).toFixed(4)} mm`
+                                          : `${primaryAxis.rms_displacement_px.toFixed(4)} px`
                                       : `${primaryAxis.rms_displacement_px.toFixed(4)} px`
                                     : "--"}
                                 </td>
@@ -1529,14 +1666,45 @@ export const InspectWorkspace: React.FC<InspectWorkspaceProps> = ({
                   </table>
                 </div>
 
-                {/* Inline Time Waveform Inset synced to playback playhead (click to seek) */}
+                {/* Inline Time Waveform Inset with Selected | All Channels toggle (click to seek) */}
                 {bundleData && (
-                  <div className="hidden md:flex flex-col w-[260px] shrink-0 border-l border-[var(--border-hairline)] pl-2.5 gap-1">
-                    <span className="font-mono text-xs text-[var(--text-secondary)]">
-                      Waveform u(t) · {selectedSensorId || Object.keys(bundleData.channels)[0]} (click to seek)
-                    </span>
+                  <div className="hidden md:flex flex-col w-[290px] shrink-0 border-l border-[var(--border-hairline)] pl-2.5 gap-1">
+                    <div className="flex items-center justify-between gap-1.5">
+                      <span className="font-sans text-[12px] text-[var(--text-secondary)] truncate">
+                        {waveMode === "all"
+                          ? "Time Waveform · All Targets"
+                          : `Time Waveform · ${humanizeSensorName(activeWaveInfo.sensorId)}`}
+                      </span>
+                      <div className="inline-flex items-center rounded border border-[var(--border-hairline)] bg-[var(--bg-subtle)] p-0.5 shrink-0">
+                        <button
+                          type="button"
+                          data-testid="btn-wave-selected"
+                          onClick={() => setWaveMode("selected")}
+                          className={`px-1.5 py-0.5 rounded text-[11px] font-sans cursor-pointer ${
+                            waveMode === "selected"
+                              ? "bg-[var(--accent-telemetry-dim)] text-[var(--accent-telemetry)] font-semibold"
+                              : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                          }`}
+                        >
+                          Selected
+                        </button>
+                        <button
+                          type="button"
+                          data-testid="btn-wave-all"
+                          onClick={() => setWaveMode("all")}
+                          className={`px-1.5 py-0.5 rounded text-[11px] font-sans cursor-pointer ${
+                            waveMode === "all"
+                              ? "bg-[var(--accent-telemetry-dim)] text-[var(--accent-telemetry)] font-semibold"
+                              : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                          }`}
+                        >
+                          All Channels
+                        </button>
+                      </div>
+                    </div>
                     <canvas
                       ref={waveformCanvasRef}
+                      data-testid="channels-waveform-canvas"
                       onClick={(e) => {
                         const rect = e.currentTarget.getBoundingClientRect();
                         if (rect.width <= 0) return;
@@ -1551,11 +1719,20 @@ export const InspectWorkspace: React.FC<InspectWorkspaceProps> = ({
             )}
 
             {dockTab === "magnifier" && (
-              <div className="h-full flex items-center gap-3 overflow-auto">
-                <div className="flex flex-col gap-2 shrink-0">
-                  <div className="text-xs font-mono text-amber-400 uppercase tracking-wider">
-                    Visual Motion Magnification (Quarantined Aid)
+              <div className="h-full grid grid-cols-1 md:grid-cols-2 gap-4 items-center overflow-hidden">
+                <div className="flex flex-col gap-2 min-w-0">
+                  <div className="flex items-center gap-1.5">
+                    <span className="text-[13px] font-semibold text-[var(--text-primary)]">
+                      Phase-Filtered Motion Magnifier
+                    </span>
+                    <InfoTip
+                      title="Motion Magnifier"
+                      body="Visually amplifies subtle motion inside a narrow frequency band so small structural flexing becomes visible to the eye. Never alters measured numbers."
+                    />
                   </div>
+                  <p className="text-[12.5px] text-[var(--text-secondary)] leading-snug">
+                    Amplifies invisible micro-motion at a single frequency for visual inspection only — never alters measured metrics.
+                  </p>
                   {effectiveMachineType === "STRUCTURAL" ? (
                     <div className="flex flex-wrap items-center gap-1.5">
                       {(diagnosticsV2?.layer1_physics?.structural_modes || []).slice(0, 3).map((m) => (
@@ -1566,10 +1743,10 @@ export const InspectWorkspace: React.FC<InspectWorkspaceProps> = ({
                             setMagnifyFreqOverride({ scope: activeScope, hz: m.freq_hz });
                             handleRunMagnify(m.freq_hz);
                           }}
-                          className={`px-2 py-1 rounded font-mono text-xs border cursor-pointer ${
+                          className={`px-2 py-1 rounded-md font-mono text-xs tabular-nums border cursor-pointer ${
                             targetMagnifyHz != null && Math.abs(targetMagnifyHz - m.freq_hz) < 1.5
                               ? "bg-[var(--accent-telemetry-dim)] border-[var(--accent-telemetry)] text-[var(--accent-telemetry)] font-semibold"
-                              : "border-[var(--border-hairline)] bg-[var(--bg-subtle)]"
+                              : "border-[var(--border-hairline)] bg-[var(--bg-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
                           }`}
                         >
                           f{m.rank}: {m.freq_hz.toFixed(1)} Hz
@@ -1580,18 +1757,20 @@ export const InspectWorkspace: React.FC<InspectWorkspaceProps> = ({
                         data-testid="btn-render-magnifier"
                         onClick={() => handleRunMagnify()}
                         disabled={magnifyBusy}
-                        className="px-3 py-1 rounded bg-[var(--accent-degraded)] text-slate-950 font-semibold text-xs cursor-pointer flex items-center gap-1.5"
+                        className={`px-3 py-1 rounded-md bg-[var(--accent-telemetry)] font-semibold text-xs cursor-pointer flex items-center gap-1.5 whitespace-nowrap hover:opacity-90 disabled:opacity-50 ${
+                          theme === "light" ? "text-white" : "text-slate-950"
+                        }`}
                       >
                         {magnifyBusy ? (
                           <Loader2 className="w-3.5 h-3.5 animate-spin" />
                         ) : (
-                          <Sparkles className="w-3.5 h-3.5" />
+                          <Activity className="w-3.5 h-3.5" />
                         )}
-                        Magnify {(targetMagnifyHz ?? 20).toFixed(1)} Hz
+                        Render {(targetMagnifyHz ?? 20).toFixed(1)} Hz
                       </button>
                     </div>
                   ) : (
-                    <div className="flex items-center gap-1.5">
+                    <div className="flex flex-wrap items-center gap-1.5">
                       {([1, 2, 3, 4] as const).map((ord) => (
                         <button
                           key={ord}
@@ -1600,10 +1779,10 @@ export const InspectWorkspace: React.FC<InspectWorkspaceProps> = ({
                             setMagnifyOrder(ord);
                             setMagnifyFreqOverride(null);
                           }}
-                          className={`px-2.5 py-1 rounded font-mono text-xs border cursor-pointer ${
+                          className={`px-2.5 py-1 rounded-md font-mono text-xs tabular-nums border cursor-pointer ${
                             magnifyOrder === ord && magnifyFreqOverride?.scope !== activeScope
-                              ? "bg-[var(--accent-telemetry-dim)] border-[var(--accent-telemetry)] text-[var(--accent-telemetry)]"
-                              : "border-[var(--border-hairline)] bg-[var(--bg-subtle)]"
+                              ? "bg-[var(--accent-telemetry-dim)] border-[var(--accent-telemetry)] text-[var(--accent-telemetry)] font-semibold"
+                              : "border-[var(--border-hairline)] bg-[var(--bg-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
                           }`}
                         >
                           {ord}X
@@ -1614,58 +1793,72 @@ export const InspectWorkspace: React.FC<InspectWorkspaceProps> = ({
                         data-testid="btn-render-magnifier"
                         onClick={() => handleRunMagnify()}
                         disabled={magnifyBusy}
-                        className="ml-2 px-3 py-1 rounded bg-[var(--accent-degraded)] text-slate-950 font-semibold text-xs cursor-pointer flex items-center gap-1.5"
+                        className={`ml-1 px-3 py-1 rounded-md bg-[var(--accent-telemetry)] font-semibold text-xs cursor-pointer flex items-center gap-1.5 whitespace-nowrap hover:opacity-90 disabled:opacity-50 ${
+                          theme === "light" ? "text-white" : "text-slate-950"
+                        }`}
                       >
                         {magnifyBusy ? (
                           <Loader2 className="w-3.5 h-3.5 animate-spin" />
                         ) : (
-                          <Sparkles className="w-3.5 h-3.5" />
+                          <Activity className="w-3.5 h-3.5" />
                         )}
                         {magnifyFreqOverride?.scope === activeScope
-                          ? `Magnify ${magnifyFreqOverride.hz.toFixed(1)} Hz`
-                          : `Render ${magnifyOrder}X`}
+                          ? `Render ${magnifyFreqOverride.hz.toFixed(1)} Hz`
+                          : `Render Magnified (${magnifyOrder}X)`}
                       </button>
                     </div>
                   )}
                   {magnifyError && (
-                    <span className="text-xs text-rose-400">{magnifyError}</span>
+                    <span className="text-xs text-[var(--accent-fault)]">{magnifyError}</span>
                   )}
-                  <span className="text-xs text-[var(--text-muted)] max-w-[340px]">
-                    {magnifyResult?.quarantine_note ||
-                      "Quarantined bandpass visualization — not used for displacement metrology or diagnostics."}
-                  </span>
                 </div>
 
-                {magnifyResult && (
-                  <div className="h-full flex items-center gap-2.5 ml-auto">
-                    <button
-                      type="button"
-                      data-testid="btn-expand-magnifier-stage"
-                      onClick={() =>
-                        setMagnifyState((prev) =>
-                          prev ? { ...prev, expanded: !prev.expanded } : null,
-                        )
-                      }
-                      className="px-2.5 py-1.5 rounded-lg border border-[var(--accent-telemetry)]/40 bg-[var(--accent-telemetry-dim)] text-[var(--accent-telemetry)] text-xs font-medium cursor-pointer whitespace-nowrap hover:opacity-90"
-                    >
-                      {magnifyExpanded ? "Close Main Stage" : "Expand in Main Stage"}
-                    </button>
-                    {/* eslint-disable-next-line @next/next/no-img-element */}
-                    <img
-                      src={magnifyResult.media_data_url}
-                      alt={`Band-selective ${magnifyResult.target_freq_hz.toFixed(1)} Hz magnification preview`}
-                      className="h-full max-h-[152px] rounded border border-[var(--border-hairline)] object-contain"
-                    />
+                {/* Right Column: Original vs. Magnified Preview Card */}
+                <div className="h-full min-h-0 surface-elevated rounded-lg border border-[var(--border-hairline)] flex flex-col overflow-hidden">
+                  <div className="h-7 px-2.5 border-b border-[var(--border-hairline)] flex items-center justify-between gap-2 shrink-0 text-xs">
+                    <span className="font-sans font-medium text-[var(--text-secondary)] truncate">
+                      {magnifyResult
+                        ? `Original vs. Magnified (${magnifyResult.target_freq_hz.toFixed(1)} Hz)`
+                        : "Original vs. Magnified Preview"}
+                    </span>
+                    {magnifyResult && (
+                      <button
+                        type="button"
+                        data-testid="btn-expand-magnifier-stage"
+                        onClick={() =>
+                          setMagnifyState((prev) =>
+                            prev ? { ...prev, expanded: !prev.expanded } : null,
+                          )
+                        }
+                        className="px-2 py-0.5 rounded border border-[var(--accent-telemetry)]/40 bg-[var(--accent-telemetry-dim)] text-[var(--accent-telemetry)] text-[11px] font-medium cursor-pointer whitespace-nowrap hover:opacity-90"
+                      >
+                        {magnifyExpanded ? "Exit Stage" : "Expand in Stage"}
+                      </button>
+                    )}
                   </div>
-                )}
+                  <div className="flex-1 min-h-0 flex items-center justify-center p-1.5 bg-[var(--bg-viewfinder)]">
+                    {magnifyResult ? (
+                      // eslint-disable-next-line @next/next/no-img-element
+                      <img
+                        src={magnifyResult.media_data_url}
+                        alt={`Band-selective ${magnifyResult.target_freq_hz.toFixed(1)} Hz magnification preview`}
+                        className="max-w-full max-h-full rounded object-contain"
+                      />
+                    ) : (
+                      <span className="text-xs text-[var(--text-muted)] text-center px-3">
+                        Click Render to preview side-by-side frequency magnification
+                      </span>
+                    )}
+                  </div>
+                </div>
               </div>
             )}
           </div>
         </div>
       </section>
 
-      {/* RIGHT INSPECTOR (~38%): View Switch + Engineer / Operator Modes */}
-      <aside className="lg:w-[38%] flex flex-col min-h-0 min-w-0 p-3 gap-2.5 bg-[var(--bg-canvas)] overflow-hidden">
+      {/* RIGHT INSPECTOR (~36%): Verdict-First Engineer / Operator Modes */}
+      <aside className="lg:w-[36%] flex flex-col min-h-0 min-w-0 p-3 gap-3.5 bg-[var(--bg-canvas)] overflow-y-auto">
         <div className="flex items-center justify-between gap-2 shrink-0">
           <div
             role="tablist"
@@ -1719,7 +1912,9 @@ export const InspectWorkspace: React.FC<InspectWorkspaceProps> = ({
             ampStr={heroStats.ampStr}
             u95Str={heroStats.u95Str}
             unit={heroStats.unit}
+            freqNum={heroStats.freqNum}
             freqStr={heroStats.freqStr}
+            isCalibrated={isCalibrated}
             sensors={sensors}
             spotlightSensorId={spotlightSensorId}
             onSpotlightSensor={(sid) => {
@@ -1750,63 +1945,90 @@ export const InspectWorkspace: React.FC<InspectWorkspaceProps> = ({
           </div>
         ) : (
           <>
-            {/* 1. Hero Tabular Readout */}
+            {/* 1. Verdict Card (TOP — above the raw number) */}
+            {diagnosticsV2 && (
+              <EngineerVerdictCard
+                diagnosticsV2={diagnosticsV2}
+                validityV2={validity}
+                ampStr={heroStats.ampStr}
+                unit={heroStats.unit}
+                freqStr={heroStats.freqStr}
+                hotspotSensorId={heroStats.sensorId}
+              />
+            )}
+
+            {/* 2. Hero Peak Readout (ONE crisp 28px metric, zero redundant badge spam) */}
             <div
               data-testid="hero-tabular-readout"
-              className="surface-card rounded-lg p-3 flex flex-col gap-1 shrink-0"
+              className="surface-card rounded-lg px-3.5 py-2.5 flex flex-col gap-0.5 shrink-0"
             >
-              <div className="flex items-center justify-between text-xs font-mono text-[var(--text-secondary)]">
-                <span>
-                  {heroStats.isExplicitFocus ? "SELECTED SENSOR RESPONSE" : "PEAK STRUCTURAL RESPONSE"}
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[13px] font-medium text-[var(--text-secondary)]">
+                  {heroStats.isExplicitFocus ? "Selected Sensor Amplitude" : "Peak Vibration Amplitude"}
                 </span>
-                <span
-                  data-testid="uncertainty-state-pill"
-                  className={`px-2 py-0.5 rounded border text-xs ${
-                    validity?.calibration_state === "PIXEL_ONLY"
-                      ? "border-sky-500/30 bg-sky-500/10 text-sky-400"
-                      : "border-amber-500/30 bg-amber-500/10 text-amber-400"
-                  }`}
-                >
-                  {validity?.calibration_state === "PIXEL_ONLY"
-                    ? "PIXEL_ONLY · Uncalibrated"
-                    : "U95 Model-Est. · Lab Unvalidated"}
-                </span>
+                <div className="flex items-center gap-1.5">
+                  {heroStats.sensorId !== "--" && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const next =
+                          spotlightSensorId === heroStats.sensorId ? null : heroStats.sensorId;
+                        setSpotlightSensorId(next);
+                        if (next) setSelectedSensorId(next);
+                      }}
+                      className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md border text-[12px] font-sans font-medium cursor-pointer transition-colors ${
+                        spotlightSensorId === heroStats.sensorId
+                          ? "border-[var(--accent-telemetry)] bg-[var(--accent-telemetry-dim)] text-[var(--accent-telemetry)] font-semibold"
+                          : "border-[var(--border-hairline)] bg-[var(--bg-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                      }`}
+                    >
+                      <Crosshair className="w-3 h-3 text-[var(--accent-telemetry)]" />
+                      Locate {shortSensorCode(heroStats.sensorId)}
+                    </button>
+                  )}
+                  {heroStats.isExplicitFocus && (
+                    <button
+                      type="button"
+                      data-testid="btn-clear-selected-sensor"
+                      onClick={() => setSelectedSensorId(null)}
+                      className="px-2 py-0.5 rounded-md bg-[var(--bg-subtle)] border border-[var(--border-hairline)] text-[12px] text-[var(--accent-telemetry)] hover:bg-[var(--bg-subtle-hover)] cursor-pointer"
+                    >
+                      Reset
+                    </button>
+                  )}
+                </div>
               </div>
 
               <div className="flex items-baseline gap-2 font-mono tabular-nums pt-0.5">
-                <span className="text-2xl font-bold tracking-tight">
+                <span className="text-[28px] leading-tight font-bold tracking-tight text-[var(--text-primary)]">
                   {heroStats.ampStr}
                 </span>
-                {heroStats.u95Str && (
-                  <span className="text-sm font-medium text-[var(--accent-telemetry)]">
-                    {heroStats.u95Str} {heroStats.unit}
-                  </span>
-                )}
+                <span className="text-[13px] font-medium text-[var(--text-secondary)]">
+                  {heroStats.u95Str ? `${heroStats.u95Str} ` : ""}
+                  {heroStats.unit}
+                </span>
               </div>
 
-              <div className="flex flex-wrap items-center gap-2 text-[13px] font-mono text-[var(--text-secondary)]">
-                <span>{heroStats.freqStr}</span>
-                <span>·</span>
-                <span>Sensor {heroStats.sensorId}</span>
-                {heroStats.isExplicitFocus && (
-                  <button
-                    type="button"
-                    data-testid="btn-clear-selected-sensor"
-                    onClick={() => setSelectedSensorId(null)}
-                    className="px-2 py-0.5 rounded bg-[var(--bg-subtle)] border border-[var(--border-hairline)] text-xs text-[var(--accent-telemetry)] hover:bg-[var(--bg-subtle-hover)] cursor-pointer"
-                  >
-                    Reset to peak
-                  </button>
+              <div className="flex flex-wrap items-center gap-1.5 text-[13px] text-[var(--text-secondary)]">
+                <span className="font-mono tabular-nums text-[var(--text-primary)]">
+                  {heroStats.freqStr}
+                </span>
+                {heroStats.ampKind === "Narrowband" && (
+                  <span className="px-1.5 py-0.5 rounded bg-[var(--accent-telemetry-dim)] text-[var(--accent-telemetry)] text-[11px] font-medium">
+                    Narrowband ODS
+                  </span>
                 )}
+                <span>·</span>
+                <span>{humanizeSensorName(heroStats.sensorId)}</span>
                 {activeOds?.baseline_mac != null && (
                   <>
                     <span>·</span>
                     <span
-                      className={
+                      className={`font-mono tabular-nums ${
                         activeOds.baseline_mac < 0.85
-                          ? "text-amber-400 font-semibold"
-                          : "text-emerald-400"
-                      }
+                          ? "text-[var(--accent-degraded)] font-semibold"
+                          : "text-[var(--accent-valid)]"
+                      }`}
                     >
                       MAC {activeOds.baseline_mac.toFixed(3)}
                     </span>
@@ -1825,7 +2047,7 @@ export const InspectWorkspace: React.FC<InspectWorkspaceProps> = ({
               />
             )}
 
-            {/* 2. Harmonic Phase-Reticle Fingerprint / Modal Resonance Profile */}
+            {/* 3. Hero Chart: Harmonic Fingerprint / Modal Resonance Profile */}
             <div className="shrink-0">
               <HarmonicFingerprint
                 machineType={diagnosticsV2?.machine_type ?? effectiveMachineType}
@@ -1837,22 +2059,21 @@ export const InspectWorkspace: React.FC<InspectWorkspaceProps> = ({
                 activeFreqHz={heroStats.freqNum}
                 fMaxHz={fMaxHz}
                 nominalRpm={effectiveMachineType === "ROTATING" ? Number(nominalRpm) || null : null}
+                isSpeedRampClip={!uploadId && selectedPresetId === "rotor_4s_unb1"}
+                onOpenRunup={onJumpToRunup}
                 onSelectFreqHz={handleFrequencyClick}
                 theme={theme}
               />
             </div>
 
-            {/* 3. Structured Diagnostic Ledger */}
-            <div className="surface-card rounded-lg p-3 flex-1 min-h-0 flex flex-col overflow-hidden">
+            {/* 4. Collapsible Evidence & AI Diagnostics */}
+            <div className="surface-card rounded-lg p-4 flex-1 min-h-[210px] flex flex-col">
               {diagnosticsV2 ? (
                 <StructuredDiagnosticLedger
                   diagnosticsV2={diagnosticsV2}
                   validityV2={validity}
-                  spotlightSensorId={spotlightSensorId}
-                  onSpotlightSensor={(sid) => {
-                    setSpotlightSensorId(sid);
-                    if (sid) setSelectedSensorId(sid);
-                  }}
+                  isCalibrated={isCalibrated}
+                  calibrationLabel={calibrationLabel}
                 />
               ) : (
                 <div className="flex-1 flex flex-col items-center justify-center text-center p-4 gap-2 text-[13px] text-[var(--text-secondary)]">

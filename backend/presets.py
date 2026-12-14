@@ -14,6 +14,8 @@ def _make_sensor(
     bbox_xywh: tuple[int, int, int, int],
     *,
     plane_relation: str = "UNKNOWN_DEPTH",
+    dof_mode: str = "2D_FULL",
+    valid_axis_unit: tuple[float, float] | None = None,
 ) -> dict[str, Any]:
     bx, by, bw, bh = bbox_xywh
     return {
@@ -24,7 +26,8 @@ def _make_sensor(
         "bbox_xywh": [bx, by, bw, bh],
         "ref_center_px": [bx + bw / 2.0, by + bh / 2.0],
         "tracker_algo": "AUTO",
-        "dof_mode": "2D_FULL",
+        "dof_mode": dof_mode,
+        "valid_axis_unit": list(valid_axis_unit) if valid_axis_unit is not None else None,
         "plane_relation": plane_relation,
     }
 
@@ -69,8 +72,8 @@ _LADISK_DEFAULT_SENSORS_320: list[dict[str, Any]] = [
 ]
 
 _KANG_1000_DEFAULT_SENSORS_1280: list[dict[str, Any]] = [
-    _make_sensor("T1", "Disc Rim / Collar (Ch1)", "TARGET", (160, 456, 64, 64)),
-    _make_sensor("T2", "Shaft Hub Shoulder (Ch2)", "TARGET", (236, 456, 64, 64)),
+    _make_sensor("T1", "Shaft Hub Shoulder (Ch1)", "TARGET", (236, 456, 64, 64)),
+    _make_sensor("T2", "Center Bearing Collar (Ch2)", "TARGET", (615, 456, 64, 64)),
     _make_sensor("T3", "Coupling Left Step (Ch3)", "TARGET", (865, 456, 64, 64)),
     _make_sensor("T4", "Coupling Right Step (Ch4)", "TARGET", (935, 456, 64, 64)),
     _make_sensor(
@@ -90,10 +93,10 @@ _KANG_1000_DEFAULT_SENSORS_1280: list[dict[str, Any]] = [
 ]
 
 _KANG_1000_FALLBACK_SENSORS_960: list[dict[str, Any]] = [
-    _make_sensor("T1", "Disc Rim / Collar (Ch1)", "TARGET", (120, 342, 48, 48)),
-    _make_sensor("T2", "Shaft Hub Shoulder (Ch2)", "TARGET", (177, 342, 48, 48)),
-    _make_sensor("T3", "Shaft Mid-Span (Ch3)", "TARGET", (440, 342, 56, 56)),
-    _make_sensor("T4", "Coupling Left Step (Ch4)", "TARGET", (649, 342, 48, 48)),
+    _make_sensor("T1", "Shaft Hub Shoulder (Ch1)", "TARGET", (177, 342, 48, 48)),
+    _make_sensor("T2", "Center Bearing Collar (Ch2)", "TARGET", (461, 342, 48, 48)),
+    _make_sensor("T3", "Coupling Left Step (Ch3)", "TARGET", (649, 342, 48, 48)),
+    _make_sensor("T4", "Coupling Right Step (Ch4)", "TARGET", (720, 342, 48, 48)),
     _make_sensor(
         "A1",
         "Bench Center Pedestal Anchor",
@@ -181,7 +184,7 @@ CURATED_PRESETS: dict[str, dict[str, Any]] = {
         "recommended_fps_override": 500.0,
         "fallback_recommended_fps_override": 500.0,
         "recommended_playback_rate": 0.08,
-        "recommended_nperseg": 128,
+        "recommended_nperseg": 256,
         "recommended_exposure_us": 500.0,
         "recommended_nominal_rpm": 1000.0,
         "default_target_roi": {"x": 865, "y": 456, "width": 64, "height": 64},
@@ -202,7 +205,7 @@ CURATED_PRESETS: dict[str, dict[str, Any]] = {
         "recommended_fps_override": 500.0,
         "fallback_recommended_fps_override": 250.0,
         "recommended_playback_rate": 0.10,
-        "recommended_nperseg": 128,
+        "recommended_nperseg": 256,
         "recommended_exposure_us": 500.0,
         "recommended_nominal_rpm": 2100.0,
         "default_target_roi": {"x": 870, "y": 336, "width": 72, "height": 72},
@@ -221,11 +224,13 @@ CURATED_PRESETS: dict[str, dict[str, Any]] = {
         "rel_path": "data/rotor_dataset/Raw videos/2000rpm-Unb1.avi",
         "recommended_fps_override": 500.0,
         "recommended_playback_rate": 0.08,
-        "recommended_nperseg": 128,
+        "recommended_nperseg": 256,
         "recommended_exposure_us": 500.0,
         "recommended_nominal_rpm": 2000.0,
         "default_target_roi": {"x": 850, "y": 460, "width": 64, "height": 64},
         "default_anchor_roi": {"x": 597, "y": 703, "width": 60, "height": 60},
+        "default_sensors": _KANG_1000_DEFAULT_SENSORS_1280,
+        "fallback_default_sensors": _KANG_1000_FALLBACK_SENSORS_960,
         "description": "High-speed rotor test at 2000 RPM (fundamental 33.33 Hz; near critical speed).",
     },
     "rotor_3000rpm_unb1": {
@@ -236,11 +241,13 @@ CURATED_PRESETS: dict[str, dict[str, Any]] = {
         "rel_path": "data/rotor_dataset/Raw videos/3000rpm-Unb1.avi",
         "recommended_fps_override": 500.0,
         "recommended_playback_rate": 0.08,
-        "recommended_nperseg": 128,
+        "recommended_nperseg": 256,
         "recommended_exposure_us": 500.0,
         "recommended_nominal_rpm": 3000.0,
         "default_target_roi": {"x": 850, "y": 460, "width": 64, "height": 64},
         "default_anchor_roi": {"x": 597, "y": 703, "width": 60, "height": 60},
+        "default_sensors": _KANG_1000_DEFAULT_SENSORS_1280,
+        "fallback_default_sensors": _KANG_1000_FALLBACK_SENSORS_960,
         "description": "High-speed rotor test at 3000 RPM (fundamental 50.00 Hz).",
     },
     "portable_baseline": {

@@ -1,7 +1,40 @@
-import type { ScaleCalibration, SpectralMetrics } from "./types";
+import type { CameraCalibrationV2, ScaleCalibration, SpectralMetrics } from "./types";
 
 export const CALIBRATION_DISCLOSURE =
   "Narrowband sinusoidal peak velocity estimate from 2-point co-planar fiducial scale";
+
+/**
+ * Estimate physical mm/px scale from planar homography center Jacobian or scalar fallback.
+ * Returns null if no calibration profile is active.
+ */
+export function estimateCalibrationMmPerPx(
+  cal: CameraCalibrationV2 | null | undefined,
+  widthPx = 320,
+  heightPx = 320,
+): number | null {
+  if (!cal) return null;
+  if (cal.level === "PLANAR_CALIBRATED" && cal.homography_px_to_mm) {
+    const cx = widthPx * 0.5;
+    const cy = heightPx * 0.5;
+    const h = cal.homography_px_to_mm;
+    const w = h[2][0] * cx + h[2][1] * cy + h[2][2];
+    const nx = h[0][0] * cx + h[0][1] * cy + h[0][2];
+    const ny = h[1][0] * cx + h[1][1] * cy + h[1][2];
+    if (Math.abs(w) > 1e-6) {
+      const iw2 = 1 / (w * w);
+      const j00 = (h[0][0] * w - h[2][0] * nx) * iw2;
+      const j01 = (h[0][1] * w - h[2][1] * nx) * iw2;
+      const j10 = (h[1][0] * w - h[2][0] * ny) * iw2;
+      const j11 = (h[1][1] * w - h[2][1] * ny) * iw2;
+      const mmPerPx = Math.sqrt(0.5 * (j00 * j00 + j01 * j01 + j10 * j10 + j11 * j11));
+      if (Number.isFinite(mmPerPx) && mmPerPx > 1e-6) return mmPerPx;
+    }
+  }
+  if (cal.scalar_mm_per_px && cal.scalar_mm_per_px > 0) {
+    return cal.scalar_mm_per_px;
+  }
+  return null;
+}
 
 export function formatPhysicalRms(
   metrics: SpectralMetrics | null | undefined,

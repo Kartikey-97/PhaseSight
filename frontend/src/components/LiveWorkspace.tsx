@@ -15,7 +15,7 @@ import type {
   UncertaintyBudgetV2,
   VirtualSensorSpecV2,
 } from "@/lib/types";
-import { api } from "@/lib/api";
+import { api, getVideoStreamUrl } from "@/lib/api";
 import { API_BASE } from "@/lib/config";
 import { computeWelchSpectralMetrics } from "@/lib/meshBundle";
 import { useMeshTelemetrySocket } from "@/lib/useTelemetrySocket";
@@ -27,17 +27,18 @@ import {
   Camera,
   ChevronDown,
   Crosshair,
+  LayoutGrid,
   Loader2,
   Pin,
   Play,
   Radio,
   RotateCcw,
   SlidersHorizontal,
-  Sparkles,
   Square,
   Upload,
   Video,
 } from "lucide-react";
+import { shortSensorCode } from "@/lib/labels";
 
 interface LiveWorkspaceProps {
   presets: Preset[];
@@ -417,6 +418,7 @@ export const LiveWorkspace: React.FC<LiveWorkspaceProps> = ({
   onOpenRunInInspect,
 }) => {
   const videoRef = useRef<HTMLVideoElement | null>(null);
+  const replayVideoRef = useRef<HTMLVideoElement | null>(null);
   const webcamRef = useRef<MeshWebcamStreamer | null>(null);
   const leftSlotRef = useRef<HTMLDivElement | null>(null);
   const viewfinderWrapRef = useRef<HTMLDivElement | null>(null);
@@ -608,6 +610,34 @@ export const LiveWorkspace: React.FC<LiveWorkspaceProps> = ({
   const [telemetry, setTelemetry] = useState<MeshTelemetryPacketV2 | null>(null);
   const [traceSamples, setTraceSamples] = useState<MeshLiveTraceSampleV2[]>([]);
   const [sourceDims, setSourceDims] = useState<{ w: number; h: number }>({ w: 1280, h: 800 });
+  const [replayVideoFailedUrl, setReplayVideoFailedUrl] = useState<string | null>(null);
+  const replayStreamUrl = useMemo(() => {
+    if (sourceType !== "replay") return null;
+    return getVideoStreamUrl({
+      presetId: uploadId ? null : effectivePresetId,
+      uploadId,
+    });
+  }, [sourceType, effectivePresetId, uploadId]);
+  const replayVideoFailed = Boolean(replayStreamUrl && replayVideoFailedUrl === replayStreamUrl);
+
+  // Sync browser-native H.264 Replay <video> playback with Live stream ACTIVE state
+  useEffect(() => {
+    if (sourceType !== "replay") return;
+    const vid = replayVideoRef.current;
+    if (!vid) return;
+    if (liveState === "ACTIVE" && sessionId) {
+      if (vid.paused) vid.play().catch(() => {});
+    } else {
+      if (!vid.paused) vid.pause();
+      if (liveState === "IDLE" && Number.isFinite(vid.currentTime) && vid.currentTime > 0.05) {
+        try {
+          vid.currentTime = 0;
+        } catch {
+          // Ignore seek before metadata
+        }
+      }
+    }
+  }, [sourceType, liveState, sessionId, replayStreamUrl]);
 
   useEffect(() => {
     if (sourceType !== "replay") return;
@@ -1027,12 +1057,13 @@ export const LiveWorkspace: React.FC<LiveWorkspaceProps> = ({
         }
       }
 
-      // Crisp dark contrast tag for sensor label
+      // Crisp dark contrast tag for sensor label (strips internal auto_ prefix)
+      const cleanId = shortSensorCode(s.sensor_id);
       const label = isRejected
-        ? `${s.sensor_id} REJ`
+        ? `${cleanId} REJ`
         : isAnchor && ts?.contaminated_anchor
-          ? `${s.sensor_id} [CONTM]`
-          : s.sensor_id;
+          ? `${cleanId} [CONTM]`
+          : cleanId;
       ctx.font = "bold 12px monospace";
       const tw = ctx.measureText(label).width;
       const lx = Math.max(2, Math.min(cw - tw - 8, sx));
@@ -1757,12 +1788,12 @@ export const LiveWorkspace: React.FC<LiveWorkspaceProps> = ({
                 ? "Deterministically place 4 targets inside Machine Box and 1–2 corner anchors outside"
                 : "Auto-detect high-texture targets & static anchor directly on the active Live source"
             }
-            className="h-9 flex items-center gap-1.5 px-2.5 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-subtle)] hover:bg-[var(--bg-subtle-hover)] text-[13px] font-medium cursor-pointer disabled:opacity-45"
+            className="h-9 flex items-center gap-1.5 px-2.5 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-subtle)] hover:bg-[var(--bg-subtle-hover)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] text-[13px] font-medium cursor-pointer disabled:opacity-45 transition-colors"
           >
             {autoPlacing ? (
-              <Loader2 className="w-3.5 h-3.5 animate-spin text-[var(--accent-telemetry)]" />
+              <Loader2 className="w-3.5 h-3.5 animate-spin" />
             ) : (
-              <Sparkles className="w-3.5 h-3.5 text-[var(--accent-telemetry)]" />
+              <LayoutGrid className="w-3.5 h-3.5" />
             )}
             <span>{autoPlacing ? "Placing..." : "Auto-Place Sensors"}</span>
           </button>
@@ -1979,7 +2010,9 @@ export const LiveWorkspace: React.FC<LiveWorkspaceProps> = ({
                 data-testid="btn-start-mesh-session"
                 onClick={handleStart}
                 disabled={starting}
-                className="h-9 flex items-center gap-1.5 px-3.5 rounded-lg bg-[var(--accent-valid)] text-slate-950 font-semibold text-[13px] cursor-pointer"
+                className={`h-9 flex items-center gap-1.5 px-3.5 rounded-lg bg-[var(--accent-telemetry)] font-semibold text-[13px] cursor-pointer hover:opacity-90 disabled:opacity-50 ${
+                  theme === "light" ? "text-white" : "text-slate-950"
+                }`}
               >
                 {starting ? <Loader2 className="w-4 h-4 animate-spin" /> : <Play className="w-4 h-4" />}
                 <span>{starting ? "Starting..." : "Start Stream"}</span>
@@ -2094,6 +2127,29 @@ export const LiveWorkspace: React.FC<LiveWorkspaceProps> = ({
                     </div>
                   )}
                 </>
+              ) : sourceType === "replay" && replayStreamUrl && !replayVideoFailed ? (
+                <video
+                  ref={replayVideoRef}
+                  data-testid="live-replay-video"
+                  key={replayStreamUrl}
+                  src={replayStreamUrl}
+                  muted
+                  loop
+                  playsInline
+                  preload="auto"
+                  crossOrigin="anonymous"
+                  onLoadedMetadata={(e) => {
+                    const v = e.currentTarget;
+                    if (v.videoWidth > 0 && v.videoHeight > 0) {
+                      setSourceDims({ w: v.videoWidth, h: v.videoHeight });
+                    }
+                    if (liveState === "ACTIVE" && sessionId) {
+                      v.play().catch(() => {});
+                    }
+                  }}
+                  onError={() => setReplayVideoFailedUrl(replayStreamUrl)}
+                  className="w-full h-full object-contain"
+                />
               ) : sessionId ? (
                 // eslint-disable-next-line @next/next/no-img-element
                 <img
@@ -2342,7 +2398,7 @@ export const LiveWorkspace: React.FC<LiveWorkspaceProps> = ({
                       className="w-2 h-2 rounded-full"
                       style={{ backgroundColor: OKABE_ITO_PALETTE[idx % OKABE_ITO_PALETTE.length] }}
                     />
-                    {s.sensor_id}
+                    {shortSensorCode(s.sensor_id)}
                   </span>
                 ))}
               </div>
@@ -2377,7 +2433,7 @@ export const LiveWorkspace: React.FC<LiveWorkspaceProps> = ({
                 <tbody className="divide-y divide-[var(--border-hairline)]">
                   {liveChannelRows.map(({ row, budget }) => (
                     <tr key={row.spec.sensor_id}>
-                      <td className="py-1 px-1.5 font-semibold">{row.spec.sensor_id}</td>
+                      <td className="py-1 px-1.5 font-semibold">{shortSensorCode(row.spec.sensor_id)}</td>
                       <td className="py-1 px-1.5">{row.spec.dof_mode}</td>
                       <td className="py-1 px-1.5 tabular-nums">
                         {(row.valid_frame_fraction * 100).toFixed(0)}%

@@ -293,6 +293,10 @@ def propose_virtual_sensor_mesh(
     asset_id: str = "automesh_asset",
     preview_frame_limit: int = 30,
     motion_threshold_px: float = 0.02,
+    target_y_range_norm: tuple[float, float] | None = None,
+    target_x_ranges_norm: Sequence[tuple[float, float]] | None = None,
+    force_radial_axis: tuple[float, float] | None = None,
+    anchor_y_exclude_range_norm: tuple[float, float] | None = None,
 ) -> AutoMeshProposal:
     """Propose spatially distributed targets and static anchors with adaptive subset sizing.
 
@@ -513,6 +517,32 @@ def propose_virtual_sensor_mesh(
         return dof_w * track_w * sharp_w * motion_w
 
     target_eligible = [c for c in culled_pool if n_preview < 2 or c["tracked_ok"]] or list(culled_pool)
+    if target_y_range_norm is not None and h_img > 0:
+        y_lo, y_hi = float(target_y_range_norm[0]), float(target_y_range_norm[1])
+        band_cands = [
+            c for c in target_eligible if y_lo <= (float(c["center"][1]) / float(h_img)) <= y_hi
+        ]
+        if band_cands:
+            target_eligible = band_cands
+    if target_x_ranges_norm and w_img > 0:
+        x_bands = [(float(lo), float(hi)) for lo, hi in target_x_ranges_norm]
+        x_cands = [
+            c
+            for c in target_eligible
+            if any(lo <= (float(c["center"][0]) / float(w_img)) <= hi for lo, hi in x_bands)
+        ]
+        if x_cands:
+            target_eligible = x_cands
+    if force_radial_axis is not None:
+        # Rank candidates by radial (transverse) shaft bending rather than horizontal specular spin drift
+        ax_u, ax_v = float(force_radial_axis[0]), float(force_radial_axis[1])
+        norm_len = max(math.hypot(ax_u, ax_v), 1e-9)
+        ax_u, ax_v = ax_u / norm_len, ax_v / norm_len
+        for c in target_eligible:
+            sc_orig: TextureScore = c["texture_score"]
+            # Override orientation preference so subsequent tracker & RMS stay strictly radial
+            c["radial_axis_unit"] = (ax_u, ax_v)
+            _ = sc_orig
     if has_preview_motion:
         moving = [
             c
@@ -590,6 +620,15 @@ def propose_virtual_sensor_mesh(
         and c["texture_score"].dof_mode == "2D_FULL"
         and (n_preview < 2 or c["tracked_ok"])
         and not _inside_target_interior(c)
+        and (
+            anchor_y_exclude_range_norm is None
+            or h_img <= 0
+            or not (
+                float(anchor_y_exclude_range_norm[0])
+                <= (float(c["center"][1]) / float(h_img))
+                <= float(anchor_y_exclude_range_norm[1])
+            )
+        )
         and not any(_boxes_overlap(c["bbox"], t["bbox"], pad=8) for t in selected_targets_raw)
         and min(
             (math.hypot(c["center"][0] - t["center"][0], c["center"][1] - t["center"][1]) for t in selected_targets_raw),
@@ -653,6 +692,12 @@ def propose_virtual_sensor_mesh(
     for idx, item in enumerate(selected_targets_raw):
         sc: TextureScore = item["texture_score"]
         sid = f"auto_T{idx + 1}"
+        eff_dof = "1D_DIRECTIONAL" if force_radial_axis is not None else sc.dof_mode
+        eff_axis = (
+            item.get("radial_axis_unit")
+            if force_radial_axis is not None
+            else (sc.e1 if sc.dof_mode == "1D_DIRECTIONAL" else None)
+        )
         spec = VirtualSensorSpec(
             sensor_id=sid,
             label=f"Auto Target {idx + 1} ({item['size']}px)",
@@ -661,8 +706,8 @@ def propose_virtual_sensor_mesh(
             bbox_xywh=item["bbox"],
             ref_center_px=item["center"],
             tracker_algo="AUTO",
-            dof_mode=sc.dof_mode,
-            valid_axis_unit=sc.e1 if sc.dof_mode == "1D_DIRECTIONAL" else None,
+            dof_mode=eff_dof,
+            valid_axis_unit=eff_axis,
             plane_relation="UNKNOWN_DEPTH",
         )
         rms_str = f"{item['preview_rms']:.3f} px RMS" if item["preview_rms"] is not None else "single-frame geometry"

@@ -212,3 +212,133 @@ def test_automesh_rejects_vibrating_2d_plate_borders_as_anchors() -> None:
         prop_l = propose_virtual_sensor_mesh(l_frames, max_targets=6, max_anchors=2)
         assert len(prop_l.targets) >= 3
         assert prop_l.anchors == []
+
+
+def test_automesh_target_y_range_norm_keeps_1d_shaft_targets_collinear() -> None:
+    """Constraining target_y_range_norm must keep rotor targets along the shaft band without gripping bench anchors."""
+    frames = _make_automesh_test_frames()
+    prop = propose_virtual_sensor_mesh(
+        frames,
+        max_targets=6,
+        max_anchors=2,
+        target_y_range_norm=(0.45, 0.58),
+    )
+    assert len(prop.targets) >= 2
+    for t in prop.targets:
+        y_norm = t.spec.ref_center_px[1] / float(prop.frame_height)
+        assert 0.45 <= y_norm <= 0.58
+    for anc in prop.anchors:
+        anc_y_norm = anc.spec.ref_center_px[1] / float(prop.frame_height)
+        assert anc_y_norm < 0.45 or anc_y_norm > 0.58
+
+
+def test_automesh_rotor_1000rpm_stays_on_shaft_with_high_1x_snr(tmp_path) -> None:
+    """Steel Rotor 1,000 RPM AutoMesh must place targets strictly on horizontal shaft spans with radial DOF and high 1X SNR."""
+    from pathlib import Path
+
+    import pytest
+    from fastapi.testclient import TestClient
+
+    from backend.deps import get_manager, get_storage
+    from backend.main import app
+    from backend.manager import MonitoringManager
+    from phasesight.storage import StorageManager
+
+    rotor_path = Path("data/rotor_dataset/Raw videos/1000rpm-Unb1.avi")
+    if not rotor_path.is_file():
+        pytest.skip("data/rotor_dataset/Raw videos/1000rpm-Unb1.avi not present")
+
+    temp_storage = StorageManager(db_path=":memory:", storage_root=tmp_path)
+    temp_manager = MonitoringManager(uploads_dir=tmp_path / "uploads")
+    app.dependency_overrides[get_storage] = lambda: temp_storage
+    app.dependency_overrides[get_manager] = lambda: temp_manager
+    try:
+        with TestClient(app) as client:
+            prop_res = client.post(
+                "/api/automesh/propose",
+                json={
+                    "preset_id": "rotor_1000rpm_unb1",
+                    "max_targets": 6,
+                    "max_anchors": 2,
+                    "preview_frames": 24,
+                },
+            )
+            assert prop_res.status_code == 200, prop_res.text
+            prop = prop_res.json()
+            w = float(prop["frame_width"])
+            h = float(prop["frame_height"])
+            targets = prop["targets"]
+            assert len(targets) >= 2
+            for entry in targets:
+                spec = entry["spec"]
+                cx_norm = spec["ref_center_px"][0] / w
+                cy_norm = spec["ref_center_px"][1] / h
+                # Strictly along straight horizontal shaft band; never bottom bench clamps or upper flywheel disc rim
+                assert 0.55 <= cy_norm <= 0.66, f"Target {spec['sensor_id']} drifted off shaft: cy_norm={cy_norm:.3f}"
+                assert not (0.10 <= cx_norm <= 0.22), f"Target {spec['sensor_id']} hit flywheel disc: cx_norm={cx_norm:.3f}"
+                assert spec["dof_mode"] == "1D_DIRECTIONAL"
+                assert abs(float(spec["valid_axis_unit"][1])) > 0.9
+
+            sensors = [t["spec"] for t in targets] + [
+                {**a["spec"], "plane_relation": "COPLANAR_VERIFIED"} for a in prop["anchors"]
+            ]
+            run_res = client.post(
+                "/api/runs/mesh",
+                json={
+                    "preset_id": "rotor_1000rpm_unb1",
+                    "sensors": sensors,
+                    "nominal_rpm": 1000,
+                    "nperseg": 128,
+                    "shutter_mode": "GLOBAL",
+                    "exposure_us": 2000,
+                    "machine_type": "ROTATING",
+                },
+            )
+            assert run_res.status_code == 200, run_res.text
+            run = run_res.json()
+            target_entries = [
+                s for s in (run.get("summary") or {}).get("sensors", []) if s["spec"]["role"] == "TARGET"
+            ]
+            assert target_entries
+            max_rms = max(
+                float((s.get("y_axis") or {}).get("rms_displacement_px") or 0.0)
+                for s in target_entries
+            )
+            assert max_rms < 0.5, f"Unexpected radial shaft drift/glare RMS: {max_rms}"
+            inds = {
+                ind["indicator_name"]: ind["value"]
+                for ind in ((run.get("diagnostics_v2") or {}).get("layer1_physics") or {}).get("indicators", [])
+            }
+            assert (inds.get("order_1x_prominence_db") or 0.0) >= 10.0, f"Low 1X prominence: {inds}"
+            # Magnifier render on <32x32 AutoMesh target box must auto-pad and succeed cleanly
+            mag_res = client.post(
+                "/api/v1/diagnostics/magnify-preset",
+                json={
+                    "preset_id": "rotor_1000rpm_unb1",
+                    "fps_override": 500.0,
+                    "target_roi": {
+                        "x": targets[0]["spec"]["bbox_xywh"][0],
+                        "y": targets[0]["spec"]["bbox_xywh"][1],
+                        "width": targets[0]["spec"]["bbox_xywh"][2],
+                        "height": targets[0]["spec"]["bbox_xywh"][3],
+                    },
+                    "anchor_roi": (
+                        {
+                            "x": prop["anchors"][0]["spec"]["bbox_xywh"][0],
+                            "y": prop["anchors"][0]["spec"]["bbox_xywh"][1],
+                            "width": prop["anchors"][0]["spec"]["bbox_xywh"][2],
+                            "height": prop["anchors"][0]["spec"]["bbox_xywh"][3],
+                        }
+                        if prop.get("anchors")
+                        else None
+                    ),
+                    "target_freq_hz": 16.67,
+                    "harmonic_order": 1,
+                    "gain": 15.0,
+                },
+            )
+            assert mag_res.status_code == 200, mag_res.text
+    finally:
+        temp_manager.shutdown()
+        temp_storage.close()
+        app.dependency_overrides.clear()
