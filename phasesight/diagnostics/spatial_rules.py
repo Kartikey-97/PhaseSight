@@ -619,13 +619,29 @@ def evaluate_spatial_physics(
                 )
             )
             if prom_2x_db is not None:
+                ratio_val = float(ratio_2x_1x_db or 0.0)
+                if ratio_val < -3.0:
+                    interp_2x = (
+                        f"1X running-speed energy dominates by {abs(ratio_val):.1f} dB — "
+                        f"low 2X harmonic activity."
+                    )
+                elif abs(ratio_val) <= 3.0:
+                    interp_2x = (
+                        f"Matched 1X/2X energy ({ratio_val:+.1f} dB ratio) — "
+                        f"link a healthy baseline to track 2X growth."
+                    )
+                else:
+                    interp_2x = (
+                        f"2X exceeds 1X by +{ratio_val:.1f} dB — "
+                        f"link baseline to separate coupling offset from optical glare."
+                    )
                 indicators.append(
                     PhysicalEvidenceItem(
                         indicator_name="order_2x_prominence_db",
                         value=float(prom_2x_db),
                         uncertainty=None,
                         unit="dB",
-                        interpretation=f"2X harmonic prominence ({float(prom_2x_db):.1f} dB, 2X/1X={float(ratio_2x_1x_db or 0.0):+.1f} dB); requires baseline confirmation to separate coupling misalignment from shaft optical glare.",
+                        interpretation=interp_2x,
                         supports=[],
                         contradicts=[],
                     )

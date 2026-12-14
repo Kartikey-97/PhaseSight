@@ -87,5 +87,7 @@ export function cleanTechnicalProse(text: string | null | undefined): string {
     .replace(/\bEXCESSIVE_CAMERA_ROLL\b/g, "excessive camera rotation")
     .replace(/\bPIXEL_ONLY_UNCALIBRATED\b/g, "uncalibrated pixel scale")
     .replace(/\bMODEL_ESTIMATED_UNVALIDATED\b/g, "estimated bounds (< 30 validation trials)")
-    .replace(/\bINCONCLUSIVE_MEASUREMENT\b/g, "inconclusive comparison");
+    .replace(/\bINCONCLUSIVE_MEASUREMENT\b/g, "inconclusive comparison")
+    .replace(/MECHANISM_UNCERTAIN:\s*[^.]*\.?/gi, "Measured order shifts sit between multiple fault candidates with close probability margins.")
+    .replace(/OUTSIDE_ENVELOPE:\s*/gi, "");
 }

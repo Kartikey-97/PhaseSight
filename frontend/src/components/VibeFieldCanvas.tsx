@@ -571,16 +571,11 @@ export const VibeFieldCanvas: React.FC<VibeFieldCanvasProps> = ({
   );
 
   const fittedMediaBox = useMemo(() => {
-    const aspect = nativeWidth / Math.max(1, nativeHeight);
-    const availW = Math.max(120, viewportSize.w - (showColorbar ? 104 : 6));
+    const availW = Math.max(120, viewportSize.w - (showColorbar ? 100 : 4));
     const availH = Math.max(100, viewportSize.h - 2);
-    // Fill full width when it stays within viewport height; scale cleanly otherwise so Spectrum X-axis never clips
     const widthDrivenScale = availW / Math.max(1, nativeWidth);
     const heightDrivenScale = availH / Math.max(1, nativeHeight);
-    const fitScale =
-      aspect >= 1.25 && nativeWidth * widthDrivenScale / aspect <= availH * 1.01
-        ? widthDrivenScale
-        : Math.min(widthDrivenScale, heightDrivenScale);
+    const fitScale = Math.min(widthDrivenScale, heightDrivenScale);
     return {
       w: Math.max(120, Math.floor(nativeWidth * fitScale)),
       h: Math.max(100, Math.floor(nativeHeight * fitScale)),
@@ -1097,23 +1092,25 @@ export const VibeFieldCanvas: React.FC<VibeFieldCanvasProps> = ({
         const isSpotlight = spotlightSensorId === spec.sensor_id;
         const isSelected = selectedSensorId === spec.sensor_id;
 
-        // Tracked real trajectory offset (used in Video Playback mode)
+        // Tracked real trajectory offset & live deflection tick arrow (Playback mode)
         let instDispX = 0;
         let instDispY = 0;
         let instMagRatio = 0;
+        let rawXFrame = 0;
+        let rawYFrame = 0;
         if (isPlaybackMode && !isAnchor && !isRejected && playbackTrajectories) {
           const ch = playbackTrajectories.channels[spec.sensor_id];
           if (ch) {
             const dxArr = ch.egoDxPx.length > 0 ? ch.egoDxPx : ch.rawDxPx;
             const dyArr = ch.egoDyPx.length > 0 ? ch.egoDyPx : ch.rawDyPx;
-            const rawX = dxArr[Math.min(activeFrameIdx, dxArr.length - 1)] ?? 0;
-            const rawY = dyArr[Math.min(activeFrameIdx, dyArr.length - 1)] ?? 0;
-            if (Number.isFinite(rawX) && Number.isFinite(rawY)) {
-              const mag = Math.hypot(rawX, rawY);
+            rawXFrame = dxArr[Math.min(activeFrameIdx, dxArr.length - 1)] ?? 0;
+            rawYFrame = dyArr[Math.min(activeFrameIdx, dyArr.length - 1)] ?? 0;
+            if (Number.isFinite(rawXFrame) && Number.isFinite(rawYFrame)) {
+              const mag = Math.hypot(rawXFrame, rawYFrame);
               instMagRatio = Math.max(0, Math.min(1, mag / peakTrajectoryMagPx));
               const maxBoxShift = 36;
-              instDispX = Math.max(-maxBoxShift, Math.min(maxBoxShift, rawX * magGain));
-              instDispY = Math.max(-maxBoxShift, Math.min(maxBoxShift, rawY * magGain));
+              instDispX = Math.max(-maxBoxShift, Math.min(maxBoxShift, rawXFrame * magGain));
+              instDispY = Math.max(-maxBoxShift, Math.min(maxBoxShift, rawYFrame * magGain));
             }
           }
         }
@@ -1136,16 +1133,28 @@ export const VibeFieldCanvas: React.FC<VibeFieldCanvasProps> = ({
               : "#94A3B8";
 
         ctx.save();
-        if (isPlaybackMode && !isAnchor && !isRejected && Math.hypot(instDispX, instDispY) > 0.15) {
+        if (isPlaybackMode && !isAnchor && !isRejected && Math.hypot(rawXFrame, rawYFrame) > 0.004) {
+          const arrowNorm = Math.min(1, Math.hypot(rawXFrame, rawYFrame) / Math.max(peakTrajectoryMagPx, 1e-4));
+          const arrowPx = Math.max(8, arrowNorm * Math.max(18, Math.min(drawW, drawH) * 0.075));
+          const ux = rawXFrame / Math.hypot(rawXFrame, rawYFrame);
+          const uy = rawYFrame / Math.hypot(rawXFrame, rawYFrame);
+          const tipX = restCx + ux * arrowPx;
+          const tipY = restCy + uy * arrowPx;
+          const headAngle = Math.atan2(tipY - restCy, tipX - restCx);
           ctx.strokeStyle = playbackMagnitudeColor;
-          ctx.globalAlpha = 0.45;
-          ctx.lineWidth = 1.25;
-          ctx.setLineDash([2, 2]);
+          ctx.fillStyle = playbackMagnitudeColor;
+          ctx.globalAlpha = 0.85;
+          ctx.lineWidth = 1.6;
           ctx.beginPath();
           ctx.moveTo(restCx, restCy);
-          ctx.lineTo(cx, cy);
+          ctx.lineTo(tipX, tipY);
           ctx.stroke();
-          ctx.setLineDash([]);
+          ctx.beginPath();
+          ctx.moveTo(tipX, tipY);
+          ctx.lineTo(tipX - 5 * Math.cos(headAngle - 0.5), tipY - 5 * Math.sin(headAngle - 0.5));
+          ctx.lineTo(tipX - 5 * Math.cos(headAngle + 0.5), tipY - 5 * Math.sin(headAngle + 0.5));
+          ctx.closePath();
+          ctx.fill();
           ctx.globalAlpha = 1.0;
         }
         if (isRejected) {
@@ -1755,12 +1764,12 @@ export const VibeFieldCanvas: React.FC<VibeFieldCanvasProps> = ({
       {/* Aspect-Matched Optical Hero Canvas + Docked Unclipped Colorbar Rail */}
       <div
         ref={stageViewportRef}
-        className="relative flex-1 min-h-0 flex items-center justify-center gap-2.5 overflow-hidden px-2 py-1"
+        className="relative flex-1 min-h-0 flex items-center justify-center gap-2 overflow-hidden px-1 py-0.5"
       >
         <div
           ref={canvasWrapRef}
           style={{ width: `${fittedMediaBox.w}px`, height: `${fittedMediaBox.h}px` }}
-          className="relative shrink-0 overflow-hidden rounded-md border border-[var(--border-hairline)]"
+          className="relative shrink-0 overflow-hidden rounded"
         >
           <canvas
             ref={canvasRef}
@@ -1933,13 +1942,9 @@ export const VibeFieldCanvas: React.FC<VibeFieldCanvasProps> = ({
           >
             {isPlaybackMode
               ? playbackSubpixelHint
-                ? "Real 1,000 FPS video · Physical motion is ~0.03 mm (sub-pixel) — switch to Mode ODS or Magnifier to see bending"
-                : `Real slow-motion playback (${playbackSpeed}×) · Tracking ${activeTargets.length} ${
-                    isCollinear1D ? "shaft points" : "points"
-                  }${ods ? ` · Click Mode ODS to isolate ${ods.frequency_hz.toFixed(2)} Hz bending` : ""}`
-              : isCollinear1D
-                ? `Steel shaft bending at ${ods ? `${ods.frequency_hz.toFixed(2)} Hz` : "selected mode"} · ${magGain}× visual scale`
-                : `Surface flexing at ${ods ? `${ods.frequency_hz.toFixed(2)} Hz` : "selected mode"} · ${magGain}× visual scale`}
+                ? "~0.03 mm (sub-pixel) · Use Mode ODS / Magnifier"
+                : `${playbackSpeed}× Slow-Mo · ${activeTargets.length} sensors`
+              : `${ods ? `${ods.frequency_hz.toFixed(2)} Hz` : "Selected mode"} · ${magGain}× Scale`}
           </span>
 
           {!isPlaybackMode && vibefield && vibefield.status === "OK" && (

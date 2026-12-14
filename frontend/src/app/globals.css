@@ -39,6 +39,11 @@
   --accent-valid-dim: rgba(16, 185, 129, 0.14);
   --accent-degraded: #F59E0B;
   --accent-degraded-dim: rgba(245, 158, 11, 0.14);
+  --advisory-bg: rgba(245, 158, 11, 0.13);
+  --advisory-border: rgba(245, 158, 11, 0.36);
+  --advisory-text: #FCD34D;
+  --advisory-badge-bg: rgba(23, 29, 40, 0.92);
+  --advisory-badge-text: #FBBF24;
   --accent-fault: #EF4444;
   --accent-fault-dim: rgba(239, 68, 68, 0.14);
   --accent-rejected: #64748B;
@@ -93,7 +98,12 @@ html[data-theme="light"] {
   --accent-valid: #059669;
   --accent-valid-dim: rgba(5, 150, 105, 0.11);
   --accent-degraded: #D97706;
-  --accent-degraded-dim: rgba(217, 119, 6, 0.12);
+  --accent-degraded-dim: #FFFBEB;
+  --advisory-bg: #FFFBEB;
+  --advisory-border: #D97706;
+  --advisory-text: #78350F;
+  --advisory-badge-bg: #FEF3C7;
+  --advisory-badge-text: #92400E;
   --accent-fault: #DC2626;
   --accent-fault-dim: rgba(220, 38, 38, 0.11);
   --accent-rejected: #64748B;

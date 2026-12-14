@@ -116,6 +116,23 @@ export const AppShell: React.FC<AppShellProps> = ({
   const [engineEverReady, setEngineEverReady] = useState<boolean>(false);
   const [trustPopoverOpen, setTrustPopoverOpen] = useState<boolean>(false);
   const trustWrapRef = useRef<HTMLDivElement | null>(null);
+  const navRef = useRef<HTMLElement | null>(null);
+  const navBtnRefs = useRef<Record<string, HTMLButtonElement | null>>({});
+  const [navSlider, setNavSlider] = useState<{ left: number; width: number }>({ left: 0, width: 0 });
+
+  useEffect(() => {
+    const updateSlider = () => {
+      const activeEl = navBtnRefs.current[currentTab];
+      if (!activeEl) return;
+      setNavSlider({
+        left: activeEl.offsetLeft,
+        width: activeEl.offsetWidth,
+      });
+    };
+    updateSlider();
+    window.addEventListener("resize", updateSlider);
+    return () => window.removeEventListener("resize", updateSlider);
+  }, [currentTab]);
 
   useEffect(() => {
     if (!trustPopoverOpen) return;
@@ -233,25 +250,40 @@ export const AppShell: React.FC<AppShellProps> = ({
           </div>
         </div>
 
-        {/* Center: Connected Folder-Style Workspace Navigation */}
+        {/* Center: Connected Folder-Style Workspace Navigation with Smooth Sliding Indicator */}
         <nav
+          ref={navRef}
           aria-label="Primary Workspaces"
-          className="self-end flex items-end gap-1 pt-2 shrink-0"
+          className="relative self-end flex items-end gap-1 pt-2 shrink-0"
         >
+          {navSlider.width > 0 && (
+            <div
+              aria-hidden="true"
+              className="pointer-events-none absolute top-2 bottom-0 left-0 rounded-t-lg bg-[var(--bg-canvas)] border-x border-t border-[var(--border-hairline)] shadow-[inset_0_2px_0_0_var(--accent-telemetry)] transition-all duration-200 ease-out z-0"
+              style={{
+                width: `${navSlider.width}px`,
+                transform: `translateX(${navSlider.left}px)`,
+                marginBottom: "-1px",
+              }}
+            />
+          )}
           {NAV_ITEMS.map((item) => {
             const Icon = item.icon;
             const active = currentTab === item.id;
             return (
               <button
                 key={item.id}
+                ref={(el) => {
+                  navBtnRefs.current[item.id] = el;
+                }}
                 type="button"
                 data-testid={`nav-tab-${item.id}`}
                 aria-current={active ? "page" : undefined}
                 onClick={() => onTabChange(item.id)}
-                className={`h-[42px] flex items-center gap-1.5 px-3.5 rounded-t-lg text-[13.5px] whitespace-nowrap cursor-pointer transition-colors ${
+                className={`relative z-10 h-[42px] flex items-center gap-1.5 px-3.5 rounded-t-lg text-[13.5px] whitespace-nowrap cursor-pointer transition-colors duration-200 ${
                   active
-                    ? "relative z-10 -mb-px font-semibold text-[var(--accent-telemetry)] bg-[var(--bg-canvas)] border border-[var(--border-hairline)] border-b-[var(--bg-canvas)] shadow-[inset_0_2px_0_0_var(--accent-telemetry)]"
-                    : "mb-1 rounded-lg font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-subtle)] border border-transparent"
+                    ? "-mb-px font-semibold text-[var(--accent-telemetry)] border-b border-[var(--bg-canvas)]"
+                    : "mb-1 rounded-lg font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-subtle)]"
                 }`}
               >
                 <Icon className="w-[15px] h-[15px] shrink-0" />

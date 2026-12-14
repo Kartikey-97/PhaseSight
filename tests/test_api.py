@@ -1660,12 +1660,44 @@ def test_hosted_samples_h264_codec_curated_presets_and_disturbance_valid(client:
     )
     assert kang_res.status_code == 200, kang_res.text
     kd = kang_res.json()
+    assert kd["validity"]["validity_state"] == "VALID", kd["validity"]
     reasons = set(kd["validity"]["reasons"])
     assert "CONTAMINATED_ANCHOR" not in reasons, reasons
     assert "UNOBSERVABLE_APERTURE" not in reasons, reasons
     assert "EXPOSURE_UNQUANTIFIED" not in reasons, reasons
     l1_labels = [h["label"] for h in kd["diagnostics_v2"]["layer1_physics"]["hypotheses"]]
     assert not any("Shaft Misalignment" in lbl for lbl in l1_labels), l1_labels
+
+    # Kang 1000 RPM AutoMesh: anchors sit on lower static bench pedestals (y >= 0.84*H) and run stays VALID
+    am_prop = client.post(
+        "/api/automesh/propose",
+        json={"preset_id": "rotor_1000rpm_unb1", "max_targets": 6, "max_anchors": 2},
+    )
+    assert am_prop.status_code == 200, am_prop.text
+    am_data = am_prop.json()
+    for anc in am_data["anchors"]:
+        cy_norm = float(anc["spec"]["ref_center_px"][1]) / float(am_data["frame_height"])
+        assert cy_norm >= 0.84, f"Expected rigid pedestal anchor >= 0.84H, got {anc['spec']}"
+    am_sensors = [c["spec"] for c in am_data["targets"]] + [
+        {**c["spec"], "plane_relation": "COPLANAR_VERIFIED"} for c in am_data["anchors"]
+    ]
+    kang_am_res = client.post(
+        "/api/runs/mesh",
+        json={
+            "preset_id": "rotor_1000rpm_unb1",
+            "sensors": am_sensors,
+            "fps_override": kang["recommended_fps_override"],
+            "nperseg": kang["recommended_nperseg"],
+            "nominal_rpm": kang["recommended_nominal_rpm"],
+            "shutter_mode": "GLOBAL",
+            "exposure_us": kang["recommended_exposure_us"],
+            "machine_type": "ROTATING",
+        },
+    )
+    assert kang_am_res.status_code == 200, kang_am_res.text
+    k_am = kang_am_res.json()
+    assert k_am["validity"]["validity_state"] == "VALID", k_am["validity"]
+    assert "CONTAMINATED_ANCHOR" not in set(k_am["validity"]["reasons"]), k_am["validity"]
 
     # Portable healthy baseline standalone never emits rotor cleaning buildup maintenance prompt
     pb_res = client.post(

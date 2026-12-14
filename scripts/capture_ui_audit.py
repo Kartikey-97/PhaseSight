@@ -380,9 +380,16 @@ async def main() -> None:
                     "Duplicate diagnosis card must be removed from Physics Model panel"
                 )
                 await page.locator("[data-testid='engineer-verdict-card']").wait_for(state="visible", timeout=3000)
-                # Verify Active Band / Full Band toggle & Selected | All Channels waveform toggle
+                # Verify Active Band / Full Band & Focus / All Channels toggles + Channels Waveform toggle
                 await page.locator("[data-testid='btn-spectrum-band-full']").click()
                 await page.locator("[data-testid='btn-spectrum-band-active']").click()
+                await page.locator("[data-testid='btn-spectrum-focus-all']").click()
+                await page.locator("[data-testid='btn-spectrum-focus-one']").click()
+                # Verify AI Diagnostics shows crisp actionable baseline CTA without boilerplate wall
+                await page.click("[data-testid='tab-layer2-ml']")
+                await page.locator("[data-testid='layer2-ml-baseline-required']").wait_for(state="visible", timeout=3000)
+                await page.locator("[data-testid='btn-ai-save-baseline']").wait_for(state="visible", timeout=3000)
+                await page.click("[data-testid='tab-layer1-physics']")
                 await page.click("[data-testid='dock-tab-channels']")
                 await page.locator("[data-testid='btn-wave-all']").click()
                 await page.locator("[data-testid='channels-waveform-canvas']").wait_for(state="visible", timeout=3000)
@@ -779,7 +786,7 @@ async def main() -> None:
             await page.click("[data-testid='tab-layer2-ml']")
             await page.locator("[data-testid='layer2-ml-locked-banner']").wait_for(state="visible", timeout=5000)
             l2_title = await page.locator("[data-testid='layer2-ml-title']").text_content()
-            assert l2_title and "AI Pattern Screening" in l2_title, l2_title
+            assert l2_title and "Hard AI Interlock" in l2_title, l2_title
             footer_txt = await page.locator("[data-testid='diagnostic-scope-footer']").text_content()
             assert footer_txt and "Optical vibration screening only" in footer_txt, footer_txt
             body_txt = await page.locator("body").text_content()

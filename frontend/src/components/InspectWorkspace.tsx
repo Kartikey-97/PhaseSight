@@ -452,7 +452,7 @@ export const InspectWorkspace: React.FC<InspectWorkspaceProps> = ({
         ? [selectedSensorId, ...byEnergy.filter((id) => id !== selectedSensorId)]
         : byEnergy;
 
-      ordered.slice(0, 4).forEach((sid, idx) => {
+      ordered.slice(0, 8).forEach((sid, idx) => {
         const ch = bundleData.channels[sid];
         if (!ch) return;
         const entry = sensorSummaries.find((s) => s.spec.sensor_id === sid);
@@ -1041,15 +1041,15 @@ export const InspectWorkspace: React.FC<InspectWorkspaceProps> = ({
       data-testid="inspect-workspace"
       className="flex-1 min-h-0 flex flex-col lg:flex-row overflow-hidden"
     >
-      {/* LEFT STAGE (~64%) */}
-      <section className="lg:w-[64%] flex flex-col min-h-0 min-w-0 border-r border-[var(--border-hairline)] p-2 gap-1.5 overflow-y-auto">
-        {/* Single-Row Unified Inspect Action Bar + Collapsible Settings Popover */}
+      {/* LEFT STAGE (~59%) */}
+      <section className="lg:w-[59%] flex flex-col min-h-0 min-w-0 border-r border-[var(--border-hairline)] overflow-y-auto">
+        {/* Flat Unboxed Single-Row Inspect Action Bar + Collapsible Settings Popover */}
         <div
           ref={settingsWrapRef}
-          className="surface-card rounded-lg px-2.5 py-1 flex items-center justify-between gap-2 shrink-0 relative z-20"
+          className="border-b border-[var(--border-hairline)] px-3 py-1.5 flex items-center justify-between gap-2 shrink-0 relative z-20"
         >
           {/* Left Group: Full-width Readable Video Preset, Upload, Settings */}
-          <div className="flex items-center gap-1.5 min-w-0 flex-1 overflow-hidden">
+          <div className="flex items-center gap-1 min-w-0 flex-1 overflow-hidden">
             <select
               data-testid="select-inspect-preset"
               value={uploadId ? "__upload__" : selectedPresetId}
@@ -1059,7 +1059,7 @@ export const InspectWorkspace: React.FC<InspectWorkspaceProps> = ({
                   onSelectPresetId(e.target.value);
                 }
               }}
-              className="h-9 font-sans text-[12.5px] font-medium px-2 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-subtle)] text-[var(--text-primary)] min-w-0 flex-1 max-w-[270px] truncate cursor-pointer"
+              className="h-8 font-sans text-[12.5px] font-medium px-2 rounded-md border border-[var(--border-hairline)] bg-[var(--bg-subtle)] text-[var(--text-primary)] min-w-0 flex-1 max-w-[265px] truncate cursor-pointer"
             >
               {realPresets.length > 0 && (
                 <optgroup label="Real Hardware Benchmarks">
@@ -1093,7 +1093,7 @@ export const InspectWorkspace: React.FC<InspectWorkspaceProps> = ({
               type="button"
               data-testid="btn-inspect-upload"
               onClick={() => fileInputRef.current?.click()}
-              className="h-9 shrink-0 flex items-center gap-1.5 px-2.5 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-subtle)] hover:bg-[var(--bg-subtle-hover)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] text-[13px] font-medium whitespace-nowrap cursor-pointer transition-colors"
+              className="h-8 shrink-0 flex items-center gap-1.5 px-2.5 rounded-md border border-transparent hover:border-[var(--border-hairline)] hover:bg-[var(--bg-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] text-[13px] font-medium whitespace-nowrap cursor-pointer transition-colors"
             >
               <Upload className="w-3.5 h-3.5 shrink-0" />
               <span>Upload</span>
@@ -1105,10 +1105,10 @@ export const InspectWorkspace: React.FC<InspectWorkspaceProps> = ({
               aria-expanded={settingsOpen}
               onClick={() => setSettingsOpen((o) => !o)}
               title={`${Math.round(cameraPreflight.effFps)} FPS · ${shutterMode} · N=${welchN}`}
-              className={`h-9 shrink-0 flex items-center gap-1.5 px-2.5 rounded-lg border text-[13px] font-medium whitespace-nowrap cursor-pointer transition-colors ${
+              className={`h-8 shrink-0 flex items-center gap-1.5 px-2.5 rounded-md border text-[13px] font-medium whitespace-nowrap cursor-pointer transition-colors ${
                 settingsOpen
                   ? "border-[var(--accent-telemetry)]/50 bg-[var(--accent-telemetry-dim)] text-[var(--accent-telemetry)]"
-                  : "border-[var(--border-hairline)] bg-[var(--bg-subtle)] hover:bg-[var(--bg-subtle-hover)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                  : "border-transparent hover:border-[var(--border-hairline)] hover:bg-[var(--bg-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
               }`}
             >
               <SlidersHorizontal className="w-3.5 h-3.5 shrink-0" />
@@ -1128,16 +1128,16 @@ export const InspectWorkspace: React.FC<InspectWorkspaceProps> = ({
             )}
           </div>
 
-          {/* Right Group: Monochrome Segmented Utilities (AutoMesh | Calibrate | Baseline) + Cobalt CTA */}
-          <div className="flex items-center gap-2 shrink-0">
-            <div className="inline-flex items-center rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-subtle)] divide-x divide-[var(--border-hairline)] overflow-hidden">
+          {/* Right Group: Clean Quiet Utility Buttons (AutoMesh | Calibrate | Baseline) + Cobalt CTA */}
+          <div className="flex items-center gap-1.5 shrink-0">
+            <div className="inline-flex items-center gap-0.5">
               <button
                 type="button"
                 data-testid="btn-inspect-automesh"
                 onClick={onAutoMesh}
                 disabled={isAutoMeshing || isRunning}
                 title="Propose adaptive 21/31/45 virtual sensor mesh via structure tensor & CRLB"
-                className="h-9 flex items-center gap-1.5 px-2.5 text-[13px] font-medium whitespace-nowrap cursor-pointer text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-subtle-hover)] disabled:opacity-50 transition-colors"
+                className="h-8 flex items-center gap-1.5 px-2 rounded-md text-[13px] font-medium whitespace-nowrap cursor-pointer text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-subtle)] disabled:opacity-50 transition-colors"
               >
                 <LayoutGrid className="w-3.5 h-3.5 shrink-0" />
                 <span>{isAutoMeshing ? "Meshing..." : "AutoMesh"}</span>
@@ -1152,7 +1152,7 @@ export const InspectWorkspace: React.FC<InspectWorkspaceProps> = ({
                     ? `Active calibration: ${calibrationLabel}`
                     : "Open 4-point planar homography calibration modal"
                 }
-                className={`h-9 flex items-center gap-1.5 px-2.5 text-[13px] font-medium whitespace-nowrap cursor-pointer hover:bg-[var(--bg-subtle-hover)] transition-colors ${
+                className={`h-8 flex items-center gap-1.5 px-2 rounded-md text-[13px] font-medium whitespace-nowrap cursor-pointer hover:bg-[var(--bg-subtle)] transition-colors ${
                   calibrationLabel
                     ? "text-[var(--text-primary)] font-semibold"
                     : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
@@ -1168,7 +1168,7 @@ export const InspectWorkspace: React.FC<InspectWorkspaceProps> = ({
                 onClick={onSaveBaseline}
                 disabled={!canSaveBaseline}
                 title="Register current measured ODS mesh as healthy SpatialBaseline"
-                className="h-9 flex items-center gap-1.5 px-2.5 text-[13px] font-medium whitespace-nowrap cursor-pointer text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-subtle-hover)] disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
+                className="h-8 flex items-center gap-1.5 px-2 rounded-md text-[13px] font-medium whitespace-nowrap cursor-pointer text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-subtle)] disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
               >
                 <BookmarkCheck className="w-3.5 h-3.5 shrink-0" />
                 <span>Baseline</span>
@@ -1180,14 +1180,14 @@ export const InspectWorkspace: React.FC<InspectWorkspaceProps> = ({
               data-testid="btn-run-mesh-analysis"
               onClick={handleRunMesh}
               disabled={isRunning}
-              className={`h-9 flex items-center gap-1.5 px-3.5 rounded-lg bg-[var(--accent-telemetry)] font-semibold text-[13px] cursor-pointer hover:opacity-90 disabled:opacity-50 whitespace-nowrap ${
+              className={`h-8 flex items-center gap-1.5 px-3 rounded-md bg-[var(--accent-telemetry)] font-semibold text-[13px] cursor-pointer hover:opacity-90 disabled:opacity-50 whitespace-nowrap ${
                 theme === "light" ? "text-white" : "text-slate-950"
               }`}
             >
               {isRunning ? (
-                <Loader2 className="w-4 h-4 animate-spin" />
+                <Loader2 className="w-3.5 h-3.5 animate-spin" />
               ) : (
-                <Play className="w-4 h-4" />
+                <Play className="w-3.5 h-3.5" />
               )}
               <span>{isRunning ? "Running..." : "Run Analysis"}</span>
             </button>
@@ -1375,8 +1375,8 @@ export const InspectWorkspace: React.FC<InspectWorkspaceProps> = ({
           </div>
         )}
 
-        {/* Primary Optical Viewfinder Stage (Preflight Status Header + Unobstructed Hero + Footer/Transport) */}
-        <div className="flex-1 min-h-[260px] min-w-0 flex flex-col rounded-lg border border-[var(--border-hairline)] overflow-hidden bg-[var(--bg-surface-solid)]">
+        {/* Primary Optical Viewfinder Stage (Preflight Status Header + Unobstructed Edge-to-Edge Hero + Footer/Transport) */}
+        <div className="flex-1 min-h-[260px] min-w-0 flex flex-col overflow-hidden bg-[var(--bg-surface-solid)]">
           {/* Subtle single-line camera preflight strip integrated into the stage header (projector-safe contrast) */}
           <div
             data-testid="camera-preflight-pill"
@@ -1475,7 +1475,7 @@ export const InspectWorkspace: React.FC<InspectWorkspaceProps> = ({
         </div>
 
         {/* Bottom Dock Tabs: Spectrum | Channels | Magnifier | ?  +  ODS Locked Badge */}
-        <div className="surface-card rounded-lg h-[226px] shrink-0 flex flex-col overflow-hidden">
+        <div className="border-t border-[var(--border-hairline)] bg-[var(--bg-surface-solid)] h-[214px] shrink-0 flex flex-col overflow-hidden">
           <div className="h-8 px-3 border-b border-[var(--border-hairline)] flex items-center justify-between gap-2 shrink-0 overflow-hidden">
             <div className="flex items-center gap-1 shrink-0 whitespace-nowrap">
               {(
@@ -1544,17 +1544,17 @@ export const InspectWorkspace: React.FC<InspectWorkspaceProps> = ({
                 >
                   <table
                     data-testid="mesh-channel-table"
-                    className="w-full text-left border-collapse font-mono text-[13px]"
+                    className="w-full text-left border-collapse font-mono text-[12px]"
                   >
                     <thead>
-                      <tr className="text-xs uppercase tracking-wider text-[var(--text-muted)] border-b border-[var(--border-hairline)] sticky top-0 bg-[var(--bg-surface-solid)]">
-                        <th className="py-1.5 px-2">Sensor</th>
-                        <th className="py-1.5 px-2">Role</th>
-                        <th className="py-1.5 px-2">DOF</th>
-                        <th className="py-1.5 px-2">Valid</th>
-                        <th className="py-1.5 px-2">Freq</th>
-                        <th className="py-1.5 px-2">RMS Amp</th>
-                        <th className="py-1.5 px-2 text-right">95% U95</th>
+                      <tr className="text-[11px] uppercase tracking-wider text-[var(--text-muted)] border-b border-[var(--border-hairline)] sticky top-0 bg-[var(--bg-surface-solid)]">
+                        <th className="py-1 px-2">Sensor</th>
+                        <th className="py-1 px-2">Role</th>
+                        <th className="py-1 px-2">DOF</th>
+                        <th className="py-1 px-2">Valid</th>
+                        <th className="py-1 px-2">Freq</th>
+                        <th className="py-1 px-2">RMS Amp</th>
+                        <th className="py-1 px-2 text-right">95% U95</th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-[var(--border-hairline)]">
@@ -1596,10 +1596,10 @@ export const InspectWorkspace: React.FC<InspectWorkspaceProps> = ({
                                     : "hover:bg-[var(--bg-subtle)]"
                                 }`}
                               >
-                                <td className="py-1 px-1.5 font-semibold whitespace-nowrap">
+                                <td className="py-0.5 px-2 font-semibold whitespace-nowrap">
                                   {humanizeSensorName(spec.sensor_id)}
                                 </td>
-                                <td className="py-1 px-1.5 whitespace-nowrap">
+                                <td className="py-0.5 px-2 whitespace-nowrap">
                                   <span
                                     className={
                                       spec.role === "TARGET"
@@ -1610,7 +1610,7 @@ export const InspectWorkspace: React.FC<InspectWorkspaceProps> = ({
                                     {spec.role === "TARGET" ? "TARGET" : "ANCHOR"}
                                   </span>
                                 </td>
-                                <td className="py-1 px-1.5 whitespace-nowrap">
+                                <td className="py-0.5 px-2 whitespace-nowrap">
                                   <span className="inline-flex items-center gap-1">
                                     {rejected ? (
                                       <XCircle className="w-3 h-3 text-slate-400" />
@@ -1622,15 +1622,15 @@ export const InspectWorkspace: React.FC<InspectWorkspaceProps> = ({
                                     <span>{spec.dof_mode}</span>
                                   </span>
                                 </td>
-                                <td className="py-1 px-1.5 whitespace-nowrap tabular-nums">
+                                <td className="py-0.5 px-2 whitespace-nowrap tabular-nums">
                                   {(entry.valid_frame_fraction * 100).toFixed(0)}%
                                 </td>
-                                <td className="py-1 px-1.5 whitespace-nowrap tabular-nums">
+                                <td className="py-0.5 px-2 whitespace-nowrap tabular-nums">
                                   {primaryAxis?.dominant_frequency_hz != null
                                     ? `${primaryAxis.dominant_frequency_hz.toFixed(1)} Hz`
                                     : "--"}
                                 </td>
-                                <td className="py-1 px-1.5 whitespace-nowrap tabular-nums">
+                                <td className="py-0.5 px-2 whitespace-nowrap tabular-nums">
                                   {primaryAxis
                                     ? isCalibrated
                                       ? primaryAxis.rms_displacement_mm != null
@@ -1641,7 +1641,7 @@ export const InspectWorkspace: React.FC<InspectWorkspaceProps> = ({
                                       : `${primaryAxis.rms_displacement_px.toFixed(4)} px`
                                     : "--"}
                                 </td>
-                                <td className="py-1 px-1.5 whitespace-nowrap text-right tabular-nums text-[var(--text-secondary)]">
+                                <td className="py-0.5 px-2 whitespace-nowrap text-right tabular-nums text-[var(--text-secondary)]">
                                   {u95Txt}
                                 </td>
                               </tr>
@@ -1668,12 +1668,12 @@ export const InspectWorkspace: React.FC<InspectWorkspaceProps> = ({
 
                 {/* Inline Time Waveform Inset with Selected | All Channels toggle (click to seek) */}
                 {bundleData && (
-                  <div className="hidden md:flex flex-col w-[290px] shrink-0 border-l border-[var(--border-hairline)] pl-2.5 gap-1">
+                  <div className="hidden md:flex flex-col w-[312px] shrink-0 border-l border-[var(--border-hairline)] pl-2.5 gap-1">
                     <div className="flex items-center justify-between gap-1.5">
-                      <span className="font-sans text-[12px] text-[var(--text-secondary)] truncate">
+                      <span className="font-sans text-[12px] font-medium text-[var(--text-secondary)] whitespace-nowrap">
                         {waveMode === "all"
-                          ? "Time Waveform · All Targets"
-                          : `Time Waveform · ${humanizeSensorName(activeWaveInfo.sensorId)}`}
+                          ? "Waveform · All Targets"
+                          : `Waveform · ${shortSensorCode(activeWaveInfo.sensorId)}`}
                       </span>
                       <div className="inline-flex items-center rounded border border-[var(--border-hairline)] bg-[var(--bg-subtle)] p-0.5 shrink-0">
                         <button
@@ -1702,6 +1702,25 @@ export const InspectWorkspace: React.FC<InspectWorkspaceProps> = ({
                         </button>
                       </div>
                     </div>
+                    {waveMode === "all" && (
+                      <div className="flex flex-wrap items-center gap-2 text-[10.5px] font-mono text-[var(--text-secondary)]">
+                        {sensorSummaries
+                          .filter((s) => s.spec.role === "TARGET" && s.spec.dof_mode !== "REJECTED")
+                          .slice(0, 6)
+                          .map((s, idx) => (
+                            <span key={s.spec.sensor_id} className="inline-flex items-center gap-1">
+                              <span
+                                className="w-1.5 h-1.5 rounded-full"
+                                style={{
+                                  backgroundColor:
+                                    OKABE_ITO_PALETTE[idx % OKABE_ITO_PALETTE.length],
+                                }}
+                              />
+                              {shortSensorCode(s.spec.sensor_id)}
+                            </span>
+                          ))}
+                      </div>
+                    )}
                     <canvas
                       ref={waveformCanvasRef}
                       data-testid="channels-waveform-canvas"
@@ -1711,7 +1730,7 @@ export const InspectWorkspace: React.FC<InspectWorkspaceProps> = ({
                         const fraction = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
                         setSeekRequest((prev) => ({ seq: (prev?.seq ?? 0) + 1, fraction }));
                       }}
-                      className="w-full h-[88px] rounded border border-[var(--border-hairline)] cursor-pointer"
+                      className="w-full flex-1 min-h-[76px] rounded border border-[var(--border-hairline)] cursor-pointer"
                     />
                   </div>
                 )}
@@ -1857,24 +1876,31 @@ export const InspectWorkspace: React.FC<InspectWorkspaceProps> = ({
         </div>
       </section>
 
-      {/* RIGHT INSPECTOR (~36%): Verdict-First Engineer / Operator Modes */}
-      <aside className="lg:w-[36%] flex flex-col min-h-0 min-w-0 p-3 gap-3.5 bg-[var(--bg-canvas)] overflow-y-auto">
-        <div className="flex items-center justify-between gap-2 shrink-0">
+      {/* RIGHT INSPECTOR (~41%): Connected Animated Top Strip + Verdict-First Cards */}
+      <aside className="lg:w-[41%] flex flex-col min-h-0 min-w-0 bg-[var(--bg-canvas)] overflow-hidden">
+        <div className="flex items-center justify-between gap-2 border-b border-[var(--border-hairline)] bg-[var(--bg-surface-solid)] px-3 shrink-0">
           <div
             role="tablist"
             aria-label="Inspector View Mode"
-            className="grid grid-cols-2 p-0.5 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-subtle)] w-52"
+            className="relative grid grid-cols-2 flex-1 max-w-[260px]"
           >
+            <div
+              aria-hidden="true"
+              className="pointer-events-none absolute top-1 bottom-[-1px] left-0 w-1/2 rounded-t-md bg-[var(--bg-canvas)] border-x border-t border-[var(--border-hairline)] shadow-[inset_0_2px_0_0_var(--accent-telemetry)] transition-transform duration-200 ease-out z-0"
+              style={{
+                transform: inspectorView === "engineer" ? "translateX(0%)" : "translateX(100%)",
+              }}
+            />
             <button
               type="button"
               role="tab"
               data-testid="btn-view-engineer"
               aria-selected={inspectorView === "engineer"}
               onClick={() => setInspectorView("engineer")}
-              className={`px-2.5 py-1 rounded-md text-[13px] font-semibold cursor-pointer transition-colors ${
+              className={`relative z-10 py-2 text-[13px] font-semibold cursor-pointer transition-colors duration-200 ${
                 inspectorView === "engineer"
-                  ? "bg-[var(--bg-surface-solid)] text-[var(--accent-telemetry)] border border-[var(--border-hairline)]"
-                  : "text-[var(--text-secondary)] hover:text-[var(--text-primary)] border border-transparent"
+                  ? "text-[var(--accent-telemetry)]"
+                  : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
               }`}
             >
               Engineer
@@ -1885,10 +1911,10 @@ export const InspectWorkspace: React.FC<InspectWorkspaceProps> = ({
               data-testid="btn-view-operator"
               aria-selected={inspectorView === "operator"}
               onClick={() => setInspectorView("operator")}
-              className={`px-2.5 py-1 rounded-md text-[13px] font-semibold cursor-pointer transition-colors ${
+              className={`relative z-10 py-2 text-[13px] font-semibold cursor-pointer transition-colors duration-200 ${
                 inspectorView === "operator"
-                  ? "bg-[var(--bg-surface-solid)] text-[var(--accent-telemetry)] border border-[var(--border-hairline)]"
-                  : "text-[var(--text-secondary)] hover:text-[var(--text-primary)] border border-transparent"
+                  ? "text-[var(--accent-telemetry)]"
+                  : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
               }`}
             >
               Operator
@@ -1901,6 +1927,8 @@ export const InspectWorkspace: React.FC<InspectWorkspaceProps> = ({
             </span>
           )}
         </div>
+
+        <div className="flex-1 min-h-0 flex flex-col p-3 gap-2.5 overflow-y-auto">
 
         {inspectorView === "operator" ? (
           <OperatorSummaryPanel
@@ -2067,13 +2095,15 @@ export const InspectWorkspace: React.FC<InspectWorkspaceProps> = ({
             </div>
 
             {/* 4. Collapsible Evidence & AI Diagnostics */}
-            <div className="surface-card rounded-lg p-4 flex-1 min-h-[210px] flex flex-col">
+            <div className="surface-card rounded-lg p-3.5 flex-1 min-h-[195px] flex flex-col">
               {diagnosticsV2 ? (
                 <StructuredDiagnosticLedger
                   diagnosticsV2={diagnosticsV2}
                   validityV2={validity}
                   isCalibrated={isCalibrated}
                   calibrationLabel={calibrationLabel}
+                  onSaveBaseline={onSaveBaseline}
+                  canSaveBaseline={canSaveBaseline}
                 />
               ) : (
                 <div className="flex-1 flex flex-col items-center justify-center text-center p-4 gap-2 text-[13px] text-[var(--text-secondary)]">
@@ -2087,6 +2117,7 @@ export const InspectWorkspace: React.FC<InspectWorkspaceProps> = ({
             </div>
           </>
         )}
+        </div>
       </aside>
     </div>
   );

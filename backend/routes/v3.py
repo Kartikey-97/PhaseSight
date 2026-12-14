@@ -157,6 +157,14 @@ def propose_automesh_route(
                 # 4s-Unb1 shaft centerline sits around y/H ≈ 0.506
                 cy_norm = 0.506
                 anchor_y_exclude = (0.38, 0.59)
+            elif request.preset_id in ("rotor_1000rpm_unb1", "rotor_3000rpm_unb1"):
+                # Keep anchors strictly on lower static bench pedestals/base (avoid upper disc & probe stands)
+                cy_norm = (
+                    (float(roi["y"]) + 0.5 * float(roi["height"])) / float(h_f)
+                    if roi and h_f > 0
+                    else 0.610
+                )
+                anchor_y_exclude = (0.05, 0.84)
             elif roi and h_f > 0:
                 cy_norm = (float(roi["y"]) + 0.5 * float(roi["height"])) / float(h_f)
                 anchor_y_exclude = (max(0.0, cy_norm - 0.14), min(1.0, cy_norm + 0.14))
