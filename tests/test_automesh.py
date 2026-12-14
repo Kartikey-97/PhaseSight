@@ -173,3 +173,42 @@ def test_automesh_adaptive_subset_selects_45_on_moderate_and_21_on_sharp_texture
     assert left_sizes and right_sizes
     assert max(left_sizes) == 45
     assert min(right_sizes) == 21
+
+
+def test_automesh_rejects_vibrating_2d_plate_borders_as_anchors() -> None:
+    """When an entire 2D speckled plate flexes with no stationary corners, AutoMesh must return 0 anchors."""
+    from pathlib import Path
+
+    import cv2
+
+    rng = np.random.default_rng(31)
+    h, w, n = 280, 280, 24
+    plate_tex = np.clip(128.0 + rng.normal(0.0, 38.0, (h, w)), 15.0, 240.0).astype(np.float32)
+
+    frames: list[np.ndarray] = []
+    yy, xx = np.mgrid[0:h, 0:w].astype(np.float32)
+    for k in range(n):
+        phase = math.sin(2.0 * math.pi * 0.20 * k)
+        # Non-rigid continuous plate bending everywhere inside frame
+        map_x = xx + (0.045 + 0.12 * np.sin(math.pi * xx / w)) * phase
+        map_y = yy + (0.045 + 0.12 * np.sin(math.pi * yy / h)) * phase
+        warped = cv2.remap(plate_tex, map_x, map_y, interpolation=cv2.INTER_CUBIC, borderMode=cv2.BORDER_REFLECT_101)
+        frames.append(np.clip(np.rint(warped), 0, 255).astype(np.uint8))
+
+    prop = propose_virtual_sensor_mesh(frames, max_targets=6, max_anchors=2)
+    assert len(prop.targets) >= 2
+    assert prop.anchors == []
+
+    ladisk_path = Path("data/hosted_samples/ladisk_plate_demo.mp4")
+    if ladisk_path.is_file():
+        cap = cv2.VideoCapture(str(ladisk_path))
+        l_frames: list[np.ndarray] = []
+        while len(l_frames) < 30:
+            ok, frm = cap.read()
+            if not ok or frm is None:
+                break
+            l_frames.append(cv2.cvtColor(frm, cv2.COLOR_BGR2GRAY))
+        cap.release()
+        prop_l = propose_virtual_sensor_mesh(l_frames, max_targets=6, max_anchors=2)
+        assert len(prop_l.targets) >= 3
+        assert prop_l.anchors == []

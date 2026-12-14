@@ -177,7 +177,9 @@ async def main() -> None:
     console_errors: list[str] = []
     server_5xx: list[str] = []
     unexpected_4xx: list[str] = []
+    boot_mesh_requests: list[str] = []
     allow_expected_422 = False
+    tracking_boot = True
 
     try:
         for _ in range(40):
@@ -280,6 +282,11 @@ async def main() -> None:
                 elif res.status >= 400 and not (allow_expected_422 and res.status == 422):
                     unexpected_4xx.append(f"{res.status} {res.url}")
 
+            def _on_req(req):
+                if tracking_boot and req.method == "POST" and req.url.endswith("/api/runs/mesh"):
+                    boot_mesh_requests.append(req.url)
+
+            page.on("request", _on_req)
             page.on("response", _on_res)
 
             await page.goto(f"http://127.0.0.1:{fe_port}", wait_until="networkidle")
@@ -319,33 +326,63 @@ async def main() -> None:
 
             await assert_layout_clean("initial_1440")
 
-            # Verify Workstation boots alive on Steel Rotor 1000 RPM paused (never auto-plays), and H.264 <video> plays when clicked
-            await page.locator("[data-testid='badge-video-playback']").wait_for(state="visible", timeout=45000)
-            await page.locator("[data-testid='panel-layer1-physics']").wait_for(state="visible", timeout=45000)
+            # Verify Workstation opens in CLEAN STANDBY (zero POST /api/runs/mesh on boot),
+            # stages Frame 0 preview + curated overlay paused at 0.00s, and shows Standby ready prompt.
+            await page.locator("[data-testid='badge-video-playback']").wait_for(state="visible", timeout=15000)
+            await page.locator("[data-testid='inspect-standby-ready-card']").wait_for(state="visible", timeout=15000)
+            standby_txt = (await page.locator("[data-testid='inspect-standby-ready-card']").text_content()) or ""
+            assert "Ready to inspect — click Run Analysis" in standby_txt, standby_txt
+            assert not boot_mesh_requests, f"Boot must NOT auto-execute POST /api/runs/mesh: {boot_mesh_requests}"
+            tracking_boot = False
+
             has_rotor_boot = await page.evaluate(
                 "() => !!document.querySelector(\"[data-testid='select-inspect-preset'] option[value='rotor_1000rpm_unb1']:not(:disabled)\")"
             )
             if has_rotor_boot:
                 boot_pid = await page.locator("[data-testid='select-inspect-preset']").input_value()
                 assert boot_pid == "rotor_1000rpm_unb1", f"Expected landing preset rotor_1000rpm_unb1, got {boot_pid!r}"
-                boot_l1 = (await page.locator("[data-testid='panel-layer1-physics']").text_content()) or ""
-                assert "Shaft Misalignment" not in boot_l1, f"Boot 1000RPM falsely emitted Shaft Misalignment: {boot_l1!r}"
 
             vid_init = await page.evaluate("""() => {
                 const v = document.querySelector("[data-testid='vibefield-viewfinder'] video");
                 return v ? { readyState: v.readyState, paused: v.paused, currentTime: v.currentTime } : null;
             }""")
             assert vid_init and vid_init["readyState"] >= 2, f"Expected readyState >= 2 H.264 video on boot, got {vid_init}"
-            assert vid_init["paused"] is True, f"Video must start paused (never auto-play on boot): {vid_init}"
-            await page.click("[data-testid='btn-transport-play']")
-            await page.wait_for_timeout(600)
+            assert vid_init["paused"] is True and vid_init["currentTime"] < 0.05, (
+                f"Video must start paused at 0.00s in Standby: {vid_init}"
+            )
+
+            # Click Run Analysis -> stays in Playback AND auto-plays immediately without extra Play click!
+            await page.click("[data-testid='btn-run-mesh-analysis']")
+            await page.locator("[data-testid='panel-layer1-physics']").wait_for(state="visible", timeout=60000)
+            await page.wait_for_function(
+                "() => !document.querySelector(\"[data-testid='btn-run-mesh-analysis']\")?.hasAttribute('disabled')",
+                timeout=60000,
+            )
+            await page.wait_for_timeout(750)
             vid_playing = await page.evaluate("""() => {
                 const v = document.querySelector("[data-testid='vibefield-viewfinder'] video");
                 return v ? { paused: v.paused, currentTime: v.currentTime } : null;
             }""")
-            assert vid_playing and vid_playing["currentTime"] > 0, f"Video currentTime failed to advance after Play click: {vid_playing}"
+            assert vid_playing and (vid_playing["paused"] is False or vid_playing["currentTime"] > 0), (
+                f"Playback must auto-play immediately after Run Analysis: {vid_playing}"
+            )
+            if has_rotor_boot:
+                boot_l1 = (await page.locator("[data-testid='panel-layer1-physics']").text_content()) or ""
+                assert "Shaft Misalignment" not in boot_l1, f"Boot 1000RPM falsely emitted Shaft Misalignment: {boot_l1!r}"
+
+            # Pause video cleanly before continuing checks
             await page.click("[data-testid='btn-transport-play']")
             await page.wait_for_timeout(150)
+
+            # Verify Spectrum click updates ODS Locked cleanly without Syncing/updating flash
+            peak0_boot = page.locator("[data-testid='spectrum-peak-btn-0']")
+            if await peak0_boot.count() > 0:
+                await peak0_boot.click()
+                badge_ods = (await page.locator("[data-testid='badge-ods-locked-freq']").text_content()) or ""
+                assert "ODS Locked:" in badge_ods and "updating" not in badge_ods and "Syncing" not in badge_ods, (
+                    f"Spectrum click flashed header badge: {badge_ods!r}"
+                )
+                await page.wait_for_timeout(350)
 
             # Verify Settings popover opacity >= 0.95 & zero bounding-box collision with Run Analysis
             await page.click("[data-testid='btn-inspect-settings']")
@@ -476,6 +513,22 @@ async def main() -> None:
                 "() => !!document.querySelector(\"[data-testid='select-inspect-preset'] option[value='ladisk_plate_2d']:not(:disabled)\")"
             )
             if has_ladisk_preset:
+                # Verify ladisk_plate_2d AutoMesh -> Confirm -> Run Analysis produces VALID (zero CONTAMINATED_ANCHOR)
+                await page.select_option("[data-testid='select-inspect-preset']", "ladisk_plate_2d")
+                await page.wait_for_timeout(600)
+                await page.click("[data-testid='btn-inspect-automesh']")
+                await page.locator("[data-testid='automesh-confirm-banner']").wait_for(state="visible", timeout=20000)
+                await page.click("[data-testid='btn-confirm-automesh-anchors']")
+                await page.wait_for_timeout(250)
+                await page.click("[data-testid='btn-run-mesh-analysis']")
+                await page.locator("[data-testid='panel-layer1-physics']").wait_for(state="visible", timeout=45000)
+                await page.wait_for_function(
+                    "() => !document.querySelector(\"[data-testid='btn-run-mesh-analysis']\")?.hasAttribute('disabled')",
+                    timeout=45000,
+                )
+                lad_trust = (await page.locator("[data-testid='trust-annunciator-pill']").text_content()) or ""
+                assert "VALID" in lad_trust, f"Expected ladisk AutoMesh -> Confirm -> Run Analysis to be VALID, got {lad_trust!r}"
+
                 await page.select_option("[data-testid='select-inspect-preset']", "ladisk_plate_2d")
                 await page.wait_for_timeout(600)
                 await page.click("[data-testid='btn-run-mesh-analysis']")
@@ -615,10 +668,17 @@ async def main() -> None:
                     timeout=90000,
                 )
                 await page.locator("[data-testid='badge-video-playback']").wait_for(state="visible", timeout=8000)
-                rotor_vid_paused = await page.evaluate(
-                    "() => document.querySelector(\"[data-testid='vibefield-viewfinder'] video\")?.paused"
+                await page.wait_for_timeout(500)
+                rotor_vid_state = await page.evaluate(
+                    """() => {
+                        const v = document.querySelector("[data-testid='vibefield-viewfinder'] video");
+                        return v ? { paused: v.paused, currentTime: v.currentTime } : null;
+                    }"""
                 )
-                assert rotor_vid_paused is True, "Run Analysis must stay paused until user clicks Play"
+                assert rotor_vid_state and (rotor_vid_state["paused"] is False or rotor_vid_state["currentTime"] > 0), (
+                    f"Run Analysis on rotor_1000rpm must auto-play immediately: {rotor_vid_state}"
+                )
+                await page.click("[data-testid='btn-transport-play']")
                 rotor_l1_txt = (await page.locator("[data-testid='panel-layer1-physics']").text_content()) or ""
                 assert "Shaft Misalignment" not in rotor_l1_txt, (
                     f"Rotor 1000RPM emitted false Shaft Misalignment: {rotor_l1_txt!r}"
@@ -668,11 +728,12 @@ async def main() -> None:
             await page.keyboard.press("Escape")
             await pop_p3.wait_for(state="hidden", timeout=3000)
 
-            await page.click("[data-testid='btn-inspect-automesh']")
-            await page.locator("[data-testid='automesh-confirm-banner']").wait_for(state="visible", timeout=15000)
-            await page.click("[data-testid='btn-confirm-automesh-anchors']")
             await page.click("[data-testid='btn-run-mesh-analysis']")
             await page.locator("[data-testid='panel-layer1-physics']").wait_for(state="visible", timeout=35000)
+            await page.wait_for_function(
+                "() => !document.querySelector(\"[data-testid='btn-run-mesh-analysis']\")?.hasAttribute('disabled')",
+                timeout=35000,
+            )
             await page.click("[data-testid='dock-tab-channels']")
             await page.locator("[data-testid='mesh-channel-table']").wait_for(state="visible", timeout=5000)
             await page.click("[data-testid='tab-layer2-ml']")
@@ -703,15 +764,17 @@ async def main() -> None:
             await assert_layout_clean("03_inspect_channels_ai_lock")
             await page.screenshot(path=str(out_dir / "03_inspect_channels_and_ai_lock.png"), animations="disabled", timeout=60000)
 
-            # Screen 04: Run-Up Campbell STFT on rotor_4s_unb1 (curated shaft targets) + right-hand H.264 <video> check
+            # Screen 04: Run-Up Campbell STFT auto-selects rotor_4s_unb1 when coming from non-transient clip!
             await page.click("[data-testid='nav-tab-runup']")
             await page.locator("[data-testid='runup-workspace']").wait_for(state="visible", timeout=5000)
             has_4s = await page.evaluate(
                 "() => !!document.querySelector(\"[data-testid='select-runup-preset'] option[value='rotor_4s_unb1']:not(:disabled)\")"
             )
             if has_4s:
-                await page.select_option("[data-testid='select-runup-preset']", "rotor_4s_unb1")
-                await page.wait_for_timeout(400)
+                auto_runup_pid = await page.locator("[data-testid='select-runup-preset']").input_value()
+                assert auto_runup_pid == "rotor_4s_unb1", (
+                    f"Run-up must auto-select rotor_4s_unb1 from non-transient clip, got {auto_runup_pid!r}"
+                )
             await page.click("[data-testid='btn-run-campbell']")
             await page.locator("[data-testid='campbell-result-ready']").wait_for(state="visible", timeout=65000)
             await page.wait_for_timeout(300)
@@ -737,16 +800,26 @@ async def main() -> None:
             await assert_layout_clean("04_runup_campbell")
             await page.screenshot(path=str(out_dir / "04_runup_campbell_dark.png"), animations="disabled", timeout=60000)
 
-            # Screen 05: Live Multi-Sensor Stream (real Kang 1000 RPM rotor default -> GLOBAL shutter; verify ROLLING webcam gate first)
+            # Screen 05: Live Multi-Sensor Stream (Stream Settings popover + compact Rolling pill + Draw Machine Box + deterministic placement)
             await page.click("[data-testid='nav-tab-live']")
             await page.locator("[data-testid='live-mesh-panel']").wait_for(state="visible", timeout=5000)
+            await page.click("[data-testid='btn-live-settings']")
+            await page.locator("[data-testid='live-settings-popover']").wait_for(state="visible", timeout=3000)
             live_shutter_replay = await page.locator("[data-testid='select-live-shutter-mode']").input_value()
             assert live_shutter_replay == "GLOBAL", f"Expected GLOBAL shutter default on rotor replay, got {live_shutter_replay!r}"
-            # Verify switching to Webcam enforces ROLLING shutter safety gate + default sensors + live video & force-replace session start (0 HTTP 409)
+            await page.keyboard.press("Escape")
+            await page.locator("[data-testid='live-settings-popover']").wait_for(state="hidden", timeout=3000)
+
+            # Verify switching to Webcam enforces ROLLING shutter compact pill + Draw Machine Box + deterministic placement
             await page.click("[data-testid='live-source-browser_webcam']")
+            await page.click("[data-testid='btn-live-settings']")
             live_shutter_cam = await page.locator("[data-testid='select-live-shutter-mode']").input_value()
             assert live_shutter_cam == "ROLLING", f"Expected ROLLING shutter default on webcam, got {live_shutter_cam!r}"
-            await page.locator("[data-testid='rolling-shutter-gate-banner']").wait_for(state="visible", timeout=3000)
+            await page.keyboard.press("Escape")
+            rolling_txt = (await page.locator("[data-testid='rolling-shutter-gate-banner']").text_content()) or ""
+            assert "Rolling Shutter" in rolling_txt, f"Expected compact Rolling Shutter pill, got {rolling_txt!r}"
+            await page.locator("[data-testid='btn-live-draw-box']").wait_for(state="visible", timeout=3000)
+            await page.locator("[data-testid='btn-live-reset-box']").wait_for(state="visible", timeout=3000)
             await page.click("[data-testid='btn-live-auto-place']")
             await page.locator("[data-testid='btn-live-auto-place']:not([disabled])").wait_for(state="visible", timeout=20000)
             assert await page.locator("[data-testid='live-mesh-panel']").is_visible(), "Auto-Place must stay in Live without redirecting to Inspect"
@@ -760,7 +833,9 @@ async def main() -> None:
             await page.locator("[data-testid='btn-start-mesh-session']").wait_for(state="visible", timeout=10000)
             # Switch back to Replay for clean global-shutter real Kang steel rotor stream
             await page.click("[data-testid='live-source-replay']")
+            await page.click("[data-testid='btn-live-settings']")
             assert await page.locator("[data-testid='select-live-shutter-mode']").input_value() == "GLOBAL"
+            await page.keyboard.press("Escape")
             await page.click("[data-testid='btn-start-mesh-session']")
             await page.wait_for_function(
                 """() => {
@@ -790,6 +865,14 @@ async def main() -> None:
             await page.select_option("[data-testid='select-disturbance-preset']", "portable_baseline")
             await page.wait_for_timeout(400)
             await page.locator("[data-testid='disturbance-live-preview-canvas']").wait_for(state="visible", timeout=5000)
+            # Verify Camera Roll quick-preset flags EXCESSIVE_CAMERA_ROLL and NOT EXCESSIVE_CAMERA_SHAKE
+            await page.click("[data-testid='btn-preset-roll']")
+            await page.wait_for_function(
+                "() => (document.querySelector(\"[data-testid='disturbance-workspace']\")?.textContent || '').includes('EXCESSIVE_CAMERA_ROLL')",
+                timeout=25000,
+            )
+            roll_txt = (await page.locator("[data-testid='disturbance-workspace']").text_content()) or ""
+            assert "EXCESSIVE_CAMERA_SHAKE" not in roll_txt, f"Pure roll falsely emitted EXCESSIVE_CAMERA_SHAKE: {roll_txt!r}"
             await page.click("[data-testid='btn-trigger-rejection']")
             await page.locator("[data-testid='disturbance-ai-locked-banner']").wait_for(state="visible", timeout=25000)
             await page.click("[data-testid='btn-run-disturbance-sweep']")
@@ -853,6 +936,10 @@ async def main() -> None:
             await page.locator("[data-testid='operator-summary-panel']").wait_for(state="visible", timeout=5000)
             await page.locator("[data-testid='operator-status-headline']").wait_for(state="visible", timeout=5000)
             await page.locator("[data-testid='operator-maintenance-steps']").wait_for(state="visible", timeout=5000)
+            op_steps_txt = (await page.locator("[data-testid='operator-maintenance-steps']").text_content()) or ""
+            assert "shaft alignment" not in op_steps_txt.lower(), (
+                f"Operator mode emitted unexpected shaft alignment without baseline confirmation: {op_steps_txt!r}"
+            )
             await page.locator("[data-testid='repair-verification-card']").wait_for(state="visible", timeout=5000)
             outcome_txt = (await page.locator("[data-testid='repair-outcome-tag']").text_content()) or ""
             assert any(
@@ -878,6 +965,12 @@ async def main() -> None:
             await page.wait_for_timeout(1800)
             await assert_layout_clean("09_guided_demo_1280")
             await page.screenshot(path=str(out_dir / "09_guided_demo_ribbon_1280.png"), animations="disabled", timeout=60000)
+
+            # Verify Clear History in Assets deletes non-pinned runs cleanly without error
+            await page.click("[data-testid='nav-tab-assets']")
+            await page.locator("[data-testid='btn-clear-mesh-history']").wait_for(state="visible", timeout=5000)
+            await page.click("[data-testid='btn-clear-mesh-history']")
+            await page.wait_for_timeout(500)
 
             await browser.close()
 

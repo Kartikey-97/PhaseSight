@@ -371,15 +371,15 @@ export const SpectrumCanvas: React.FC<SpectrumCanvasProps> = ({
 
   return (
     <div className="flex flex-col gap-1.5 h-full min-h-0">
-      <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
-        <div className="flex items-center gap-1.5 flex-wrap">
+      <div className="flex items-center justify-between gap-2 text-xs min-h-[24px] shrink-0 overflow-hidden">
+        <div className="flex items-center gap-1.5 min-w-0 overflow-hidden whitespace-nowrap">
           {topPeaks.map((pk, idx) => (
             <button
               key={pk.f}
               type="button"
               data-testid={`spectrum-peak-btn-${idx}`}
               onClick={() => onSelectFreqHz?.(pk.f)}
-              className={`px-2 py-0.5 rounded font-mono text-xs border cursor-pointer transition-colors ${
+              className={`px-2 py-0.5 rounded font-mono text-xs border cursor-pointer transition-colors shrink-0 ${
                 activeFreqHz && Math.abs(activeFreqHz - pk.f) < 0.3
                   ? "bg-[var(--accent-telemetry-dim)] border-[var(--accent-telemetry)] text-[var(--accent-telemetry)] font-semibold"
                   : "border-[var(--border-hairline)] bg-[var(--bg-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
@@ -389,13 +389,13 @@ export const SpectrumCanvas: React.FC<SpectrumCanvasProps> = ({
             </button>
           ))}
           {topPeaks.length > 0 && (
-            <span className="text-xs text-[var(--text-muted)] hidden sm:inline">
+            <span className="text-xs text-[var(--text-muted)] hidden sm:inline truncate">
               Click any peak to switch mode shape
             </span>
           )}
         </div>
 
-        <span className="font-mono text-xs text-[var(--text-muted)]">
+        <span className="font-mono text-xs text-[var(--text-muted)] whitespace-nowrap tabular-nums shrink-0">
           {hoverInfo
             ? `${hoverInfo.freq.toFixed(2)} Hz · ${(10 * Math.log10(Math.max(1e-12, hoverInfo.val))).toFixed(1)} dB (${unitsLabel})`
             : `Welch PSD (${unitsLabel})`}

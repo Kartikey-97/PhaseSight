@@ -23,13 +23,16 @@ import { MeshWebcamStreamer } from "@/lib/webcamStreamer";
 import { OKABE_ITO_PALETTE } from "@/lib/colormaps";
 import {
   Activity,
-  AlertTriangle,
   BookmarkCheck,
   Camera,
+  ChevronDown,
+  Crosshair,
   Loader2,
   Pin,
   Play,
   Radio,
+  RotateCcw,
+  SlidersHorizontal,
   Sparkles,
   Square,
   Upload,
@@ -112,36 +115,288 @@ function buildRotor1000LiveSensors(assetId: string, fw = 1280, fh = 800): Virtua
   ];
 }
 
+interface WebcamRegionBox {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+}
+
+function getDefaultWebcamRegion(fw: number, fh: number): WebcamRegionBox {
+  const w = Math.max(240, fw);
+  const h = Math.max(180, fh);
+  return {
+    x: Math.round(w * 0.25),
+    y: Math.round(h * 0.20),
+    w: Math.round(w * 0.50),
+    h: Math.round(h * 0.56),
+  };
+}
+
+function clampWebcamRegion(box: WebcamRegionBox, fw: number, fh: number): WebcamRegionBox {
+  const minW = Math.min(fw - 16, 80);
+  const minH = Math.min(fh - 16, 60);
+  const rw = Math.max(minW, Math.min(fw - 8, Math.round(box.w)));
+  const rh = Math.max(minH, Math.min(fh - 8, Math.round(box.h)));
+  const rx = Math.max(4, Math.min(fw - rw - 4, Math.round(box.x)));
+  const ry = Math.max(4, Math.min(fh - rh - 4, Math.round(box.y)));
+  return { x: rx, y: ry, w: rw, h: rh };
+}
+
+function boxesOverlapPad(
+  ax: number,
+  ay: number,
+  aw: number,
+  ah: number,
+  b: WebcamRegionBox,
+  pad = 8,
+): boolean {
+  return !(
+    ax + aw + pad <= b.x ||
+    b.x + b.w + pad <= ax ||
+    ay + ah + pad <= b.y ||
+    b.y + b.h + pad <= ay
+  );
+}
+
+/**
+ * Deterministically place 4 high-gradient target sensors strictly inside `region`
+ * (smoothed 3x3 luminance gradient per quadrant so repeated clicks never jump)
+ * and 1-2 stationary anchors strictly outside `region` on quiet frame corners.
+ */
+function placeWebcamSensorsDeterministically(
+  imgData: Uint8ClampedArray,
+  fw: number,
+  fh: number,
+  rawRegion: WebcamRegionBox,
+  assetId: string,
+): VirtualSensorSpecV2[] {
+  const region = clampWebcamRegion(rawRegion, fw, fh);
+  const total = fw * fh;
+  const lum = new Float32Array(total);
+  for (let i = 0; i < total; i++) {
+    const p = i * 4;
+    lum[i] = imgData[p] * 0.299 + imgData[p + 1] * 0.587 + imgData[p + 2] * 0.114;
+  }
+
+  // Smooth 3x3 Gaussian kernel so sensor shot noise never swaps quadrant winners
+  const smooth = new Float32Array(total);
+  for (let y = 0; y < fh; y++) {
+    const ym = Math.max(0, y - 1);
+    const yp = Math.min(fh - 1, y + 1);
+    for (let x = 0; x < fw; x++) {
+      const xm = Math.max(0, x - 1);
+      const xp = Math.min(fw - 1, x + 1);
+      smooth[y * fw + x] =
+        (lum[ym * fw + xm] +
+          2 * lum[ym * fw + x] +
+          lum[ym * fw + xp] +
+          2 * lum[y * fw + xm] +
+          4 * lum[y * fw + x] +
+          2 * lum[y * fw + xp] +
+          lum[yp * fw + xm] +
+          2 * lum[yp * fw + x] +
+          lum[yp * fw + xp]) /
+        16;
+    }
+  }
+
+  const grad = new Float32Array(total);
+  for (let y = 1; y < fh - 1; y++) {
+    for (let x = 1; x < fw - 1; x++) {
+      const idx = y * fw + x;
+      grad[idx] =
+        Math.abs(smooth[idx + 1] - smooth[idx - 1]) +
+        Math.abs(smooth[idx + fw] - smooth[idx - fw]);
+    }
+  }
+
+  const patchStats = (bx: number, by: number, size: number) => {
+    let gSum = 0;
+    let lSum = 0;
+    let lMin = 255;
+    let lMax = 0;
+    let cnt = 0;
+    const yEnd = Math.min(fh, by + size);
+    const xEnd = Math.min(fw, bx + size);
+    for (let py = by; py < yEnd; py += 2) {
+      for (let px = bx; px < xEnd; px += 2) {
+        const idx = py * fw + px;
+        const lv = smooth[idx];
+        gSum += grad[idx];
+        lSum += lv;
+        if (lv < lMin) lMin = lv;
+        if (lv > lMax) lMax = lv;
+        cnt++;
+      }
+    }
+    const n = Math.max(1, cnt);
+    return {
+      gradMean: gSum / n,
+      meanLum: lSum / n,
+      dynRange: lMax - lMin,
+    };
+  };
+
+  // 4 targets strictly inside region across 4 deterministic quadrants (TL, TR, BL, BR)
+  const tBox = Math.max(22, Math.min(38, Math.floor(Math.min(region.w, region.h) * 0.36)));
+  const midX = region.x + Math.floor(region.w / 2);
+  const midY = region.y + Math.floor(region.h / 2);
+  const quadDefs: Array<[number, number, number, number]> = [
+    [region.x, region.y, midX, midY],
+    [midX, region.y, region.x + region.w, midY],
+    [region.x, midY, midX, region.y + region.h],
+    [midX, midY, region.x + region.w, region.y + region.h],
+  ];
+
+  const out: VirtualSensorSpecV2[] = [];
+  const stride = Math.max(2, Math.floor(tBox * 0.18));
+
+  quadDefs.forEach(([qx0, qy0, qx1, qy1], idx) => {
+    const minX = Math.max(region.x, Math.min(qx0, region.x + region.w - tBox));
+    const maxX = Math.min(region.x + region.w - tBox, Math.max(minX, qx1 - tBox));
+    const minY = Math.max(region.y, Math.min(qy0, region.y + region.h - tBox));
+    const maxY = Math.min(region.y + region.h - tBox, Math.max(minY, qy1 - tBox));
+
+    let bestX = Math.round((minX + maxX) * 0.5);
+    let bestY = Math.round((minY + maxY) * 0.5);
+    let bestScore = -1;
+
+    for (let y = minY; y <= maxY; y += stride) {
+      for (let x = minX; x <= maxX; x += stride) {
+        const st = patchStats(x, y, tBox);
+        const satOk = st.meanLum >= 8 && st.meanLum <= 247 ? 1 : 0.05;
+        const score = st.gradMean * satOk;
+        if (score > bestScore + 1e-6) {
+          bestScore = score;
+          bestX = x;
+          bestY = y;
+        }
+      }
+    }
+
+    const bx = Math.max(region.x, Math.min(region.x + region.w - tBox, bestX));
+    const by = Math.max(region.y, Math.min(region.y + region.h - tBox, bestY));
+    out.push({
+      sensor_id: `T${idx + 1}`,
+      label: `Machine Target T${idx + 1}`,
+      role: "TARGET",
+      asset_id: assetId,
+      bbox_xywh: [bx, by, tBox, tBox],
+      ref_center_px: [bx + tBox / 2, by + tBox / 2],
+      tracker_algo: "AUTO",
+      dof_mode: "2D_FULL",
+      plane_relation: "UNKNOWN_DEPTH",
+    });
+  });
+
+  // 1-2 stationary anchors strictly OUTSIDE region on quiet corners
+  const aBox = Math.max(22, Math.min(34, Math.round(Math.min(fw, fh) * 0.08)));
+  const margin = 10;
+  const cornerRings = [margin, margin + 22];
+  const cornerCands: Array<{ x: number; y: number; gradMean: number; dynRange: number; satOk: boolean }> = [];
+  for (const pad of cornerRings) {
+    const rawPts: Array<[number, number]> = [
+      [pad, pad],
+      [fw - pad - aBox, pad],
+      [pad, fh - pad - aBox],
+      [fw - pad - aBox, fh - pad - aBox],
+    ];
+    for (const [cx, cy] of rawPts) {
+      if (cx < 4 || cy < 4 || cx + aBox > fw - 4 || cy + aBox > fh - 4) continue;
+      if (boxesOverlapPad(cx, cy, aBox, aBox, region, 10)) continue;
+      const st = patchStats(cx, cy, aBox);
+      cornerCands.push({
+        x: cx,
+        y: cy,
+        gradMean: st.gradMean,
+        dynRange: st.dynRange,
+        satOk: st.meanLum >= 6 && st.meanLum <= 249,
+      });
+    }
+  }
+
+  cornerCands.sort((a, b) => {
+    if (a.satOk !== b.satOk) return a.satOk ? -1 : 1;
+    const aTextured = a.dynRange >= 6;
+    const bTextured = b.dynRange >= 6;
+    if (aTextured !== bTextured) return aTextured ? -1 : 1;
+    return a.gradMean - b.gradMean || a.y - b.y || a.x - b.x;
+  });
+
+  const pickedAnchors: Array<{ x: number; y: number }> = [];
+  for (const c of cornerCands) {
+    if (pickedAnchors.length >= 2) break;
+    if (pickedAnchors.every((p) => Math.hypot(p.x - c.x, p.y - c.y) >= aBox * 2.2)) {
+      pickedAnchors.push({ x: c.x, y: c.y });
+    }
+  }
+  pickedAnchors.forEach((pt, idx) => {
+    out.push({
+      sensor_id: `A${idx + 1}`,
+      label: `Corner Reference A${idx + 1}`,
+      role: "STATIC_ANCHOR",
+      asset_id: assetId,
+      bbox_xywh: [pt.x, pt.y, aBox, aBox],
+      ref_center_px: [pt.x + aBox / 2, pt.y + aBox / 2],
+      tracker_algo: "AUTO",
+      dof_mode: "2D_FULL",
+      plane_relation: "COPLANAR_VERIFIED",
+    });
+  });
+
+  return out;
+}
+
 function buildWebcamDefaultSensors(assetId: string, fw: number, fh: number): VirtualSensorSpecV2[] {
   const w = Math.max(240, fw);
   const h = Math.max(180, fh);
-  const box = Math.max(28, Math.min(44, Math.round(Math.min(w, h) * 0.09)));
-  const mk = (
-    sensor_id: string,
-    label: string,
-    role: "TARGET" | "STATIC_ANCHOR",
-    rx: number,
-    ry: number,
-  ): VirtualSensorSpecV2 => {
-    const bx = Math.max(0, Math.min(w - box, Math.round(w * rx - box / 2)));
-    const by = Math.max(0, Math.min(h - box, Math.round(h * ry - box / 2)));
+  const region = getDefaultWebcamRegion(w, h);
+  const tBox = Math.max(24, Math.min(38, Math.round(Math.min(region.w, region.h) * 0.32)));
+  const aBox = Math.max(24, Math.min(34, Math.round(Math.min(w, h) * 0.08)));
+  const mkInRegion = (sensor_id: string, label: string, qx: number, qy: number): VirtualSensorSpecV2 => {
+    const bx = Math.max(
+      region.x + 2,
+      Math.min(region.x + region.w - tBox - 2, Math.round(region.x + region.w * qx - tBox / 2)),
+    );
+    const by = Math.max(
+      region.y + 2,
+      Math.min(region.y + region.h - tBox - 2, Math.round(region.y + region.h * qy - tBox / 2)),
+    );
     return {
       sensor_id,
       label,
-      role,
+      role: "TARGET",
       asset_id: assetId,
-      bbox_xywh: [bx, by, box, box],
-      ref_center_px: [bx + box / 2, by + box / 2],
+      bbox_xywh: [bx, by, tBox, tBox],
+      ref_center_px: [bx + tBox / 2, by + tBox / 2],
       tracker_algo: "AUTO",
       dof_mode: "2D_FULL",
-      plane_relation: role === "STATIC_ANCHOR" ? "COPLANAR_VERIFIED" : "UNKNOWN_DEPTH",
+      plane_relation: "UNKNOWN_DEPTH",
+    };
+  };
+  const mkAnchor = (sensor_id: string, label: string, ax: number, ay: number): VirtualSensorSpecV2 => {
+    const bx = Math.max(6, Math.min(w - aBox - 6, Math.round(ax)));
+    const by = Math.max(6, Math.min(h - aBox - 6, Math.round(ay)));
+    return {
+      sensor_id,
+      label,
+      role: "STATIC_ANCHOR",
+      asset_id: assetId,
+      bbox_xywh: [bx, by, aBox, aBox],
+      ref_center_px: [bx + aBox / 2, by + aBox / 2],
+      tracker_algo: "AUTO",
+      dof_mode: "2D_FULL",
+      plane_relation: "COPLANAR_VERIFIED",
     };
   };
   return [
-    mk("T1", "Webcam Target T1 (Left)", "TARGET", 0.34, 0.44),
-    mk("T2", "Webcam Target T2 (Center)", "TARGET", 0.50, 0.44),
-    mk("T3", "Webcam Target T3 (Right)", "TARGET", 0.66, 0.44),
-    mk("A1", "Webcam Bench Anchor", "STATIC_ANCHOR", 0.16, 0.78),
+    mkInRegion("T1", "Machine Target T1", 0.25, 0.28),
+    mkInRegion("T2", "Machine Target T2", 0.75, 0.28),
+    mkInRegion("T3", "Machine Target T3", 0.25, 0.72),
+    mkInRegion("T4", "Machine Target T4", 0.75, 0.72),
+    mkAnchor("A1", "Corner Anchor A1", 12, h - aBox - 12),
+    mkAnchor("A2", "Corner Anchor A2", w - aBox - 12, 12),
   ];
 }
 
@@ -259,10 +514,39 @@ export const LiveWorkspace: React.FC<LiveWorkspaceProps> = ({
   } | null>(null);
   const [autoPlacing, setAutoPlacing] = useState<boolean>(false);
   const [draggingSensorId, setDraggingSensorId] = useState<string | null>(null);
+  const [selectedWebcamSensorId, setSelectedWebcamSensorId] = useState<string>("T1");
+  const [targetRegion, setTargetRegion] = useState<WebcamRegionBox | null>(null);
+  const [drawBoxMode, setDrawBoxMode] = useState<boolean>(false);
+  const [drawingRect, setDrawingRect] = useState<{
+    startX: number;
+    startY: number;
+    curX: number;
+    curY: number;
+  } | null>(null);
+  const [streamSettingsOpen, setStreamSettingsOpen] = useState<boolean>(false);
+  const streamSettingsWrapRef = useRef<HTMLDivElement | null>(null);
   const activeSessionIdRef = useRef<string | null>(null);
   useEffect(() => {
     activeSessionIdRef.current = sessionId;
   }, [sessionId]);
+
+  useEffect(() => {
+    if (!streamSettingsOpen) return;
+    const onDocMouseDown = (e: MouseEvent) => {
+      if (streamSettingsWrapRef.current && !streamSettingsWrapRef.current.contains(e.target as Node)) {
+        setStreamSettingsOpen(false);
+      }
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setStreamSettingsOpen(false);
+    };
+    document.addEventListener("mousedown", onDocMouseDown);
+    document.addEventListener("keydown", onKeyDown);
+    return () => {
+      document.removeEventListener("mousedown", onDocMouseDown);
+      document.removeEventListener("keydown", onKeyDown);
+    };
+  }, [streamSettingsOpen]);
 
   // Poll server active session status & ensure orphaned sessions are cleanly surfaced / stoppable
   useEffect(() => {
@@ -614,6 +898,38 @@ export const LiveWorkspace: React.FC<LiveWorkspaceProps> = ({
         )
       : 1;
 
+    // Draw deterministic Machine Box target region in browser_webcam mode
+    if (sourceType === "browser_webcam") {
+      const boxToDraw = drawingRect
+        ? {
+            x: Math.min(drawingRect.startX, drawingRect.curX),
+            y: Math.min(drawingRect.startY, drawingRect.curY),
+            w: Math.abs(drawingRect.curX - drawingRect.startX),
+            h: Math.abs(drawingRect.curY - drawingRect.startY),
+          }
+        : targetRegion ?? getDefaultWebcamRegion(fw, fh);
+      if (boxToDraw.w > 4 && boxToDraw.h > 4) {
+        ctx.save();
+        ctx.strokeStyle = drawingRect ? "#22D3EE" : "rgba(56, 189, 248, 0.78)";
+        ctx.lineWidth = drawingRect ? 2 : 1.5;
+        ctx.setLineDash([6, 4]);
+        const rx = ox + boxToDraw.x * scale;
+        const ry = oy + boxToDraw.y * scale;
+        const rw = boxToDraw.w * scale;
+        const rh = boxToDraw.h * scale;
+        ctx.strokeRect(rx, ry, rw, rh);
+        ctx.setLineDash([]);
+        ctx.font = "bold 10px monospace";
+        const tag = "MACHINE BOX";
+        const tw = ctx.measureText(tag).width + 8;
+        ctx.fillStyle = "rgba(8, 12, 20, 0.82)";
+        ctx.fillRect(rx, Math.max(2, ry - 15), tw, 14);
+        ctx.fillStyle = "#38BDF8";
+        ctx.fillText(tag, rx + 4, Math.max(12, ry - 4.5));
+        ctx.restore();
+      }
+    }
+
     safeLiveSensors.forEach((s, idx) => {
       const ts = tMap.get(s.sensor_id);
       const isRejected =
@@ -725,9 +1041,25 @@ export const LiveWorkspace: React.FC<LiveWorkspaceProps> = ({
       ctx.fillRect(lx, ly, tw + 8, 15);
       ctx.fillStyle = isRejected ? "#94A3B8" : isAnchor ? "#FCD34D" : "#F8FAFC";
       ctx.fillText(label, lx + 4, ly + 11.5);
+      if (sourceType === "browser_webcam" && !sessionId && s.sensor_id === selectedWebcamSensorId) {
+        ctx.strokeStyle = "#FFFFFF";
+        ctx.lineWidth = 1.5;
+        ctx.strokeRect(sx - 2, sy - 2, sw + 4, sh + 4);
+      }
       ctx.restore();
     });
-  }, [viewfinderSize, safeLiveSensors, telemetry, sourceType, sourceDims, webcamDims, sessionId]);
+  }, [
+    viewfinderSize,
+    safeLiveSensors,
+    telemetry,
+    sourceType,
+    sourceDims,
+    webcamDims,
+    sessionId,
+    targetRegion,
+    drawingRect,
+    selectedWebcamSensorId,
+  ]);
 
   // Compute live signed-axis Welch PSD spectrum directly from streaming trace buffer
   const liveFftData = useMemo(() => {
@@ -1007,119 +1339,50 @@ export const LiveWorkspace: React.FC<LiveWorkspaceProps> = ({
     }
   }, [liveFftData, theme]);
 
-  // In-place Auto-Place Sensors (strictly stays in Live, works on Webcam live frame & Replay clips)
+  const runDeterministicWebcamPlacement = useCallback(
+    (regionOverride?: WebcamRegionBox) => {
+      const video = videoRef.current;
+      const fw = Math.max(240, video?.videoWidth || webcamDims.w);
+      const fh = Math.max(180, video?.videoHeight || webcamDims.h);
+      const region = clampWebcamRegion(
+        regionOverride ?? targetRegion ?? getDefaultWebcamRegion(fw, fh),
+        fw,
+        fh,
+      );
+      setTargetRegion(region);
+
+      if (!video || video.videoWidth <= 0 || video.videoHeight <= 0) {
+        throw new Error("Allow browser webcam access to auto-place sensors onto live video.");
+      }
+      const snapCanvas = document.createElement("canvas");
+      snapCanvas.width = fw;
+      snapCanvas.height = fh;
+      const sctx = snapCanvas.getContext("2d");
+      if (!sctx) throw new Error("Canvas context unavailable for webcam snapshot.");
+      sctx.drawImage(video, 0, 0, fw, fh);
+      const imgData = sctx.getImageData(0, 0, fw, fh).data;
+      const assetId = activeAsset?.asset_id || "webcam_asset";
+      const committed = placeWebcamSensorsDeterministically(imgData, fw, fh, region, assetId);
+      setWebcamSensorsOverride(committed);
+      const nTargets = committed.filter((s) => s.role === "TARGET").length;
+      const nAnchors = committed.filter((s) => s.role === "STATIC_ANCHOR").length;
+      setSnapNotice(
+        `Placed ${nTargets} target sensors inside Machine Box & ${nAnchors} quiet corner anchor(s) outside.`,
+      );
+    },
+    [webcamDims, targetRegion, activeAsset],
+  );
+
+  // In-place Auto-Place Sensors (strictly stays in Live, deterministic region-bounded on Webcam)
   const handleLiveAutoPlace = async () => {
     setAutoPlacing(true);
     setErrMsg(null);
     try {
-      const assetId = activeAsset?.asset_id || "webcam_asset";
       if (sourceType === "browser_webcam") {
-        let fw = webcamDims.w;
-        let fh = webcamDims.h;
         if (!webcamReady || !videoRef.current || videoRef.current.videoWidth <= 0) {
-          const opened = await openWebcamPreview();
-          if (opened) {
-            fw = opened.width;
-            fh = opened.height;
-          }
+          await openWebcamPreview();
         }
-        const video = videoRef.current;
-        if (!video || video.videoWidth <= 0 || video.videoHeight <= 0) {
-          throw new Error("Allow browser webcam access to auto-place sensors onto live video.");
-        }
-        const snapCanvas = document.createElement("canvas");
-        snapCanvas.width = fw;
-        snapCanvas.height = fh;
-        const sctx = snapCanvas.getContext("2d");
-        if (!sctx) throw new Error("Canvas context unavailable for webcam snapshot.");
-        sctx.drawImage(video, 0, 0, fw, fh);
-        const jpegB64 = snapCanvas.toDataURL("image/jpeg", 0.9);
-
-        let committed: VirtualSensorSpecV2[] = [];
-        try {
-          const prop = await api.proposeAutoMesh({
-            image_base64: jpegB64,
-            max_targets: 6,
-            max_anchors: 2,
-            preview_frames: 1,
-            asset_id: assetId,
-          });
-          committed = [
-            ...prop.targets.map((c) => c.spec),
-            ...prop.anchors.map((c) => ({
-              ...c.spec,
-              plane_relation: "COPLANAR_VERIFIED" as const,
-            })),
-          ].slice(0, 8);
-        } catch {
-          committed = [];
-        }
-
-        // Fast client-side gradient/contrast block fallback if single-frame backend returned zero boxes
-        if (committed.length === 0) {
-          const imgData = sctx.getImageData(0, 0, fw, fh).data;
-          const box = Math.max(28, Math.min(44, Math.round(Math.min(fw, fh) * 0.09)));
-          const step = Math.max(16, Math.round(box * 0.75));
-          const candidates: Array<{ x: number; y: number; score: number }> = [];
-          for (let y = 12; y + box <= fh - 12; y += step) {
-            for (let x = 12; x + box <= fw - 12; x += step) {
-              let grad = 0;
-              for (let py = y + 2; py < y + box - 2; py += 3) {
-                for (let px = x + 2; px < x + box - 2; px += 3) {
-                  const i = (py * fw + px) * 4;
-                  const lum = imgData[i] * 0.3 + imgData[i + 1] * 0.59 + imgData[i + 2] * 0.11;
-                  const iR = (py * fw + px + 1) * 4;
-                  const lumR = imgData[iR] * 0.3 + imgData[iR + 1] * 0.59 + imgData[iR + 2] * 0.11;
-                  const iD = ((py + 1) * fw + px) * 4;
-                  const lumD = imgData[iD] * 0.3 + imgData[iD + 1] * 0.59 + imgData[iD + 2] * 0.11;
-                  grad += Math.abs(lumR - lum) + Math.abs(lumD - lum);
-                }
-              }
-              candidates.push({ x, y, score: grad });
-            }
-          }
-          candidates.sort((a, b) => b.score - a.score);
-          const pickedTargets: Array<{ x: number; y: number }> = [];
-          for (const c of candidates) {
-            if (pickedTargets.length >= 4) break;
-            if (pickedTargets.every((p) => Math.hypot(p.x - c.x, p.y - c.y) >= box * 1.4)) {
-              pickedTargets.push({ x: c.x, y: c.y });
-            }
-          }
-          const quietest =
-            [...candidates]
-              .reverse()
-              .find((c) => pickedTargets.every((p) => Math.hypot(p.x - c.x, p.y - c.y) >= box * 1.4)) ||
-            { x: Math.round(fw * 0.1), y: Math.round(fh * 0.72) };
-
-          committed = [
-            ...pickedTargets.map((pt, idx) => ({
-              sensor_id: `T${idx + 1}`,
-              label: `Auto Target T${idx + 1}`,
-              role: "TARGET" as const,
-              asset_id: assetId,
-              bbox_xywh: [pt.x, pt.y, box, box] as [number, number, number, number],
-              ref_center_px: [pt.x + box / 2, pt.y + box / 2] as [number, number],
-              tracker_algo: "AUTO" as const,
-              dof_mode: "2D_FULL" as const,
-              plane_relation: "UNKNOWN_DEPTH" as const,
-            })),
-            {
-              sensor_id: "A1",
-              label: "Auto Static Anchor A1",
-              role: "STATIC_ANCHOR" as const,
-              asset_id: assetId,
-              bbox_xywh: [quietest.x, quietest.y, box, box] as [number, number, number, number],
-              ref_center_px: [quietest.x + box / 2, quietest.y + box / 2] as [number, number],
-              tracker_algo: "AUTO" as const,
-              dof_mode: "2D_FULL" as const,
-              plane_relation: "COPLANAR_VERIFIED" as const,
-            },
-          ];
-        }
-
-        setWebcamSensorsOverride(committed);
-        setSnapNotice(`Auto-placed ${committed.length} sensors on live webcam feed.`);
+        runDeterministicWebcamPlacement();
       } else {
         const prop = await api.proposeAutoMesh({
           preset_id: uploadId ? undefined : effectivePresetId,
@@ -1489,7 +1752,11 @@ export const LiveWorkspace: React.FC<LiveWorkspaceProps> = ({
             data-testid="btn-live-auto-place"
             onClick={handleLiveAutoPlace}
             disabled={Boolean(sessionId) || autoPlacing || starting || sourceType === "rtsp"}
-            title="Auto-detect high-texture targets & static anchor directly on the active Live source"
+            title={
+              sourceType === "browser_webcam"
+                ? "Deterministically place 4 targets inside Machine Box and 1–2 corner anchors outside"
+                : "Auto-detect high-texture targets & static anchor directly on the active Live source"
+            }
             className="h-9 flex items-center gap-1.5 px-2.5 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-subtle)] hover:bg-[var(--bg-subtle-hover)] text-[13px] font-medium cursor-pointer disabled:opacity-45"
           >
             {autoPlacing ? (
@@ -1500,51 +1767,158 @@ export const LiveWorkspace: React.FC<LiveWorkspaceProps> = ({
             <span>{autoPlacing ? "Placing..." : "Auto-Place Sensors"}</span>
           </button>
 
-          <select
-            data-testid="select-live-shutter-mode"
-            value={shutterMode}
-            onChange={(e) =>
-              setShutterOverride({
-                key: currentShutterKey,
-                mode: e.target.value as ShutterModeV2,
-              })
-            }
-            disabled={Boolean(sessionId)}
-            className="h-9 font-mono text-[13px] px-2 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-subtle)]"
-          >
-            <option value="GLOBAL">GLOBAL</option>
-            <option value="ROLLING">ROLLING</option>
-            <option value="UNKNOWN">UNKNOWN</option>
-          </select>
+          {sourceType === "browser_webcam" && !sessionId && (
+            <>
+              <button
+                type="button"
+                data-testid="btn-live-draw-box"
+                onClick={() => setDrawBoxMode((v) => !v)}
+                title="Drag a bounding rectangle over the vibrating machine/fan before auto-placing"
+                className={`h-9 flex items-center gap-1.5 px-2.5 rounded-lg border text-[13px] font-medium cursor-pointer ${
+                  drawBoxMode
+                    ? "border-[var(--accent-telemetry)] bg-[var(--accent-telemetry-dim)] text-[var(--accent-telemetry)]"
+                    : "border-[var(--border-hairline)] bg-[var(--bg-subtle)] hover:bg-[var(--bg-subtle-hover)] text-[var(--text-primary)]"
+                }`}
+              >
+                <Crosshair className="w-3.5 h-3.5" />
+                <span>{drawBoxMode ? "Drag Box on Feed..." : "Draw Machine Box"}</span>
+              </button>
 
-          <label className="flex items-center gap-1.5 font-mono text-xs text-[var(--text-secondary)]">
-            <span>RPM</span>
-            <input
-              type="number"
-              value={nominalRpm}
-              onChange={(e) =>
-                setRpmOverride({ presetId: effectivePresetId, val: e.target.value })
-              }
-              disabled={Boolean(sessionId)}
-              className="h-9 w-16 px-2 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-subtle)] text-[13px] text-[var(--text-primary)]"
-            />
-          </label>
+              <button
+                type="button"
+                data-testid="btn-live-reset-box"
+                onClick={() => {
+                  setDrawBoxMode(false);
+                  setDrawingRect(null);
+                  setTargetRegion(null);
+                  setWebcamSensorsOverride(null);
+                  setSnapNotice("Reset webcam Machine Box and sensors to default layout.");
+                }}
+                title="Reset Machine Box and webcam sensor placements"
+                className="h-9 flex items-center gap-1 px-2.5 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-subtle)] hover:bg-[var(--bg-subtle-hover)] text-[13px] cursor-pointer"
+              >
+                <RotateCcw className="w-3.5 h-3.5" />
+                <span>Clear / Reset Box</span>
+              </button>
 
-          <select
-            value={nperseg}
-            onChange={(e) => setNperseg(Number(e.target.value))}
-            disabled={Boolean(sessionId)}
-            className="h-9 font-mono text-xs px-2 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-subtle)]"
-          >
-            <option value={64}>Welch N=64</option>
-            <option value={128}>Welch N=128</option>
-            <option value={256}>Welch N=256</option>
-          </select>
+              <div className="flex items-center gap-0.5 p-0.5 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-subtle)] font-mono text-[11px]">
+                {safeLiveSensors.slice(0, 6).map((s) => (
+                  <button
+                    key={s.sensor_id}
+                    type="button"
+                    onClick={() => setSelectedWebcamSensorId(s.sensor_id)}
+                    title={`Click feed to nudge ${s.sensor_id}`}
+                    className={`px-1.5 py-1 rounded cursor-pointer ${
+                      selectedWebcamSensorId === s.sensor_id
+                        ? "bg-[var(--accent-telemetry-dim)] text-[var(--accent-telemetry)] font-semibold"
+                        : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                    }`}
+                  >
+                    {s.sensor_id}
+                  </button>
+                ))}
+              </div>
+            </>
+          )}
 
-          <span className="font-mono text-xs px-2.5 py-1 rounded-md bg-[var(--bg-subtle)] border border-[var(--border-hairline)]">
-            M={cappedSensors.length}/8
-            {wasTruncated ? " (trimmed to 8)" : ""}
-          </span>
+          {/* Compact Stream Settings Popover (matches Inspect) */}
+          <div ref={streamSettingsWrapRef} className="relative">
+            <button
+              type="button"
+              data-testid="btn-live-settings"
+              onClick={() => setStreamSettingsOpen((o) => !o)}
+              aria-expanded={streamSettingsOpen}
+              className={`h-9 flex items-center gap-1.5 px-2.5 rounded-lg border text-[13px] font-medium cursor-pointer ${
+                streamSettingsOpen
+                  ? "border-[var(--accent-telemetry)] bg-[var(--accent-telemetry-dim)] text-[var(--accent-telemetry)]"
+                  : "border-[var(--border-hairline)] bg-[var(--bg-subtle)] hover:bg-[var(--bg-subtle-hover)]"
+              }`}
+            >
+              <SlidersHorizontal className="w-3.5 h-3.5" />
+              <span>Stream Settings</span>
+              <span className="font-mono text-xs text-[var(--text-muted)]">
+                M={cappedSensors.length}/8
+              </span>
+              <ChevronDown className="w-3.5 h-3.5 opacity-70" />
+            </button>
+
+            {streamSettingsOpen && (
+              <div
+                data-testid="live-settings-popover"
+                className="solid-popover absolute left-0 top-full mt-1.5 w-[270px] rounded-xl border border-[var(--border-strong)] p-3 shadow-xl z-40 flex flex-col gap-2.5 text-xs"
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <span className="font-mono text-[11px] text-[var(--text-secondary)]">
+                    Shutter Mode
+                  </span>
+                  <select
+                    data-testid="select-live-shutter-mode"
+                    value={shutterMode}
+                    onChange={(e) =>
+                      setShutterOverride({
+                        key: currentShutterKey,
+                        mode: e.target.value as ShutterModeV2,
+                      })
+                    }
+                    disabled={Boolean(sessionId)}
+                    className="h-8 font-mono text-xs px-2 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-subtle)]"
+                  >
+                    <option value="GLOBAL">GLOBAL</option>
+                    <option value="ROLLING">ROLLING</option>
+                    <option value="UNKNOWN">UNKNOWN</option>
+                  </select>
+                </div>
+
+                <div className="flex items-center justify-between gap-2">
+                  <span className="font-mono text-[11px] text-[var(--text-secondary)]">
+                    Nominal RPM
+                  </span>
+                  <input
+                    type="number"
+                    value={nominalRpm}
+                    onChange={(e) =>
+                      setRpmOverride({ presetId: effectivePresetId, val: e.target.value })
+                    }
+                    disabled={Boolean(sessionId)}
+                    className="h-8 w-24 px-2 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-subtle)] font-mono text-xs text-[var(--text-primary)]"
+                  />
+                </div>
+
+                <div className="flex items-center justify-between gap-2">
+                  <span className="font-mono text-[11px] text-[var(--text-secondary)]">
+                    Welch FFT Size
+                  </span>
+                  <select
+                    value={nperseg}
+                    onChange={(e) => setNperseg(Number(e.target.value))}
+                    disabled={Boolean(sessionId)}
+                    className="h-8 font-mono text-xs px-2 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-subtle)]"
+                  >
+                    <option value={64}>Welch N=64</option>
+                    <option value={128}>Welch N=128</option>
+                    <option value={256}>Welch N=256</option>
+                  </select>
+                </div>
+
+                <div className="flex items-center justify-between pt-1 border-t border-[var(--border-hairline)] font-mono text-[11px] text-[var(--text-muted)]">
+                  <span>Active Sensors</span>
+                  <span>
+                    M={cappedSensors.length}/8{wasTruncated ? " (trimmed)" : ""}
+                  </span>
+                </div>
+              </div>
+            )}
+          </div>
+
+          {rollingGateTriggered && (
+            <span
+              data-testid="rolling-shutter-gate-banner"
+              title="Rolling-shutter row skew leaves inter-sensor cross-phase uncalibrated unless scanline timing is quantified"
+              className="px-2.5 py-1 rounded-full border border-amber-500/35 bg-amber-500/10 text-amber-400 font-mono text-[11px] whitespace-nowrap"
+            >
+              Rolling Shutter · Phase Gated
+            </span>
+          )}
         </div>
 
         <div className="flex items-center gap-2 shrink-0">
@@ -1638,20 +2012,6 @@ export const LiveWorkspace: React.FC<LiveWorkspaceProps> = ({
           )}
         </div>
       </div>
-
-      {/* Prominent Rolling-Shutter Cross-Row Phase Gate Warning Banner */}
-      {rollingGateTriggered && (
-        <div
-          data-testid="rolling-shutter-gate-banner"
-          className="px-3 py-1.5 rounded-lg border border-amber-500/40 bg-amber-500/10 text-amber-400 text-xs font-mono flex items-center justify-between gap-2 shrink-0"
-        >
-          <span className="flex items-center gap-2">
-            <AlertTriangle className="w-4 h-4 shrink-0" />
-            CROSS-ROW PHASE GATE: Rolling-shutter row skew leaves inter-sensor phase uncalibrated across rows unless timing is quantified.
-          </span>
-          <span className="font-semibold shrink-0">CROSS_PHASE: GATED</span>
-        </div>
-      )}
 
       {errMsg && (
         <div className="px-3 py-1.5 rounded border border-rose-500/40 bg-rose-500/10 text-rose-400 text-xs shrink-0">
@@ -1764,14 +2124,44 @@ export const LiveWorkspace: React.FC<LiveWorkspaceProps> = ({
                   const oy = (viewfinderSize.h - fh * scale) / 2;
                   const fx = ((e.clientX - rect.left) - ox) / scale;
                   const fy = ((e.clientY - rect.top) - oy) / scale;
+
+                  if (drawBoxMode) {
+                    const cx = Math.max(0, Math.min(fw, fx));
+                    const cy = Math.max(0, Math.min(fh, fy));
+                    setDrawingRect({ startX: cx, startY: cy, curX: cx, curY: cy });
+                    return;
+                  }
+
                   const hit = safeLiveSensors.find((s) => {
                     const [bx, by, bw, bh] = s.bbox_xywh;
                     return fx >= bx - 8 && fx <= bx + bw + 8 && fy >= by - 14 && fy <= by + bh + 8;
                   });
-                  if (hit) setDraggingSensorId(hit.sensor_id);
+                  if (hit) {
+                    setSelectedWebcamSensorId(hit.sensor_id);
+                    setDraggingSensorId(hit.sensor_id);
+                  } else if (fx >= 0 && fx <= fw && fy >= 0 && fy <= fh) {
+                    // Click-to-place/nudge the selected sensor cleanly to clicked frame position
+                    const targetSid = selectedWebcamSensorId || safeLiveSensors[0]?.sensor_id;
+                    if (targetSid) {
+                      const next = safeLiveSensors.map((s) => {
+                        if (s.sensor_id !== targetSid) return s;
+                        const bw = s.bbox_xywh[2];
+                        const bh = s.bbox_xywh[3];
+                        const nx = Math.max(0, Math.min(fw - bw, Math.round(fx - bw / 2)));
+                        const ny = Math.max(0, Math.min(fh - bh, Math.round(fy - bh / 2)));
+                        return {
+                          ...s,
+                          bbox_xywh: [nx, ny, bw, bh] as [number, number, number, number],
+                          ref_center_px: [nx + bw / 2, ny + bh / 2] as [number, number],
+                        };
+                      });
+                      setWebcamSensorsOverride(next);
+                    }
+                  }
                 }}
                 onMouseMove={(e) => {
-                  if (!draggingSensorId || sourceType !== "browser_webcam" || sessionId) return;
+                  if (sourceType !== "browser_webcam" || sessionId) return;
+                  if (!drawingRect && !draggingSensorId) return;
                   const canvas = overlayCanvasRef.current;
                   if (!canvas) return;
                   const rect = canvas.getBoundingClientRect();
@@ -1782,25 +2172,73 @@ export const LiveWorkspace: React.FC<LiveWorkspaceProps> = ({
                   const oy = (viewfinderSize.h - fh * scale) / 2;
                   const fx = ((e.clientX - rect.left) - ox) / scale;
                   const fy = ((e.clientY - rect.top) - oy) / scale;
-                  const next = safeLiveSensors.map((s) => {
-                    if (s.sensor_id !== draggingSensorId) return s;
-                    const bw = s.bbox_xywh[2];
-                    const bh = s.bbox_xywh[3];
-                    const nx = Math.max(0, Math.min(fw - bw, Math.round(fx - bw / 2)));
-                    const ny = Math.max(0, Math.min(fh - bh, Math.round(fy - bh / 2)));
-                    return {
-                      ...s,
-                      bbox_xywh: [nx, ny, bw, bh] as [number, number, number, number],
-                      ref_center_px: [nx + bw / 2, ny + bh / 2] as [number, number],
-                    };
-                  });
-                  setWebcamSensorsOverride(next);
+
+                  if (drawingRect) {
+                    setDrawingRect((prev) =>
+                      prev
+                        ? {
+                            ...prev,
+                            curX: Math.max(0, Math.min(fw, fx)),
+                            curY: Math.max(0, Math.min(fh, fy)),
+                          }
+                        : null,
+                    );
+                    return;
+                  }
+
+                  if (draggingSensorId) {
+                    const next = safeLiveSensors.map((s) => {
+                      if (s.sensor_id !== draggingSensorId) return s;
+                      const bw = s.bbox_xywh[2];
+                      const bh = s.bbox_xywh[3];
+                      const nx = Math.max(0, Math.min(fw - bw, Math.round(fx - bw / 2)));
+                      const ny = Math.max(0, Math.min(fh - bh, Math.round(fy - bh / 2)));
+                      return {
+                        ...s,
+                        bbox_xywh: [nx, ny, bw, bh] as [number, number, number, number],
+                        ref_center_px: [nx + bw / 2, ny + bh / 2] as [number, number],
+                      };
+                    });
+                    setWebcamSensorsOverride(next);
+                  }
                 }}
-                onMouseUp={() => setDraggingSensorId(null)}
-                onMouseLeave={() => setDraggingSensorId(null)}
+                onMouseUp={() => {
+                  if (drawingRect) {
+                    const fw = Math.max(240, webcamDims.w);
+                    const fh = Math.max(180, webcamDims.h);
+                    const rx = Math.min(drawingRect.startX, drawingRect.curX);
+                    const ry = Math.min(drawingRect.startY, drawingRect.curY);
+                    const rw = Math.abs(drawingRect.curX - drawingRect.startX);
+                    const rh = Math.abs(drawingRect.curY - drawingRect.startY);
+                    setDrawingRect(null);
+                    setDrawBoxMode(false);
+                    if (rw >= 48 && rh >= 48) {
+                      const nextBox = clampWebcamRegion({ x: rx, y: ry, w: rw, h: rh }, fw, fh);
+                      setTargetRegion(nextBox);
+                      if (webcamReady && videoRef.current && videoRef.current.videoWidth > 0) {
+                        try {
+                          runDeterministicWebcamPlacement(nextBox);
+                        } catch {
+                          // Region saved cleanly even if frame grab unavailable
+                        }
+                      } else {
+                        setSnapNotice(
+                          `Machine Box set (${nextBox.w}×${nextBox.h} px). Click Auto-Place Sensors when camera is active.`,
+                        );
+                      }
+                    }
+                  }
+                  setDraggingSensorId(null);
+                }}
+                onMouseLeave={() => {
+                  if (drawingRect) setDrawingRect(null);
+                  setDraggingSensorId(null);
+                }}
                 className={`absolute inset-0 w-full h-full ${
                   sourceType === "browser_webcam" && !sessionId
-                    ? "cursor-move"
+                    ? drawBoxMode
+                      ? "cursor-crosshair"
+                      : "cursor-move"
                     : "pointer-events-none"
                 }`}
               />

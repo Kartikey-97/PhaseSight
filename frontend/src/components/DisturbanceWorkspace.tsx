@@ -554,7 +554,7 @@ export const DisturbanceWorkspace: React.FC<DisturbanceWorkspaceProps> = ({
             </select>
           </div>
 
-          <div className="flex items-center gap-1.5">
+          <div className="flex flex-wrap items-center gap-1.5">
             <button
               type="button"
               data-testid="btn-reset-disturbance"
@@ -566,6 +566,44 @@ export const DisturbanceWorkspace: React.FC<DisturbanceWorkspaceProps> = ({
             >
               Healthy (0.0)
             </button>
+
+            {(
+              [
+                [
+                  "btn-preset-shake",
+                  "Camera Shake",
+                  { ...DEFAULT_CONFIG, camera_shake_px: 3.5 },
+                ],
+                [
+                  "btn-preset-roll",
+                  "Camera Roll",
+                  { ...DEFAULT_CONFIG, camera_roll_deg: 3.5 },
+                ],
+                [
+                  "btn-preset-blur",
+                  "Motion Blur",
+                  { ...DEFAULT_CONFIG, blur_sigma_px: 4.0 },
+                ],
+                [
+                  "btn-preset-lowlight",
+                  "Low Light",
+                  { ...DEFAULT_CONFIG, lighting_flicker_amp: 0.45 },
+                ],
+              ] as const
+            ).map(([tid, label, presetCfg]) => (
+              <button
+                key={tid}
+                type="button"
+                data-testid={tid}
+                onClick={() => {
+                  setConfig(presetCfg);
+                  runSingle(presetCfg);
+                }}
+                className="px-2 py-1 rounded border border-[var(--border-hairline)] bg-[var(--bg-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-subtle-hover)] text-[11px] font-medium cursor-pointer"
+              >
+                {label}
+              </button>
+            ))}
 
             <button
               type="button"

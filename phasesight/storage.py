@@ -2247,6 +2247,81 @@ class StorageManager:
             for r in rows
         ]
 
+    def delete_mesh_run(self, run_id: str, delete_files: bool = True) -> bool:
+        """Delete a persisted V2 mesh run and its associated NPZ/bundle files."""
+        npz_path: str | None = None
+        with self._lock:
+            cur = self._conn.cursor()
+            cur.execute("SELECT npz_rel_path FROM mesh_runs WHERE run_id = ?;", (run_id,))
+            row = cur.fetchone()
+            if not row:
+                return False
+            npz_path = row["npz_rel_path"]
+            cur.execute("DELETE FROM mesh_runs WHERE run_id = ?;", (run_id,))
+            self._conn.commit()
+        if delete_files:
+            for rel_path in [p for p in (npz_path, f"evidence/{run_id}_audit_bundle.zip") if p]:
+                try:
+                    p = self.resolve_path(rel_path)
+                    if p.is_file():
+                        p.unlink()
+                except Exception:
+                    pass
+        return True
+
+    def clear_mesh_runs(
+        self,
+        *,
+        asset_id: str | None = None,
+        preserve_pinned_baselines: bool = True,
+        delete_files: bool = True,
+    ) -> int:
+        """Delete V2 mesh run history rows while optionally preserving runs pinned to SpatialBaselines."""
+        import re
+
+        files_to_delete: list[str] = []
+        with self._lock:
+            cur = self._conn.cursor()
+            protected_ids: set[str] = set()
+            if preserve_pinned_baselines:
+                cur.execute("SELECT payload_json FROM spatial_baselines;")
+                for row in cur.fetchall():
+                    try:
+                        payload = json.loads(row["payload_json"])
+                        notes = str(payload.get("notes") or "")
+                        for m in re.finditer(r"\[source_run_id:([^\]]+)\]", notes):
+                            protected_ids.add(m.group(1).strip())
+                    except Exception:
+                        continue
+
+            if asset_id is not None:
+                cur.execute(
+                    "SELECT run_id, npz_rel_path FROM mesh_runs WHERE asset_id = ?;",
+                    (asset_id,),
+                )
+            else:
+                cur.execute("SELECT run_id, npz_rel_path FROM mesh_runs;")
+            rows = cur.fetchall()
+            to_delete = [r for r in rows if r["run_id"] not in protected_ids]
+            for r in to_delete:
+                rid = str(r["run_id"])
+                cur.execute("DELETE FROM mesh_runs WHERE run_id = ?;", (rid,))
+                if delete_files:
+                    if r["npz_rel_path"]:
+                        files_to_delete.append(str(r["npz_rel_path"]))
+                    files_to_delete.append(f"evidence/{rid}_audit_bundle.zip")
+            self._conn.commit()
+
+        if delete_files:
+            for rel_path in files_to_delete:
+                try:
+                    p = self.resolve_path(rel_path)
+                    if p.is_file():
+                        p.unlink()
+                except Exception:
+                    pass
+        return len(to_delete)
+
     def export_mesh_audit_bundle(self, run_id: str, dest_zip_path: str | Path) -> Path:
         """Export manifest.json + displacements.csv into a standalone audit ZIP archive."""
         run = self.get_mesh_run(run_id)

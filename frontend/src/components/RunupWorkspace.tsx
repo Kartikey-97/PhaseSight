@@ -605,6 +605,12 @@ export const RunupWorkspace: React.FC<RunupWorkspaceProps> = ({
           </div>
         )}
 
+        <div className="px-1 flex items-center justify-between gap-2 text-xs text-[var(--text-muted)] shrink-0">
+          <span>
+            Transient Campbell spectrogram maps frequency-vs-time vibration ridges as rotor speed crosses structural resonances.
+          </span>
+        </div>
+
         {/* Campbell Diagram Viewfinder */}
         <div
           ref={campbellWrapRef}

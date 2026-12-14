@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useEffect, useMemo, useRef, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type {
   Asset,
   AutoMeshProposalV3,
@@ -259,8 +259,34 @@ export const InspectWorkspace: React.FC<InspectWorkspaceProps> = ({
         : 128;
   const [placeMode, setPlaceMode] = useState<"TARGET" | "STATIC_ANCHOR" | null>(null);
 
-  const [selectedSensorId, setSelectedSensorId] = useState<string | null>(null);
-  const [spotlightSensorId, setSpotlightSensorId] = useState<string | null>(null);
+  const [selectedSensorState, setSelectedSensorState] = useState<{
+    scope: string;
+    id: string | null;
+  } | null>(null);
+  const selectedSensorId =
+    selectedSensorState?.scope === activeScope ? selectedSensorState.id : null;
+  const setSelectedSensorId = useCallback(
+    (next: string | null | ((prev: string | null) => string | null)) => {
+      setSelectedSensorState((prev) => {
+        const cur = prev?.scope === activeScope ? prev.id : null;
+        const val = typeof next === "function" ? next(cur) : next;
+        return { scope: activeScope, id: val };
+      });
+    },
+    [activeScope],
+  );
+  const [spotlightSensorState, setSpotlightSensorState] = useState<{
+    scope: string;
+    id: string | null;
+  } | null>(null);
+  const spotlightSensorId =
+    spotlightSensorState?.scope === activeScope ? spotlightSensorState.id : null;
+  const setSpotlightSensorId = useCallback(
+    (next: string | null) => {
+      setSpotlightSensorState({ scope: activeScope, id: next });
+    },
+    [activeScope],
+  );
   const [inspectorView, setInspectorView] = useState<"engineer" | "operator">("engineer");
   const [dockTab, setDockTab] = useState<DockTab>("spectrum");
 
@@ -294,7 +320,10 @@ export const InspectWorkspace: React.FC<InspectWorkspaceProps> = ({
 
   const [isRunning, setIsRunning] = useState<boolean>(false);
   const [runError, setRunError] = useState<string | null>(null);
-  const [odsQueryBusy, setOdsQueryBusy] = useState<boolean>(false);
+  const [lockedOdsState, setLockedOdsState] = useState<{
+    runId: string;
+    hz: number;
+  } | null>(null);
 
   const [bundleState, setBundleState] = useState<{
     runId: string;
@@ -361,6 +390,10 @@ export const InspectWorkspace: React.FC<InspectWorkspaceProps> = ({
   const validity = activeRun?.validity ?? null;
   const diagnosticsV2 = activeRun?.diagnostics_v2 ?? null;
   const activeOds = activeOdsQuery?.ods ?? activeRun?.ods_results?.[0] ?? null;
+  const lockedOdsFreqHz =
+    (activeRunId && lockedOdsState?.runId === activeRunId ? lockedOdsState.hz : null) ??
+    activeOds?.frequency_hz ??
+    null;
 
   const isCalibrated =
     activeRun?.calibration_id != null ||
@@ -645,20 +678,32 @@ export const InspectWorkspace: React.FC<InspectWorkspaceProps> = ({
         machine_type: effectiveMachineType,
       });
       onRunCompleted(run);
-      setPlayOverride({ runId: run.run_id, playing: false });
+      // Auto-play immediately when Run Analysis completes so tracked sensors & live FFT come alive
+      setPlayOverride({ runId: run.run_id, playing: true });
+      setLockedOdsState(
+        run.ods_results?.[0]?.frequency_hz != null
+          ? { runId: run.run_id, hz: run.ods_results[0].frequency_hz }
+          : null,
+      );
+      onOverlayModeChange("playback");
 
-      // Compute Bounded Convex-Hull VibeField (returns OK / COLLINEAR_1D_SUPPORT / INSUFFICIENT / BLOCKED)
-      try {
-        const vf = await api.computeRunVibeField(run.run_id, {
-          freq_hz: run.ods_results?.[0]?.frequency_hz,
-          baseline_run_id: referenceRun?.run_id || undefined,
-        });
-        onVibeFieldChange(vf);
-      } catch {
+      // Compute Bounded Convex-Hull VibeField only when >= 2 targets produced ODS/CSD data
+      const hasMultiTargetOds =
+        (run.ods_results?.length ?? 0) > 0 &&
+        sensorsToUse.filter((s) => s.role === "TARGET" && s.dof_mode !== "REJECTED").length >= 2;
+      if (hasMultiTargetOds) {
+        try {
+          const vf = await api.computeRunVibeField(run.run_id, {
+            freq_hz: run.ods_results?.[0]?.frequency_hz,
+            baseline_run_id: referenceRun?.run_id || undefined,
+          });
+          onVibeFieldChange(vf);
+        } catch {
+          onVibeFieldChange(null);
+        }
+      } else {
         onVibeFieldChange(null);
       }
-      // Default immediately to real Video Playback with trajectory-following ROIs
-      onOverlayModeChange("playback");
     } catch (err) {
       setRunError(err instanceof Error ? err.message : "Mesh analysis failed.");
     } finally {
@@ -669,7 +714,12 @@ export const InspectWorkspace: React.FC<InspectWorkspaceProps> = ({
   const handleFrequencyClick = async (freqHz: number) => {
     setMagnifyFreqOverride({ scope: activeScope, hz: freqHz });
     if (!activeRun?.run_id) return;
-    setOdsQueryBusy(true);
+    setLockedOdsState({ runId: activeRun.run_id, hz: freqHz });
+    const hasMultiTargetOds =
+      (activeRun.ods_results?.length ?? 0) > 0 &&
+      sensorSummaries.filter((s) => s.spec.role === "TARGET" && s.spec.dof_mode !== "REJECTED")
+        .length >= 2;
+    if (!hasMultiTargetOds) return;
     try {
       const [odsResp, vfResp] = await Promise.all([
         api.getMeshOds(activeRun.run_id, { freq_hz: freqHz }),
@@ -684,8 +734,6 @@ export const InspectWorkspace: React.FC<InspectWorkspaceProps> = ({
       if (vfResp) onVibeFieldChange(vfResp);
     } catch {
       // Ignore single-channel freq query errors gracefully
-    } finally {
-      setOdsQueryBusy(false);
     }
   };
 
@@ -1317,21 +1365,20 @@ export const InspectWorkspace: React.FC<InspectWorkspaceProps> = ({
             </div>
 
             {dockTab === "spectrum" && (
-              <div className="flex items-center gap-2">
-                <span className="text-xs font-mono text-[var(--text-muted)]">
+              <div className="flex items-center gap-2 min-w-0 shrink-0">
+                <span className="text-xs font-mono text-[var(--text-muted)] whitespace-nowrap">
                   {liveSliceSeries
                     ? "Cyan: live window FFT · Faint: full Welch avg · Click peak for ODS"
-                    : "Click any peak to inspect Mode Shape (ODS)"}
+                    : activeRun
+                      ? "Click any peak to inspect Mode Shape (ODS)"
+                      : "Standby — run analysis to compute Welch PSD"}
                 </span>
-                {(activeOds || odsQueryBusy) && (
+                {lockedOdsFreqHz != null && (
                   <span
                     data-testid="badge-ods-locked-freq"
-                    className="px-2 py-0.5 rounded border border-[var(--border-strong)] bg-[var(--bg-subtle)] text-[11px] font-mono text-[var(--accent-telemetry)] whitespace-nowrap"
+                    className="px-2 py-0.5 rounded border border-[var(--border-strong)] bg-[var(--bg-subtle)] text-[11px] font-mono text-[var(--accent-telemetry)] whitespace-nowrap tabular-nums"
                   >
-                    {activeOds
-                      ? `ODS Locked: ${activeOds.frequency_hz.toFixed(2)} Hz`
-                      : "Syncing ODS..."}
-                    {odsQueryBusy && activeOds ? " · updating" : ""}
+                    ODS Locked: {lockedOdsFreqHz.toFixed(2)} Hz
                   </span>
                 )}
               </div>
@@ -1684,6 +1731,23 @@ export const InspectWorkspace: React.FC<InspectWorkspaceProps> = ({
             onSelectReferenceRun={onSelectReferenceRun}
             repairComparison={repairComparison}
           />
+        ) : !activeRun ? (
+          <div
+            data-testid="inspect-standby-ready-card"
+            className="surface-card rounded-lg p-6 flex-1 min-h-0 flex flex-col items-center justify-center text-center gap-3"
+          >
+            <Activity className="w-7 h-7 text-[var(--accent-telemetry)] opacity-75" />
+            <div className="space-y-1.5 max-w-[300px]">
+              <p className="text-[14px] font-semibold text-[var(--text-primary)]">
+                Ready to inspect — click Run Analysis to track vibration and compute spectrum
+              </p>
+              <p className="text-xs text-[var(--text-muted)] font-mono">
+                {selectedPresetMeta?.label || (uploadId ? "Uploaded Video" : selectedPresetId)} ·{" "}
+                {sensors.filter((s) => s.role === "TARGET").length} targets,{" "}
+                {sensors.filter((s) => s.role === "STATIC_ANCHOR").length} anchors staged at 0.00 s
+              </p>
+            </div>
+          </div>
         ) : (
           <>
             {/* 1. Hero Tabular Readout */}

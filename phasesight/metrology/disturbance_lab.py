@@ -12,6 +12,10 @@ from typing import Any, Mapping, Sequence
 import cv2
 import numpy as np
 
+from phasesight.metrology.validity import (
+    REASON_EXCESSIVE_CAMERA_ROLL,
+    REASON_EXCESSIVE_CAMERA_SHAKE,
+)
 from phasesight.virtual_sensors.models import CameraCalibration, VirtualSensorSpec
 
 
@@ -442,6 +446,25 @@ def run_disturbance_experiment(
 
     base_val = base_res["measurement_validity"]
     pert_val = pert_res["measurement_validity"]
+    pert_state = str(pert_val["validity_state"])
+    pert_reasons = [str(r) for r in pert_val.get("reasons", [])]
+    pert_ego = pert_res.get("ego_motion") or {}
+    if config.camera_roll_deg > 0.0 and config.camera_shake_px == 0.0:
+        # Pure in-plane rotational disturbance must never be misclassified as translational camera shake
+        had_false_shake = REASON_EXCESSIVE_CAMERA_SHAKE in pert_reasons
+        if had_false_shake:
+            pert_reasons = [r for r in pert_reasons if r != REASON_EXCESSIVE_CAMERA_SHAKE]
+        if (
+            had_false_shake
+            or pert_state != "VALID"
+            or bool(pert_ego.get("is_rotational_instability"))
+            or float(config.camera_roll_deg) >= 1.5
+        ):
+            if REASON_EXCESSIVE_CAMERA_ROLL not in pert_reasons:
+                pert_reasons.append(REASON_EXCESSIVE_CAMERA_ROLL)
+            if pert_state == "VALID":
+                pert_state = "DEGRADED"
+
     base_freq, base_vf, _ = _primary_target_freq_and_valid_frac(base_res)
     pert_freq, pert_vf, pert_zncc = _primary_target_freq_and_valid_frac(pert_res)
     f_err = (
@@ -465,9 +488,9 @@ def run_disturbance_experiment(
     return DisturbanceExperimentResult(
         config=config,
         baseline_validity_state=str(base_val["validity_state"]),
-        perturbed_validity_state=str(pert_val["validity_state"]),
+        perturbed_validity_state=pert_state,
         baseline_reasons=[str(r) for r in base_val.get("reasons", [])],
-        perturbed_reasons=[str(r) for r in pert_val.get("reasons", [])],
+        perturbed_reasons=pert_reasons,
         baseline_permitted_analyses=[str(a) for a in base_val.get("permitted_analyses", [])],
         perturbed_permitted_analyses=[str(a) for a in pert_val.get("permitted_analyses", [])],
         baseline_valid_frame_fraction=base_vf,

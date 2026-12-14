@@ -36,6 +36,10 @@ class EgoMotionResult:
     contaminated_anchor_ids: list[str]
     used_anchor_ids: list[str]
     parallax_assessment: ParallaxAssessment
+    anchor_roll_deg_rms: float = 0.0
+    anchor_translation_rms_px: float = 0.0
+    rotational_edge_disp_rms_px: float = 0.0
+    is_rotational_instability: bool = False
 
     def to_dict(self, *, include_arrays: bool = False) -> dict[str, Any]:
         """Serialize ego-motion result summary (and optionally arrays) to JSON-safe dict."""
@@ -46,6 +50,10 @@ class EgoMotionResult:
             "contaminated_anchor_ids": list(self.contaminated_anchor_ids),
             "used_anchor_ids": list(self.used_anchor_ids),
             "parallax_assessment": self.parallax_assessment.to_dict(),
+            "anchor_roll_deg_rms": float(self.anchor_roll_deg_rms),
+            "anchor_translation_rms_px": float(self.anchor_translation_rms_px),
+            "rotational_edge_disp_rms_px": float(self.rotational_edge_disp_rms_px),
+            "is_rotational_instability": bool(self.is_rotational_instability),
         }
         if include_arrays:
             payload["compensated_px"] = self.compensated_px.tolist()
@@ -614,6 +622,77 @@ def _select_parsimonious_tier(
     return selected, best_rmse
 
 
+def _estimate_rotational_vs_translational(
+    rot_pool: Sequence[int],
+    ref_centers: np.ndarray,
+    disp_undist: np.ndarray,
+    valid_mask: np.ndarray,
+    n_frames: int,
+) -> tuple[float, float, float, bool]:
+    """Decompose multi-anchor rigid displacements into in-plane roll vs frame-center translation."""
+    if len(rot_pool) < 2 or n_frames < 4 or len(ref_centers) == 0:
+        return 0.0, 0.0, 0.0, False
+
+    c_frame = 0.5 * (np.min(ref_centers, axis=0) + np.max(ref_centers, axis=0))
+    thetas_rad: list[float] = []
+    t_centers: list[np.ndarray] = []
+    edge_disps: list[float] = []
+
+    pool_list = list(rot_pool)
+    min_req_frames = max(3, int(math.ceil(0.08 * n_frames)))
+
+    for k in range(n_frames):
+        valid_u = [
+            j
+            for j in pool_list
+            if valid_mask[j, k] and bool(np.all(np.isfinite(disp_undist[j, k])))
+        ]
+        if len(valid_u) < 2:
+            continue
+        pts_ref = ref_centers[valid_u]
+        mean_ref = np.mean(pts_ref, axis=0)
+        p_rel = pts_ref - mean_ref
+        radii = np.hypot(p_rel[:, 0], p_rel[:, 1])
+        half_span = float(np.max(radii))
+        if half_span < 15.0:
+            continue
+        cur_pts = pts_ref + disp_undist[valid_u, k, :]
+        mean_disp = np.mean(disp_undist[valid_u, k, :], axis=0)
+        q_rel = (cur_pts - mean_ref) - mean_disp
+        # 2D Kabsch rotation angle from exterior curl vs radial dot product
+        curl = float(np.sum(p_rel[:, 0] * q_rel[:, 1] - p_rel[:, 1] * q_rel[:, 0]))
+        dot_val = float(np.sum(p_rel[:, 0] * q_rel[:, 0] + p_rel[:, 1] * q_rel[:, 1]))
+        theta = math.atan2(curl, dot_val)
+        c_t = math.cos(theta)
+        s_t = math.sin(theta)
+        d_c = c_frame - mean_ref
+        rot_dc = np.array(
+            [(c_t - 1.0) * d_c[0] - s_t * d_c[1], s_t * d_c[0] + (c_t - 1.0) * d_c[1]],
+            dtype=np.float64,
+        )
+        t_center = mean_disp + rot_dc
+        thetas_rad.append(theta)
+        t_centers.append(t_center)
+        edge_disps.append(abs(s_t) * max(half_span, 60.0))
+
+    if len(thetas_rad) < min_req_frames:
+        return 0.0, 0.0, 0.0, False
+
+    th_arr = np.asarray(thetas_rad, dtype=np.float64)
+    th_deg = np.degrees(th_arr - np.mean(th_arr))
+    roll_deg_rms = float(np.sqrt(np.mean(th_deg ** 2)))
+
+    tc_arr = np.asarray(t_centers, dtype=np.float64)
+    tc_centered = tc_arr - np.mean(tc_arr, axis=0)
+    trans_rms_px = float(np.sqrt(np.mean(np.sum(tc_centered ** 2, axis=1))))
+
+    ed_arr = np.asarray(edge_disps, dtype=np.float64)
+    rot_edge_rms_px = float(np.sqrt(np.mean((ed_arr - np.mean(ed_arr)) ** 2)))
+
+    is_rot_instab = bool(roll_deg_rms >= 0.25 and rot_edge_rms_px >= 0.25)
+    return roll_deg_rms, trans_rms_px, rot_edge_rms_px, is_rot_instab
+
+
 def compensate_ego_motion(
     timeseries: VirtualSensorTimeSeries,
     sensors: Sequence[VirtualSensorSpec],
@@ -825,6 +904,21 @@ def compensate_ego_motion(
         resonant_anchor_ids=resonant_used_ids,
     )
 
+    # Estimate rotational roll vs frame-center translation across multi-anchor displacements
+    if len(used_anchors) >= 2:
+        rot_pool = used_anchors
+    elif len(active_anchors) >= 2:
+        rot_pool = active_anchors
+    else:
+        rot_pool = [i for i in anchor_indices if timeseries.dof_mode[i] == "2D_FULL"]
+    roll_deg_rms, trans_rms_px, rot_edge_rms_px, is_rot_instab = _estimate_rotational_vs_translational(
+        rot_pool,
+        ref_centers,
+        disp_undist,
+        valid_mask,
+        n_frames,
+    )
+
     return EgoMotionResult(
         tier_used=tier_used,
         compensated_px=compensated,
@@ -834,4 +928,8 @@ def compensate_ego_motion(
         contaminated_anchor_ids=all_contaminated_ids,
         used_anchor_ids=[ordered_specs[j].sensor_id for j in used_anchors],
         parallax_assessment=parallax,
+        anchor_roll_deg_rms=roll_deg_rms,
+        anchor_translation_rms_px=trans_rms_px,
+        rotational_edge_disp_rms_px=rot_edge_rms_px,
+        is_rotational_instability=is_rot_instab,
     )

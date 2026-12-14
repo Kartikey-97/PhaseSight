@@ -19,8 +19,8 @@ import type {
 
 class ApiError extends Error {
   status: number;
-  data: any;
-  constructor(message: string, status: number, data?: any) {
+  data: unknown;
+  constructor(message: string, status: number, data?: unknown) {
     super(message);
     this.status = status;
     this.data = data;
@@ -37,15 +37,19 @@ async function request<T>(path: string, options?: RequestInit): Promise<T> {
   });
 
   if (!response.ok) {
-    let errBody: any;
+    let errBody: unknown;
     try {
       errBody = await response.json();
     } catch {
       errBody = await response.text();
     }
+    const errObj =
+      typeof errBody === "object" && errBody !== null
+        ? (errBody as Record<string, unknown>)
+        : null;
     const msg =
-      errBody?.detail ||
-      errBody?.message ||
+      (typeof errObj?.detail === "string" && errObj.detail) ||
+      (typeof errObj?.message === "string" && errObj.message) ||
       `Request failed with status ${response.status}`;
     throw new ApiError(msg, response.status, errBody);
   }
@@ -136,14 +140,18 @@ export const api = {
   // Sessions
   getActiveSession: async () => {
     try {
-      return await request<any>("/api/v1/sessions/active");
-    } catch (e: any) {
-      if (e.status === 404) return null;
+      return await request<{
+        active?: boolean;
+        session_id?: string | null;
+        [key: string]: unknown;
+      }>("/api/v1/sessions/active");
+    } catch (e: unknown) {
+      if (e instanceof ApiError && e.status === 404) return null;
       throw e;
     }
   },
   getSession: (sessionId: string) =>
-    request<any>(`/api/v1/sessions/${sessionId}`),
+    request<Record<string, unknown>>(`/api/v1/sessions/${sessionId}`),
   startSession: (data: {
     source_type: "browser_webcam" | "video_replay" | "rtsp_stream";
     target_roi: ROI;
@@ -160,13 +168,13 @@ export const api = {
     min_response?: number;
     scale_calibration?: ScaleCalibration | null;
   }) =>
-    request<any>("/api/v1/sessions", {
+    request<Record<string, unknown>>("/api/v1/sessions", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(data),
     }),
   recalibrateSession: (sessionId: string) =>
-    request<any>(`/api/v1/sessions/${sessionId}/recalibrate`, {
+    request<Record<string, unknown>>(`/api/v1/sessions/${sessionId}/recalibrate`, {
       method: "POST",
     }),
   stopSession: (sessionId: string) =>
@@ -182,7 +190,7 @@ export const api = {
     const qs = q.toString();
     return request<RunItem[]>(`/api/v1/runs${qs ? `?${qs}` : ""}`);
   },
-  getRun: (runId: string) => request<any>(`/api/v1/runs/${runId}`),
+  getRun: (runId: string) => request<Record<string, unknown>>(`/api/v1/runs/${runId}`),
   analyzeRun: (data: {
     file?: File;
     preset_id?: string;
@@ -205,12 +213,12 @@ export const api = {
       if (data.scale_calibration) {
         fd.append("scale_calibration", JSON.stringify(data.scale_calibration));
       }
-      return request<any>("/api/v1/runs/analyze", {
+      return request<Record<string, unknown>>("/api/v1/runs/analyze", {
         method: "POST",
         body: fd,
       });
     }
-    return request<any>("/api/v1/runs/analyze", {
+    return request<Record<string, unknown>>("/api/v1/runs/analyze", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
@@ -306,7 +314,7 @@ export const api = {
       body: JSON.stringify(data),
     }),
   analyzeDemoPreset: (data: { preset_id: DemoPresetId }) =>
-    request<any>("/api/v1/runs/analyze-demo-preset", {
+    request<Record<string, unknown>>("/api/v1/runs/analyze-demo-preset", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(data),
@@ -427,6 +435,25 @@ export const api = {
     if (params?.limit) query.set("limit", String(params.limit));
     const qs = query.toString() ? `?${query.toString()}` : "";
     return request<import("./types").StoredMeshRunV2[]>(`/api/runs/mesh${qs}`);
+  },
+
+  deleteMeshRun: (runId: string) =>
+    request<{ deleted: boolean; run_id: string }>(
+      `/api/runs/mesh/${encodeURIComponent(runId)}`,
+      { method: "DELETE" },
+    ),
+
+  clearMeshRuns: (params?: { asset_id?: string | null; preserve_pinned_baselines?: boolean }) => {
+    const query = new URLSearchParams();
+    if (params?.asset_id) query.set("asset_id", params.asset_id);
+    if (params?.preserve_pinned_baselines !== undefined) {
+      query.set("preserve_pinned_baselines", String(params.preserve_pinned_baselines));
+    }
+    const qs = query.toString() ? `?${query.toString()}` : "";
+    return request<{ deleted_count: number; preserve_pinned_baselines: boolean }>(
+      `/api/runs/mesh${qs}`,
+      { method: "DELETE" },
+    );
   },
 
   getMeshRun: (runId: string) =>

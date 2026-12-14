@@ -26,6 +26,7 @@ from phasesight.metrology.validity import (
     REASON_CONTAMINATED_ANCHOR,
     REASON_DEGRADED_PARALLAX_UNVERIFIED,
     REASON_DROPPED_FRAMES_EXCESSIVE,
+    REASON_EXCESSIVE_CAMERA_ROLL,
     REASON_EXCESSIVE_CAMERA_SHAKE,
     REASON_EXPOSURE_UNQUANTIFIED,
     REASON_INSUFFICIENT_ANCHORS,
@@ -616,6 +617,9 @@ def evaluate_mesh_metrology(
         if ego_motion.tier_used == "NONE" and len(anchor_specs) > 0:
             degraded = True
             _append_unique(reasons, REASON_INSUFFICIENT_ANCHORS)
+        if ego_motion.is_rotational_instability:
+            degraded = True
+            _append_unique(reasons, REASON_EXCESSIVE_CAMERA_ROLL)
 
     # 6. Bandwidth sanity gate
     if frequency_envelope.f_max_hz <= frequency_envelope.f_min_hz:
@@ -678,7 +682,14 @@ def evaluate_mesh_metrology(
         degraded = True
         _append_unique(reasons, REASON_CONTAMINATED_ANCHOR)
         if ego_motion is not None and ego_motion.anchor_rms_px > 0.05:
-            _append_unique(reasons, REASON_EXCESSIVE_CAMERA_SHAKE)
+            if ego_motion.is_rotational_instability:
+                _append_unique(reasons, REASON_EXCESSIVE_CAMERA_ROLL)
+                if ego_motion.anchor_translation_rms_px > max(
+                    0.35, 0.55 * ego_motion.rotational_edge_disp_rms_px
+                ):
+                    _append_unique(reasons, REASON_EXCESSIVE_CAMERA_SHAKE)
+            else:
+                _append_unique(reasons, REASON_EXCESSIVE_CAMERA_SHAKE)
         all_valid_contaminated = valid_target_count > 0 and len(contam_target_set) >= valid_target_count
         no_clean_signal = has_uncontaminated_target_signal is False
         if all_valid_contaminated or no_clean_signal:

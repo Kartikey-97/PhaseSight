@@ -91,7 +91,50 @@ def _boxes_overlap(a: tuple[int, int, int, int], b: tuple[int, int, int, int], p
     )
 
 
-def _compute_preview_motion_rms(
+def _compute_consensus_ego_xy(
+    disps: np.ndarray,
+    ego_pool: Sequence[int],
+    n_eval: int,
+    *,
+    consensus_radius_px: float = 0.045,
+) -> np.ndarray:
+    """Estimate common-mode rigid camera translation per frame from global scene consensus."""
+    ego_xy = np.zeros((n_eval, 2), dtype=np.float64)
+    if not ego_pool or n_eval < 2:
+        return ego_xy
+    cluster_fracs: list[float] = []
+    for ti in range(1, n_eval):
+        pts_k = disps[list(ego_pool), ti, :]
+        fin_k = np.all(np.isfinite(pts_k), axis=1)
+        fin_pts = pts_k[fin_k]
+        m = len(fin_pts)
+        if m < 3:
+            continue
+        diffs = fin_pts[:, None, :] - fin_pts[None, :, :]
+        dists = np.hypot(diffs[:, :, 0], diffs[:, :, 1])
+        within = dists <= consensus_radius_px
+        counts = np.sum(within, axis=1).astype(np.float64)
+        norms = np.hypot(fin_pts[:, 0], fin_pts[:, 1])
+        best_idx = int(np.argmax(counts - 1e-4 * norms))
+        frac = float(counts[best_idx]) / float(m)
+        cluster_fracs.append(frac)
+        min_cluster = max(3, int(math.ceil(0.30 * m)))
+        if int(counts[best_idx]) >= min_cluster:
+            ego_xy[ti] = np.median(fin_pts[within[best_idx]], axis=0)
+        else:
+            ego_xy[ti] = np.median(fin_pts, axis=0)
+
+    # Only subtract global camera shake when the scene exhibits genuine rigid camera motion
+    # across a substantial consensus of background points; otherwise keep ego=0 so flexing
+    # structures cannot masquerade as stationary anchors by canceling their own average motion.
+    ego_rms = float(np.sqrt(np.mean(np.sum(ego_xy[1:] ** 2, axis=1))))
+    med_frac = float(np.median(cluster_fracs)) if cluster_fracs else 0.0
+    if ego_rms < 0.06 or med_frac < 0.40:
+        return np.zeros((n_eval, 2), dtype=np.float64)
+    return ego_xy
+
+
+def _compute_preview_motion_and_diff(
     preview_u8: Sequence[np.ndarray],
     bboxes_xywh: Sequence[tuple[int, int, int, int]],
     scores: Sequence[TextureScore],
@@ -99,12 +142,12 @@ def _compute_preview_motion_rms(
     search_pad_px: int = 8,
     min_zncc: float = 0.70,
     max_eval_frames: int = 20,
-) -> tuple[list[float | None], list[float | None]]:
-    """Measure demeaned (raw_rms, ego_rel_rms) per candidate using exact-subset local ZNCC."""
+) -> tuple[list[float | None], list[float | None], list[float | None]]:
+    """Measure demeaned (raw_rms, ego_rel_rms, ego_temp_diff_norm) per candidate across preview frames."""
     n_cands = len(bboxes_xywh)
     n_total = len(preview_u8)
     if n_total < 2 or n_cands == 0:
-        return [None] * n_cands, [None] * n_cands
+        return [None] * n_cands, [None] * n_cands, [None] * n_cands
 
     # Subsample up to max_eval_frames evenly across preview burst for brisk sub-100ms preview
     if n_total > max_eval_frames:
@@ -158,17 +201,36 @@ def _compute_preview_motion_rms(
             disps[ci, ti, 0] = dx
             disps[ci, ti, 1] = dy
 
-    # Robust per-frame common-mode ego-motion from valid 2D_FULL candidates (prevents camera shake confusion)
-    ego_xy = np.zeros((n_eval, 2), dtype=np.float64)
+    # Robust consensus mode ego-motion estimation (prevents vibrating structures from biasing stationary background)
     full2d_idx = [ci for ci, sc in enumerate(scores) if sc.dof_mode == "2D_FULL"]
     ego_pool = full2d_idx if len(full2d_idx) >= 3 else list(range(n_cands))
-    for ti in range(1, n_eval):
-        pts_k = disps[ego_pool, ti, :]
-        fin_k = np.all(np.isfinite(pts_k), axis=1)
-        if int(np.sum(fin_k)) >= 3:
-            ego_xy[ti] = np.median(pts_k[fin_k], axis=0)
+    ego_xy = _compute_consensus_ego_xy(disps, ego_pool, n_eval)
 
     rel_disps = disps - ego_xy[None, :, :]
+
+    # Compute ego-compensated temporal frame difference energy normalized by patch contrast
+    ref_f32 = ref_gray.astype(np.float32)
+    ref_zm_list: list[np.ndarray] = []
+    ref_std_list: list[float] = []
+    for x0, y0, bw, bh in bboxes_xywh:
+        p0 = ref_f32[y0 : y0 + bh, x0 : x0 + bw]
+        p0_zm = p0 - float(np.mean(p0))
+        ref_zm_list.append(p0_zm)
+        ref_std_list.append(max(float(np.std(p0_zm)), 8.0))
+
+    diff_traces = np.full((n_cands, max(1, n_eval - 1)), np.nan, dtype=np.float64)
+    for ti, f_idx in enumerate(frame_indices[1:], start=0):
+        cur_f32 = preview_u8[f_idx].astype(np.float32)
+        ex, ey = float(ego_xy[ti + 1, 0]), float(ego_xy[ti + 1, 1])
+        for ci, (x0, y0, bw, bh) in enumerate(bboxes_xywh):
+            cx_e = float(x0) + 0.5 * float(bw - 1) + ex
+            cy_e = float(y0) + 0.5 * float(bh - 1) + ey
+            patch_t = cv2.getRectSubPix(cur_f32, (int(bw), int(bh)), (cx_e, cy_e))
+            if patch_t is None or patch_t.shape != (bh, bw):
+                continue
+            pt_zm = patch_t - float(np.mean(patch_t))
+            rmse = float(np.sqrt(np.mean((pt_zm - ref_zm_list[ci]) ** 2)))
+            diff_traces[ci, ti] = rmse / ref_std_list[ci]
 
     def _calc_rms(trace_2d: np.ndarray, valid_mask: np.ndarray, sc: TextureScore) -> float:
         pts = trace_2d[valid_mask]
@@ -181,17 +243,42 @@ def _compute_preview_motion_rms(
 
     raw_rms_list: list[float | None] = []
     rel_rms_list: list[float | None] = []
+    temp_diff_list: list[float | None] = []
     min_req = max(2, int(math.ceil(0.80 * n_eval)))
     for i in range(n_cands):
         valid = np.all(np.isfinite(disps[i]), axis=1)
         if int(np.sum(valid)) < min_req:
             raw_rms_list.append(None)
             rel_rms_list.append(None)
+            temp_diff_list.append(None)
             continue
         sc = scores[i]
         raw_rms_list.append(_calc_rms(disps[i], valid, sc))
         rel_rms_list.append(_calc_rms(rel_disps[i], valid, sc))
-    return raw_rms_list, rel_rms_list
+        dt_fin = diff_traces[i, np.isfinite(diff_traces[i])]
+        temp_diff_list.append(float(np.median(dt_fin)) if len(dt_fin) > 0 else None)
+    return raw_rms_list, rel_rms_list, temp_diff_list
+
+
+def _compute_preview_motion_rms(
+    preview_u8: Sequence[np.ndarray],
+    bboxes_xywh: Sequence[tuple[int, int, int, int]],
+    scores: Sequence[TextureScore],
+    *,
+    search_pad_px: int = 8,
+    min_zncc: float = 0.70,
+    max_eval_frames: int = 20,
+) -> tuple[list[float | None], list[float | None]]:
+    """Measure demeaned (raw_rms, ego_rel_rms) per candidate using exact-subset local ZNCC."""
+    raw_l, rel_l, _ = _compute_preview_motion_and_diff(
+        preview_u8,
+        bboxes_xywh,
+        scores,
+        search_pad_px=search_pad_px,
+        min_zncc=min_zncc,
+        max_eval_frames=max_eval_frames,
+    )
+    return raw_l, rel_l
 
 
 def propose_virtual_sensor_mesh(
@@ -379,31 +466,35 @@ def propose_virtual_sensor_mesh(
         if len(culled_pool) >= 160:
             break
 
-    # Preview burst motion estimation across first <= 30 frames (local exact-subset ZNCC + ego subtraction)
+    # Preview burst motion estimation across first <= 30 frames (local exact-subset ZNCC + ego subtraction + diff energy)
     n_preview = min(int(preview_frame_limit), len(frames_gray))
     preview_u8 = [
         np.clip(to_gray_float(frames_gray[idx]), 0, 255).astype(np.uint8)
         for idx in range(n_preview)
     ]
-    raw_rms_list, rel_rms_list = _compute_preview_motion_rms(
+    raw_rms_list, rel_rms_list, temp_diff_list = _compute_preview_motion_and_diff(
         preview_u8,
         [c["bbox"] for c in culled_pool],
         [c["texture_score"] for c in culled_pool],
     )
-    for item, raw_val, rel_val in zip(culled_pool, raw_rms_list, rel_rms_list):
+    for item, raw_val, rel_val, td_val in zip(culled_pool, raw_rms_list, rel_rms_list, temp_diff_list):
         item["preview_rms"] = raw_val
         item["rel_rms"] = rel_val
+        item["temp_diff"] = td_val
         item["tracked_ok"] = raw_val is not None
         cx, cy = item["center"]
         border_dist = min(cx, w_img - cx, cy, h_img - cy)
         item["border_frac"] = border_dist / max(float(min(w_img, h_img)), 1.0)
 
-    # Separate genuinely differentially moving regions from camera-shake-only background
+    # Separate genuinely differentially moving regions from stationary rigid background.
+    # Target separation uses adaptive background floor; anchor selection strictly rejects vibrating regions
+    # (never inflating anchor tolerance when an entire 2D surface vibrates).
     valid_rel_vals = [float(c["rel_rms"]) for c in culled_pool if c["rel_rms"] is not None]
     bg_noise_floor = float(np.percentile(valid_rel_vals, 35)) if valid_rel_vals else 0.0
     eff_motion_thresh = max(float(motion_threshold_px), 1.8 * bg_noise_floor)
+    anchor_motion_ceiling = max(float(motion_threshold_px), 0.022)
     has_preview_motion = any(
-        (c["rel_rms"] is not None and float(c["rel_rms"]) >= eff_motion_thresh)
+        (c["rel_rms"] is not None and float(c["rel_rms"]) >= anchor_motion_ceiling)
         for c in culled_pool
     )
 
@@ -506,19 +597,30 @@ def propose_virtual_sensor_mesh(
         )
         >= eff_spacing
     ]
-    if has_preview_motion:
+    if n_preview >= 2:
         quiet_anchors = [
             c
             for c in anchor_pool
-            if c["rel_rms"] is not None and float(c["rel_rms"]) < eff_motion_thresh
+            if c["rel_rms"] is not None and float(c["rel_rms"]) < anchor_motion_ceiling
         ]
+        # Reject outliers whose ego-compensated temporal intensity diff spikes above calm rigid background
+        td_vals = [float(c["temp_diff"]) for c in quiet_anchors if c.get("temp_diff") is not None]
+        if td_vals:
+            td_floor = float(np.percentile(td_vals, 25))
+            td_ceiling = max(0.35, 2.5 * td_floor)
+            quiet_anchors = [
+                c
+                for c in quiet_anchors
+                if c.get("temp_diff") is None or float(c["temp_diff"]) <= td_ceiling
+            ]
         anchor_pool = quiet_anchors
 
     def _anchor_quality(item: dict[str, Any]) -> float:
         rel_val = float(item["rel_rms"] if item["rel_rms"] is not None else 0.0)
+        td_val = float(item["temp_diff"] if item.get("temp_diff") is not None else 0.0)
         periph_bonus = 1.0 + max(0.0, 0.25 - item["border_frac"]) * 3.0
         sharp_w = math.log1p(item["lap_var"]) * (1.0 / max(item["crlb"], 1e-4)) ** 0.2
-        return periph_bonus * sharp_w / (1.0 + 40.0 * rel_val)
+        return periph_bonus * sharp_w / ((1.0 + 60.0 * rel_val) * (1.0 + 3.0 * td_val))
 
     selected_anchors_raw: list[dict[str, Any]] = []
     if int(max_anchors) > 0 and anchor_pool:

@@ -1757,5 +1757,56 @@ def test_hosted_samples_h264_codec_curated_presets_and_disturbance_valid(client:
     assert rr["layer2_ml_status"] == "MEASUREMENT_REJECTED", rr
 
 
+def test_clear_mesh_runs_history_preserves_pinned_baselines(client: TestClient, tmp_path: Path):
+    """DELETE /api/runs/mesh deletes unpinned history runs while keeping SpatialBaseline source runs."""
+    from phasesight.synthetic import generate_multipoint_ods_video
+
+    client.post(
+        "/api/v1/assets",
+        json={
+            "name": "History Clear Rig",
+            "nominal_speed_rpm": 510.0,
+            "target_roi": {"x": 80, "y": 120, "width": 41, "height": 41},
+            "anchor_roi": {"x": 280, "y": 240, "width": 41, "height": 41},
+            "expected_fps": 60.0,
+            "asset_id": "ast_clear_hist",
+        },
+    )
+    mp4_path = tmp_path / "hist_clear.mp4"
+    scene = generate_multipoint_ods_video(
+        mode_weights=(1.0, 0.5, -0.5, -1.0),
+        fps=60.0,
+        duration_s=2.0,
+        frequency_hz=8.5,
+        base_amplitude_px=0.5,
+        include_static_anchor=True,
+        output_path=mp4_path,
+    )
+    payload = {
+        "asset_id": "ast_clear_hist",
+        "video_path": str(mp4_path),
+        "sensors": [sp.to_dict() for sp in scene.sensors],
+        "fps_override": 60.0,
+        "nperseg": 32,
+        "shutter_mode": "GLOBAL",
+        "exposure_us": 500.0,
+    }
+    r1 = client.post("/api/runs/mesh", json={**payload, "run_id": "run_pinned_base"}).json()
+    r2 = client.post("/api/runs/mesh", json={**payload, "run_id": "run_scratch_1"}).json()
+    assert r1["run_id"] == "run_pinned_base" and r2["run_id"] == "run_scratch_1"
+
+    sb = client.post(
+        "/api/baselines/spatial",
+        json={"baseline_id": "sb_hist_keep", "asset_id": "ast_clear_hist", "run_id": "run_pinned_base"},
+    )
+    assert sb.status_code == 200
+
+    clr = client.delete("/api/runs/mesh?asset_id=ast_clear_hist&preserve_pinned_baselines=true")
+    assert clr.status_code == 200
+    assert clr.json()["deleted_count"] == 1
+    rem_ids = [r["run_id"] for r in client.get("/api/runs/mesh?asset_id=ast_clear_hist").json()]
+    assert rem_ids == ["run_pinned_base"]
+
+
 
 

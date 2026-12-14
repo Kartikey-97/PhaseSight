@@ -1311,17 +1311,58 @@ export const VibeFieldCanvas: React.FC<VibeFieldCanvasProps> = ({
     drawViewfinderFrame(animPhaseRef.current);
   }, [seekRequest, totalTrackedFrames, effectiveFps, totalDurationS, drawViewfinderFrame]);
 
-  // Reset playback frame cleanly when stream URL / run trajectories change
+  const totalDurationSRef = useRef<number>(totalDurationS);
+  useEffect(() => {
+    totalDurationSRef.current = totalDurationS;
+    if (!isPlaying && playbackFrameRef.current === 0 && timeTextRef.current) {
+      timeTextRef.current.textContent = `0.00s / ${totalDurationS.toFixed(2)}s`;
+    }
+  }, [totalDurationS, isPlaying]);
+
+  // Reset playback frame cleanly when clip changes or playback trajectories clear to standby
+  const hasTrajectories = Boolean(
+    playbackTrajectories && playbackTrajectories.timestamps_s.length >= 2,
+  );
+  useEffect(() => {
+    if (!hasTrajectories) {
+      playbackProgressRef.current = 0;
+      playbackFrameRef.current = 0;
+      lastEmittedFrameRef.current = 0;
+      const vid = videoRef.current;
+      if (vid && !vid.paused) vid.pause();
+      if (vid) {
+        try {
+          vid.currentTime = 0;
+        } catch {
+          // Ignore seek before metadata
+        }
+      }
+      if (timeRangeRef.current) timeRangeRef.current.value = "0";
+      if (timeTextRef.current) {
+        timeTextRef.current.textContent = `0.00s / ${totalDurationSRef.current.toFixed(2)}s`;
+      }
+      onPlaybackFrameChangeRef.current?.(0, 0);
+    }
+  }, [hasTrajectories]);
+
   useEffect(() => {
     playbackProgressRef.current = 0;
     playbackFrameRef.current = 0;
     lastEmittedFrameRef.current = 0;
+    const vid = videoRef.current;
+    if (vid) {
+      try {
+        vid.currentTime = 0;
+      } catch {
+        // Ignore seek before metadata
+      }
+    }
     if (timeRangeRef.current) timeRangeRef.current.value = "0";
     if (timeTextRef.current) {
-      timeTextRef.current.textContent = `0.00s / ${totalDurationS.toFixed(2)}s`;
+      timeTextRef.current.textContent = `0.00s / ${totalDurationSRef.current.toFixed(2)}s`;
     }
     onPlaybackFrameChangeRef.current?.(0, 0);
-  }, [videoStreamUrl, totalTrackedFrames, totalDurationS]);
+  }, [videoStreamUrl]);
 
   // Sync static frame draws cleanly when paused, image loads, or steady Amplitude / Δ modes are active
   useEffect(() => {
@@ -1566,7 +1607,23 @@ export const VibeFieldCanvas: React.FC<VibeFieldCanvasProps> = ({
           playsInline
           preload="auto"
           crossOrigin="anonymous"
-          onLoadedMetadata={() => drawViewfinderFrame(animPhaseRef.current)}
+          onLoadedMetadata={() => {
+            const vid = videoRef.current;
+            if (vid) {
+              vid.playbackRate = playbackSpeed;
+              if (isPlaybackMode && isPlaying && vid.paused) {
+                vid.play().catch(() => {});
+              }
+            }
+            drawViewfinderFrame(animPhaseRef.current);
+          }}
+          onCanPlay={(e) => {
+            const vid = e.currentTarget;
+            vid.playbackRate = playbackSpeed;
+            if (isPlaybackMode && isPlaying && vid.paused) {
+              vid.play().catch(() => {});
+            }
+          }}
           className="hidden"
         />
       )}

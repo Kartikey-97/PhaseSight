@@ -516,6 +516,7 @@ interface OperatorSummaryPanelProps {
 const COMPROMISED_GATES = new Set<string>([
   "CONTAMINATED_ANCHOR",
   "EXCESSIVE_CAMERA_SHAKE",
+  "EXCESSIVE_CAMERA_ROLL",
   "PARALLAX_EXCEEDS_SNR",
   "DEGRADED_PARALLAX_UNVERIFIED",
   "NO_VALID_SENSORS",
@@ -552,9 +553,9 @@ export const OperatorSummaryPanel: React.FC<OperatorSummaryPanelProps> = ({
     l2?.baseline_status === "WITHIN_BASELINE";
 
   // Strictly gated plain-English status headline (never reports "Machine Healthy" unbaselined or compromised)
-  let headline = "Ready to Inspect — Select Clip and Run Analyze Mesh";
+  let headline = "Ready to inspect — click Run Analysis to track vibration and compute spectrum";
   let headlineTone: "valid" | "degraded" | "rejected" | "neutral" = "neutral";
-  let subDetail = "Run optical tracking on static or rotary footage to evaluate structural health.";
+  let subDetail = "Preview paused at 0.00 s with staged virtual sensors. Run Analysis to track vibration and screen harmonics.";
 
   if (activeRun) {
     if (valState === "REJECTED") {
@@ -623,7 +624,7 @@ export const OperatorSummaryPanel: React.FC<OperatorSummaryPanelProps> = ({
         l2?.recommended_inspection ||
         (isStructural
           ? "Save a healthy structural baseline and verify boundary bolts, welds, stiffness supports, or mass changes physically."
-          : "Save a healthy baseline snapshot and verify fastener torque, shaft alignment, and rotor balance physically.");
+          : "Pin a healthy baseline snapshot and verify rotor balance, runout, and mounting fasteners physically.");
 
   const titleToneCls =
     headlineTone === "rejected"

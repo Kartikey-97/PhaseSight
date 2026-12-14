@@ -73,6 +73,49 @@ function buildTrustAnnunciatorFromValidity(v: MeasurementValidityV2): TrustAnnun
   };
 }
 
+function buildPresetFallbackSensors(
+  preset: Preset | null,
+  assetId = "default_asset",
+): VirtualSensorSpecV2[] | null {
+  if (!preset) return null;
+  if (preset.default_sensors && preset.default_sensors.length > 0) {
+    return preset.default_sensors;
+  }
+  const t = preset.default_target_roi;
+  const a = preset.default_anchor_roi;
+  if (!t) return null;
+  const out: VirtualSensorSpecV2[] = [
+    {
+      sensor_id: "T1",
+      label: "Primary Target",
+      role: "TARGET",
+      asset_id: assetId,
+      bbox_xywh: [t.x, t.y, t.width, t.height],
+      ref_center_px: [t.x + t.width / 2, t.y + t.height / 2],
+      tracker_algo: "AUTO",
+      dof_mode: "2D_FULL",
+      plane_relation: "COPLANAR_VERIFIED",
+    },
+  ];
+  if (
+    a &&
+    !(a.x === t.x && a.y === t.y && a.width === t.width && a.height === t.height)
+  ) {
+    out.push({
+      sensor_id: "A1",
+      label: "Static Reference Anchor",
+      role: "STATIC_ANCHOR",
+      asset_id: assetId,
+      bbox_xywh: [a.x, a.y, a.width, a.height],
+      ref_center_px: [a.x + a.width / 2, a.y + a.height / 2],
+      tracker_algo: "AUTO",
+      dof_mode: "2D_FULL",
+      plane_relation: "COPLANAR_VERIFIED",
+    });
+  }
+  return out;
+}
+
 function buildDefaultSensorsForDims(
   w: number,
   h: number,
@@ -251,63 +294,25 @@ export default function PhaseSightWorkstationPage() {
         if (bootCal) {
           setActiveCalibration(bootCal);
           setCalibrationScope(`preset:${bootPreset.preset_id}`);
+        } else {
+          setActiveCalibration(null);
+          setCalibrationScope(null);
         }
 
         const bootAssetId = assetList[0]?.asset_id || "default_asset";
-        let bootSensors: VirtualSensorSpecV2[] = bootPreset.default_sensors || [];
-        if (bootSensors.length === 0) {
-          try {
-            const prop = await api.proposeAutoMesh({
-              preset_id: bootPreset.preset_id,
-              max_targets: 6,
-              max_anchors: 2,
-              preview_frames: 24,
-              asset_id: bootAssetId,
-            });
-            bootSensors = [
-              ...prop.targets.map((c) => c.spec),
-              ...prop.anchors.map((c) => ({
-                ...c.spec,
-                plane_relation: "COPLANAR_VERIFIED" as const,
-              })),
-            ];
-          } catch {
-            // Fall back cleanly if auto-proposal fails
-          }
+        const curatedBoot = buildPresetFallbackSensors(bootPreset, bootAssetId);
+        if (curatedBoot && curatedBoot.length > 0) {
+          scaleSensorsNextPreviewRef.current = false;
+          setSensors(curatedBoot);
+        } else {
+          scaleSensorsNextPreviewRef.current = true;
         }
-        if (cancelled || userInteractedRef.current || bootSensors.length === 0) return;
-
-        setSensors(bootSensors);
-        const run = await api.runMeshInspection({
-          asset_id: assetList[0]?.asset_id,
-          preset_id: bootPreset.preset_id,
-          sensors: bootSensors,
-          calibration_id: bootCal?.homography_px_to_mm ? bootCal.calibration_id : undefined,
-          calibration: bootCal || undefined,
-          nominal_rpm: bootPreset.recommended_nominal_rpm ?? undefined,
-          fps_override: bootPreset.recommended_fps_override ?? undefined,
-          nperseg: bootPreset.recommended_nperseg ?? 128,
-          shutter_mode: "GLOBAL",
-          exposure_us: bootPreset.recommended_exposure_us ?? 500,
-          machine_type:
-            bootPreset.machine_type ||
-            (bootPreset.recommended_nominal_rpm ? "ROTATING" : "STRUCTURAL"),
-        });
-        if (cancelled || userInteractedRef.current) return;
-
-        setActiveRun(run);
+        // Clean Standby on open: stage Frame 0 preview + curated overlay paused at 0.00 s;
+        // do not auto-execute POST /api/runs/mesh until operator clicks Run Analysis.
+        setActiveRun(null);
+        setActiveVibeField(null);
         setActiveOdsQuery(null);
-        const vf = await api
-          .computeRunVibeField(run.run_id, {
-            freq_hz: run.ods_results?.[0]?.frequency_hz,
-          })
-          .catch(() => null);
-        if (cancelled || userInteractedRef.current) return;
-
-        setActiveVibeField(vf);
         setOverlayMode("playback");
-        const updatedRuns = await api.listMeshRuns({ limit: 100 }).catch(() => runList);
-        if (!cancelled) setMeshRuns(updatedRuns);
       } catch {
         // Backend still starting up
       }
@@ -503,6 +508,14 @@ export default function PhaseSightWorkstationPage() {
     );
     if (extracted.length > 0) setSensors(extracted);
     setTab("inspect");
+    const hasMultiTargetOds =
+      (run.ods_results?.length ?? 0) > 0 &&
+      extracted.filter((s) => s.role === "TARGET" && s.dof_mode !== "REJECTED").length >= 2;
+    if (!hasMultiTargetOds) {
+      setActiveVibeField(null);
+      setOverlayMode("playback");
+      return;
+    }
     try {
       const vf = await api.computeRunVibeField(run.run_id, {});
       setActiveVibeField(vf);
@@ -780,9 +793,13 @@ export default function PhaseSightWorkstationPage() {
         setFpsOverride("");
       }
 
-      if (nextMeta?.default_sensors && nextMeta.default_sensors.length > 0) {
+      const curatedNext = buildPresetFallbackSensors(
+        nextMeta,
+        activeAsset?.asset_id || "default_asset",
+      );
+      if (curatedNext && curatedNext.length > 0) {
         scaleSensorsNextPreviewRef.current = false;
-        setSensors(nextMeta.default_sensors);
+        setSensors(curatedNext);
       } else {
         scaleSensorsNextPreviewRef.current = true;
       }
@@ -795,7 +812,7 @@ export default function PhaseSightWorkstationPage() {
         setCalibrationScope(null);
       }
     },
-    [presets],
+    [presets, activeAsset],
   );
 
   const handleInspectUploadChange = useCallback(
@@ -835,10 +852,34 @@ export default function PhaseSightWorkstationPage() {
     }
   };
 
+  const handleTabChange = useCallback(
+    (nextTab: WorkspaceTab) => {
+      userInteractedRef.current = true;
+      if (nextTab === "runup" && tab !== "runup" && !uploadId) {
+        const isNonTransient =
+          selectedPresetId === "ladisk_plate_2d" ||
+          selectedPresetId === "portable_baseline" ||
+          selectedPresetId === "portable_changed" ||
+          selectedPresetId === "portable_camera_only" ||
+          selectedPresetId === "rotor_1000rpm_unb1" ||
+          selectedPresetId === "rotor_2000rpm_unb1" ||
+          selectedPresetId === "rotor_3000rpm_unb1";
+        const hasTransientPreset = presets.some(
+          (p) => p.preset_id === "rotor_4s_unb1" && p.exists,
+        );
+        if (isNonTransient && hasTransientPreset) {
+          handleInspectPresetSelect("rotor_4s_unb1");
+        }
+      }
+      setTab(nextTab);
+    },
+    [tab, uploadId, selectedPresetId, presets, handleInspectPresetSelect],
+  );
+
   return (
     <AppShell
       currentTab={tab}
-      onTabChange={setTab}
+      onTabChange={handleTabChange}
       theme={theme}
       onToggleTheme={toggleTheme}
       trustAnnunciator={trustAnnunciator}
@@ -952,6 +993,7 @@ export default function PhaseSightWorkstationPage() {
       {tab === "assets" && (
         <AssetsWorkspace
           assets={assets}
+          presets={presets}
           activeAsset={activeAsset}
           onSelectActiveAsset={setActiveAsset}
           meshRuns={meshRuns}

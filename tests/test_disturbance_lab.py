@@ -13,6 +13,10 @@ from phasesight.metrology.disturbance_lab import (
     run_disturbance_experiment,
     run_disturbance_sweep,
 )
+from phasesight.metrology.validity import (
+    REASON_EXCESSIVE_CAMERA_ROLL,
+    REASON_EXCESSIVE_CAMERA_SHAKE,
+)
 from phasesight.virtual_sensors.models import CameraCalibration, VirtualSensorSpec
 
 
@@ -228,3 +232,82 @@ def test_disturbance_lab_fast_in_memory_frames_override(
     assert res.baseline_validity_state == "VALID"
     assert res.perturbed_validity_state == "REJECTED"
     assert res.layer2_ml_status == "MEASUREMENT_REJECTED"
+
+
+def test_disturbance_lab_pure_camera_roll_triggers_roll_gate_not_shake(tmp_path: Path) -> None:
+    """Pure camera roll (camera_roll_deg=3.5, camera_shake_px=0.0) flags rotational instability, not shake."""
+    vid_path, sensors = _create_disturbance_test_clip(tmp_path)
+    cal = _planar_cal()
+
+    rolled = run_disturbance_experiment(
+        vid_path,
+        sensors,
+        DisturbanceConfig(camera_roll_deg=3.5, camera_shake_px=0.0),
+        calibration=cal,
+        nperseg=64,
+    )
+    assert rolled.perturbed_validity_state in ("DEGRADED", "REJECTED")
+    assert REASON_EXCESSIVE_CAMERA_ROLL in rolled.perturbed_reasons
+    assert REASON_EXCESSIVE_CAMERA_SHAKE not in rolled.perturbed_reasons
+
+    # Also verify pure rigid rotational anchor field directly through ego-motion + metrology evaluator
+    from phasesight.capture import compute_frequency_envelope
+    from phasesight.ego_motion.compensator import compensate_ego_motion
+    from phasesight.metrology.uncertainty import evaluate_mesh_metrology
+    from phasesight.virtual_sensors.mesh import VirtualSensorTimeSeries
+    from phasesight.virtual_sensors.models import AcquisitionMetadata
+
+    n_f = 80
+    fps = 100.0
+    t_s = np.arange(n_f, dtype=np.float64) / fps
+    s_rot = [
+        VirtualSensorSpec("T0", "Target", "TARGET", "r", (110, 110, 40, 40), (130.0, 130.0), plane_relation="COPLANAR_VERIFIED"),
+        VirtualSensorSpec("A_L", "Anchor L", "STATIC_ANCHOR", "r", (20, 110, 40, 40), (40.0, 130.0), plane_relation="COPLANAR_VERIFIED"),
+        VirtualSensorSpec("A_R", "Anchor R", "STATIC_ANCHOR", "r", (220, 110, 40, 40), (240.0, 130.0), plane_relation="COPLANAR_VERIFIED"),
+    ]
+    raw_px = np.zeros((3, n_f, 2), dtype=np.float64)
+    theta = np.radians(2.2 * np.sin(2.0 * math.pi * 2.0 * t_s))
+    center = np.array([140.0, 130.0])
+    for idx_s, sp in enumerate(s_rot):
+        p = np.asarray(sp.ref_center_px) - center
+        raw_px[idx_s, :, 0] = (np.cos(theta) - 1.0) * p[0] - np.sin(theta) * p[1]
+        raw_px[idx_s, :, 1] = np.sin(theta) * p[0] + (np.cos(theta) - 1.0) * p[1]
+    raw_px[0, :, 1] += 1.2 * np.sin(2.0 * math.pi * 12.0 * t_s)
+    ts = VirtualSensorTimeSeries(
+        timestamps_s=t_s,
+        sensor_ids=["T0", "A_L", "A_R"],
+        roles=["TARGET", "STATIC_ANCHOR", "STATIC_ANCHOR"],
+        raw_px=raw_px.astype(np.float32),
+        zncc=np.full((3, n_f), 0.95, dtype=np.float32),
+        valid_mask=np.ones((3, n_f), dtype=bool),
+        dof_mode=["2D_FULL", "2D_FULL", "2D_FULL"],
+        valid_axis=[None, None, None],
+        texture_scores=[],
+        resolved_bboxes_xywh=[sp.bbox_xywh for sp in s_rot],
+        unobservable_axis_reasons=[None, None, None],
+    )
+    ego = compensate_ego_motion(ts, s_rot)
+    assert ego.is_rotational_instability is True
+    assert ego.anchor_roll_deg_rms > 0.5
+    meta = AcquisitionMetadata(
+        camera_id="cam",
+        width=320,
+        height=260,
+        nominal_fps=fps,
+        measured_fps=fps,
+        timestamp_jitter_ratio=0.001,
+        dropped_frame_fraction=0.0,
+        shutter_mode="GLOBAL",
+        exposure_us=500.0,
+    )
+    val_out, _, _ = evaluate_mesh_metrology(
+        meta,
+        compute_frequency_envelope(meta, window_duration_s=0.6),
+        s_rot,
+        ego_motion=ego,
+        timeseries=ts,
+        contaminated_target_ids=["T0"],
+        has_uncontaminated_target_signal=False,
+    )
+    assert REASON_EXCESSIVE_CAMERA_ROLL in val_out.reasons
+    assert REASON_EXCESSIVE_CAMERA_SHAKE not in val_out.reasons

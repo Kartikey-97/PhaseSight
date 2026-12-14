@@ -336,6 +336,37 @@ def list_mesh_runs(
     )
 
 
+@router.delete("/runs/mesh")
+def clear_mesh_runs(
+    asset_id: str | None = Query(default=None),
+    preserve_pinned_baselines: bool = Query(default=True),
+    storage: StorageManager = Depends(get_storage),
+) -> dict[str, Any]:
+    """Clear persisted V2 mesh run history (preserving SpatialBaseline source runs by default)."""
+    deleted_count = storage.clear_mesh_runs(
+        asset_id=asset_id,
+        preserve_pinned_baselines=preserve_pinned_baselines,
+    )
+    return sanitize_json(
+        {
+            "deleted_count": int(deleted_count),
+            "preserve_pinned_baselines": bool(preserve_pinned_baselines),
+        }
+    )
+
+
+@router.delete("/runs/mesh/{run_id}")
+def delete_mesh_run(
+    run_id: str,
+    storage: StorageManager = Depends(get_storage),
+) -> dict[str, Any]:
+    """Delete a single persisted V2 mesh run by ID."""
+    deleted = storage.delete_mesh_run(run_id)
+    if not deleted:
+        raise HTTPException(status_code=404, detail=f"Mesh run '{run_id}' not found")
+    return sanitize_json({"deleted": True, "run_id": run_id})
+
+
 @router.get("/runs/mesh/{run_id}")
 def get_mesh_run(
     run_id: str,

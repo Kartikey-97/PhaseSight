@@ -3,11 +3,12 @@
 import React, { useMemo, useState } from "react";
 import type {
   Asset,
+  Preset,
   StoredMeshRunV2,
   StoredSpatialBaselineV2,
   ValidityStateV2,
 } from "@/lib/types";
-import { downloadMeshAuditBundle } from "@/lib/api";
+import { api, downloadMeshAuditBundle } from "@/lib/api";
 import {
   BookmarkCheck,
   Database,
@@ -16,11 +17,13 @@ import {
   Search,
   ShieldAlert,
   ShieldCheck,
+  Trash2,
   X,
 } from "lucide-react";
 
 interface AssetsWorkspaceProps {
   assets: Asset[];
+  presets?: Preset[];
   activeAsset: Asset | null;
   onSelectActiveAsset: (asset: Asset | null) => void;
   meshRuns: StoredMeshRunV2[];
@@ -31,8 +34,74 @@ interface AssetsWorkspaceProps {
   onCompareAsReference?: (run: StoredMeshRunV2) => void;
 }
 
+const VIDEO_FILENAME_LABELS: Array<[RegExp, string]> = [
+  [/1000rpm|kang_1000rpm/i, "Steel Rotor — 1,000 RPM"],
+  [/2000rpm/i, "Steel Rotor — 2,000 RPM"],
+  [/3000rpm/i, "Steel Rotor — 3,000 RPM"],
+  [/4s-unb1|kang_4s|rampup/i, "Steel Rotor — Transient Run-Up"],
+  [/ladisk_plate/i, "2D Structural Plate (1,000 FPS)"],
+  [/baseline\.mp4$/i, "Portable Rig — Healthy Baseline"],
+  [/changed\.mp4$/i, "Portable Rig — Faulted State"],
+  [/camera_only\.mp4$/i, "Portable Rig — Camera Shake"],
+];
+
+function getRunTargetCount(run: StoredMeshRunV2): number {
+  const sum = run.summary as unknown as Record<string, unknown> | undefined;
+  const targetIds = sum?.target_sensor_ids;
+  if (Array.isArray(targetIds)) return targetIds.length;
+  const rawSensors = sum?.sensors;
+  if (Array.isArray(rawSensors)) {
+    return rawSensors.filter((s) => (s as { spec?: { role?: string } })?.spec?.role === "TARGET").length;
+  }
+  return run.ods_results?.[0]?.sensor_ids?.length ?? 0;
+}
+
+function formatRunTitle(run: StoredMeshRunV2, assets: Asset[], presets: Preset[]): string {
+  const sum = run.summary as unknown as Record<string, unknown> | undefined;
+  const acq = sum?.acquisition_metadata as Record<string, unknown> | undefined;
+  const camId = String(acq?.camera_id || "");
+  if (camId.toLowerCase().includes("webcam") || run.video_path?.toLowerCase().includes("webcam")) {
+    return "Live Webcam Mesh Stream";
+  }
+  const vPath = run.video_path || "";
+  for (const p of presets) {
+    const base = p.rel_path.split(/[\\/]/).pop() || "";
+    if (base && vPath.includes(base)) {
+      return p.label;
+    }
+  }
+  for (const [rx, label] of VIDEO_FILENAME_LABELS) {
+    if (rx.test(vPath)) return label;
+  }
+  const assetMatch = assets.find((a) => a.asset_id === run.asset_id);
+  if (assetMatch?.name && !/^quick[ _]?bench$/i.test(assetMatch.name)) {
+    return assetMatch.name;
+  }
+  const fileBase = vPath.split(/[\\/]/).pop()?.replace(/\.[^.]+$/, "");
+  if (fileBase) return fileBase;
+  return run.run_id;
+}
+
+function formatRelativeTime(iso: string): string {
+  const ts = Date.parse(iso);
+  if (!Number.isFinite(ts)) return iso;
+  const diffSec = Math.max(0, Math.round((Date.now() - ts) / 1000));
+  if (diffSec < 60) return `${diffSec}s ago`;
+  if (diffSec < 3600) return `${Math.floor(diffSec / 60)}m ago`;
+  if (diffSec < 86400) return `${Math.floor(diffSec / 3600)}h ago`;
+  const d = new Date(ts);
+  return d.toLocaleString("en-US", {
+    month: "short",
+    day: "numeric",
+    hour: "2-digit",
+    minute: "2-digit",
+    hour12: false,
+  });
+}
+
 export const AssetsWorkspace: React.FC<AssetsWorkspaceProps> = ({
   assets,
+  presets = [],
   activeAsset,
   onSelectActiveAsset,
   meshRuns,
@@ -44,21 +113,44 @@ export const AssetsWorkspace: React.FC<AssetsWorkspaceProps> = ({
 }) => {
   const [filterState, setFilterState] = useState<"ALL" | ValidityStateV2>("ALL");
   const [searchQuery, setSearchQuery] = useState<string>("");
+  const [showEmptyRuns, setShowEmptyRuns] = useState<boolean>(false);
+  const [clearing, setClearing] = useState<boolean>(false);
   const [drawerRun, setDrawerRun] = useState<StoredMeshRunV2 | null>(null);
   const [downloadingId, setDownloadingId] = useState<string | null>(null);
+
+  const emptyRunsCount = useMemo(
+    () => meshRuns.filter((run) => getRunTargetCount(run) === 0).length,
+    [meshRuns],
+  );
 
   const filteredRuns = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     return meshRuns.filter((run) => {
+      if (!showEmptyRuns && getRunTargetCount(run) === 0) return false;
       const val = run.validity?.validity_state || "DEGRADED";
       if (filterState !== "ALL" && val !== filterState) return false;
       if (q) {
-        const hay = `${run.run_id} ${run.asset_id || ""} ${run.calibration_id || ""}`.toLowerCase();
+        const title = formatRunTitle(run, assets, presets);
+        const hay = `${title} ${run.run_id} ${run.asset_id || ""} ${run.calibration_id || ""}`.toLowerCase();
         if (!hay.includes(q)) return false;
       }
       return true;
     });
-  }, [meshRuns, filterState, searchQuery]);
+  }, [meshRuns, filterState, searchQuery, showEmptyRuns, assets, presets]);
+
+  const handleClearHistory = async () => {
+    setClearing(true);
+    try {
+      await api.clearMeshRuns({
+        asset_id: activeAsset?.asset_id,
+        preserve_pinned_baselines: true,
+      });
+      setDrawerRun(null);
+      onRefresh();
+    } finally {
+      setClearing(false);
+    }
+  };
 
   const handleDownloadZip = async (runId: string) => {
     setDownloadingId(runId);
@@ -75,7 +167,7 @@ export const AssetsWorkspace: React.FC<AssetsWorkspaceProps> = ({
       className="flex-1 min-h-0 flex overflow-hidden"
     >
       {/* Left Main Ledger */}
-      <div className="flex-1 min-w-0 flex flex-col p-3 gap-2.5 overflow-hidden">
+      <div className="flex-1 min-w-0 flex flex-col p-3 pb-4 gap-2.5 overflow-hidden">
         {/* Top Filter & Asset Ribbon */}
         <div className="surface-card rounded-lg px-3 py-2 flex flex-wrap items-center justify-between gap-2 shrink-0 text-xs">
           <div className="flex flex-wrap items-center gap-2">
@@ -107,10 +199,25 @@ export const AssetsWorkspace: React.FC<AssetsWorkspaceProps> = ({
                 type="text"
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
-                placeholder="Filter Run ID or Asset..."
+                placeholder="Filter Run, Machine, or ID..."
                 className="pl-7 pr-2 py-1 rounded border border-[var(--border-hairline)] bg-[var(--bg-subtle)] font-mono text-[11px] w-48"
               />
             </div>
+
+            {emptyRunsCount > 0 && (
+              <button
+                type="button"
+                data-testid="btn-toggle-empty-runs"
+                onClick={() => setShowEmptyRuns((v) => !v)}
+                className={`px-2 py-1 rounded border text-[11px] font-mono cursor-pointer ${
+                  showEmptyRuns
+                    ? "border-[var(--accent-telemetry)] bg-[var(--accent-telemetry-dim)] text-[var(--accent-telemetry)]"
+                    : "border-[var(--border-hairline)] bg-[var(--bg-subtle)] text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+                }`}
+              >
+                {showEmptyRuns ? `Hide 0-Target (${emptyRunsCount})` : `Show 0-Target (${emptyRunsCount})`}
+              </button>
+            )}
           </div>
 
           <div className="flex items-center gap-2">
@@ -138,6 +245,18 @@ export const AssetsWorkspace: React.FC<AssetsWorkspaceProps> = ({
             >
               Refresh
             </button>
+
+            <button
+              type="button"
+              data-testid="btn-clear-mesh-history"
+              onClick={handleClearHistory}
+              disabled={clearing || meshRuns.length === 0}
+              title="Delete non-pinned inspection runs from local history"
+              className="inline-flex items-center gap-1 px-2.5 py-1 rounded border border-rose-500/35 bg-rose-500/10 text-rose-400 hover:bg-rose-500/20 text-[11px] font-medium cursor-pointer disabled:opacity-45"
+            >
+              <Trash2 className="w-3 h-3" />
+              <span>{clearing ? "Clearing..." : "Clear History"}</span>
+            </button>
           </div>
         </div>
 
@@ -150,7 +269,7 @@ export const AssetsWorkspace: React.FC<AssetsWorkspaceProps> = ({
             >
               <thead>
                 <tr className="text-[10px] uppercase tracking-wider text-[var(--text-muted)] border-b border-[var(--border-hairline)] sticky top-0 bg-[var(--bg-surface-solid)]">
-                  <th className="py-2 px-3">Run ID</th>
+                  <th className="py-2 px-3">Inspection</th>
                   <th className="py-2 px-3">Asset &amp; Cal</th>
                   <th className="py-2 px-3">Sensors</th>
                   <th className="py-2 px-3">Peak Freq</th>
@@ -162,8 +281,15 @@ export const AssetsWorkspace: React.FC<AssetsWorkspaceProps> = ({
                 {filteredRuns.map((run) => {
                   const val = run.validity?.validity_state || "DEGRADED";
                   const peakFreq = run.ods_results?.[0]?.frequency_hz;
-                  const targetCnt = run.ods_results?.[0]?.sensor_ids?.length ?? 0;
+                  const targetCnt = getRunTargetCount(run);
                   const selected = drawerRun?.run_id === run.run_id;
+                  const title = formatRunTitle(run, assets, presets);
+                  const relTime = formatRelativeTime(run.timestamp);
+                  const assetMatch = assets.find((a) => a.asset_id === run.asset_id);
+                  const friendlyAsset =
+                    assetMatch?.name && !/^quick[ _]?bench$/i.test(assetMatch.name)
+                      ? assetMatch.name
+                      : "Ad-hoc Inspection";
                   return (
                     <tr
                       key={run.run_id}
@@ -175,9 +301,16 @@ export const AssetsWorkspace: React.FC<AssetsWorkspaceProps> = ({
                           : "hover:bg-[var(--bg-subtle)]"
                       }`}
                     >
-                      <td className="py-2 px-3 font-semibold">{run.run_id}</td>
+                      <td className="py-2 px-3">
+                        <div className="font-sans font-semibold text-[13px] text-[var(--text-primary)]">
+                          {title}
+                        </div>
+                        <div className="text-[10px] font-mono text-[var(--text-muted)]">
+                          {relTime} · {run.run_id}
+                        </div>
+                      </td>
                       <td className="py-2 px-3 text-[11px] text-[var(--text-secondary)]">
-                        <div>{run.asset_id || "quick_bench"}</div>
+                        <div>{friendlyAsset}</div>
                         <div className="text-[10px] text-[var(--text-muted)]">
                           {run.calibration_id || "PIXEL_ONLY"}
                         </div>
@@ -253,7 +386,10 @@ export const AssetsWorkspace: React.FC<AssetsWorkspaceProps> = ({
 
           {/* Registered SpatialBaselines Footer */}
           {spatialBaselines.length > 0 && (
-            <div className="px-3 py-2 border-t border-[var(--border-hairline)] flex flex-wrap items-center gap-2 text-[11px] font-mono shrink-0">
+            <div
+              data-testid="assets-spatial-baselines-footer"
+              className="px-3 py-2.5 border-t border-[var(--border-hairline)] bg-[var(--bg-surface-solid)] flex flex-wrap items-center gap-2 text-[11px] font-mono shrink-0"
+            >
               <span className="flex items-center gap-1 text-[var(--accent-valid)] font-semibold">
                 <BookmarkCheck className="w-3.5 h-3.5" />
                 SpatialBaselines ({spatialBaselines.length}):
