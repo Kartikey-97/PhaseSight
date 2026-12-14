@@ -607,13 +607,25 @@ def evaluate_spatial_physics(
                 )
             )
         else:
+            disp_1x_hz = float(order_sum.f1_refined_hz)
+            if psd_info is not None and len(psd_info[0]) >= 3:
+                _freqs_arr, _psd_arr, _ = psd_info
+                _idx = int(np.argmin(np.abs(_freqs_arr - disp_1x_hz)))
+                if 0 < _idx < len(_freqs_arr) - 1 and _psd_arr[_idx] >= _psd_arr[_idx - 1] and _psd_arr[_idx] >= _psd_arr[_idx + 1]:
+                    _y0 = math.log(max(float(_psd_arr[_idx - 1]), 1e-30))
+                    _y1 = math.log(max(float(_psd_arr[_idx]), 1e-30))
+                    _y2 = math.log(max(float(_psd_arr[_idx + 1]), 1e-30))
+                    _denom = _y0 - 2.0 * _y1 + _y2
+                    if abs(_denom) > 1e-12:
+                        _off = max(-0.5, min(0.5, 0.5 * (_y0 - _y2) / _denom))
+                        disp_1x_hz = float(_freqs_arr[_idx]) + _off * float(_freqs_arr[_idx + 1] - _freqs_arr[_idx])
             indicators.append(
                 PhysicalEvidenceItem(
                     indicator_name="order_1x_prominence_db",
                     value=prom_1x_db,
                     uncertainty=None,
                     unit="dB",
-                    interpretation=f"1X peak prominence over local noise floor ({prom_1x_db:.1f} dB at {order_sum.f1_refined_hz:.2f} Hz).",
+                    interpretation=f"1X peak prominence over local noise floor ({prom_1x_db:.1f} dB at {disp_1x_hz:.2f} Hz).",
                     supports=["mass_unbalance"] if (prom_1x_db >= 12.0 and (ratio_2x_1x_db or -60.0) < -6.0) else [],
                     contradicts=[],
                 )

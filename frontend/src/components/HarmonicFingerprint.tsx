@@ -174,7 +174,7 @@ export const HarmonicFingerprint: React.FC<HarmonicFingerprintProps> = ({
 
   if (machineType === "STRUCTURAL") {
     const selectedHz = activeFreqHz ?? ods?.frequency_hz ?? null;
-    const width = 400;
+    const width = 440;
     const height = 136;
     const baseY = height - 24;
     const maxH = 82;
@@ -185,7 +185,7 @@ export const HarmonicFingerprint: React.FC<HarmonicFingerprintProps> = ({
       ) * 15,
     );
     const count = Math.max(1, resolvedStructuralModes.length);
-    const spanW = width - 60;
+    const spanW = width - 48;
     const step = count > 1 ? spanW / count : spanW;
 
     return (
@@ -222,20 +222,20 @@ export const HarmonicFingerprint: React.FC<HarmonicFingerprintProps> = ({
             return (
               <g key={frac}>
                 <line
-                  x1={30}
+                  x1={34}
                   y1={y}
-                  x2={width - 8}
+                  x2={width - 4}
                   y2={y}
                   stroke={frac === 0 ? "var(--border-strong)" : "var(--border-hairline)"}
                   strokeWidth={frac === 0 ? "1.1" : "0.9"}
                   strokeDasharray={frac === 0 ? undefined : "2 3"}
                 />
                 <text
-                  x={24}
+                  x={29}
                   y={y + 3.5}
                   textAnchor="end"
-                  fontSize="11.5"
-                  fill={isLight ? "#475569" : "#CBD5E1"}
+                  fontSize="12"
+                  fill={isLight ? "#475569" : "#A8B5C7"}
                   className="font-mono tabular-nums"
                 >
                   {dbTick === maxDb ? `${dbTick} dB` : dbTick}
@@ -378,7 +378,7 @@ export const HarmonicFingerprint: React.FC<HarmonicFingerprintProps> = ({
                 : null,
         },
         {
-          label: "Broad",
+          label: "Floor",
           orderMultiple: null,
           dbVal: evidence?.delta_broadband_db,
         },
@@ -431,16 +431,16 @@ export const HarmonicFingerprint: React.FC<HarmonicFingerprintProps> = ({
             standaloneMetrics?.bandProminence(4.0),
         },
         {
-          label: "Broad",
+          label: "Floor",
           orderMultiple: null,
           dbVal: standaloneMetrics?.bandProminence(null) ?? null,
         },
       ];
 
-  const width = 400;
-  const height = 132;
-  const baseY = hasBaselineDelta ? 70 : height - 22;
-  const maxHalf = hasBaselineDelta ? 40 : 84;
+  const width = 440;
+  const height = 136;
+  const baseY = hasBaselineDelta ? 72 : height - 22;
+  const maxHalf = hasBaselineDelta ? 42 : 84;
   const dbSpan = hasBaselineDelta ? 20 : 45;
 
   return (
@@ -515,20 +515,20 @@ export const HarmonicFingerprint: React.FC<HarmonicFingerprintProps> = ({
             return (
               <g key={tickDb}>
                 <line
-                  x1={38}
+                  x1={36}
                   y1={y}
-                  x2={width - 8}
+                  x2={width - 4}
                   y2={y}
                   stroke={tickDb === 0 ? "var(--border-strong)" : "var(--border-hairline)"}
                   strokeWidth={tickDb === 0 ? "1.1" : "0.9"}
                   strokeDasharray={tickDb === 0 ? undefined : "2 3"}
                 />
                 <text
-                  x={33}
+                  x={32}
                   y={y + 3.5}
                   textAnchor="end"
-                  fontSize="11.5"
-                  fill={isLight ? "#475569" : "#CBD5E1"}
+                  fontSize="12"
+                  fill={isLight ? "#475569" : "#A8B5C7"}
                   className="font-mono tabular-nums"
                 >
                   {tickDb === 45 ? "45 dB" : tickDb}
@@ -539,28 +539,28 @@ export const HarmonicFingerprint: React.FC<HarmonicFingerprintProps> = ({
         ) : (
           <>
             <line
-              x1={38}
+              x1={36}
               y1={baseY}
-              x2={width - 8}
+              x2={width - 4}
               y2={baseY}
               stroke="var(--border-strong)"
               strokeWidth="1.1"
               strokeDasharray="3 3"
             />
-            <text x={33} y={baseY + 3.5} textAnchor="end" fontSize="11.5" fill={isLight ? "#475569" : "#CBD5E1"} className="font-mono tabular-nums">
+            <text x={32} y={baseY + 3.5} textAnchor="end" fontSize="12" fill={isLight ? "#475569" : "#A8B5C7"} className="font-mono tabular-nums">
               0 dB
             </text>
-            <text x={33} y={baseY - maxHalf + 4} textAnchor="end" fontSize="11.5" fill={isLight ? "#475569" : "#CBD5E1"} className="font-mono tabular-nums">
+            <text x={32} y={baseY - maxHalf + 4} textAnchor="end" fontSize="12" fill={isLight ? "#475569" : "#A8B5C7"} className="font-mono tabular-nums">
               +20
             </text>
-            <text x={33} y={baseY + maxHalf + 4} textAnchor="end" fontSize="11.5" fill={isLight ? "#475569" : "#CBD5E1"} className="font-mono tabular-nums">
+            <text x={32} y={baseY + maxHalf + 4} textAnchor="end" fontSize="12" fill={isLight ? "#475569" : "#A8B5C7"} className="font-mono tabular-nums">
               -20
             </text>
           </>
         )}
 
         {slots.map((slot, idx) => {
-          const cx = 59 + idx * 46;
+          const cx = 62 + idx * 51;
           const freqAtOrder =
             slot.orderMultiple && effectiveF1 ? slot.orderMultiple * effectiveF1 : null;
           const maskedBeyondFmax =
@@ -625,14 +625,14 @@ export const HarmonicFingerprint: React.FC<HarmonicFingerprintProps> = ({
               }
               className={!maskedBeyondFmax && freqAtOrder && onSelectFreqHz ? "cursor-pointer" : undefined}
             >
-              {slot.label === "Broad" && <title>Broadband non-harmonic energy</title>}
+              {slot.label === "Floor" && <title>Non-harmonic broadband vibration energy</title>}
               {maskedBeyondFmax ? (
                 <rect
-                  x={cx - 11}
+                  x={cx - 13}
                   y={20}
-                  width={22}
+                  width={26}
                   height={Math.max(16, baseY - 20)}
-                  rx={4}
+                  rx={5}
                   fill="url(#fmax-hatch)"
                   stroke="var(--border-hairline)"
                   strokeWidth="0.9"
@@ -640,11 +640,11 @@ export const HarmonicFingerprint: React.FC<HarmonicFingerprintProps> = ({
               ) : (
                 <>
                   <rect
-                    x={cx - 11}
+                    x={cx - 13}
                     y={hasVal ? rectY : baseY - 3}
-                    width={22}
+                    width={26}
                     height={hasVal ? Math.max(3, barHeight) : 3}
-                    rx={4}
+                    rx={5}
                     fill={barColor}
                     opacity={isHighlightedOrder ? 1 : 0.72}
                   />
@@ -653,7 +653,7 @@ export const HarmonicFingerprint: React.FC<HarmonicFingerprintProps> = ({
                       x={cx}
                       y={labelY}
                       textAnchor="middle"
-                      fontSize="11"
+                      fontSize="12"
                       fontWeight="600"
                       fill={
                         isElevated
@@ -675,7 +675,7 @@ export const HarmonicFingerprint: React.FC<HarmonicFingerprintProps> = ({
                 x={cx}
                 y={height - 4}
                 textAnchor="middle"
-                fontSize="11"
+                fontSize="12"
                 fontWeight={isOrderSelected || slot.orderMultiple === 1 ? "700" : "500"}
                 fill={
                   isOrderSelected
@@ -684,7 +684,9 @@ export const HarmonicFingerprint: React.FC<HarmonicFingerprintProps> = ({
                       : "#38BDF8"
                     : maskedBeyondFmax
                       ? "var(--text-muted)"
-                      : "var(--text-secondary)"
+                      : isLight
+                        ? "#475569"
+                        : "#A8B5C7"
                 }
                 className="font-mono tabular-nums"
               >

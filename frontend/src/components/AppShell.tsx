@@ -237,16 +237,10 @@ export const AppShell: React.FC<AppShellProps> = ({
               strokeLinecap="round"
             />
           </svg>
-          <div className="flex items-center gap-1.5">
+          <div className="flex items-center">
             <span className="text-[16px] font-semibold tracking-tight whitespace-nowrap">
               PhaseSight
             </span>
-            <span
-              className={`hidden xl:inline-block w-2 h-2 rounded-full ${
-                health ? "bg-emerald-500" : "bg-amber-500"
-              }`}
-              title={health ? `Engine Ready · ${health.architecture}` : "Connecting to engine"}
-            />
           </div>
         </div>
 

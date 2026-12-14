@@ -140,8 +140,8 @@ export const EngineerVerdictCard: React.FC<EngineerVerdictCardProps> = ({
         </span>
       </div>
       <p
-        className={`text-[13px] leading-relaxed ${
-          tone === "degraded" ? "text-[var(--advisory-text)]/90" : "text-[var(--text-primary)]/90"
+        className={`text-[14px] leading-relaxed ${
+          tone === "degraded" ? "text-[var(--advisory-text)]/95" : "text-[var(--text-primary)]/95"
         }`}
       >
         {takeaway}
@@ -267,10 +267,22 @@ export const StructuredDiagnosticLedger: React.FC<StructuredDiagnosticLedgerProp
   const detailNoticeCount =
     filteredNoticeReasons.length > 0 ? filteredNoticeReasons.length : detailItems.length;
 
+  const aiTabBadge = isLayer2Locked
+    ? { label: "Locked", cls: "bg-[var(--accent-fault-dim)] text-[var(--accent-fault)] border-[var(--accent-fault)]/30" }
+    : !isStructural &&
+        (l2?.status === "BASELINE_REQUIRED" ||
+          (l2?.status === "OUTSIDE_ENVELOPE" &&
+            (!l2.baseline_status ||
+              /no reference healthy baseline/i.test(l2.model_evidence?.abstention_reason || ""))))
+      ? { label: "Pin Baseline", cls: "bg-[var(--accent-telemetry-dim)] text-[var(--accent-telemetry)] border-[var(--accent-telemetry)]/35" }
+      : l2?.status === "CANDIDATE_MECHANISMS" || l2?.baseline_status === "WITHIN_BASELINE"
+        ? { label: "Active", cls: "bg-[var(--accent-valid-dim)] text-[var(--accent-valid)] border-[var(--accent-valid)]/30" }
+        : null;
+
   return (
     <div
       data-testid="two-layer-diagnostics"
-      className="flex flex-col gap-2 flex-1 min-h-0"
+      className="flex flex-col gap-2 shrink-0"
     >
       {/* Connected Sliding Layer Switcher */}
       <div
@@ -316,11 +328,18 @@ export const StructuredDiagnosticLedger: React.FC<StructuredDiagnosticLedgerProp
         >
           {isLayer2Locked && <Lock className="w-3.5 h-3.5 text-[var(--accent-fault)] shrink-0" />}
           <span>AI Diagnostics</span>
+          {aiTabBadge && (
+            <span
+              className={`px-1.5 py-0.5 rounded text-[10.5px] font-sans font-semibold border leading-none whitespace-nowrap ${aiTabBadge.cls}`}
+            >
+              {aiTabBadge.label}
+            </span>
+          )}
         </button>
       </div>
 
-      {/* Scrollable Evidence Feed */}
-      <div className="flex-1 min-h-0 overflow-y-auto pr-1 flex flex-col gap-2">
+      {/* Tight-fitting Evidence Feed (zero empty vertical stretch) */}
+      <div className="flex flex-col gap-2">
         {layer === "layer1" ? (
           <div data-testid="panel-layer1-physics" className="flex flex-col gap-2">
             {/* Layer 1 Humanized Header (no duplicate Locate button — lives once in Hero Peak card) */}
@@ -366,16 +385,16 @@ export const StructuredDiagnosticLedger: React.FC<StructuredDiagnosticLedgerProp
                     {visibleIndicators.map((ind) => (
                       <div key={ind.indicator_name} className="py-2.5 flex flex-col gap-1">
                         <div className="flex items-center justify-between gap-2">
-                          <span className="font-sans text-[13.5px] font-medium text-[var(--text-primary)]">
+                          <span className="font-sans text-[14px] font-medium text-[var(--text-primary)]">
                             {humanizeIndicatorName(ind.indicator_name)}
                           </span>
-                          <span className="font-mono text-[13.5px] font-semibold tabular-nums text-[var(--text-primary)] shrink-0">
+                          <span className="font-mono text-[14px] font-semibold tabular-nums text-[var(--text-primary)] shrink-0">
                             {ind.value != null
                               ? `${ind.value.toFixed(2)}${ind.uncertainty != null ? ` ±${ind.uncertainty.toFixed(2)}` : ""} ${ind.unit}`
                               : `N/A (${ind.unit})`}
                           </span>
                         </div>
-                        <p className="text-[13px] text-[#CBD5E1] [html[data-theme=light]_&]:text-[#475569] leading-relaxed">
+                        <p className="text-[14px] text-[#CBD5E1] [html[data-theme=light]_&]:text-[#334155] leading-relaxed">
                           {cleanTechnicalProse(ind.interpretation)}
                         </p>
                       </div>
@@ -403,7 +422,7 @@ export const StructuredDiagnosticLedger: React.FC<StructuredDiagnosticLedgerProp
                     body="PhaseSight locks AI fault pattern ranking whenever camera shake, roll, poor lighting, or anchor contamination violates physical metrology gates."
                   />
                 </div>
-                <p className="text-[13.5px] text-[var(--text-secondary)] leading-relaxed">
+                <p className="text-[14px] text-[#CBD5E1] [html[data-theme=light]_&]:text-[#334155] leading-relaxed">
                   Measurement quality gates withheld AI fault ranking so low-quality video never produces hallucinated faults.
                 </p>
                 {Array.isArray(valSummary.reasons) && valSummary.reasons.length > 0 && (
@@ -432,10 +451,10 @@ export const StructuredDiagnosticLedger: React.FC<StructuredDiagnosticLedgerProp
                     Structural
                   </span>
                 </div>
-                <p className="text-[13.5px] text-[var(--text-secondary)] leading-relaxed">
+                <p className="text-[14px] text-[#CBD5E1] [html[data-theme=light]_&]:text-[#334155] leading-relaxed">
                   Structural vibration screening operates directly from optical modal physics. Rotating fault rankings require a configured machine RPM.
                 </p>
-                <div className="pt-1.5 border-t border-[var(--border-hairline)] text-[13px] text-[var(--text-secondary)]">
+                <div className="pt-1.5 border-t border-[var(--border-hairline)] text-[14px] text-[#CBD5E1] [html[data-theme=light]_&]:text-[#334155]">
                   <strong className="text-[var(--text-primary)]">Next step:</strong> {cleanTechnicalProse(l2.recommended_inspection)}
                 </div>
               </div>
@@ -498,7 +517,7 @@ export const StructuredDiagnosticLedger: React.FC<StructuredDiagnosticLedgerProp
                     body="Compares spectral shifts against a pinned healthy run from this exact camera mount so machine-to-machine geometry differences never trigger false alarms."
                   />
                 </div>
-                <p className="text-[13.5px] text-[var(--text-secondary)] leading-relaxed">
+                <p className="text-[14px] text-[#CBD5E1] [html[data-theme=light]_&]:text-[#334155] leading-relaxed">
                   AI fault ranking compares harmonic shifts against a healthy reference to prevent false positives across different machines.
                 </p>
                 {onSaveBaseline && (
@@ -517,7 +536,7 @@ export const StructuredDiagnosticLedger: React.FC<StructuredDiagnosticLedgerProp
                   <button
                     type="button"
                     onClick={() => setWhyBaselineOpen((o) => !o)}
-                    className="inline-flex items-center gap-1 text-[12px] text-[var(--text-muted)] hover:text-[var(--text-secondary)] cursor-pointer transition-colors"
+                    className="inline-flex items-center gap-1 text-[12.5px] font-medium text-[#A8B5C7] [html[data-theme=light]_&]:text-[#475569] hover:text-[var(--text-primary)] cursor-pointer transition-colors"
                   >
                     <span>Why baseline-relative?</span>
                     <ChevronDown
@@ -525,26 +544,26 @@ export const StructuredDiagnosticLedger: React.FC<StructuredDiagnosticLedgerProp
                     />
                   </button>
                   {whyBaselineOpen && (
-                    <p className="mt-1.5 text-[12.5px] text-[var(--text-secondary)] leading-relaxed border-t border-[var(--border-hairline)] pt-1.5">
+                    <p className="mt-1.5 text-[13px] text-[#CBD5E1] [html[data-theme=light]_&]:text-[#334155] leading-relaxed border-t border-[var(--border-hairline)] pt-1.5">
                       Evaluating delta orders relative to a pinned healthy clip generalizes cleanly across shafts, camera angles, and lighting setups without overfitting to absolute amplitude.
                     </p>
                   )}
                 </div>
               </div>
             ) : (
-              <div className="rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-subtle)] p-3.5 flex flex-col gap-2 text-[13.5px]">
+              <div className="rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-subtle)] p-3.5 flex flex-col gap-2 text-[14px]">
                 <div className="flex items-center justify-between gap-2">
                   <span data-testid="layer2-ml-title" className="font-semibold text-[14px] text-[var(--text-primary)]">
                     Pattern Confidence Below Ranking Threshold
                   </span>
                 </div>
-                <p className="text-[13.5px] text-[var(--text-secondary)] leading-relaxed">
+                <p className="text-[14px] text-[#CBD5E1] [html[data-theme=light]_&]:text-[#334155] leading-relaxed">
                   {l2.status === "MECHANISM_UNCERTAIN"
                     ? "Harmonic shifts sit between multiple fault patterns without a decisive leader. Check physical order bars above or inspect under steady speed."
                     : cleanTechnicalProse(l2.model_evidence?.abstention_reason) ||
                       "Order signature lies outside the calibrated fault ranking envelope."}
                 </p>
-                <div className="pt-1.5 border-t border-[var(--border-hairline)] text-[13px] text-[var(--text-secondary)]">
+                <div className="pt-1.5 border-t border-[var(--border-hairline)] text-[14px] text-[#CBD5E1] [html[data-theme=light]_&]:text-[#334155]">
                   <strong className="text-[var(--text-primary)]">Verify:</strong> {cleanTechnicalProse(l2.recommended_inspection)}
                 </div>
               </div>
@@ -560,7 +579,7 @@ export const StructuredDiagnosticLedger: React.FC<StructuredDiagnosticLedgerProp
           data-testid="btn-metrology-details-toggle"
           aria-expanded={detailsOpen}
           onClick={() => setDetailsOpen((o) => !o)}
-          className="w-full flex items-center justify-between gap-2 text-[13px] font-sans font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer py-1"
+          className="w-full flex items-center justify-between gap-2 text-[13.5px] font-sans font-medium text-[#CBD5E1] [html[data-theme=light]_&]:text-[#334155] hover:text-[var(--text-primary)] cursor-pointer py-1"
         >
           <span className="inline-flex items-center gap-1.5">
             <Info className="w-4 h-4 text-[var(--text-muted)] shrink-0" />
@@ -930,14 +949,14 @@ export const OperatorSummaryPanel: React.FC<OperatorSummaryPanelProps> = ({
       {/* Machine Status Banner */}
       <div
         data-testid="operator-status-card"
-        className={`rounded-lg border p-3 flex flex-col gap-1.5 ${
+        className={`rounded-lg border p-3.5 flex flex-col gap-1.5 ${
           headlineTone === "rejected"
-            ? "border-[var(--accent-fault)]/35 border-l-4 border-l-[var(--accent-fault)] bg-[var(--accent-fault-dim)]"
+            ? "border-[var(--accent-fault)]/35 border-l-[3px] border-l-[var(--accent-fault)] bg-[var(--accent-fault-dim)]"
             : headlineTone === "degraded"
-              ? "border-[var(--advisory-border)] border-l-4 border-l-[var(--advisory-border)] bg-[var(--advisory-bg)]"
-              : headlineTone === "valid"
-                ? "border-[var(--accent-valid)]/30 border-l-4 border-l-[var(--accent-valid)] bg-[var(--accent-valid-dim)]"
-                : "surface-card border-[var(--border-hairline)]"
+              ? "border-[var(--advisory-border)] border-l-[3px] border-l-[var(--advisory-border)] bg-[var(--advisory-bg)]"
+              : activeRun
+                ? "border-[var(--accent-valid)]/30 border-l-[3px] border-l-[var(--accent-valid)] bg-[var(--accent-valid-dim)]"
+                : "surface-card border-[var(--border-hairline)] border-l-[3px] border-l-[var(--border-strong)]"
         }`}
       >
         <div className="flex items-center justify-between gap-2 text-xs font-sans text-[var(--text-secondary)]">
@@ -952,7 +971,7 @@ export const OperatorSummaryPanel: React.FC<OperatorSummaryPanelProps> = ({
                   ? "bg-[var(--accent-fault)]"
                   : headlineTone === "degraded"
                     ? "bg-[var(--advisory-border)]"
-                    : headlineTone === "valid"
+                    : activeRun
                       ? "bg-[var(--accent-valid)]"
                       : "bg-slate-400"
               }`}
@@ -960,10 +979,14 @@ export const OperatorSummaryPanel: React.FC<OperatorSummaryPanelProps> = ({
             Machine Status
           </span>
           <span
-            className={`px-2 py-0.5 rounded-full border text-[11px] font-semibold ${
-              headlineTone === "degraded"
-                ? "border-[var(--advisory-border)]/50 bg-[var(--advisory-badge-bg)] text-[var(--advisory-badge-text)]"
-                : "border-[var(--border-hairline)] bg-[var(--bg-subtle)]"
+            className={`px-2.5 py-0.5 rounded-full border text-[12px] font-semibold ${
+              headlineTone === "rejected"
+                ? "border-[var(--accent-fault)]/40 bg-[var(--bg-surface-solid)] text-[var(--accent-fault)]"
+                : headlineTone === "degraded"
+                  ? "border-[var(--advisory-border)]/50 bg-[var(--advisory-badge-bg)] text-[var(--advisory-badge-text)]"
+                  : activeRun
+                    ? "border-[var(--accent-valid)]/40 bg-[var(--bg-surface-solid)] text-[var(--accent-valid)]"
+                    : "border-[var(--border-hairline)] bg-[var(--bg-subtle)] text-[var(--text-secondary)]"
             }`}
           >
             {statusBadge}
@@ -972,14 +995,18 @@ export const OperatorSummaryPanel: React.FC<OperatorSummaryPanelProps> = ({
         <div
           data-testid="operator-status-headline"
           className={`text-[15px] font-semibold leading-snug ${
-            headlineTone === "degraded" ? "text-[var(--advisory-text)]" : titleToneCls
+            headlineTone === "degraded"
+              ? "text-[var(--advisory-text)]"
+              : activeRun && headlineTone === "neutral"
+                ? "text-[var(--accent-valid)]"
+                : titleToneCls
           }`}
         >
           {headline}
         </div>
         <p
-          className={`text-[13px] leading-snug ${
-            headlineTone === "degraded" ? "text-[var(--advisory-text)]/90" : "text-[var(--text-secondary)]"
+          className={`text-[14px] leading-relaxed ${
+            headlineTone === "degraded" ? "text-[var(--advisory-text)]/95" : "text-[#CBD5E1] [html[data-theme=light]_&]:text-[#334155]"
           }`}
         >
           {cleanTechnicalProse(subDetail)}
@@ -990,13 +1017,13 @@ export const OperatorSummaryPanel: React.FC<OperatorSummaryPanelProps> = ({
       {activeRun && (
         <div
           data-testid="operator-maintenance-steps"
-          className="surface-card rounded-lg divide-y divide-[var(--border-hairline)] text-[13px]"
+          className="surface-card rounded-lg divide-y divide-[var(--border-hairline)] text-[14px]"
         >
-          <div className="px-3 py-2.5 flex items-baseline justify-between gap-3">
-            <span className="text-[13px] font-medium text-[var(--text-secondary)] shrink-0">
+          <div className="px-3.5 py-2.5 flex items-baseline justify-between gap-3">
+            <span className="text-[14px] font-medium text-[#CBD5E1] [html[data-theme=light]_&]:text-[#475569] shrink-0">
               Measured Vibration
             </span>
-            <span className="text-[13px] font-mono tabular-nums text-[var(--text-primary)] text-right">
+            <span className="text-[13.5px] font-mono tabular-nums text-[var(--text-primary)] text-right">
               {ampStr} {unit} at {freqStr}
               {cpmText}
               {repairComparison?.pctChange != null
@@ -1005,12 +1032,12 @@ export const OperatorSummaryPanel: React.FC<OperatorSummaryPanelProps> = ({
             </span>
           </div>
 
-          <div className="px-3 py-2.5 flex items-center justify-between gap-3">
+          <div className="px-3.5 py-2.5 flex items-center justify-between gap-3">
             <div className="flex flex-col gap-0.5 min-w-0">
-              <span className="text-[13px] font-medium text-[var(--text-secondary)]">
+              <span className="text-[14px] font-medium text-[#CBD5E1] [html[data-theme=light]_&]:text-[#475569]">
                 Strongest Motion Point
               </span>
-              <span className="text-[13px] text-[var(--text-primary)] truncate">
+              <span className="text-[14px] text-[var(--text-primary)] truncate">
                 {hotspotDisplay} · {domOrderText}
               </span>
             </div>
@@ -1033,11 +1060,11 @@ export const OperatorSummaryPanel: React.FC<OperatorSummaryPanelProps> = ({
             )}
           </div>
 
-          <div className="px-3 py-2.5 flex flex-col gap-1">
-            <span className="text-[13px] font-medium text-[var(--text-secondary)]">
+          <div className="px-3.5 py-2.5 flex flex-col gap-1">
+            <span className="text-[14px] font-medium text-[#CBD5E1] [html[data-theme=light]_&]:text-[#475569]">
               Recommended Next Step
             </span>
-            <p className="text-[13px] text-[var(--text-primary)] leading-relaxed">
+            <p className="text-[14px] text-[var(--text-primary)] leading-relaxed">
               {cleanTechnicalProse(recommendedCheck)}
             </p>
           </div>

@@ -195,3 +195,31 @@ def test_transient_ods_rejects_uncorrelated_white_noise_and_short_stft_slices() 
     )
     assert all(m is False for m in ods_tiny.valid_mask)
     assert all(u is None for u in ods_tiny.phase_unc_deg)
+
+
+def test_sliding_window_live_fft_tracks_upward_frequency_shift_on_sweep() -> None:
+    """Confirm sliding-window live FFT peak shifts upward cleanly on speed-ramp signals (t=0.25s -> t=0.80s)."""
+    fs_hz = 250.0
+    signals, t, _ = _synthetic_sweep_signals(
+        fs_hz=fs_hz,
+        duration_s=1.5,
+        f_start_hz=12.0,
+        f_end_hz=48.0,
+        f_res_hz=60.0,
+    )
+    sig = signals[0]
+
+    def _window_peak_hz(target_t_s: float, win_len: int = 64) -> float:
+        center = int(np.argmin(np.abs(t - target_t_s)))
+        lo = max(0, center - win_len // 2)
+        hi = min(len(sig), lo + win_len)
+        seg = sig[lo:hi] - np.mean(sig[lo:hi])
+        win = np.hanning(len(seg))
+        fft_mag = np.abs(np.fft.rfft(seg * win)) ** 2
+        freqs = np.fft.rfftfreq(len(seg), d=1.0 / fs_hz)
+        mask = freqs >= 6.0
+        return float(freqs[mask][int(np.argmax(fft_mag[mask]))])
+
+    pk_early = _window_peak_hz(0.25)
+    pk_late = _window_peak_hz(0.80)
+    assert pk_late > pk_early + 8.0, f"Expected live FFT shift t=0.25s ({pk_early}) -> t=0.80s ({pk_late})"

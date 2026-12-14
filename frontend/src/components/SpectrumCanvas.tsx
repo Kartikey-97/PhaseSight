@@ -4,7 +4,7 @@ import React, { useEffect, useMemo, useRef, useState } from "react";
 import { OKABE_ITO_PALETTE } from "@/lib/colormaps";
 import { shortSensorCode } from "@/lib/labels";
 
-const SPECTRUM_PAD = { l: 46, r: 14, t: 24, b: 24 } as const;
+const SPECTRUM_PAD = { l: 46, r: 14, t: 26, b: 24 } as const;
 
 export interface SpectrumSeries {
   id: string;
@@ -154,11 +154,11 @@ export const SpectrumCanvas: React.FC<SpectrumCanvasProps> = ({
     const yOfDb = (db: number) =>
       pad.t + (1 - (db - fBounds.minDb) / Math.max(1, fBounds.maxDb - fBounds.minDb)) * ph;
 
-    // Horizontal dB gridlines (projector-safe contrast >= 11.5px)
+    // Horizontal dB gridlines (projector-safe contrast 12px)
     ctx.strokeStyle = isLight ? "rgba(15, 23, 42, 0.09)" : "rgba(241, 245, 249, 0.08)";
     ctx.lineWidth = 1;
-    ctx.font = "11.5px monospace";
-    ctx.fillStyle = isLight ? "#334155" : "#CBD5E1";
+    ctx.font = "12px monospace";
+    ctx.fillStyle = isLight ? "#475569" : "#A8B5C7";
     const dbStep = 20;
     for (let db = fBounds.minDb; db <= fBounds.maxDb; db += dbStep) {
       const y = yOfDb(db);
@@ -216,7 +216,7 @@ export const SpectrumCanvas: React.FC<SpectrumCanvasProps> = ({
       ctx.restore();
     }
 
-    // Nominal 1X..3X markers (hide if beyond usableMaxHz to avoid colliding with fmax label)
+    // Nominal 1X..3X markers with crisp top-margin labels above curves (hide if beyond usableMaxHz)
     if (nominalRpm && nominalRpm > 0) {
       const f1 = nominalRpm / 60;
       const limitHz = usableMaxHz && usableMaxHz > 0 ? usableMaxHz * 0.96 : fBounds.maxF;
@@ -225,15 +225,17 @@ export const SpectrumCanvas: React.FC<SpectrumCanvasProps> = ({
         if (f <= limitHz && f <= fBounds.maxF) {
           const x = xOfF(f);
           ctx.save();
-          ctx.strokeStyle = isLight ? "rgba(71, 85, 105, 0.34)" : "rgba(148, 163, 184, 0.34)";
+          ctx.strokeStyle = isLight ? "rgba(71, 85, 105, 0.34)" : "rgba(168, 181, 199, 0.34)";
           ctx.setLineDash([2, 3]);
           ctx.beginPath();
           ctx.moveTo(x, pad.t);
           ctx.lineTo(x, pad.t + ph);
           ctx.stroke();
+          ctx.fillStyle = isLight ? "#475569" : "#A8B5C7";
+          ctx.font = "600 11.5px monospace";
+          ctx.textAlign = "center";
+          ctx.fillText(`${ord}X`, x, pad.t - 8);
           ctx.restore();
-          ctx.fillStyle = isLight ? "#475569" : "#CBD5E1";
-          ctx.fillText(`${ord}X`, x + 3, pad.t + ph - 6);
         }
       });
     }
@@ -398,9 +400,9 @@ export const SpectrumCanvas: React.FC<SpectrumCanvasProps> = ({
       ctx.font = "600 11px monospace";
       const tagW = ctx.measureText(tagText).width + 12;
       const tagH = 18;
-      // Place peak annotation strictly above the peak in open headroom so it never covers the curve
+      // Keep peak annotation below top margin guide labels (1X/2X/3X) and above the curve peak
       const tagX = Math.max(pad.l + 4, Math.min(w - tagW - 8, ax - tagW * 0.5));
-      const tagY = Math.max(3, Math.min(pad.t + ph - tagH - 6, py - tagH - 8));
+      const tagY = Math.max(pad.t + 2, Math.min(pad.t + ph - tagH - 6, py - tagH - 8));
       ctx.fillStyle = isLight ? "rgba(255, 255, 255, 0.94)" : "rgba(23, 29, 40, 0.94)";
       ctx.strokeStyle = cursorColor;
       ctx.lineWidth = 1;
@@ -585,7 +587,7 @@ export const SpectrumCanvas: React.FC<SpectrumCanvasProps> = ({
         </div>
       </div>
 
-      <div ref={wrapRef} className="flex-1 min-h-[144px] rounded-lg overflow-hidden border border-[var(--border-hairline)]">
+      <div ref={wrapRef} className="flex-1 min-h-[184px] rounded-lg overflow-hidden border border-[var(--border-hairline)]">
         <canvas
           ref={canvasRef}
           className="w-full h-full block cursor-crosshair"

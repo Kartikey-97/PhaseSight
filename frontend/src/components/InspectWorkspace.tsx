@@ -1041,8 +1041,8 @@ export const InspectWorkspace: React.FC<InspectWorkspaceProps> = ({
       data-testid="inspect-workspace"
       className="flex-1 min-h-0 flex flex-col lg:flex-row overflow-hidden"
     >
-      {/* LEFT STAGE (~59%) */}
-      <section className="lg:w-[59%] flex flex-col min-h-0 min-w-0 border-r border-[var(--border-hairline)] overflow-y-auto">
+      {/* LEFT STAGE (~55% -> exact 16:10 edge-to-edge full width with taller Spectrum dock above 900px fold) */}
+      <section className="lg:w-[55%] flex flex-col min-h-0 min-w-0 border-r border-[var(--border-hairline)] overflow-y-auto">
         {/* Flat Unboxed Single-Row Inspect Action Bar + Collapsible Settings Popover */}
         <div
           ref={settingsWrapRef}
@@ -1380,7 +1380,7 @@ export const InspectWorkspace: React.FC<InspectWorkspaceProps> = ({
           {/* Subtle single-line camera preflight strip integrated into the stage header (projector-safe contrast) */}
           <div
             data-testid="camera-preflight-pill"
-            className={`h-6 px-3 shrink-0 border-b border-[var(--border-hairline)] flex items-center justify-between gap-2 text-[12px] font-mono tabular-nums ${
+            className={`h-6 px-3 shrink-0 border-b border-[var(--border-hairline)] flex items-center justify-between gap-2 text-[12.5px] font-mono tabular-nums ${
               cameraPreflight.warn && effectiveMachineType === "ROTATING"
                 ? "text-[var(--accent-degraded)]"
                 : "text-[#CBD5E1] [html[data-theme=light]_&]:text-[#475569]"
@@ -1475,7 +1475,7 @@ export const InspectWorkspace: React.FC<InspectWorkspaceProps> = ({
         </div>
 
         {/* Bottom Dock Tabs: Spectrum | Channels | Magnifier | ?  +  ODS Locked Badge */}
-        <div className="border-t border-[var(--border-hairline)] bg-[var(--bg-surface-solid)] h-[214px] shrink-0 flex flex-col overflow-hidden">
+        <div className="border-t border-[var(--border-hairline)] bg-[var(--bg-surface-solid)] h-[242px] shrink-0 flex flex-col overflow-hidden">
           <div className="h-8 px-3 border-b border-[var(--border-hairline)] flex items-center justify-between gap-2 shrink-0 overflow-hidden">
             <div className="flex items-center gap-1 shrink-0 whitespace-nowrap">
               {(
@@ -1876,8 +1876,8 @@ export const InspectWorkspace: React.FC<InspectWorkspaceProps> = ({
         </div>
       </section>
 
-      {/* RIGHT INSPECTOR (~41%): Connected Animated Top Strip + Verdict-First Cards */}
-      <aside className="lg:w-[41%] flex flex-col min-h-0 min-w-0 bg-[var(--bg-canvas)] overflow-hidden">
+      {/* RIGHT INSPECTOR (~45%): Connected Animated Top Strip + Verdict-First Cards */}
+      <aside className="lg:w-[45%] flex flex-col min-h-0 min-w-0 bg-[var(--bg-canvas)] overflow-hidden">
         <div className="flex items-center justify-between gap-2 border-b border-[var(--border-hairline)] bg-[var(--bg-surface-solid)] px-3 shrink-0">
           <div
             role="tablist"
@@ -2094,8 +2094,8 @@ export const InspectWorkspace: React.FC<InspectWorkspaceProps> = ({
               />
             </div>
 
-            {/* 4. Collapsible Evidence & AI Diagnostics */}
-            <div className="surface-card rounded-lg p-3.5 flex-1 min-h-[195px] flex flex-col">
+            {/* 4. Collapsible Evidence & AI Diagnostics (hugs content cleanly, zero dead void) */}
+            <div className="surface-card rounded-lg p-3.5 shrink-0 flex flex-col">
               {diagnosticsV2 ? (
                 <StructuredDiagnosticLedger
                   diagnosticsV2={diagnosticsV2}

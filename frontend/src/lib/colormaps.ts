@@ -34,10 +34,10 @@ const VIK_OPTICAL_GLOW_STOPS: ReadonlyArray<readonly [number, RgbTriple]> = [
 ];
 
 const AMPLITUDE_OPTICAL_STOPS: ReadonlyArray<readonly [number, RgbTriple]> = [
-  [0.0, [13, 148, 136]],    // Rest -> quiet structural teal (#0D9488, fades out at 0)
-  [0.35, [20, 184, 166]],   // Moderate flexing teal (#14B8A6)
-  [0.68, [34, 211, 238]],   // Elevated electric cyan (#22D3EE)
-  [1.0, [245, 158, 11]],    // Peak hotspot warm amber (#F59E0B)
+  [0.0, [15, 23, 42]],      // 0 px: deep slate (fades cleanly to transparent)
+  [0.35, [8, 145, 178]],    // Low-mid: deep cyan (#0891B2)
+  [0.72, [34, 211, 238]],   // Elevated: electric cyan (#22D3EE)
+  [1.0, [224, 242, 254]],   // Peak hotspot: crisp white-cyan (#E0F2FE)
 ];
 
 const OSLO_STOPS: ReadonlyArray<readonly [number, RgbTriple]> = [
