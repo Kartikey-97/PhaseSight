@@ -32,13 +32,19 @@ export interface Asset {
 export interface Preset {
   preset_id: string;
   label: string;
-  category: "synthetic_validation" | "rotor_benchmark" | string;
+  category: "real_benchmark" | "synthetic_validation" | "rotor_benchmark" | string;
+  machine_type?: "ROTATING" | "STRUCTURAL";
   rel_path: string;
   exists: boolean;
   recommended_fps_override?: number | null;
   recommended_playback_rate?: number | null;
+  recommended_nperseg?: number | null;
+  recommended_exposure_us?: number | null;
+  recommended_nominal_rpm?: number | null;
   default_target_roi?: ROI | null;
   default_anchor_roi?: ROI | null;
+  default_sensors?: VirtualSensorSpecV2[] | null;
+  default_calibration?: CameraCalibrationV2 | null;
   description: string;
 }
 
@@ -550,18 +556,27 @@ export interface FaultHypothesisV2 {
   required_verification: string;
 }
 
+export interface StructuralModePeakV2 {
+  rank: number;
+  freq_hz: number;
+  prominence_db: number;
+}
+
 export interface SpatialPhysicsReportV2 {
   status:
     | "EVIDENCE_AVAILABLE"
     | "HEALTHY_CONSISTENT"
     | "INSUFFICIENT_MEASUREMENT_VALIDITY"
     | "SINGLE_CHANNEL_LIMITED";
+  machine_type?: "ROTATING" | "STRUCTURAL";
   indicators: PhysicalEvidenceItemV2[];
   hypotheses: FaultHypothesisV2[];
+  structural_modes?: StructuralModePeakV2[];
   caveats: string[];
 }
 
 export interface TwoLayerDiagnosticResultV2 {
+  machine_type?: "ROTATING" | "STRUCTURAL";
   layer1_physics: SpatialPhysicsReportV2;
   layer2_ml: (DiagnosticResult & {
     provenance_tag?: string;
@@ -594,6 +609,7 @@ export interface MeshSensorSummaryEntryV2 {
 
 export interface MeshRunSummaryV2 {
   video?: string;
+  machine_type?: "ROTATING" | "STRUCTURAL";
   fps_used: number;
   frames_analysed: number;
   duration_s: number;
@@ -772,6 +788,7 @@ export interface MeshSessionStartRequestV2 {
   min_valid_frame_fraction?: number;
   pinned_ods_freq_hz?: number | null;
   sensor_groups?: Record<string, string> | null;
+  force_replace?: boolean;
 }
 
 export interface MeshSessionStartResponseV2 {

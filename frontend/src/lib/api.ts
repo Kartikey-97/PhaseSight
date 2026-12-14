@@ -280,6 +280,7 @@ export const api = {
   magnifyDiagnostics: (data: {
     run_id: string;
     harmonic_order?: number;
+    target_freq_hz?: number | null;
     gain?: number;
     nominal_rpm_override?: number | null;
   }) =>
@@ -289,10 +290,15 @@ export const api = {
       body: JSON.stringify(data),
     }),
   magnifyPreset: (data: {
-    preset_id: string;
+    preset_id?: string | null;
+    upload_id?: string | null;
     harmonic_order?: number;
+    target_freq_hz?: number | null;
     gain?: number;
     nominal_rpm_override?: number | null;
+    fps_override?: number | null;
+    target_roi?: ROI | null;
+    anchor_roi?: ROI | null;
   }) =>
     request<MagnifyResult>("/api/v1/diagnostics/magnify-preset", {
       method: "POST",
@@ -406,6 +412,7 @@ export const api = {
     min_zncc?: number;
     min_valid_frame_fraction?: number;
     sensor_groups?: Record<string, string> | null;
+    machine_type?: "ROTATING" | "STRUCTURAL";
     force_evaluate?: boolean;
   }) =>
     request<import("./types").StoredMeshRunV2>("/api/runs/mesh", {
@@ -520,6 +527,14 @@ export const api = {
       },
     ),
 
+  stopActiveSession: () =>
+    request<{
+      stopped: boolean;
+      mode: string | null;
+      session_id: string | null;
+      state: string;
+    }>("/api/v1/sessions/stop-active", { method: "POST" }),
+
   // V3 Spatial Metrology, AutoMesh, VibeField, Transient Campbell & Disturbance Lab
   proposeAutoMesh: (payload: import("./types").AutoMeshProposeRequestV3) =>
     request<import("./types").AutoMeshProposalV3>("/api/automesh/propose", {
@@ -560,12 +575,28 @@ export const api = {
     }),
 };
 
+export function getVideoStreamUrl(params: {
+  presetId?: string | null;
+  uploadId?: string | null;
+}): string | null {
+  const qs = new URLSearchParams();
+  if (params.uploadId) {
+    qs.set("upload_id", params.uploadId);
+  } else if (params.presetId) {
+    qs.set("preset_id", params.presetId);
+  } else {
+    return null;
+  }
+  return `${API_BASE}/api/v1/videos/stream?${qs.toString()}`;
+}
+
 export {
   buildFocusedChannelTelemetry,
+  computeWelchSpectralMetrics,
+  computeWindowedFftSpectrum,
   connectMeshProgressSocket,
   downloadMeshAuditBundle,
   fetchMeshDisplacementsFromBundle,
   previewMeshTextureWithFile,
-  computeWelchSpectralMetrics,
 } from "./meshBundle";
 export type { ParsedMeshDisplacements } from "./meshBundle";

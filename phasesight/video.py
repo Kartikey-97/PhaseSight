@@ -350,10 +350,11 @@ def analyse_video(
 
 
 def analyse_video_mesh(
-    video_path: str | Path,
+    video_path: str | Path | None,
     sensors: Sequence[VirtualSensorSpec],
     output_dir: str | Path | None = None,
     *,
+    frames_override: Sequence[np.ndarray] | None = None,
     fps_override: float | None = None,
     timestamps_override_s: Sequence[float] | None = None,
     min_frequency_hz: float = 0.5,
@@ -384,91 +385,144 @@ def analyse_video_mesh(
     if not sensors:
         raise ValueError("analyse_video_mesh requires at least one VirtualSensorSpec")
 
-    video_path = Path(video_path)
-    cap = cv2.VideoCapture(str(video_path))
-    if not cap.isOpened():
-        raise RuntimeError(f"Could not open video: {video_path}")
+    if frames_override is not None:
+        if len(frames_override) < 2:
+            raise RuntimeError("Video is too short: need at least 2 frames")
+        if fps_override is not None:
+            try:
+                fps_val = float(fps_override)
+            except (TypeError, ValueError):
+                raise ValueError(
+                    f"Invalid explicit FPS override: {fps_override}. Must be a finite positive number."
+                )
+            if not np.isfinite(fps_val) or fps_val <= 0:
+                raise ValueError(
+                    f"Invalid explicit FPS override: {fps_override}. Must be a finite positive number."
+                )
+            fps = fps_val
+            is_override = True
+        elif timestamps_override_s is not None:
+            ts_seq = np.asarray(list(timestamps_override_s), dtype=np.float64)
+            diffs = np.diff(ts_seq)
+            pos_diffs = diffs[np.isfinite(diffs) & (diffs > 0)]
+            if pos_diffs.size == 0:
+                raise ValueError("Could not determine valid FPS from timestamps_override_s")
+            fps = float(1.0 / np.median(pos_diffs))
+            is_override = False
+        else:
+            raise ValueError("frames_override requires fps_override or timestamps_override_s")
 
-    if fps_override is not None:
-        try:
-            fps_val = float(fps_override)
-        except (TypeError, ValueError):
-            cap.release()
-            raise ValueError(
-                f"Invalid explicit FPS override: {fps_override}. Must be a finite positive number."
-            )
-        if not np.isfinite(fps_val) or fps_val <= 0:
-            cap.release()
-            raise ValueError(
-                f"Invalid explicit FPS override: {fps_override}. Must be a finite positive number."
-            )
-        fps = fps_val
-        is_override = True
-    else:
-        fps = float(cap.get(cv2.CAP_PROP_FPS) or 0.0)
-        if not np.isfinite(fps) or fps <= 0 or fps > 1000:
-            cap.release()
-            raise ValueError("Could not determine a valid FPS; pass --fps explicitly")
-        is_override = False
+        first_frame = frames_override[0]
+        frame_height, frame_width = int(first_frame.shape[0]), int(first_frame.shape[1])
+        mesh = VirtualSensorMeshTracker(
+            first_frame,
+            list(sensors),
+            auto_expand_subset=auto_expand_subset,
+            min_zncc=min_zncc,
+        )
+        mesh.process_frame(first_frame, 0.0)
+        del first_frame
 
-    first_ok, first_frame = cap.read()
-    if not first_ok or first_frame is None:
-        cap.release()
-        raise RuntimeError("Video contains no readable frames")
-
-    frame_height, frame_width = int(first_frame.shape[0]), int(first_frame.shape[1])
-    first_pts_msec = cap.get(cv2.CAP_PROP_POS_MSEC)
-    initial_pts_ok = (
-        first_pts_msec is not None
-        and np.isfinite(first_pts_msec)
-        and float(first_pts_msec) >= 0.0
-    )
-    first_pts_val = float(first_pts_msec) if initial_pts_ok else 0.0
-
-    mesh = VirtualSensorMeshTracker(
-        first_frame,
-        list(sensors),
-        auto_expand_subset=auto_expand_subset,
-        min_zncc=min_zncc,
-    )
-    mesh.process_frame(first_frame, 0.0)
-    # Drop full first_frame reference immediately before streaming remaining frames
-    del first_frame
-
-    backend_pts_reliable = initial_pts_ok and not is_override
-    prev_t = 0.0
-    index = 1
-    total_est = max(1, int(round(cap.get(cv2.CAP_PROP_FRAME_COUNT) or 0)))
-    stream_t0 = time.perf_counter()
-    if progress_callback is not None:
-        progress_callback("tracking", 1, total_est, None)
-    try:
-        while True:
-            ok, frame = cap.read()
-            if not ok or frame is None:
-                break
-            if is_override:
-                t_s = index / fps
-            else:
-                pos_msec = cap.get(cv2.CAP_PROP_POS_MSEC)
-                if backend_pts_reliable and pos_msec is not None and np.isfinite(pos_msec):
-                    t_s = (float(pos_msec) - first_pts_val) / 1000.0
-                    if t_s <= prev_t and pos_msec == first_pts_val:
-                        backend_pts_reliable = False
-                        t_s = index / fps
-                else:
-                    t_s = index / fps
-
-            prev_t = t_s
+        total_est = len(frames_override)
+        stream_t0 = time.perf_counter()
+        if progress_callback is not None:
+            progress_callback("tracking", 1, total_est, None)
+        for index, frame in enumerate(frames_override[1:], start=1):
+            t_s = index / fps
             mesh.process_frame(frame, t_s)
-            index += 1
-            if progress_callback is not None and (index % 15 == 0 or index == total_est):
+            if progress_callback is not None and ((index + 1) % 15 == 0 or (index + 1) == total_est):
                 elapsed = max(time.perf_counter() - stream_t0, 1e-6)
-                rem = max(0, total_est - index)
-                eta = (rem * elapsed / float(index)) if total_est > index else 0.0
-                progress_callback("tracking", index, max(total_est, index), eta)
-    finally:
-        cap.release()
+                rem = max(0, total_est - (index + 1))
+                eta = (rem * elapsed / float(index + 1)) if total_est > (index + 1) else 0.0
+                progress_callback("tracking", index + 1, total_est, eta)
+    else:
+        if video_path is None:
+            raise ValueError("analyse_video_mesh requires video_path when frames_override is None")
+        video_path = Path(video_path)
+        cap = cv2.VideoCapture(str(video_path))
+        if not cap.isOpened():
+            raise RuntimeError(f"Could not open video: {video_path}")
+
+        if fps_override is not None:
+            try:
+                fps_val = float(fps_override)
+            except (TypeError, ValueError):
+                cap.release()
+                raise ValueError(
+                    f"Invalid explicit FPS override: {fps_override}. Must be a finite positive number."
+                )
+            if not np.isfinite(fps_val) or fps_val <= 0:
+                cap.release()
+                raise ValueError(
+                    f"Invalid explicit FPS override: {fps_override}. Must be a finite positive number."
+                )
+            fps = fps_val
+            is_override = True
+        else:
+            fps = float(cap.get(cv2.CAP_PROP_FPS) or 0.0)
+            if not np.isfinite(fps) or fps <= 0 or fps > 1000:
+                cap.release()
+                raise ValueError("Could not determine a valid FPS; pass --fps explicitly")
+            is_override = False
+
+        first_ok, first_frame = cap.read()
+        if not first_ok or first_frame is None:
+            cap.release()
+            raise RuntimeError("Video contains no readable frames")
+
+        frame_height, frame_width = int(first_frame.shape[0]), int(first_frame.shape[1])
+        first_pts_msec = cap.get(cv2.CAP_PROP_POS_MSEC)
+        initial_pts_ok = (
+            first_pts_msec is not None
+            and np.isfinite(first_pts_msec)
+            and float(first_pts_msec) >= 0.0
+        )
+        first_pts_val = float(first_pts_msec) if initial_pts_ok else 0.0
+
+        mesh = VirtualSensorMeshTracker(
+            first_frame,
+            list(sensors),
+            auto_expand_subset=auto_expand_subset,
+            min_zncc=min_zncc,
+        )
+        mesh.process_frame(first_frame, 0.0)
+        # Drop full first_frame reference immediately before streaming remaining frames
+        del first_frame
+
+        backend_pts_reliable = initial_pts_ok and not is_override
+        prev_t = 0.0
+        index = 1
+        total_est = max(1, int(round(cap.get(cv2.CAP_PROP_FRAME_COUNT) or 0)))
+        stream_t0 = time.perf_counter()
+        if progress_callback is not None:
+            progress_callback("tracking", 1, total_est, None)
+        try:
+            while True:
+                ok, frame = cap.read()
+                if not ok or frame is None:
+                    break
+                if is_override:
+                    t_s = index / fps
+                else:
+                    pos_msec = cap.get(cv2.CAP_PROP_POS_MSEC)
+                    if backend_pts_reliable and pos_msec is not None and np.isfinite(pos_msec):
+                        t_s = (float(pos_msec) - first_pts_val) / 1000.0
+                        if t_s <= prev_t and pos_msec == first_pts_val:
+                            backend_pts_reliable = False
+                            t_s = index / fps
+                    else:
+                        t_s = index / fps
+
+                prev_t = t_s
+                mesh.process_frame(frame, t_s)
+                index += 1
+                if progress_callback is not None and (index % 15 == 0 or index == total_est):
+                    elapsed = max(time.perf_counter() - stream_t0, 1e-6)
+                    rem = max(0, total_est - index)
+                    eta = (rem * elapsed / float(index)) if total_est > index else 0.0
+                    progress_callback("tracking", index, max(total_est, index), eta)
+        finally:
+            cap.release()
 
     ts = mesh.to_timeseries()
     n_frames = len(ts.timestamps_s)

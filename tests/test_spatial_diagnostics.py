@@ -319,3 +319,81 @@ def test_rejected_metrology_blocks_both_layer1_and_layer2(monkeypatch: pytest.Mo
     assert fused.layer2_ml["status"] == STATUS_MEASUREMENT_REJECTED
     assert fused.layer2_ml["model_evidence"]["candidate_mechanisms"] == []
     assert REASON_PARALLAX_EXCEEDS_SNR in fused.layer2_ml["model_evidence"]["abstention_reason"]
+
+
+def test_structural_machine_type_suppresses_rotating_shaft_misalignment():
+    """STRUCTURAL mode extracts modal Hz peaks and never emits rotating misalignment hypotheses."""
+    mesh, sb, base_sum, base_f, base_p = _build_synthetic_mesh_bundle(
+        amplitudes_mm=[0.08, 0.16, 0.22, 0.14],
+        phases_deg=[0.0, 2.0, 178.0, 175.0],
+        baseline_amps_mm=[0.06, 0.05, 0.05, 0.04],
+        baseline_phases_deg=[0.0, 4.0, 6.0, 5.0],
+        freq_hz=20.0,
+        second_harmonic_amp_mm=0.25,
+    )
+    fused = run_two_layer_diagnostics(
+        mesh,
+        spatial_baseline=sb,
+        nominal_rpm=None,
+        machine_type="STRUCTURAL",
+        baseline_summary=base_sum,
+        baseline_freqs=base_f,
+        baseline_psd=base_p,
+    )
+    assert fused.machine_type == "STRUCTURAL"
+    assert fused.layer1_physics.machine_type == "STRUCTURAL"
+    # No rotating shaft misalignment / unbalance hypotheses emitted on a flat plate/frame
+    for hyp in fused.layer1_physics.hypotheses:
+        assert "shaft" not in hyp.hypothesis_id
+        assert "misalignment" not in hyp.hypothesis_id
+        assert "unbalance" not in hyp.hypothesis_id
+    # Structural modes populated from real spectral peaks
+    assert len(fused.layer1_physics.structural_modes) >= 1
+    assert any(abs(m["freq_hz"] - 40.0) < 2.0 for m in fused.layer1_physics.structural_modes)
+    # Layer 2 rotating-machine ML stays cleanly bypassed without complaining about missing RPM
+    assert fused.layer2_ml is not None
+    assert fused.layer2_ml["status"] == "OUTSIDE_ENVELOPE"
+    assert fused.layer2_ml["model_evidence"]["candidate_mechanisms"] == []
+    assert "structural" in fused.layer2_ml["model_evidence"]["abstention_reason"].lower()
+
+
+def test_unbaselined_2x_does_not_emit_shaft_misalignment_and_baselined_does():
+    """Standalone bare-shaft 2X glare never emits shaft_misalignment; baselined 2X >= +6 dB does."""
+    # Standalone bare shaft with strong 2X optical harmonic (ratio 2X/1X >= 0 dB) and no baseline
+    mesh_glare, _, _, _, _ = _build_synthetic_mesh_bundle(
+        amplitudes_mm=[0.18, 0.22, 0.19, 0.02],
+        phases_deg=[0.0, 5.0, 10.0, 2.0],
+        second_harmonic_amp_mm=0.25,
+    )
+    standalone_res = run_two_layer_diagnostics(
+        mesh_glare,
+        nominal_rpm=1200.0,
+        machine_type="ROTATING",
+    )
+    standalone_ids = [h.hypothesis_id for h in standalone_res.layer1_physics.hypotheses]
+    standalone_labels = [h.label for h in standalone_res.layer1_physics.hypotheses]
+    assert "shaft_misalignment" not in standalone_ids
+    assert not any("Shaft Misalignment" in lbl for lbl in standalone_labels)
+    assert "unbaselined_2x_optical_harmonic" in standalone_ids
+
+    # With linked healthy baseline showing genuine >= +6 dB 2X growth -> emits shaft_misalignment
+    mesh_mis, sb_m, base_sum_m, base_fm, base_pm = _build_synthetic_mesh_bundle(
+        amplitudes_mm=[0.20, 0.24, 0.22, 0.02],
+        phases_deg=[0.0, 12.0, 170.0, 5.0],
+        baseline_amps_mm=[0.10, 0.11, 0.10, 0.02],
+        baseline_phases_deg=[0.0, 5.0, 2.0, 3.0],
+        second_harmonic_amp_mm=0.25,
+    )
+    baselined_res = run_two_layer_diagnostics(
+        mesh_mis,
+        spatial_baseline=sb_m,
+        nominal_rpm=1200.0,
+        baseline_summary=base_sum_m,
+        baseline_freqs=base_fm,
+        baseline_psd=base_pm,
+        force_evaluate=True,
+        machine_type="ROTATING",
+    )
+    baselined_ids = [h.hypothesis_id for h in baselined_res.layer1_physics.hypotheses]
+    assert "shaft_misalignment" in baselined_ids
+

@@ -433,3 +433,66 @@ export function buildFocusedChannelTelemetry(
     yMetrics: computeWelchSpectralMetrics(dyArr, fpsUsed, nperseg, focusedSummary.y_axis),
   };
 }
+
+/**
+ * Compute a local sliding-window Hanning FFT centered on playback frame `centerIdx`
+ * so the Spectrum dock dynamically responds to what is happening at the video's current timestamp.
+ */
+export function computeWindowedFftSpectrum(
+  values: number[],
+  centerIdx: number,
+  fps: number,
+  targetWinLen = 64,
+): { frequencies: number[]; psd: number[]; dominantFreqHz: number } | null {
+  if (!values || values.length < 16 || !Number.isFinite(fps) || fps <= 0) {
+    return null;
+  }
+  const nTotal = values.length;
+  const maxPow2 = Math.min(targetWinLen, nTotal);
+  let segLen = 16;
+  while ((segLen << 1) <= maxPow2) segLen <<= 1;
+
+  const clampedCenter = Math.max(0, Math.min(nTotal - 1, Math.round(centerIdx)));
+  const half = Math.floor(segLen / 2);
+  let start = clampedCenter - half;
+  if (start < 0) start = 0;
+  if (start + segLen > nTotal) start = Math.max(0, nTotal - segLen);
+  if (start + segLen > nTotal) return null;
+
+  const re = new Float64Array(segLen);
+  const im = new Float64Array(segLen);
+  let mean = 0;
+  for (let i = 0; i < segLen; i++) {
+    const v = values[start + i];
+    mean += Number.isFinite(v) ? v : 0;
+  }
+  mean /= segLen;
+
+  let winSqSum = 0;
+  for (let i = 0; i < segLen; i++) {
+    const w = 0.5 * (1 - Math.cos((2 * Math.PI * i) / (segLen - 1)));
+    const v = values[start + i];
+    re[i] = ((Number.isFinite(v) ? v : 0) - mean) * w;
+    winSqSum += w * w;
+  }
+  fftInPlace(re, im);
+
+  const nBins = segLen / 2 + 1;
+  const scale = 1 / (fps * Math.max(winSqSum, 1e-12));
+  const frequencies: number[] = [];
+  const psd: number[] = [];
+  let maxVal = -Infinity;
+  let dominantFreqHz = 0;
+  for (let k = 0; k < nBins; k++) {
+    const f = (k * fps) / segLen;
+    const factor = k === 0 || k === nBins - 1 ? 1 : 2;
+    const p = (re[k] * re[k] + im[k] * im[k]) * scale * factor;
+    frequencies.push(f);
+    psd.push(p);
+    if (k > 0 && f <= fps * 0.42 && p > maxVal) {
+      maxVal = p;
+      dominantFreqHz = f;
+    }
+  }
+  return { frequencies, psd, dominantFreqHz };
+}

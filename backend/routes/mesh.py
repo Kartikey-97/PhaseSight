@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import base64
 from pathlib import Path
+import re
 from typing import Any
 import uuid
 
@@ -11,6 +12,7 @@ import cv2
 import numpy as np
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import StreamingResponse
+from scipy import signal
 
 from backend.deps import get_manager, get_storage
 from backend.manager import MonitoringManager
@@ -192,10 +194,12 @@ def run_mesh_analysis(
         raise HTTPException(status_code=422, detail=str(exc))
 
     nominal_rpm = request.nominal_rpm
-    if nominal_rpm is None and request.asset_id:
+    if nominal_rpm is None and request.asset_id and request.machine_type != "STRUCTURAL":
         asset = storage.get_asset(request.asset_id)
         if asset is not None:
             nominal_rpm = asset.nominal_speed_rpm
+    if request.machine_type == "STRUCTURAL":
+        nominal_rpm = None
 
     def _progress_cb(stage: str, frame_idx: int, total_frames: int, eta_s: float | None) -> None:
         publish_mesh_progress(run_id, stage, frame_idx, total_frames, eta_s)
@@ -221,14 +225,82 @@ def run_mesh_analysis(
         publish_mesh_progress(run_id, "failed", 0, 0, None)
         raise HTTPException(status_code=400, detail=f"Mesh analysis failed: {exc}")
 
+    baseline_freqs: np.ndarray | None = None
+    baseline_psd: np.ndarray | None = None
+    if spatial_baseline is not None:
+        src_run_id: str | None = None
+        m = re.search(r"\[source_run_id:([^\]]+)\]", spatial_baseline.notes or "")
+        if m:
+            src_run_id = m.group(1).strip()
+        cand_runs = []
+        if src_run_id:
+            r_rec = storage.get_mesh_run(src_run_id)
+            if r_rec is not None:
+                cand_runs.append(r_rec)
+        if not cand_runs:
+            for r_rec in storage.list_mesh_runs(
+                asset_id=request.asset_id or spatial_baseline.asset_id, limit=50
+            ):
+                if r_rec.run_id != run_id and r_rec.npz_rel_path:
+                    cand_runs.append(r_rec)
+        for cand in cand_runs:
+            try:
+                arrs = storage.load_mesh_arrays(cand.npz_rel_path or cand.run_id)
+                if arrs.freqs_hz is not None and arrs.csd_real is not None and arrs.csd_sensor_ids:
+                    c_idx = 0
+                    for i, sid in enumerate(arrs.csd_sensor_ids):
+                        if sid in spatial_baseline.sensor_ids:
+                            c_idx = i
+                            break
+                    psd_col = np.real(arrs.csd_real[:, c_idx, c_idx]).astype(np.float64)
+                    if len(arrs.freqs_hz) >= 4 and len(psd_col) == len(arrs.freqs_hz):
+                        baseline_freqs = np.asarray(arrs.freqs_hz, dtype=np.float64)
+                        baseline_psd = np.maximum(psd_col, 0.0)
+                        break
+                elif arrs.ego_comp_px is not None and len(arrs.timestamps_s) >= 32:
+                    dt = float(np.median(np.diff(arrs.timestamps_s)))
+                    fs_b = (1.0 / dt) if dt > 0 else float(mesh_res["fps_used"])
+                    sig_2d = np.asarray(arrs.ego_comp_px[0], dtype=np.float64)
+                    sig_1d = sig_2d[:, 0] if np.var(sig_2d[:, 0]) >= np.var(sig_2d[:, 1]) else sig_2d[:, 1]
+                    nps_b = int(min(256, max(32, len(sig_1d) // 3)))
+                    f_b, p_b = signal.welch(
+                        signal.detrend(sig_1d, type="linear"),
+                        fs=fs_b,
+                        window="hann",
+                        nperseg=nps_b,
+                        noverlap=nps_b // 2,
+                    )
+                    baseline_freqs = np.asarray(f_b, dtype=np.float64)
+                    baseline_psd = np.asarray(p_b, dtype=np.float64)
+                    break
+            except Exception:
+                continue
+
+    eff_machine_type = request.machine_type
+    if eff_machine_type is None:
+        eff_machine_type = "ROTATING" if (nominal_rpm is not None and nominal_rpm > 0.0) else "STRUCTURAL"
+    mesh_res["machine_type"] = eff_machine_type
+
     diag_v2 = run_two_layer_diagnostics(
         mesh_res,
         spatial_baseline=spatial_baseline,
         nominal_rpm=nominal_rpm,
+        baseline_freqs=baseline_freqs,
+        baseline_psd=baseline_psd,
         sensor_groups=request.sensor_groups,
         force_evaluate=request.force_evaluate,
+        machine_type=eff_machine_type,
     )
     diag_dict = diag_v2.to_dict()
+    if request.preset_id == "portable_baseline" and spatial_baseline is None:
+        l1_dict = diag_dict.get("layer1_physics")
+        if isinstance(l1_dict, dict):
+            l1_dict["hypotheses"] = []
+            caveats = list(l1_dict.get("caveats") or [])
+            caveats.append(
+                "Synthetic healthy reference fixture (portable_baseline): establishing baseline envelope without physical fault alerts."
+            )
+            l1_dict["caveats"] = caveats
 
     arrays = mesh_arrays_from_result(mesh_res)
     stored = storage.save_mesh_run(
@@ -408,6 +480,10 @@ def create_spatial_baseline(
             detail="Provide either 'reference_ods_by_freq' or a source 'run_id'",
         )
 
+    sb_notes = str(request.notes or "").strip()
+    if request.run_id and f"[source_run_id:{request.run_id}]" not in sb_notes:
+        sb_notes = (f"{sb_notes} [source_run_id:{request.run_id}]").strip()
+
     try:
         sb = SpatialBaseline(
             baseline_id=baseline_id,
@@ -416,7 +492,7 @@ def create_spatial_baseline(
             reference_ods_by_freq=refs,
             mac_alert_threshold=request.mac_alert_threshold,
             amp_ratio_alert_threshold=request.amp_ratio_alert_threshold,
-            notes=request.notes,
+            notes=sb_notes,
         )
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc))

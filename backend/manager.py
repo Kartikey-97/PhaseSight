@@ -35,8 +35,9 @@ from phasesight.virtual_sensors import CameraCalibration, VirtualSensorSpec
 class MonitoringManager:
     """Thread-safe lifecycle manager enforcing a single active session (V1 or V2 mesh)."""
 
-    def __init__(self, uploads_dir: Path | None = None) -> None:
+    def __init__(self, uploads_dir: Path | None = None, idle_timeout_s: float = 120.0) -> None:
         self._lock = threading.RLock()
+        self.idle_timeout_s: float = float(idle_timeout_s)
         self.active_session: MonitoringSession | None = None
         self.active_mesh_session: MeshMonitoringSession | None = None
         self.active_adapter: (
@@ -54,9 +55,106 @@ class MonitoringManager:
         )
         self.uploads_dir.mkdir(parents=True, exist_ok=True)
 
+    def _reap_stale_sessions_locked(self, storage: StorageManager | None = None) -> bool:
+        """Stop and clear any monitoring session idle beyond idle_timeout_s without incoming frames/clients."""
+        reaped = False
+        if (
+            self.active_mesh_session is not None
+            and self.active_mesh_session.idle_seconds() >= self.idle_timeout_s
+        ):
+            sess = self.active_mesh_session
+            if self.active_adapter is not None:
+                try:
+                    self.active_adapter.stop()
+                except Exception:
+                    pass
+                self.active_adapter = None
+            try:
+                sess.stop_and_persist(storage, persist_run=False)
+            except Exception:
+                pass
+            self.active_mesh_session = None
+            self.active_metadata = {}
+            reaped = True
+
+        if (
+            self.active_session is not None
+            and self.active_session.idle_seconds() >= self.idle_timeout_s
+        ):
+            v1_sess = self.active_session
+            if self.active_adapter is not None:
+                try:
+                    self.active_adapter.stop()
+                except Exception:
+                    pass
+                self.active_adapter = None
+            try:
+                v1_sess.state = "STOPPED"
+            except Exception:
+                pass
+            self.active_session = None
+            self.active_metadata = {}
+            reaped = True
+        return reaped
+
+    def reap_stale_sessions(self, storage: StorageManager | None = None) -> bool:
+        """Public idle-reaper trigger called by health/session status endpoints."""
+        with self._lock:
+            return self._reap_stale_sessions_locked(storage)
+
+    def stop_active_session(
+        self,
+        storage: StorageManager | None = None,
+        *,
+        persist_run: bool = False,
+    ) -> dict[str, Any]:
+        """Cleanly terminate whichever V1 or V2 session is currently active."""
+        with self._lock:
+            if self.active_mesh_session is not None:
+                sid = self.active_mesh_session.config.session_id
+                if self.active_adapter is not None:
+                    self.active_adapter.stop()
+                    self.active_adapter = None
+                report = self.active_mesh_session.stop_and_persist(
+                    storage, persist_run=bool(persist_run and storage is not None)
+                )
+                result = {
+                    "stopped": True,
+                    "mode": "v2_mesh",
+                    "session_id": sid,
+                    "run_id": report.get("run_id"),
+                    "state": self.active_mesh_session.state,
+                    "report": report,
+                }
+                self.recent_mesh_reports.append((sid, result))
+                self.active_mesh_session = None
+                self.active_metadata = {}
+                return result
+
+            if self.active_session is not None:
+                sid = self.active_session.config.session_id
+                if self.active_adapter is not None:
+                    self.active_adapter.stop()
+                    self.active_adapter = None
+                if persist_run and storage is not None:
+                    return self.stop_session(sid, storage)
+                self.active_session.state = "STOPPED"
+                self.active_session = None
+                self.active_metadata = {}
+                return {
+                    "stopped": True,
+                    "mode": "v1_roi",
+                    "session_id": sid,
+                    "run_id": None,
+                    "state": "STOPPED",
+                }
+
+            return {"stopped": False, "mode": None, "session_id": None, "state": "IDLE"}
+
     @property
     def active_session_id(self) -> str | None:
         with self._lock:
+            self._reap_stale_sessions_locked()
             if self.active_session is not None:
                 return self.active_session.config.session_id
             if self.active_mesh_session is not None:
@@ -65,12 +163,14 @@ class MonitoringManager:
 
     def get_session(self, session_id: str) -> MonitoringSession | None:
         with self._lock:
+            self._reap_stale_sessions_locked()
             if self.active_session and self.active_session.config.session_id == session_id:
                 return self.active_session
             return None
 
     def get_mesh_session(self, session_id: str) -> MeshMonitoringSession | None:
         with self._lock:
+            self._reap_stale_sessions_locked()
             if (
                 self.active_mesh_session
                 and self.active_mesh_session.config.session_id == session_id
@@ -86,6 +186,7 @@ class MonitoringManager:
     ) -> MonitoringSession:
         """Initialize and start a monitoring session."""
         with self._lock:
+            self._reap_stale_sessions_locked(storage)
             if self.active_session is not None or self.active_mesh_session is not None:
                 raise HTTPException(
                     status_code=status.HTTP_409_CONFLICT,
@@ -309,11 +410,15 @@ class MonitoringManager:
     ) -> MeshMonitoringSession:
         """Initialize and start a V2 real-time multi-sensor mesh monitoring session (M <= 8)."""
         with self._lock:
+            self._reap_stale_sessions_locked(storage)
             if self.active_session is not None or self.active_mesh_session is not None:
-                raise HTTPException(
-                    status_code=status.HTTP_409_CONFLICT,
-                    detail=f"A session is already active (id='{self.active_session_id}'). Stop it before starting a new one.",
-                )
+                if request.force_replace:
+                    self.stop_active_session(storage, persist_run=False)
+                else:
+                    raise HTTPException(
+                        status_code=status.HTTP_409_CONFLICT,
+                        detail=f"A session is already active (id='{self.active_session_id}'). Stop it before starting a new one.",
+                    )
 
             session_id = request.session_id or f"mesh_sess_{uuid.uuid4().hex[:10]}"
             try:

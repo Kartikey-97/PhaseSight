@@ -13,7 +13,7 @@ from backend.deps import get_manager, get_storage
 from backend.routes.assets import router as assets_router
 from backend.routes.baselines import router as baselines_router
 from backend.routes.calibrations import router as calibrations_router
-from backend.routes.diagnostics import router as diagnostics_router
+from backend.routes.diagnostics import magnifier_router, router as diagnostics_router
 from backend.routes.health import router as health_router
 from backend.routes.mesh import router as mesh_router
 from backend.routes.runs import router as runs_router
@@ -92,6 +92,7 @@ def create_app() -> FastAPI:
     app.include_router(runs_router, prefix="/api/v1")
     app.include_router(baselines_router, prefix="/api/v1")
     app.include_router(diagnostics_router, prefix="/api/v1")
+    app.include_router(magnifier_router, prefix="/api/v1")
     app.include_router(sessions_router, prefix="/api/v1")
 
     app.include_router(calibrations_router, prefix="/api")

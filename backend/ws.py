@@ -75,6 +75,7 @@ async def websocket_mesh_progress(websocket: WebSocket, run_id: str) -> None:
     except Exception:
         pass
     finally:
+        session.decrement_ws_clients()
         try:
             await websocket.close()
         except Exception:
@@ -214,6 +215,7 @@ async def websocket_telemetry(
         return
 
     await websocket.accept()
+    session.increment_ws_clients()
 
     try:
         # Initial snapshot
@@ -266,6 +268,7 @@ async def websocket_telemetry(
     except Exception:
         pass
     finally:
+        session.decrement_ws_clients()
         try:
             await websocket.close()
         except Exception:
@@ -301,6 +304,7 @@ async def websocket_mesh_session(
         return
 
     await websocket.accept()
+    session.increment_ws_clients()
     send_lock = asyncio.Lock()
 
     async def safe_send_json(payload: dict[str, Any]) -> None:
@@ -321,6 +325,7 @@ async def websocket_mesh_session(
 
                 raw_bytes = msg.get("bytes")
                 if raw_bytes is not None:
+                    session.touch_activity()
                     data = bytes(raw_bytes)
                     recalibrate = False
                     if len(data) >= 2 and data[:2] == b"\xff\xd8":
@@ -442,6 +447,7 @@ async def websocket_mesh_session(
     except Exception:
         pass
     finally:
+        session.decrement_ws_clients()
         try:
             await websocket.close()
         except Exception:

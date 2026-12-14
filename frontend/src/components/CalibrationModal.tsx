@@ -109,13 +109,34 @@ export const CalibrationModal: React.FC<CalibrationModalProps> = ({
   const [tolerancePct, setTolerancePct] = useState<string>("");
   const [maxRmsePx, setMaxRmsePx] = useState<string>("1.5");
   const [calIdInput, setCalIdInput] = useState<string>("");
-  const [points, setPoints] = useState<Pt[]>([
-    { u: "80", v: "80", x: "0", y: "0" },
-    { u: String(Math.round(nativeWidth - 80)), v: "80", x: "240", y: "0" },
-    { u: String(Math.round(nativeWidth - 80)), v: String(Math.round(nativeHeight - 80)), x: "240", y: "160" },
-    { u: "80", v: String(Math.round(nativeHeight - 80)), x: "0", y: "160" },
-  ]);
+  const dimsKey = `${nativeWidth}x${nativeHeight}`;
+  const defaultPoints = useMemo<Pt[]>(() => {
+    const x1 = Math.max(4, Math.round(nativeWidth * 0.15));
+    const y1 = Math.max(4, Math.round(nativeHeight * 0.15));
+    const x2 = Math.max(x1 + 12, Math.min(nativeWidth - 4, Math.round(nativeWidth * 0.85)));
+    const y2 = Math.max(y1 + 12, Math.min(nativeHeight - 4, Math.round(nativeHeight * 0.85)));
+    return [
+      { u: String(x1), v: String(y1), x: "0", y: "0" },
+      { u: String(x2), v: String(y1), x: knownWidthMm || "240", y: "0" },
+      { u: String(x2), v: String(y2), x: knownWidthMm || "240", y: knownHeightMm || "160" },
+      { u: String(x1), v: String(y2), x: "0", y: knownHeightMm || "160" },
+    ];
+  }, [nativeWidth, nativeHeight, knownWidthMm, knownHeightMm]);
+
+  const [editedPoints, setEditedPoints] = useState<{ dimsKey: string; pts: Pt[] } | null>(null);
+  const points = useMemo(
+    () => (editedPoints?.dimsKey === dimsKey ? editedPoints.pts : defaultPoints),
+    [editedPoints, dimsKey, defaultPoints],
+  );
+  const setPoints = (updater: Pt[] | ((prev: Pt[]) => Pt[])) => {
+    setEditedPoints((prev) => {
+      const base = prev?.dimsKey === dimsKey ? prev.pts : defaultPoints;
+      const next = typeof updater === "function" ? updater(base) : updater;
+      return { dimsKey, pts: next };
+    });
+  };
   const [dragIdx, setDragIdx] = useState<number | null>(null);
+  const [selectedCornerIdx, setSelectedCornerIdx] = useState<number>(0);
   const [hoverCorner, setHoverCorner] = useState<{ idx: number; u: number; v: number } | null>(
     null,
   );
@@ -204,9 +225,13 @@ export const CalibrationModal: React.FC<CalibrationModalProps> = ({
       : null);
 
   // Render Frame 0 + Draggable P1-P4 + Cyan Perspective Grid on Stage Canvas
-  const canvasW = 540;
-  const canvasH = 340;
-  const fitScale = Math.min(canvasW / Math.max(1, nativeWidth), canvasH / Math.max(1, nativeHeight));
+  const canvasW = 520;
+  const canvasH = 300;
+  const fitPad = 14;
+  const fitScale = Math.min(
+    (canvasW - fitPad * 2) / Math.max(1, nativeWidth),
+    (canvasH - fitPad * 2) / Math.max(1, nativeHeight),
+  );
   const drawW = nativeWidth * fitScale;
   const drawH = nativeHeight * fitScale;
   const ox = (canvasW - drawW) * 0.5;
@@ -304,7 +329,9 @@ export const CalibrationModal: React.FC<CalibrationModalProps> = ({
       if (!Number.isFinite(u) || !Number.isFinite(v)) return;
       const sx = ox + u * fitScale;
       const sy = oy + v * fitScale;
-      const active = dragIdx === idx || hoverCorner?.idx === idx;
+      const active =
+        dragIdx === idx ||
+        (hoverCorner ? hoverCorner.idx === idx : selectedCornerIdx === idx);
       ctx.save();
       ctx.fillStyle = active ? "#38BDF8" : "#F59E0B";
       ctx.strokeStyle = "#0A0B0E";
@@ -313,23 +340,26 @@ export const CalibrationModal: React.FC<CalibrationModalProps> = ({
       ctx.arc(sx, sy, active ? 7 : 5.5, 0, Math.PI * 2);
       ctx.fill();
       ctx.stroke();
-      ctx.font = "600 10px monospace";
+      ctx.font = "600 11px monospace";
       ctx.fillStyle = "#F8FAFC";
       ctx.fillText(`P${idx + 1}`, sx + 8, sy - 6);
       ctx.restore();
     });
-  }, [points, dragIdx, hoverCorner, activeHomography, imgReadyNonce, ox, oy, drawW, drawH, fitScale]);
+  }, [points, dragIdx, selectedCornerIdx, hoverCorner, activeHomography, imgReadyNonce, ox, oy, drawW, drawH, fitScale]);
 
-  // Draw 4x 110x110px zoomed pixel loupe around active/hovered handle
-  const activeLoupeTarget = useMemo(
-    () =>
-      hoverCorner ?? {
-        idx: dragIdx ?? 0,
-        u: Number(points[dragIdx ?? 0]?.u) || nativeWidth * 0.5,
-        v: Number(points[dragIdx ?? 0]?.v) || nativeHeight * 0.5,
-      },
-    [hoverCorner, dragIdx, points, nativeWidth, nativeHeight],
-  );
+  // Draw 4x 110x110px zoomed pixel loupe locked cleanly to hovered corner or selected P1-P4 handle
+  const activeLoupeTarget = useMemo(() => {
+    if (hoverCorner) return hoverCorner;
+    const targetIdx = dragIdx ?? selectedCornerIdx;
+    const pt = points[targetIdx];
+    const uRaw = Number(pt?.u);
+    const vRaw = Number(pt?.v);
+    return {
+      idx: targetIdx,
+      u: Number.isFinite(uRaw) ? Math.max(0, Math.min(nativeWidth, uRaw)) : nativeWidth * 0.5,
+      v: Number.isFinite(vRaw) ? Math.max(0, Math.min(nativeHeight, vRaw)) : nativeHeight * 0.5,
+    };
+  }, [hoverCorner, dragIdx, selectedCornerIdx, points, nativeWidth, nativeHeight]);
 
   useEffect(() => {
     const loupe = loupeCanvasRef.current;
@@ -357,16 +387,22 @@ export const CalibrationModal: React.FC<CalibrationModalProps> = ({
     ctx.stroke();
   }, [activeLoupeTarget, imgReadyNonce, nativeWidth, nativeHeight]);
 
-  const toFrameCoords = (clientX: number, clientY: number): [number, number] | null => {
+  const toFrameCoords = (
+    clientX: number,
+    clientY: number,
+  ): { u: number; v: number; insideImage: boolean } | null => {
     const c = stageCanvasRef.current;
     if (!c) return null;
     const r = c.getBoundingClientRect();
-    const u = ((clientX - r.left) * (canvasW / r.width) - ox) / fitScale;
-    const v = ((clientY - r.top) * (canvasH / r.height) - oy) / fitScale;
-    return [
-      Math.max(0, Math.min(nativeWidth, Math.round(u * 10) / 10)),
-      Math.max(0, Math.min(nativeHeight, Math.round(v * 10) / 10)),
-    ];
+    const rawU = ((clientX - r.left) * (canvasW / r.width) - ox) / fitScale;
+    const rawV = ((clientY - r.top) * (canvasH / r.height) - oy) / fitScale;
+    const insideImage =
+      rawU >= 0 && rawU <= nativeWidth && rawV >= 0 && rawV <= nativeHeight;
+    return {
+      u: Math.max(0, Math.min(nativeWidth, Math.round(rawU * 10) / 10)),
+      v: Math.max(0, Math.min(nativeHeight, Math.round(rawV * 10) / 10)),
+      insideImage,
+    };
   };
 
   const handleFitPlanar = async () => {
@@ -494,7 +530,7 @@ export const CalibrationModal: React.FC<CalibrationModalProps> = ({
                   let nearest = -1;
                   let bestD = Infinity;
                   points.forEach((p, idx) => {
-                    const d = Math.hypot(Number(p.u) - pt[0], Number(p.v) - pt[1]);
+                    const d = Math.hypot(Number(p.u) - pt.u, Number(p.v) - pt.v);
                     if (d < bestD) {
                       bestD = d;
                       nearest = idx;
@@ -502,6 +538,8 @@ export const CalibrationModal: React.FC<CalibrationModalProps> = ({
                   });
                   if (nearest >= 0 && bestD < 28 / fitScale) {
                     setDragIdx(nearest);
+                    setSelectedCornerIdx(nearest);
+                    setHoverCorner({ idx: nearest, u: pt.u, v: pt.v });
                   }
                 }}
                 onMouseMove={(e) => {
@@ -511,40 +549,63 @@ export const CalibrationModal: React.FC<CalibrationModalProps> = ({
                     setPoints((prev) =>
                       prev.map((row, idx) =>
                         idx === dragIdx
-                          ? { ...row, u: String(pt[0]), v: String(pt[1]) }
+                          ? { ...row, u: String(pt.u), v: String(pt.v) }
                           : row,
                       ),
                     );
-                    setHoverCorner({ idx: dragIdx, u: pt[0], v: pt[1] });
+                    setHoverCorner({ idx: dragIdx, u: pt.u, v: pt.v });
+                  } else if (pt.insideImage) {
+                    let nearIdx = 0;
+                    let nearDist = Infinity;
+                    points.forEach((p, idx) => {
+                      const d = Math.hypot(Number(p.u) - pt.u, Number(p.v) - pt.v);
+                      if (d < nearDist) {
+                        nearDist = d;
+                        nearIdx = idx;
+                      }
+                    });
+                    setSelectedCornerIdx(nearIdx);
+                    setHoverCorner({ idx: nearIdx, u: pt.u, v: pt.v });
                   } else {
-                    setHoverCorner({ idx: 0, u: pt[0], v: pt[1] });
+                    // Cursor is over side matte / outside image frame -> keep 4x Loupe locked to active P1-P4 handle
+                    setHoverCorner(null);
                   }
                 }}
                 onMouseUp={() => setDragIdx(null)}
-                onMouseLeave={() => setDragIdx(null)}
+                onMouseLeave={() => {
+                  setDragIdx(null);
+                  setHoverCorner(null);
+                }}
               />
-
-              {/* 110x110px 4x Pixel Loupe positioned in opposite quadrant so corners P1-P4 stay unobstructed */}
-              <div
-                data-testid="cal-loupe"
-                className={`absolute rounded-lg border border-sky-400/50 bg-[#0A0B0E] p-1 shadow-xl pointer-events-none flex flex-col items-center ${
-                  activeLoupeTarget.u < nativeWidth * 0.5 ? "right-2.5" : "left-2.5"
-                } ${activeLoupeTarget.v < nativeHeight * 0.5 ? "bottom-2.5" : "top-2.5"}`}
-              >
-                <canvas ref={loupeCanvasRef} width={110} height={110} className="rounded block" />
-                <span className="font-mono text-[9px] text-sky-300 mt-0.5">
-                  4x Loupe ({activeLoupeTarget.u.toFixed(1)}, {activeLoupeTarget.v.toFixed(1)})
-                </span>
-              </div>
             </div>
 
-            <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] font-mono text-[var(--text-secondary)]">
-              <span>Drag P1–P4 handles onto planar fiducials, or enter exact pixel coordinates</span>
-              {jacobianSummary && (
-                <span className="text-[var(--accent-telemetry)]">
-                  Center J ≈ {jacobianSummary.effScaleMmPerPx.toFixed(4)} mm/px
+            {/* Docked 4x Loupe below Stage Canvas so P1-P4 corners are NEVER obscured */}
+            <div className="flex items-center justify-between gap-3 text-xs font-mono text-[var(--text-secondary)]">
+              <div
+                data-testid="cal-loupe"
+                className="rounded-lg border border-sky-400/45 bg-[#0A0B0E] p-1 shadow-lg flex items-center gap-2.5 shrink-0"
+              >
+                <canvas ref={loupeCanvasRef} width={110} height={110} className="rounded block shrink-0" />
+                <div className="flex flex-col gap-0.5 pr-2 text-xs">
+                  <span className="text-sky-300 font-semibold">
+                    4x Loupe · P{(activeLoupeTarget.idx ?? 0) + 1}
+                  </span>
+                  <span className="text-slate-300 tabular-nums">
+                    ({activeLoupeTarget.u.toFixed(1)}, {activeLoupeTarget.v.toFixed(1)}) px
+                  </span>
+                </div>
+              </div>
+
+              <div className="flex flex-col items-end gap-1 text-right min-w-0">
+                <span className="text-xs">
+                  Drag P1–P4 handles onto planar fiducials, or enter exact pixel coordinates
                 </span>
-              )}
+                {jacobianSummary && (
+                  <span className="text-[var(--accent-telemetry)] font-semibold">
+                    Center J ≈ {jacobianSummary.effScaleMmPerPx.toFixed(4)} mm/px
+                  </span>
+                )}
+              </div>
             </div>
           </div>
 
@@ -619,7 +680,7 @@ export const CalibrationModal: React.FC<CalibrationModalProps> = ({
 
             {/* P1-P4 Explicit Inputs */}
             <div className="surface-elevated rounded-lg p-2.5">
-              <div className="grid grid-cols-[24px_1fr_1fr_1fr_1fr] gap-1 text-[10px] font-mono text-[var(--text-muted)] pb-1">
+              <div className="grid grid-cols-[26px_1fr_1fr_1fr_1fr] gap-1 text-xs font-mono text-[var(--text-muted)] pb-1">
                 <span>Pt</span>
                 <span>u (px)</span>
                 <span>v (px)</span>
@@ -630,7 +691,11 @@ export const CalibrationModal: React.FC<CalibrationModalProps> = ({
                 {points.map((pt, i) => (
                   <div
                     key={i}
-                    className="grid grid-cols-[24px_1fr_1fr_1fr_1fr] gap-1 items-center font-mono text-[11px]"
+                    onFocus={() => {
+                      setSelectedCornerIdx(i);
+                      setHoverCorner(null);
+                    }}
+                    className="grid grid-cols-[26px_1fr_1fr_1fr_1fr] gap-1 items-center font-mono text-xs"
                   >
                     <span className="text-[var(--accent-degraded)] font-semibold">P{i + 1}</span>
                     <input
@@ -641,7 +706,7 @@ export const CalibrationModal: React.FC<CalibrationModalProps> = ({
                           prev.map((r, idx) => (idx === i ? { ...r, u: e.target.value } : r)),
                         )
                       }
-                      className="min-w-0 px-1.5 py-0.5 rounded border border-[var(--border-hairline)] bg-[var(--bg-subtle)]"
+                      className="min-w-0 px-1.5 py-1 rounded border border-[var(--border-hairline)] bg-[var(--bg-subtle)]"
                     />
                     <input
                       data-testid={`cal-row-${i}-v`}
@@ -651,7 +716,7 @@ export const CalibrationModal: React.FC<CalibrationModalProps> = ({
                           prev.map((r, idx) => (idx === i ? { ...r, v: e.target.value } : r)),
                         )
                       }
-                      className="min-w-0 px-1.5 py-0.5 rounded border border-[var(--border-hairline)] bg-[var(--bg-subtle)]"
+                      className="min-w-0 px-1.5 py-1 rounded border border-[var(--border-hairline)] bg-[var(--bg-subtle)]"
                     />
                     <input
                       data-testid={`cal-row-${i}-x`}
@@ -661,7 +726,7 @@ export const CalibrationModal: React.FC<CalibrationModalProps> = ({
                           prev.map((r, idx) => (idx === i ? { ...r, x: e.target.value } : r)),
                         )
                       }
-                      className="min-w-0 px-1.5 py-0.5 rounded border border-[var(--border-hairline)] bg-[var(--bg-subtle)]"
+                      className="min-w-0 px-1.5 py-1 rounded border border-[var(--border-hairline)] bg-[var(--bg-subtle)]"
                     />
                     <input
                       data-testid={`cal-row-${i}-y`}
@@ -671,7 +736,7 @@ export const CalibrationModal: React.FC<CalibrationModalProps> = ({
                           prev.map((r, idx) => (idx === i ? { ...r, y: e.target.value } : r)),
                         )
                       }
-                      className="min-w-0 px-1.5 py-0.5 rounded border border-[var(--border-hairline)] bg-[var(--bg-subtle)]"
+                      className="min-w-0 px-1.5 py-1 rounded border border-[var(--border-hairline)] bg-[var(--bg-subtle)]"
                     />
                   </div>
                 ))}

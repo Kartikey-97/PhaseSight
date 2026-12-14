@@ -124,22 +124,29 @@ class SpatialPhysicsReport:
     indicators: list[PhysicalEvidenceItem] = field(default_factory=list)
     hypotheses: list[FaultHypothesis] = field(default_factory=list)
     caveats: list[str] = field(default_factory=list)
+    machine_type: Literal["ROTATING", "STRUCTURAL"] = "ROTATING"
+    structural_modes: list[dict[str, Any]] = field(default_factory=list)
 
     def to_dict(self) -> dict[str, Any]:
         return {
             "status": self.status,
+            "machine_type": self.machine_type,
             "indicators": [item.to_dict() for item in self.indicators],
             "hypotheses": [hyp.to_dict() for hyp in self.hypotheses],
             "caveats": list(self.caveats),
+            "structural_modes": [dict(m) for m in self.structural_modes],
         }
 
     @classmethod
     def from_dict(cls, data: Mapping[str, Any]) -> SpatialPhysicsReport:
+        m_type = data.get("machine_type", "ROTATING")
         return cls(
             status=data["status"],  # type: ignore[arg-type]
+            machine_type=m_type if m_type in ("ROTATING", "STRUCTURAL") else "ROTATING",
             indicators=[PhysicalEvidenceItem.from_dict(i) for i in data.get("indicators", [])],
             hypotheses=[FaultHypothesis.from_dict(h) for h in data.get("hypotheses", [])],
             caveats=[str(c) for c in data.get("caveats", [])],
+            structural_modes=[dict(m) for m in data.get("structural_modes", [])],
         )
 
 
@@ -276,6 +283,82 @@ def _extract_primary_psd(
     return None
 
 
+def _extract_combined_target_psd(
+    mesh_result: Mapping[str, Any],
+    target_ids: Sequence[str],
+    primary_sensor_id: str | None,
+) -> tuple[np.ndarray, np.ndarray, str] | None:
+    """Average valid target PSDs in CSD so structural resonance modes near nodal lines stay visible."""
+    csd = mesh_result.get("csd")
+    if isinstance(csd, CrossSpectralResult) and len(csd.freqs_hz) >= 4:
+        valid_cols: list[int] = []
+        for sid in target_ids:
+            if sid in csd.sensor_ids:
+                idx = csd.sensor_ids.index(sid)
+                if idx >= len(csd.channel_valid) or csd.channel_valid[idx]:
+                    valid_cols.append(idx)
+        if valid_cols:
+            mean_psd = np.mean(csd.psd_matrix[:, valid_cols], axis=1)
+            chosen = primary_sensor_id or csd.sensor_ids[valid_cols[0]]
+            return np.asarray(csd.freqs_hz, dtype=np.float64), np.asarray(mean_psd, dtype=np.float64), chosen
+    return _extract_primary_psd(mesh_result, target_ids, primary_sensor_id)
+
+
+def _extract_structural_modes(
+    freqs: np.ndarray,
+    psd: np.ndarray,
+    f_min_hz: float,
+    f_max_hz: float,
+    *,
+    max_modes: int = 4,
+) -> list[dict[str, float]]:
+    """Detect top non-rotating structural resonance peaks and local prominence in dB."""
+    if len(freqs) < 4 or len(psd) != len(freqs) or f_max_hz <= f_min_hz:
+        return []
+    mask = (freqs >= max(0.5, float(f_min_hz))) & (freqs <= float(f_max_hz))
+    idxs = np.flatnonzero(mask)
+    if len(idxs) < 3:
+        return []
+    pos_vals = psd[idxs]
+    pos_vals = pos_vals[np.isfinite(pos_vals) & (pos_vals > 0.0)]
+    if len(pos_vals) == 0:
+        return []
+    med_psd = max(float(np.median(pos_vals)), 1e-18)
+    df = float(np.median(np.diff(freqs))) if len(freqs) >= 2 else 1.0
+    min_sep = max(2.5 * df, 3.0)
+
+    peaks: list[tuple[float, float, float]] = []
+    for pos in range(1, len(idxs) - 1):
+        i = int(idxs[pos])
+        p_val = float(psd[i])
+        if not math.isfinite(p_val) or p_val <= 0.0:
+            continue
+        if p_val > float(psd[i - 1]) and p_val >= float(psd[i + 1]):
+            prom_db = max(0.0, 10.0 * math.log10(p_val / med_psd))
+            if prom_db >= 2.0:
+                peaks.append((prom_db, float(freqs[i]), p_val))
+    peaks.sort(key=lambda t: t[0], reverse=True)
+
+    chosen: list[dict[str, float]] = []
+    for prom_db, f_hz, p_val in peaks:
+        if any(abs(f_hz - m["freq_hz"]) < min_sep for m in chosen):
+            continue
+        chosen.append(
+            {
+                "rank": float(len(chosen) + 1),
+                "freq_hz": round(f_hz, 3),
+                "prominence_db": round(prom_db, 2),
+                "psd": p_val,
+            }
+        )
+        if len(chosen) >= max_modes:
+            break
+    chosen.sort(key=lambda m: m["freq_hz"])
+    for idx_m, m in enumerate(chosen):
+        m["rank"] = float(idx_m + 1)
+    return chosen
+
+
 def evaluate_spatial_physics(
     mesh_result: Mapping[str, Any],
     spatial_baseline: SpatialBaseline | None = None,
@@ -284,18 +367,35 @@ def evaluate_spatial_physics(
     *,
     baseline_summary: OrderBandSummary | Mapping[str, Any] | None = None,
     primary_sensor_id: str | None = None,
+    machine_type: Literal["ROTATING", "STRUCTURAL"] | None = None,
 ) -> SpatialPhysicsReport:
     """Compute Layer 1 optical physical indicators and conservative evidence-backed hypotheses."""
+    eff_machine_type: Literal["ROTATING", "STRUCTURAL"] = (
+        machine_type
+        if machine_type in ("ROTATING", "STRUCTURAL")
+        else (
+            "ROTATING"
+            if nominal_rpm is not None
+            and math.isfinite(float(nominal_rpm))
+            and float(nominal_rpm) > 0.0
+            else "STRUCTURAL"
+        )
+    )
     validity = _coerce_validity(mesh_result)
     caveats: list[str] = [
         "Layer 1 uses relative optical indicators and cross-sensor deflection patterns; it never diagnoses faults from unreferenced raw absolute phase alone."
     ]
+    if eff_machine_type == "STRUCTURAL":
+        caveats.append(
+            "Structural modal screening mode (non-rotating structure): shaft rotational orders (1X–4X) are suppressed."
+        )
 
     if validity is not None:
         if validity.validity_state == "REJECTED":
             reasons_txt = "; ".join(validity.reasons) if validity.reasons else "REJECTED by metrology gate"
             return SpatialPhysicsReport(
                 status="INSUFFICIENT_MEASUREMENT_VALIDITY",
+                machine_type=eff_machine_type,
                 indicators=[],
                 hypotheses=[],
                 caveats=caveats + [f"Measurement rejected by metrology pre-gate: {reasons_txt}."],
@@ -330,6 +430,7 @@ def evaluate_spatial_physics(
     if not valid_targets:
         return SpatialPhysicsReport(
             status="INSUFFICIENT_MEASUREMENT_VALIDITY",
+            machine_type=eff_machine_type,
             indicators=[],
             hypotheses=[],
             caveats=caveats + ["Zero valid target virtual sensors survived quality/texture gates."],
@@ -354,8 +455,46 @@ def evaluate_spatial_physics(
     ratio_2x_1x_db: float | None = None
 
     psd_info = _extract_primary_psd(mesh_result, valid_target_ids, primary_sensor_id)
+    structural_modes: list[dict[str, float]] = []
     order_sum: OrderBandSummary | None = None
-    if (
+    if eff_machine_type == "STRUCTURAL":
+        comb_psd = _extract_combined_target_psd(mesh_result, valid_target_ids, primary_sensor_id)
+        if comb_psd is not None and f_usable_hz > 0.0:
+            s_freqs, s_psd, _ = comb_psd
+            f_lo_struct = float(validity.frequency_envelope.f_min_hz) if validity is not None else 2.0
+            structural_modes = _extract_structural_modes(
+                s_freqs,
+                s_psd,
+                f_lo_struct,
+                min(f_usable_hz, float(s_freqs[-1])),
+                max_modes=4,
+            )
+            for idx_m, mode in enumerate(structural_modes[:3]):
+                indicators.append(
+                    PhysicalEvidenceItem(
+                        indicator_name=f"structural_mode_{idx_m + 1}_hz",
+                        value=float(mode["freq_hz"]),
+                        uncertainty=None,
+                        unit="Hz",
+                        interpretation=f"Detected structural mode f{idx_m + 1} at {mode['freq_hz']:.2f} Hz ({mode['prominence_db']:.1f} dB prominence above median floor).",
+                        supports=[],
+                        contradicts=[],
+                    )
+                )
+            if structural_modes:
+                top_mode = max(structural_modes, key=lambda m: m["prominence_db"])
+                indicators.append(
+                    PhysicalEvidenceItem(
+                        indicator_name="structural_modal_prominence_db",
+                        value=float(top_mode["prominence_db"]),
+                        uncertainty=None,
+                        unit="dB",
+                        interpretation=f"Dominant structural resonance prominence ({top_mode['prominence_db']:.1f} dB at {top_mode['freq_hz']:.2f} Hz).",
+                        supports=[],
+                        contradicts=[],
+                    )
+                )
+    elif (
         psd_info is not None
         and nominal_rpm is not None
         and math.isfinite(float(nominal_rpm))
@@ -486,8 +625,8 @@ def evaluate_spatial_physics(
                         value=float(prom_2x_db),
                         uncertainty=None,
                         unit="dB",
-                        interpretation=f"2X harmonic prominence ({float(prom_2x_db):.1f} dB, 2X/1X={float(ratio_2x_1x_db or 0.0):+.1f} dB).",
-                        supports=["shaft_misalignment"] if (prom_2x_db >= 10.0 and (ratio_2x_1x_db or -60.0) >= -3.0) else [],
+                        interpretation=f"2X harmonic prominence ({float(prom_2x_db):.1f} dB, 2X/1X={float(ratio_2x_1x_db or 0.0):+.1f} dB); requires baseline confirmation to separate coupling misalignment from shaft optical glare.",
+                        supports=[],
                         contradicts=[],
                     )
                 )
@@ -540,7 +679,11 @@ def evaluate_spatial_physics(
             cmp_1x = compare_ods_to_spatial_baseline(primary_ods, spatial_baseline)
             mac_1x = cmp_1x.mac
             amp_ratio_1x = cmp_1x.amplitude_ratio
-            ind_name_mac = "ods_mac_1x" if (ods_1x is not None and primary_ods is ods_1x) else "ods_mac"
+            ind_name_mac = (
+                "structural_ods_mac"
+                if eff_machine_type == "STRUCTURAL"
+                else ("ods_mac_1x" if (ods_1x is not None and primary_ods is ods_1x) else "ods_mac")
+            )
             indicators.append(
                 PhysicalEvidenceItem(
                     indicator_name=ind_name_mac,
@@ -554,16 +697,36 @@ def evaluate_spatial_physics(
                     ),
                     supports=(
                         ["mass_unbalance"]
-                        if (mac_1x is not None and mac_1x >= 0.90)
+                        if (eff_machine_type == "ROTATING" and mac_1x is not None and mac_1x >= 0.90)
                         else (["structural_looseness"] if (mac_1x is not None and mac_1x < spatial_baseline.mac_alert_threshold) else [])
                     ),
                     contradicts=(
                         ["structural_looseness"]
                         if (mac_1x is not None and mac_1x >= 0.92)
-                        else (["mass_unbalance"] if (mac_1x is not None and mac_1x < spatial_baseline.mac_alert_threshold) else [])
+                        else (["mass_unbalance"] if (eff_machine_type == "ROTATING" and mac_1x is not None and mac_1x < spatial_baseline.mac_alert_threshold) else [])
                     ),
                 )
             )
+            if (
+                eff_machine_type == "STRUCTURAL"
+                and cmp_1x.matched_baseline_freq_hz > 0
+                and cmp_1x.frequency_hz > 0
+            ):
+                freq_shift_rel = (
+                    cmp_1x.frequency_hz - cmp_1x.matched_baseline_freq_hz
+                ) / cmp_1x.matched_baseline_freq_hz
+                shift_pct = float(freq_shift_rel) * 100.0
+                indicators.append(
+                    PhysicalEvidenceItem(
+                        indicator_name="structural_freq_shift_pct",
+                        value=shift_pct,
+                        uncertainty=None,
+                        unit="%",
+                        interpretation=f"Primary modal frequency shift vs structural baseline ({shift_pct:+.2f}%).",
+                        supports=["structural_resonance_shift"] if abs(freq_shift_rel) >= 0.05 else [],
+                        contradicts=[],
+                    )
+                )
             if amp_ratio_1x is not None:
                 # Propagate independent tracking noise into baseline ratio (shared scale cancels)
                 u_ind_cur = 0.0
@@ -630,7 +793,7 @@ def evaluate_spatial_physics(
         except (KeyError, ValueError):
             cmp_1x = None
 
-    if spatial_baseline is not None and ods_2x is not None and ods_allowed:
+    if eff_machine_type == "ROTATING" and spatial_baseline is not None and ods_2x is not None and ods_allowed:
         try:
             cmp_2x = compare_ods_to_spatial_baseline(ods_2x, spatial_baseline)
             if cmp_2x.mac is not None:
@@ -737,6 +900,26 @@ def evaluate_spatial_physics(
                     )
                 )
 
+    if eff_machine_type == "STRUCTURAL" and primary_ods is not None:
+        valid_cohs = [
+            float(c)
+            for c, ok in zip(primary_ods.coherences, primary_ods.valid_mask)
+            if ok and math.isfinite(float(c))
+        ]
+        if valid_cohs:
+            mean_coh = float(sum(valid_cohs) / len(valid_cohs))
+            indicators.append(
+                PhysicalEvidenceItem(
+                    indicator_name="mean_modal_coherence",
+                    value=mean_coh,
+                    uncertainty=None,
+                    unit="γ² [0-1]",
+                    interpretation=f"Mean cross-sensor modal coherence at {primary_ods.frequency_hz:.2f} Hz across {len(valid_cohs)} coherent targets.",
+                    supports=[],
+                    contradicts=[],
+                )
+            )
+
     # Determine spatial sufficiency
     has_spatial_ods = bool(valid_ods_list) and ods_allowed and len(valid_target_ids) >= 2
     if not has_spatial_ods:
@@ -790,75 +973,140 @@ def evaluate_spatial_physics(
             )
         )
 
-    # 2. Shaft Misalignment / Coupling Change hypothesis
+    # 2. Shaft Misalignment / Coupling Change hypothesis (rotating machinery only; baseline/phase confirmed)
     mis_supp: list[str] = []
     mis_contra: list[str] = []
-    if delta_2x_db is not None and delta_2x_db >= 4.0:
-        mis_supp.append(f"2X order elevated ({delta_2x_db:+.1f} dB)")
-    elif prom_2x_db is not None and prom_2x_db >= 10.0 and (ratio_2x_1x_db or -60.0) >= -3.0:
-        mis_supp.append(f"2X prominence {prom_2x_db:.1f} dB with elevated 2X/1X ratio ({float(ratio_2x_1x_db):+.1f} dB)")
-    if max_phase_shift_deg is not None:
-        if max_phase_shift_deg >= 35.0:
+    if eff_machine_type == "ROTATING":
+        has_2x_baseline_growth = delta_2x_db is not None and delta_2x_db >= 6.0
+        has_coupling_phase_confirm = max_phase_shift_deg is not None and max_phase_shift_deg >= 35.0
+        if has_2x_baseline_growth and delta_2x_db is not None:
+            mis_supp.append(f"Baseline-relative 2X harmonic growth ({delta_2x_db:+.1f} dB >= +6.0 dB)")
+        if has_coupling_phase_confirm and max_phase_shift_deg is not None:
             mis_supp.append(f"Baseline-relative cross-bearing phase shift ({max_phase_shift_deg:.1f} deg)")
-        elif max_phase_shift_deg <= 15.0:
+        elif max_phase_shift_deg is not None and max_phase_shift_deg <= 15.0:
             mis_contra.append(f"Cross-bearing phase stable wrt baseline ({max_phase_shift_deg:.1f} deg)")
 
-    if mis_supp and not (joint_amp_ratio is not None and joint_amp_ratio >= 2.5 and delta_2x_db is None):
-        tier_m: ConfidenceTier = "HIGH" if len(mis_supp) >= 2 and not mis_contra else "MODERATE"
-        hypotheses.append(
-            FaultHypothesis(
-                hypothesis_id="shaft_misalignment",
-                label="Shaft Misalignment / Coupling Change Consistent",
-                confidence_tier=tier_m,
-                supporting_evidence=mis_supp,
-                contradicting_evidence=mis_contra,
-                required_verification="Check laser shaft parallel/angular alignment, coupling insert wear, and thermal growth offsets.",
+        if (has_2x_baseline_growth or has_coupling_phase_confirm) and not (
+            joint_amp_ratio is not None and joint_amp_ratio >= 2.5 and delta_2x_db is None
+        ):
+            tier_m: ConfidenceTier = "HIGH" if len(mis_supp) >= 2 and not mis_contra else "MODERATE"
+            hypotheses.append(
+                FaultHypothesis(
+                    hypothesis_id="shaft_misalignment",
+                    label="Shaft Misalignment / Coupling Change Consistent",
+                    confidence_tier=tier_m,
+                    supporting_evidence=mis_supp,
+                    contradicting_evidence=mis_contra,
+                    required_verification="Check laser shaft parallel/angular alignment, coupling insert wear, and thermal growth offsets.",
+                )
             )
-        )
 
-    # 3. Mass Unbalance hypothesis
+    # 3. Mass Unbalance hypothesis (rotating machinery only)
     unb_supp: list[str] = []
     unb_contra: list[str] = []
-    has_1x_growth = (
+    has_baselined_1x_growth = (
         (delta_1x_db is not None and delta_1x_db >= 4.0)
         or (amp_ratio_1x is not None and amp_ratio_1x >= 1.4)
-        or (delta_1x_db is None and amp_ratio_1x is None and prom_1x_db is not None and prom_1x_db >= 12.0 and (ratio_2x_1x_db or -60.0) < -6.0)
     )
-    if delta_1x_db is not None and delta_1x_db >= 4.0:
-        unb_supp.append(f"1X order elevated ({delta_1x_db:+.1f} dB)")
-    elif amp_ratio_1x is not None and amp_ratio_1x >= 1.4:
-        unb_supp.append(f"1X spatial ODS amplitude increased {amp_ratio_1x:.2f}x with respect to healthy baseline")
-    elif has_1x_growth and prom_1x_db is not None:
-        unb_supp.append(f"Dominant 1X spectral prominence ({prom_1x_db:.1f} dB) without strong higher harmonics")
+    has_standalone_1x = (
+        delta_1x_db is None
+        and amp_ratio_1x is None
+        and prom_1x_db is not None
+        and prom_1x_db >= 10.0
+        and (ratio_2x_1x_db is None or ratio_2x_1x_db < 3.0)
+    )
+    has_1x_growth = eff_machine_type == "ROTATING" and (has_baselined_1x_growth or has_standalone_1x)
+    if eff_machine_type == "ROTATING":
+        if delta_1x_db is not None and delta_1x_db >= 4.0:
+            unb_supp.append(f"1X order elevated ({delta_1x_db:+.1f} dB)")
+        elif amp_ratio_1x is not None and amp_ratio_1x >= 1.4:
+            unb_supp.append(f"1X spatial ODS amplitude increased {amp_ratio_1x:.2f}x with respect to healthy baseline")
+        elif has_standalone_1x and prom_1x_db is not None:
+            unb_supp.append(f"Synchronous 1X spectral prominence ({prom_1x_db:.1f} dB at operating speed)")
 
-    if mac_1x is not None:
-        if mac_1x >= 0.90:
-            unb_supp.append(f"Preserved spatial deflection mode shape (MAC={mac_1x:.3f} >= 0.90)")
-        elif spatial_baseline is not None and mac_1x < spatial_baseline.mac_alert_threshold:
-            unb_contra.append(f"ODS mode shape diverged from baseline (MAC={mac_1x:.3f})")
-    if max_phase_shift_deg is not None and max_phase_shift_deg <= 25.0:
-        unb_supp.append(f"Baseline-relative cross-bearing phase shift remained stable ({max_phase_shift_deg:.1f} deg)")
-    if delta_2x_db is not None and delta_1x_db is not None and (delta_2x_db - delta_1x_db) >= 3.0:
-        unb_contra.append(f"2X shift exceeds 1X shift by {delta_2x_db - delta_1x_db:+.1f} dB")
-    if joint_amp_ratio is not None and joint_amp_ratio >= 2.5:
-        unb_contra.append(f"Sharp structural foot-to-housing discontinuity ({joint_amp_ratio:.2f}x)")
+        if mac_1x is not None:
+            if mac_1x >= 0.90:
+                unb_supp.append(f"Preserved spatial deflection mode shape (MAC={mac_1x:.3f} >= 0.90)")
+            elif spatial_baseline is not None and mac_1x < spatial_baseline.mac_alert_threshold:
+                unb_contra.append(f"ODS mode shape diverged from baseline (MAC={mac_1x:.3f})")
+        if max_phase_shift_deg is not None and max_phase_shift_deg <= 25.0:
+            unb_supp.append(f"Baseline-relative cross-bearing phase shift remained stable ({max_phase_shift_deg:.1f} deg)")
+        if delta_2x_db is not None and delta_1x_db is not None and (delta_2x_db - delta_1x_db) >= 3.0:
+            unb_contra.append(f"2X shift exceeds 1X shift by {delta_2x_db - delta_1x_db:+.1f} dB")
+        if joint_amp_ratio is not None and joint_amp_ratio >= 2.5:
+            unb_contra.append(f"Sharp structural foot-to-housing discontinuity ({joint_amp_ratio:.2f}x)")
 
-    if has_1x_growth and (delta_2x_db is None or delta_1x_db is None or (delta_2x_db - delta_1x_db) < 3.0) and not hypotheses_conflict_only(joint_amp_ratio, mac_1x, spatial_baseline):
-        tier_u: ConfidenceTier = (
-            "HIGH"
-            if (mac_1x is not None and mac_1x >= 0.90 and not unb_contra and len(unb_supp) >= 2)
-            else ("MODERATE" if not unb_contra else "LOW")
-        )
-        hypotheses.append(
-            FaultHypothesis(
-                hypothesis_id="mass_unbalance",
-                label="Rotor Mass Unbalance Increase Consistent",
-                confidence_tier=tier_u,
-                supporting_evidence=unb_supp,
-                contradicting_evidence=unb_contra,
-                required_verification="Verify rotor cleanliness/buildup, keyway seating, and balance trim weights across operating speed.",
+        if has_1x_growth and (delta_2x_db is None or delta_1x_db is None or (delta_2x_db - delta_1x_db) < 3.0) and not hypotheses_conflict_only(joint_amp_ratio, mac_1x, spatial_baseline):
+            tier_u: ConfidenceTier = (
+                "HIGH"
+                if (mac_1x is not None and mac_1x >= 0.90 and not unb_contra and len(unb_supp) >= 2)
+                else ("MODERATE" if not unb_contra else "LOW")
             )
+            hypotheses.append(
+                FaultHypothesis(
+                    hypothesis_id="mass_unbalance",
+                    label=(
+                        "Rotor Mass Unbalance Increase Consistent"
+                        if has_baselined_1x_growth
+                        else "Synchronous 1X Unbalance / Runout Signature"
+                    ),
+                    confidence_tier=tier_u,
+                    supporting_evidence=unb_supp,
+                    contradicting_evidence=unb_contra,
+                    required_verification=(
+                        "Verify rotor cleanliness/buildup, keyway seating, and balance trim weights across operating speed."
+                        if has_baselined_1x_growth
+                        else "Confirm mechanical balance/runout physically or link a healthy baseline run to track severity growth."
+                    ),
+                )
+            )
+        elif (
+            delta_2x_db is None
+            and prom_2x_db is not None
+            and prom_2x_db >= 10.0
+            and (ratio_2x_1x_db or -60.0) >= 0.0
+        ):
+            hypotheses.append(
+                FaultHypothesis(
+                    hypothesis_id="unbaselined_2x_optical_harmonic",
+                    label="Unbaselined 2X Optical Harmonic — Link Baseline to Rule Out Specular Glare",
+                    confidence_tier="LOW",
+                    supporting_evidence=[
+                        f"Standalone 2X optical prominence ({float(prom_2x_db):.1f} dB, 2X/1X={float(ratio_2x_1x_db or 0.0):+.1f} dB)",
+                    ],
+                    contradicting_evidence=[
+                        "No healthy reference baseline attached to confirm 2X vibration growth vs cylindrical shaft specular modulation",
+                    ],
+                    required_verification="Link a healthy baseline run or verify coupling alignment physically to rule out shaft surface glare.",
+                )
+            )
+    elif cmp_1x is not None:
+        freq_shift_rel = (
+            (cmp_1x.frequency_hz - cmp_1x.matched_baseline_freq_hz)
+            / cmp_1x.matched_baseline_freq_hz
+            if cmp_1x.matched_baseline_freq_hz > 0 and cmp_1x.frequency_hz > 0
+            else None
         )
+        if (freq_shift_rel is not None and abs(freq_shift_rel) >= 0.05) or (
+            amp_ratio_1x is not None and amp_ratio_1x >= 1.5
+        ):
+            shift_supp: list[str] = []
+            if freq_shift_rel is not None and abs(freq_shift_rel) >= 0.05:
+                shift_supp.append(f"Resonance frequency shifted {freq_shift_rel * 100.0:+.1f}% wrt baseline")
+            if amp_ratio_1x is not None and amp_ratio_1x >= 1.5:
+                shift_supp.append(f"Structural deflection amplitude scaled {amp_ratio_1x:.2f}x vs reference")
+            if mac_1x is not None:
+                shift_supp.append(f"Mode-shape spatial MAC={mac_1x:.3f}")
+            hypotheses.append(
+                FaultHypothesis(
+                    hypothesis_id="structural_resonance_shift",
+                    label="Structural Stiffness / Modal Response Shift",
+                    confidence_tier="HIGH" if len(shift_supp) >= 2 else "MODERATE",
+                    supporting_evidence=shift_supp,
+                    contradicting_evidence=[],
+                    required_verification="Inspect structural fasteners, welds, boundary restraints, or added/lost mass on the vibrating member.",
+                )
+            )
 
     if not has_spatial_ods:
         final_status: PhysicsReportStatus = "SINGLE_CHANNEL_LIMITED"
@@ -869,9 +1117,11 @@ def evaluate_spatial_physics(
 
     return SpatialPhysicsReport(
         status=final_status,
+        machine_type=eff_machine_type,
         indicators=indicators,
         hypotheses=hypotheses,
         caveats=caveats,
+        structural_modes=structural_modes,
     )
 
 

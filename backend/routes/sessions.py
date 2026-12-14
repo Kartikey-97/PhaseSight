@@ -24,9 +24,11 @@ router = APIRouter(prefix="/sessions", tags=["sessions"])
 
 @router.get("/active")
 def get_active_session(
+    storage: StorageManager = Depends(get_storage),
     manager: MonitoringManager = Depends(get_manager),
 ) -> dict[str, Any]:
     """Check currently active session status across V1 ROI and V2 mesh modes."""
+    manager.reap_stale_sessions(storage)
     if manager.active_session is not None:
         return {
             "active": True,
@@ -47,6 +49,15 @@ def get_active_session(
             "metadata": manager.active_metadata,
         }
     return {"active": False, "session_id": None, "mode": None}
+
+
+@router.post("/stop-active")
+def stop_active_session_route(
+    storage: StorageManager = Depends(get_storage),
+    manager: MonitoringManager = Depends(get_manager),
+) -> dict[str, Any]:
+    """Force-stop whichever monitoring session is currently active (orphaned or explicit)."""
+    return sanitize_json(manager.stop_active_session(storage, persist_run=False))
 
 
 @router.post("/mesh/start", status_code=status.HTTP_201_CREATED)

@@ -9,17 +9,19 @@ import threading
 from typing import Any, Mapping
 
 from fastapi import APIRouter, Depends, HTTPException, status
+import cv2
 import numpy as np
 
 from backend.deps import get_manager, get_storage
 from backend.manager import MonitoringManager
-from backend.presets import get_preset
+from backend.presets import get_preset, resolve_video_path
 from backend.schemas import (
     DiagnosticsCopilotRequest,
     DiagnosticsEvaluateLiveRequest,
     DiagnosticsEvaluateRequest,
     DiagnosticsMagnifyPresetRequest,
     DiagnosticsMagnifyRequest,
+    MagnifierRenderRequest,
     sanitize_json,
 )
 from phasesight.magnifier import QUARANTINE_DISCLOSURE, magnify_video_roi
@@ -37,6 +39,7 @@ from phasesight.storage import InspectionRunRecord, StorageManager, StoredBaseli
 from phasesight.tracker import ROI
 
 router = APIRouter(prefix="/diagnostics", tags=["diagnostics"])
+magnifier_router = APIRouter(prefix="/magnifier", tags=["magnifier"])
 
 _BASELINE_CACHE_LOCK = threading.Lock()
 _BASELINE_ORDER_CACHE: dict[
@@ -507,6 +510,8 @@ def _coerce_roi_from_sources(
     fallback: Any = None,
 ) -> ROI | None:
     for cand in (primary, fallback):
+        if cand is None:
+            continue
         if isinstance(cand, Mapping):
             try:
                 return ROI(
@@ -517,7 +522,33 @@ def _coerce_roi_from_sources(
                 )
             except Exception:
                 continue
+        elif hasattr(cand, "x") and hasattr(cand, "y") and hasattr(cand, "width") and hasattr(cand, "height"):
+            try:
+                return ROI(
+                    x=int(cand.x),
+                    y=int(cand.y),
+                    width=int(cand.width),
+                    height=int(cand.height),
+                )
+            except Exception:
+                continue
     return None
+
+
+def _default_upload_target_roi(video_path: Path) -> ROI:
+    cap = cv2.VideoCapture(str(video_path))
+    if not cap.isOpened():
+        return ROI(x=16, y=16, width=64, height=64)
+    try:
+        w = max(64, int(cap.get(cv2.CAP_PROP_FRAME_WIDTH) or 320))
+        h = max(64, int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT) or 240))
+    finally:
+        cap.release()
+    rw = max(48, min(w - 16, w // 2))
+    rh = max(48, min(h - 16, h // 2))
+    rx = max(4, (w - rw) // 2)
+    ry = max(4, (h - rh) // 2)
+    return ROI(x=rx, y=ry, width=rw, height=rh)
 
 
 @router.post("/magnify")
@@ -525,69 +556,134 @@ async def magnify_saved_run(
     request: DiagnosticsMagnifyRequest,
     storage: StorageManager = Depends(get_storage),
 ) -> dict[str, Any]:
-    """Generate a quarantined anchor-stabilized animated WebP showing 1X..4X motion magnification."""
+    """Generate a quarantined anchor-stabilized animated WebP for V1 inspection or V2 mesh runs."""
     run = storage.get_inspection_run(request.run_id)
-    if not run:
+    mesh_run = None if run is not None else storage.get_mesh_run(request.run_id)
+    if run is None and mesh_run is None:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail=f"Inspection run '{request.run_id}' not found.",
         )
 
-    v_path = Path(run.video_path)
+    raw_video_path = run.video_path if run is not None else mesh_run.video_path  # type: ignore[union-attr]
+    v_path = Path(raw_video_path)
     if not v_path.is_file():
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="Source video file for this run is unavailable on disk (e.g., live stream or ephemeral upload).",
         )
 
-    asset = storage.get_asset(run.asset_id)
-    summ = run.summary or {}
-    target_roi = _coerce_roi_from_sources(
-        summ.get("target_roi_xywh"),
-        asset.target_roi if asset else None,
-    )
-    anchor_roi = _coerce_roi_from_sources(
-        summ.get("anchor_roi_xywh"),
-        asset.anchor_roi if asset else None,
-    )
+    if run is not None:
+        asset = storage.get_asset(run.asset_id)
+        summ = run.summary or {}
+        target_roi = _coerce_roi_from_sources(
+            summ.get("target_roi_xywh"),
+            asset.target_roi if asset else None,
+        )
+        anchor_roi = _coerce_roi_from_sources(
+            summ.get("anchor_roi_xywh"),
+            asset.anchor_roi if asset else None,
+        )
+        fps = float(run.measured_fps or summ.get("fps_used") or 0.0)
+        npz_rel_path = run.npz_rel_path
+        resolved_run_id = run.run_id
+    else:
+        assert mesh_run is not None
+        asset = storage.get_asset(mesh_run.asset_id) if mesh_run.asset_id else None
+        summ = mesh_run.summary or {}
+        sensor_entries = summ.get("sensors") or []
+        target_bboxes: list[tuple[int, int, int, int]] = []
+        anchor_bboxes: list[tuple[int, int, int, int]] = []
+        for entry in sensor_entries:
+            spec = entry.get("spec") if isinstance(entry, Mapping) else None
+            if not isinstance(spec, Mapping):
+                continue
+            bbox = spec.get("bbox_xywh")
+            if not (isinstance(bbox, (list, tuple)) and len(bbox) == 4):
+                continue
+            bx, by, bw, bh = (int(bbox[0]), int(bbox[1]), int(bbox[2]), int(bbox[3]))
+            if bw <= 0 or bh <= 0:
+                continue
+            if spec.get("role") == "STATIC_ANCHOR":
+                anchor_bboxes.append((bx, by, bw, bh))
+            elif spec.get("role") == "TARGET" and spec.get("dof_mode") != "REJECTED":
+                target_bboxes.append((bx, by, bw, bh))
+        if target_bboxes:
+            min_x = min(b[0] for b in target_bboxes)
+            min_y = min(b[1] for b in target_bboxes)
+            max_x2 = max(b[0] + b[2] for b in target_bboxes)
+            max_y2 = max(b[1] + b[3] for b in target_bboxes)
+            target_roi = ROI(
+                x=min_x,
+                y=min_y,
+                width=max(16, max_x2 - min_x),
+                height=max(16, max_y2 - min_y),
+            )
+        else:
+            target_roi = _coerce_roi_from_sources(asset.target_roi if asset else None) or _default_upload_target_roi(v_path)
+        if anchor_bboxes:
+            ax, ay, aw, ah = anchor_bboxes[0]
+            anchor_roi = ROI(x=ax, y=ay, width=aw, height=ah)
+        else:
+            anchor_roi = None
+        fps = float(summ.get("fps_used") or 0.0)
+        npz_rel_path = None
+        resolved_run_id = mesh_run.run_id
+
     if target_roi is None:
         raise HTTPException(
             status_code=422,
             detail="Target ROI coordinates missing for this inspection run.",
         )
 
-    fps = float(run.measured_fps or summ.get("fps_used") or 0.0)
     if not math.isfinite(fps) or fps <= 0:
         raise HTTPException(
             status_code=422,
             detail="Measured FPS unavailable for Nyquist verification.",
         )
 
-    f1_hz = _resolve_f1_hz_for_magnify(
-        request.nominal_rpm_override,
-        asset.nominal_speed_rpm if asset else None,
-        summ,
-    )
-    if f1_hz is None or f1_hz <= 0:
-        raise HTTPException(
-            status_code=422,
-            detail="Nominal RPM or valid shaft fundamental frequency (1X) is required before magnifying harmonics.",
+    if request.target_freq_hz is not None:
+        target_freq_hz = float(request.target_freq_hz)
+        eff_order = int(request.harmonic_order) if int(request.harmonic_order) > 0 else 0
+    else:
+        if int(request.harmonic_order) < 1:
+            raise HTTPException(
+                status_code=422,
+                detail="Supply either target_freq_hz or harmonic_order >= 1.",
+            )
+        f1_hz = _resolve_f1_hz_for_magnify(
+            request.nominal_rpm_override,
+            asset.nominal_speed_rpm if asset else None,
+            summ,
         )
+        if (f1_hz is None or f1_hz <= 0) and mesh_run is not None:
+            for o in mesh_run.ods_results or []:
+                fq = o.get("frequency_hz")
+                if isinstance(fq, (int, float)) and math.isfinite(float(fq)) and float(fq) > 0:
+                    f1_hz = float(fq)
+                    break
+        if f1_hz is None or f1_hz <= 0:
+            raise HTTPException(
+                status_code=422,
+                detail="Nominal RPM or valid shaft fundamental frequency (1X) is required before magnifying harmonics.",
+            )
+        eff_order = int(request.harmonic_order)
+        target_freq_hz = float(f1_hz) * eff_order
 
-    target_freq_hz = float(f1_hz) * int(request.harmonic_order)
     if target_freq_hz > 0.43 * fps:
+        label = f"{eff_order}X ({target_freq_hz:.2f} Hz)" if eff_order > 0 else f"{target_freq_hz:.2f} Hz"
         raise HTTPException(
             status_code=422,
             detail=(
-                f"Cannot magnify {request.harmonic_order}X ({target_freq_hz:.2f} Hz): "
+                f"Cannot magnify {label}: "
                 f"exceeds safe Nyquist limit 0.43 × FPS ({0.43 * fps:.2f} Hz)."
             ),
         )
 
     precomputed_shifts: list[tuple[float, float]] | None = None
-    if run.npz_rel_path and anchor_roi is not None:
+    if npz_rel_path and anchor_roi is not None:
         try:
-            arrs = storage.load_run_arrays(run.npz_rel_path)
+            arrs = storage.load_run_arrays(npz_rel_path)
             if (
                 arrs.anchor_dx_px is not None
                 and arrs.anchor_dy_px is not None
@@ -609,7 +705,7 @@ async def magnify_saved_run(
             target_roi,
             anchor_roi,
             target_freq_hz=target_freq_hz,
-            harmonic_order=int(request.harmonic_order),
+            harmonic_order=eff_order,
             fps_override=fps,
             gain=float(request.gain),
             max_frames=120,
@@ -625,7 +721,7 @@ async def magnify_saved_run(
 
     return sanitize_json(
         {
-            "run_id": run.run_id,
+            "run_id": resolved_run_id,
             "media_data_url": res.media_data_url,
             "mime_type": res.mime_type,
             "target_freq_hz": res.target_freq_hz,
@@ -641,48 +737,79 @@ async def magnify_saved_run(
 
 
 @router.post("/magnify-preset")
-async def magnify_curated_preset(request: DiagnosticsMagnifyPresetRequest) -> dict[str, Any]:
-    """Magnify a curated preset video directly for quick harmonic visualization checks."""
-    preset = get_preset(request.preset_id)
-    if not preset:
+async def magnify_curated_preset(
+    request: DiagnosticsMagnifyPresetRequest,
+    manager: MonitoringManager = Depends(get_manager),
+) -> dict[str, Any]:
+    """Magnify a curated preset or uploaded video directly at a harmonic order or arbitrary Hz."""
+    if not request.preset_id and not request.upload_id:
+        raise HTTPException(
+            status_code=422,
+            detail="Provide preset_id or upload_id for motion magnification.",
+        )
+
+    preset = get_preset(request.preset_id) if request.preset_id else None
+    if request.preset_id and not preset:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail=f"Unknown preset_id '{request.preset_id}'.",
         )
-    v_path = Path(preset["rel_path"])
-    if not v_path.is_file():
+
+    try:
+        v_path = resolve_video_path(request.preset_id, request.upload_id, manager.uploads_dir)
+    except (FileNotFoundError, KeyError, ValueError) as exc:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
-            detail=f"Preset video file missing locally: {preset['rel_path']}",
-        )
+            detail=f"Preset/upload video file unavailable: {exc}",
+        ) from exc
 
-    target_roi = _coerce_roi_from_sources(preset.get("default_target_roi"))
-    anchor_roi = _coerce_roi_from_sources(preset.get("default_anchor_roi"))
+    target_roi = _coerce_roi_from_sources(
+        request.target_roi,
+        preset.get("default_target_roi") if preset else None,
+    )
+    anchor_roi = _coerce_roi_from_sources(
+        request.anchor_roi,
+        preset.get("default_anchor_roi") if preset else None,
+    )
     if target_roi is None:
-        raise HTTPException(
-            status_code=422,
-            detail="Preset missing default_target_roi.",
-        )
+        if request.upload_id:
+            target_roi = _default_upload_target_roi(v_path)
+        else:
+            raise HTTPException(
+                status_code=422,
+                detail="Preset missing default_target_roi.",
+            )
 
-    inferred_rpm: float | None = request.nominal_rpm_override
-    if inferred_rpm is None:
-        if "1000rpm" in request.preset_id:
-            inferred_rpm = 1000.0
-        elif "2000rpm" in request.preset_id:
-            inferred_rpm = 2000.0
-        elif "3000rpm" in request.preset_id:
-            inferred_rpm = 3000.0
-        elif request.preset_id.startswith("portable_"):
-            inferred_rpm = 510.0
+    if request.target_freq_hz is not None:
+        target_freq_hz = float(request.target_freq_hz)
+        eff_order = int(request.harmonic_order) if int(request.harmonic_order) > 0 else 0
+    else:
+        if int(request.harmonic_order) < 1:
+            raise HTTPException(
+                status_code=422,
+                detail="Supply either target_freq_hz or harmonic_order >= 1.",
+            )
+        inferred_rpm: float | None = request.nominal_rpm_override
+        if inferred_rpm is None and request.preset_id:
+            if "1000rpm" in request.preset_id:
+                inferred_rpm = 1000.0
+            elif "2000rpm" in request.preset_id:
+                inferred_rpm = 2000.0
+            elif "3000rpm" in request.preset_id:
+                inferred_rpm = 3000.0
+            elif request.preset_id.startswith("portable_"):
+                inferred_rpm = 510.0
 
-    if inferred_rpm is None or inferred_rpm <= 0:
-        raise HTTPException(
-            status_code=422,
-            detail="Supply nominal_rpm_override for this preset.",
-        )
+        if inferred_rpm is None or inferred_rpm <= 0:
+            raise HTTPException(
+                status_code=422,
+                detail="Supply nominal_rpm_override for this preset.",
+            )
 
-    target_freq_hz = (float(inferred_rpm) / 60.0) * int(request.harmonic_order)
-    fps_override = preset.get("recommended_fps_override")
+        eff_order = int(request.harmonic_order)
+        target_freq_hz = (float(inferred_rpm) / 60.0) * eff_order
+
+    fps_override = request.fps_override or (preset.get("recommended_fps_override") if preset else None)
     try:
         res = await asyncio.to_thread(
             magnify_video_roi,
@@ -690,7 +817,7 @@ async def magnify_curated_preset(request: DiagnosticsMagnifyPresetRequest) -> di
             target_roi,
             anchor_roi,
             target_freq_hz=target_freq_hz,
-            harmonic_order=int(request.harmonic_order),
+            harmonic_order=eff_order,
             fps_override=float(fps_override) if fps_override else None,
             gain=float(request.gain),
             max_frames=120,
@@ -706,6 +833,7 @@ async def magnify_curated_preset(request: DiagnosticsMagnifyPresetRequest) -> di
     return sanitize_json(
         {
             "preset_id": request.preset_id,
+            "upload_id": request.upload_id,
             "media_data_url": res.media_data_url,
             "mime_type": res.mime_type,
             "target_freq_hz": res.target_freq_hz,
@@ -716,4 +844,43 @@ async def magnify_curated_preset(request: DiagnosticsMagnifyPresetRequest) -> di
             "stabilized": res.stabilized,
             "quarantine_note": res.quarantine_note or QUARANTINE_DISCLOSURE,
         }
+    )
+
+
+@magnifier_router.post("/render")
+async def render_magnifier(
+    request: MagnifierRenderRequest,
+    storage: StorageManager = Depends(get_storage),
+    manager: MonitoringManager = Depends(get_manager),
+) -> dict[str, Any]:
+    """Unified motion magnification entrypoint supporting direct Hz bands or shaft orders."""
+    eff_order = (
+        int(request.harmonic_order)
+        if request.harmonic_order is not None
+        else (int(request.order) if request.order is not None else (0 if request.target_freq_hz is not None else 2))
+    )
+    if request.run_id:
+        return await magnify_saved_run(
+            DiagnosticsMagnifyRequest(
+                run_id=request.run_id,
+                harmonic_order=eff_order,
+                target_freq_hz=request.target_freq_hz,
+                gain=request.gain,
+                nominal_rpm_override=request.nominal_rpm_override,
+            ),
+            storage=storage,
+        )
+    return await magnify_curated_preset(
+        DiagnosticsMagnifyPresetRequest(
+            preset_id=request.preset_id,
+            upload_id=request.upload_id,
+            harmonic_order=eff_order,
+            target_freq_hz=request.target_freq_hz,
+            gain=request.gain,
+            nominal_rpm_override=request.nominal_rpm_override,
+            fps_override=request.fps_override,
+            target_roi=request.target_roi,
+            anchor_roi=request.anchor_roi,
+        ),
+        manager=manager,
     )

@@ -16,7 +16,14 @@ import type {
   VirtualSensorSpecV2,
 } from "@/lib/types";
 import { computeRepairComparison } from "@/lib/repairComparison";
-import { api, computeWelchSpectralMetrics, fetchMeshDisplacementsFromBundle, type ParsedMeshDisplacements } from "@/lib/api";
+import {
+  api,
+  computeWelchSpectralMetrics,
+  computeWindowedFftSpectrum,
+  fetchMeshDisplacementsFromBundle,
+  getVideoStreamUrl,
+  type ParsedMeshDisplacements,
+} from "@/lib/api";
 import { OKABE_ITO_PALETTE } from "@/lib/colormaps";
 import { VibeFieldCanvas, type ViewfinderOverlayMode } from "./VibeFieldCanvas";
 import { SpectrumCanvas, type SpectrumSeries } from "./SpectrumCanvas";
@@ -29,12 +36,17 @@ import {
 import {
   Activity,
   AlertTriangle,
+  BookmarkCheck,
   CheckCircle2,
+  ChevronDown,
   Loader2,
   Play,
   Plus,
+  Ruler,
+  SlidersHorizontal,
   Sparkles,
   Upload,
+  X,
   XCircle,
 } from "lucide-react";
 
@@ -72,10 +84,40 @@ interface InspectWorkspaceProps {
   onTextureScoresChange: (scores: Record<string, TexturePreviewItemV2>) => void;
   overlayMode: ViewfinderOverlayMode;
   onOverlayModeChange: (mode: ViewfinderOverlayMode) => void;
+  onAutoMesh: () => void;
+  isAutoMeshing?: boolean;
+  onSaveBaseline: () => void;
+  canSaveBaseline: boolean;
+  onOpenCalibrate: () => void;
+  calibrationLabel?: string | null;
   theme?: "dark" | "light";
 }
 
 type DockTab = "spectrum" | "channels" | "magnifier";
+
+function pickDominantAxisSignal(
+  ch: ParsedMeshDisplacements["channels"][string],
+  entry: import("@/lib/types").MeshSensorSummaryEntryV2 | undefined,
+  calibrated: boolean,
+): number[] {
+  const xSig = calibrated && ch.dispDxMm ? ch.dispDxMm : ch.egoDxPx;
+  const ySig = calibrated && ch.dispDyMm ? ch.dispDyMm : ch.egoDyPx;
+  if (entry?.x_axis && entry?.y_axis) {
+    return entry.y_axis.rms_displacement_px > entry.x_axis.rms_displacement_px
+      ? ySig
+      : xSig;
+  }
+  const calcVar = (arr: number[]) => {
+    if (arr.length === 0) return 0;
+    let m = 0;
+    for (const v of arr) m += v;
+    m /= arr.length;
+    let acc = 0;
+    for (const v of arr) acc += (v - m) ** 2;
+    return acc;
+  };
+  return calcVar(ySig) > calcVar(xSig) ? ySig : xSig;
+}
 
 export const InspectWorkspace: React.FC<InspectWorkspaceProps> = ({
   presets,
@@ -111,13 +153,57 @@ export const InspectWorkspace: React.FC<InspectWorkspaceProps> = ({
   onTextureScoresChange,
   overlayMode,
   onOverlayModeChange,
+  onAutoMesh,
+  isAutoMeshing = false,
+  onSaveBaseline,
+  canSaveBaseline,
+  onOpenCalibrate,
+  calibrationLabel,
   theme = "dark",
 }) => {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const waveformCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const settingsWrapRef = useRef<HTMLDivElement | null>(null);
 
-  const [shutterMode, setShutterMode] = useState<ShutterModeV2>("GLOBAL");
-  const [exposureUs, setExposureUs] = useState<string>("500");
+  const selectedPresetMeta = useMemo(
+    () => presets.find((p) => p.preset_id === selectedPresetId) || null,
+    [presets, selectedPresetId],
+  );
+  const realPresets = useMemo(
+    () =>
+      presets.filter(
+        (p) => p.category === "real_benchmark" || p.category === "rotor_benchmark",
+      ),
+    [presets],
+  );
+  const syntheticPresets = useMemo(
+    () =>
+      presets.filter(
+        (p) => p.category !== "real_benchmark" && p.category !== "rotor_benchmark",
+      ),
+    [presets],
+  );
+  const activeScope = uploadId ? `upload:${uploadId}` : `preset:${selectedPresetId}`;
+
+  const [settingsOpen, setSettingsOpen] = useState<boolean>(false);
+  const [shutterOverride, setShutterOverride] = useState<{
+    scope: string;
+    val: ShutterModeV2;
+  } | null>(null);
+  const shutterMode: ShutterModeV2 =
+    shutterOverride?.scope === activeScope ? shutterOverride.val : "GLOBAL";
+
+  const [exposureOverride, setExposureOverride] = useState<{
+    scope: string;
+    val: string;
+  } | null>(null);
+  const exposureUs: string =
+    exposureOverride?.scope === activeScope
+      ? exposureOverride.val
+      : !uploadId && selectedPresetMeta?.recommended_exposure_us
+        ? String(selectedPresetMeta.recommended_exposure_us)
+        : "500";
+
   const [uploadedFpsState, setUploadedFpsState] = useState<{
     uploadId: string;
     fps: number;
@@ -126,21 +212,51 @@ export const InspectWorkspace: React.FC<InspectWorkspaceProps> = ({
     presetId: string;
     val: string;
   } | null>(null);
+  const [machineTypeOverride, setMachineTypeOverride] = useState<{
+    scope: string;
+    val: "ROTATING" | "STRUCTURAL";
+  } | null>(null);
+  const defaultMachineType: "ROTATING" | "STRUCTURAL" = !uploadId
+    ? selectedPresetMeta?.machine_type === "STRUCTURAL" || selectedPresetId === "ladisk_plate_2d"
+      ? "STRUCTURAL"
+      : "ROTATING"
+    : "ROTATING";
+  const effectiveMachineType: "ROTATING" | "STRUCTURAL" =
+    machineTypeOverride?.scope === activeScope
+      ? machineTypeOverride.val
+      : defaultMachineType;
+
   const nominalRpm =
-    nominalRpmOverride?.presetId === selectedPresetId
-      ? nominalRpmOverride.val
-      : selectedPresetId === "rotor_1000rpm_unb1"
-        ? "1000"
-        : selectedPresetId === "rotor_2000rpm_unb1"
-          ? "2000"
-          : selectedPresetId === "rotor_3000rpm_unb1"
-            ? "3000"
-            : selectedPresetId.startsWith("portable_")
-              ? "510"
-              : activeAsset?.nominal_speed_rpm
-                ? String(activeAsset.nominal_speed_rpm)
-                : "510";
-  const [welchN, setWelchN] = useState<number>(128);
+    effectiveMachineType === "STRUCTURAL"
+      ? ""
+      : nominalRpmOverride?.presetId === activeScope
+        ? nominalRpmOverride.val
+        : !uploadId && selectedPresetMeta?.recommended_nominal_rpm != null
+          ? String(selectedPresetMeta.recommended_nominal_rpm)
+          : !uploadId && selectedPresetId === "ladisk_plate_2d"
+            ? ""
+            : !uploadId && selectedPresetId === "rotor_1000rpm_unb1"
+              ? "1000"
+              : !uploadId && selectedPresetId === "rotor_2000rpm_unb1"
+                ? "2000"
+                : !uploadId && selectedPresetId === "rotor_3000rpm_unb1"
+                  ? "3000"
+                  : !uploadId && selectedPresetId.startsWith("portable_")
+                    ? "510"
+                    : activeAsset?.nominal_speed_rpm
+                      ? String(activeAsset.nominal_speed_rpm)
+                      : "";
+
+  const [welchOverride, setWelchOverride] = useState<{
+    scope: string;
+    val: number;
+  } | null>(null);
+  const welchN: number =
+    welchOverride?.scope === activeScope
+      ? welchOverride.val
+      : !uploadId && selectedPresetMeta?.recommended_nperseg
+        ? Number(selectedPresetMeta.recommended_nperseg)
+        : 128;
   const [placeMode, setPlaceMode] = useState<"TARGET" | "STATIC_ANCHOR" | null>(null);
 
   const [selectedSensorId, setSelectedSensorId] = useState<string | null>(null);
@@ -149,8 +265,32 @@ export const InspectWorkspace: React.FC<InspectWorkspaceProps> = ({
   const [dockTab, setDockTab] = useState<DockTab>("spectrum");
 
   const [phaseDeg, setPhaseDeg] = useState<number>(0);
-  const [isPlaying, setIsPlaying] = useState<boolean>(false);
+  const [playOverride, setPlayOverride] = useState<{
+    runId: string | null;
+    playing: boolean;
+  } | null>(null);
+  const activeRunId = activeRun?.run_id ?? null;
+  const isPlaying =
+    playOverride?.runId === activeRunId ? playOverride.playing : false;
   const [magGain, setMagGain] = useState<number>(15);
+
+  useEffect(() => {
+    if (!settingsOpen) return;
+    const onDocMouseDown = (e: MouseEvent) => {
+      if (settingsWrapRef.current && !settingsWrapRef.current.contains(e.target as Node)) {
+        setSettingsOpen(false);
+      }
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setSettingsOpen(false);
+    };
+    document.addEventListener("mousedown", onDocMouseDown);
+    document.addEventListener("keydown", onKeyDown);
+    return () => {
+      document.removeEventListener("mousedown", onDocMouseDown);
+      document.removeEventListener("keydown", onKeyDown);
+    };
+  }, [settingsOpen]);
 
   const [isRunning, setIsRunning] = useState<boolean>(false);
   const [runError, setRunError] = useState<string | null>(null);
@@ -163,9 +303,31 @@ export const InspectWorkspace: React.FC<InspectWorkspaceProps> = ({
   const bundleData =
     activeRun?.run_id && bundleState?.runId === activeRun.run_id ? bundleState.data : null;
   const [magnifyOrder, setMagnifyOrder] = useState<1 | 2 | 3 | 4>(1);
+  const [magnifyFreqOverride, setMagnifyFreqOverride] = useState<{
+    scope: string;
+    hz: number;
+  } | null>(null);
   const [magnifyBusy, setMagnifyBusy] = useState<boolean>(false);
-  const [magnifyResult, setMagnifyResult] = useState<MagnifyResult | null>(null);
-  const [magnifyError, setMagnifyError] = useState<string | null>(null);
+  const [magnifyState, setMagnifyState] = useState<{
+    scope: string;
+    result: MagnifyResult | null;
+    error: string | null;
+    expanded: boolean;
+  } | null>(null);
+  const magnifyResult = magnifyState?.scope === activeScope ? magnifyState.result : null;
+  const magnifyError = magnifyState?.scope === activeScope ? magnifyState.error : null;
+  const magnifyExpanded = magnifyState?.scope === activeScope ? magnifyState.expanded : false;
+
+  const [playbackFrameState, setPlaybackFrameState] = useState<{
+    runId: string | null;
+    frameIdx: number;
+    progress01: number;
+  }>({ runId: null, frameIdx: 0, progress01: 0 });
+  const playbackFrameIdx =
+    playbackFrameState.runId === activeRunId ? playbackFrameState.frameIdx : 0;
+  const playbackProgress01 =
+    playbackFrameState.runId === activeRunId ? playbackFrameState.progress01 : 0;
+  const [seekRequest, setSeekRequest] = useState<{ seq: number; fraction: number } | null>(null);
 
   // Load bundle displacements when run changes
   useEffect(() => {
@@ -217,7 +379,7 @@ export const InspectWorkspace: React.FC<InspectWorkspaceProps> = ({
     [activeRun, activeOds, referenceRun, linkedSpatialBaseline],
   );
 
-  // Build Welch PSD series from real CSV time histories inside bundle
+  // Build Welch PSD series from real CSV time histories inside bundle (dominant X/Y variance axis per sensor)
   const spectrumSeries: SpectrumSeries[] = useMemo(() => {
     const out: SpectrumSeries[] = [];
     if (bundleData && bundleData.timestamps_s.length >= 32) {
@@ -225,14 +387,24 @@ export const InspectWorkspace: React.FC<InspectWorkspaceProps> = ({
         const spec = sensors.find((s) => s.sensor_id === sid) || sensorSummaries.find((s) => s.spec.sensor_id === sid)?.spec;
         return !spec || spec.role === "TARGET";
       });
-      const ordered = selectedSensorId && ids.includes(selectedSensorId)
-        ? [selectedSensorId, ...ids.filter((id) => id !== selectedSensorId)]
-        : ids;
+      const rmsOf = (sid: string) => {
+        const entry = sensorSummaries.find((s) => s.spec.sensor_id === sid);
+        if (!entry) return 0;
+        return Math.max(
+          entry.x_axis?.rms_displacement_px ?? 0,
+          entry.y_axis?.rms_displacement_px ?? 0,
+        );
+      };
+      const byEnergy = [...ids].sort((a, b) => rmsOf(b) - rmsOf(a));
+      const ordered = selectedSensorId && byEnergy.includes(selectedSensorId)
+        ? [selectedSensorId, ...byEnergy.filter((id) => id !== selectedSensorId)]
+        : byEnergy;
 
       ordered.slice(0, 4).forEach((sid, idx) => {
         const ch = bundleData.channels[sid];
         if (!ch) return;
-        const sig = isCalibrated && ch.dispDxMm ? ch.dispDxMm : ch.egoDxPx;
+        const entry = sensorSummaries.find((s) => s.spec.sensor_id === sid);
+        const sig = pickDominantAxisSignal(ch, entry, isCalibrated);
         const nP = Math.min(welchN, sig.length >= 64 ? 256 : 64);
         const tsArr = bundleData.timestamps_s;
         const dtAvg = tsArr.length >= 2 ? (tsArr[tsArr.length - 1] - tsArr[0]) / (tsArr.length - 1) : 1 / 60;
@@ -252,7 +424,35 @@ export const InspectWorkspace: React.FC<InspectWorkspaceProps> = ({
     return out;
   }, [bundleData, sensors, sensorSummaries, selectedSensorId, isCalibrated, welchN, summary?.fps_used, fpsOverride]);
 
-  // Draw waveform u(t) for selected sensor inside bottom dock when Channels tab active & bundle available
+  const liveSliceSeries = useMemo(() => {
+    if (!bundleData || bundleData.timestamps_s.length < 16) return null;
+    const primarySid =
+      selectedSensorId ||
+      spectrumSeries[0]?.id ||
+      sensorSummaries.find((s) => s.spec.role === "TARGET")?.spec.sensor_id ||
+      Object.keys(bundleData.channels)[0];
+    if (!primarySid || !bundleData.channels[primarySid]) return null;
+    const ch = bundleData.channels[primarySid];
+    const entry = sensorSummaries.find((s) => s.spec.sensor_id === primarySid);
+    const sig = pickDominantAxisSignal(ch, entry, isCalibrated);
+    const tsArr = bundleData.timestamps_s;
+    const dtAvg = tsArr.length >= 2 ? (tsArr[tsArr.length - 1] - tsArr[0]) / (tsArr.length - 1) : 1 / 60;
+    const estFps = Number(summary?.fps_used || fpsOverride || previewFps || (dtAvg > 0 ? 1 / dtAvg : 60));
+    const slice = computeWindowedFftSpectrum(sig, playbackFrameIdx, estFps, 64);
+    return slice ? { freqsHz: slice.frequencies, psd: slice.psd, label: `${primarySid} @ t` } : null;
+  }, [
+    bundleData,
+    selectedSensorId,
+    spectrumSeries,
+    sensorSummaries,
+    isCalibrated,
+    summary?.fps_used,
+    fpsOverride,
+    previewFps,
+    playbackFrameIdx,
+  ]);
+
+  // Draw waveform u(t) with synced moving vertical playhead for selected sensor inside bottom dock
   useEffect(() => {
     if (dockTab !== "channels" || !bundleData) return;
     const canvas = waveformCanvasRef.current;
@@ -264,7 +464,8 @@ export const InspectWorkspace: React.FC<InspectWorkspaceProps> = ({
     if (!targetId || !bundleData.channels[targetId]) return;
 
     const ch = bundleData.channels[targetId];
-    const sig = isCalibrated && ch.dispDxMm ? ch.dispDxMm : ch.egoDxPx;
+    const entry = sensorSummaries.find((s) => s.spec.sensor_id === targetId);
+    const sig = pickDominantAxisSignal(ch, entry, isCalibrated);
     if (sig.length < 4) return;
 
     const w = 320;
@@ -290,15 +491,25 @@ export const InspectWorkspace: React.FC<InspectWorkspaceProps> = ({
     ctx.strokeStyle = isLight ? "#0284C7" : "#38BDF8";
     ctx.lineWidth = 1.4;
     ctx.beginPath();
-    const n = Math.min(sig.length, 240);
+    const n = Math.min(sig.length, 320);
     for (let i = 0; i < n; i++) {
+      const sampleIdx = Math.round((i / Math.max(1, n - 1)) * (sig.length - 1));
       const x = (i / Math.max(1, n - 1)) * w;
-      const y = h * 0.5 - (sig[i] / maxAbs) * (h * 0.4);
+      const y = h * 0.5 - (sig[sampleIdx] / maxAbs) * (h * 0.4);
       if (i === 0) ctx.moveTo(x, y);
       else ctx.lineTo(x, y);
     }
     ctx.stroke();
-  }, [dockTab, bundleData, selectedSensorId, sensorSummaries, isCalibrated, theme]);
+
+    // Live vertical playhead synced to video playback timestamp
+    const px = Math.max(1, Math.min(w - 1, playbackProgress01 * w));
+    ctx.strokeStyle = isLight ? "#EA580C" : "#F59E0B";
+    ctx.lineWidth = 1.6;
+    ctx.beginPath();
+    ctx.moveTo(px, 2);
+    ctx.lineTo(px, h - 2);
+    ctx.stroke();
+  }, [dockTab, bundleData, selectedSensorId, sensorSummaries, isCalibrated, theme, playbackProgress01]);
 
   const handleUploadFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -360,13 +571,58 @@ export const InspectWorkspace: React.FC<InspectWorkspaceProps> = ({
   };
 
   const handleRunMesh = async () => {
-    if (sensors.length === 0) {
-      setRunError("Place sensors or click AutoMesh before running analysis.");
-      return;
-    }
     setIsRunning(true);
     setRunError(null);
+    setSettingsOpen(false);
     try {
+      let sensorsToUse = sensors;
+      if (autoMeshProposal) {
+        const committed: VirtualSensorSpecV2[] = [
+          ...autoMeshProposal.targets.map((c) => c.spec),
+          ...autoMeshProposal.anchors.map((c) => ({
+            ...c.spec,
+            plane_relation: "COPLANAR_VERIFIED" as const,
+          })),
+        ];
+        if (committed.length > 0) {
+          const texMap: Record<string, TexturePreviewItemV2> = {};
+          [...autoMeshProposal.targets, ...autoMeshProposal.anchors].forEach((c) => {
+            texMap[c.spec.sensor_id] = c.texture_score;
+          });
+          onSensorsChange(committed);
+          onTextureScoresChange(texMap);
+          onDiscardAutoMesh();
+          sensorsToUse = committed;
+        }
+      } else if (sensorsToUse.length === 0) {
+        const prop = await api.proposeAutoMesh({
+          preset_id: uploadId ? undefined : selectedPresetId,
+          upload_id: uploadId || undefined,
+          max_targets: 6,
+          max_anchors: 2,
+          preview_frames: 24,
+          asset_id: activeAsset?.asset_id || "default_asset",
+        });
+        const committed: VirtualSensorSpecV2[] = [
+          ...prop.targets.map((c) => c.spec),
+          ...prop.anchors.map((c) => ({
+            ...c.spec,
+            plane_relation: "COPLANAR_VERIFIED" as const,
+          })),
+        ];
+        if (committed.length === 0) {
+          setRunError("AutoMesh found no trackable sensors on this clip. Place sensors via Settings.");
+          return;
+        }
+        const texMap: Record<string, TexturePreviewItemV2> = {};
+        [...prop.targets, ...prop.anchors].forEach((c) => {
+          texMap[c.spec.sensor_id] = c.texture_score;
+        });
+        onSensorsChange(committed);
+        onTextureScoresChange(texMap);
+        sensorsToUse = committed;
+      }
+
       const fpsVal = fpsOverride.trim() !== "" && Number(fpsOverride) > 0 ? Number(fpsOverride) : undefined;
       const rpmVal = nominalRpm.trim() !== "" && Number(nominalRpm) > 0 ? Number(nominalRpm) : undefined;
       const expVal = exposureUs.trim() !== "" && Number(exposureUs) > 0 ? Number(exposureUs) : undefined;
@@ -375,7 +631,7 @@ export const InspectWorkspace: React.FC<InspectWorkspaceProps> = ({
         asset_id: activeAsset?.asset_id,
         preset_id: uploadId ? undefined : selectedPresetId,
         upload_id: uploadId || undefined,
-        sensors,
+        sensors: sensorsToUse,
         calibration_id: activeCalibration?.homography_px_to_mm
           ? activeCalibration.calibration_id
           : undefined,
@@ -386,22 +642,23 @@ export const InspectWorkspace: React.FC<InspectWorkspaceProps> = ({
         nperseg: welchN,
         shutter_mode: shutterMode,
         exposure_us: expVal,
+        machine_type: effectiveMachineType,
       });
       onRunCompleted(run);
+      setPlayOverride({ runId: run.run_id, playing: false });
 
       // Compute Bounded Convex-Hull VibeField (returns OK / COLLINEAR_1D_SUPPORT / INSUFFICIENT / BLOCKED)
       try {
         const vf = await api.computeRunVibeField(run.run_id, {
           freq_hz: run.ods_results?.[0]?.frequency_hz,
-          baseline_run_id: undefined,
+          baseline_run_id: referenceRun?.run_id || undefined,
         });
         onVibeFieldChange(vf);
-        if (vf.status === "OK") {
-          onOverlayModeChange("phase");
-        }
       } catch {
         onVibeFieldChange(null);
       }
+      // Default immediately to real Video Playback with trajectory-following ROIs
+      onOverlayModeChange("playback");
     } catch (err) {
       setRunError(err instanceof Error ? err.message : "Mesh analysis failed.");
     } finally {
@@ -410,12 +667,18 @@ export const InspectWorkspace: React.FC<InspectWorkspaceProps> = ({
   };
 
   const handleFrequencyClick = async (freqHz: number) => {
+    setMagnifyFreqOverride({ scope: activeScope, hz: freqHz });
     if (!activeRun?.run_id) return;
     setOdsQueryBusy(true);
     try {
       const [odsResp, vfResp] = await Promise.all([
         api.getMeshOds(activeRun.run_id, { freq_hz: freqHz }),
-        api.computeRunVibeField(activeRun.run_id, { freq_hz: freqHz }).catch(() => null),
+        api
+          .computeRunVibeField(activeRun.run_id, {
+            freq_hz: freqHz,
+            baseline_run_id: referenceRun?.run_id || undefined,
+          })
+          .catch(() => null),
       ]);
       onOdsQueryChange(odsResp);
       if (vfResp) onVibeFieldChange(vfResp);
@@ -426,45 +689,41 @@ export const InspectWorkspace: React.FC<InspectWorkspaceProps> = ({
     }
   };
 
-  const handleRunMagnify = async () => {
-    if (uploadId) {
-      setMagnifyError("Motion Magnification preset preview operates on curated local clips.");
-      return;
-    }
-    setMagnifyBusy(true);
-    setMagnifyError(null);
-    try {
-      const rpmVal = nominalRpm.trim() !== "" && Number(nominalRpm) > 0 ? Number(nominalRpm) : undefined;
-      const res = await api.magnifyPreset({
-        preset_id: selectedPresetId,
-        harmonic_order: magnifyOrder,
-        gain: magGain,
-        nominal_rpm_override: rpmVal,
-      });
-      setMagnifyResult(res);
-    } catch (err) {
-      setMagnifyError(err instanceof Error ? err.message : "Magnification failed.");
-    } finally {
-      setMagnifyBusy(false);
-    }
-  };
-
-  // Hero Tabular Readout derivation (strictly from real measured summary / ODS)
+  // Hero Tabular Readout derivation (tracks clicked sensor when selected, else highest-response valid target)
   const heroStats = useMemo(() => {
     const targets = sensorSummaries.filter((s) => s.spec.role === "TARGET" && s.spec.dof_mode !== "REJECTED");
-    let bestSensor = targets[0] || sensorSummaries[0];
+    const explicitEntry = selectedSensorId
+      ? sensorSummaries.find((s) => s.spec.sensor_id === selectedSensorId) || null
+      : null;
+
+    let bestSensor = explicitEntry || targets[0] || sensorSummaries[0];
     let bestAmp = -1;
     let bestFreq: number | null = null;
-    for (const entry of targets) {
+
+    if (explicitEntry) {
       const ax =
-        entry.x_axis && (!entry.y_axis || entry.x_axis.rms_displacement_px >= entry.y_axis.rms_displacement_px)
-          ? entry.x_axis
-          : entry.y_axis;
-      const val = isCalibrated && ax?.rms_displacement_mm != null ? ax.rms_displacement_mm : ax?.rms_displacement_px ?? 0;
-      if (val > bestAmp) {
-        bestAmp = val;
-        bestSensor = entry;
-        bestFreq = ax?.dominant_frequency_hz ?? null;
+        explicitEntry.x_axis &&
+        (!explicitEntry.y_axis ||
+          explicitEntry.x_axis.rms_displacement_px >= explicitEntry.y_axis.rms_displacement_px)
+          ? explicitEntry.x_axis
+          : explicitEntry.y_axis;
+      bestAmp =
+        isCalibrated && ax?.rms_displacement_mm != null
+          ? ax.rms_displacement_mm
+          : ax?.rms_displacement_px ?? 0;
+      bestFreq = ax?.dominant_frequency_hz ?? null;
+    } else {
+      for (const entry of targets) {
+        const ax =
+          entry.x_axis && (!entry.y_axis || entry.x_axis.rms_displacement_px >= entry.y_axis.rms_displacement_px)
+            ? entry.x_axis
+            : entry.y_axis;
+        const val = isCalibrated && ax?.rms_displacement_mm != null ? ax.rms_displacement_mm : ax?.rms_displacement_px ?? 0;
+        if (val > bestAmp) {
+          bestAmp = val;
+          bestSensor = entry;
+          bestFreq = ax?.dominant_frequency_hz ?? null;
+        }
       }
     }
 
@@ -477,18 +736,86 @@ export const InspectWorkspace: React.FC<InspectWorkspaceProps> = ({
           ? Math.hypot(budget.u_tracking_px, budget.u_ego_residual_px, budget.u_parallax_px) * budget.k_factor
           : null;
 
-    const dispFreq = activeOds?.frequency_hz ?? bestFreq;
+    const dispFreq = explicitEntry
+      ? bestFreq ?? activeOds?.frequency_hz ?? null
+      : activeOds?.frequency_hz ?? bestFreq;
     return {
       sensorId: bestSensor?.spec.sensor_id || "--",
+      isExplicitFocus: Boolean(explicitEntry),
+      ampNum: bestAmp >= 0 ? bestAmp : 0,
       ampStr: bestAmp >= 0 ? bestAmp.toFixed(4) : "--",
       u95Str: u95 != null ? `± ${u95.toFixed(4)}` : "",
       unit,
+      freqNum: dispFreq,
       freqStr: dispFreq != null ? `${dispFreq.toFixed(2)} Hz` : "--",
       coverageStatus:
         validity?.uncertainty_state || "MODEL_ESTIMATED_UNVALIDATED",
       usableMaxHz: (summary?.usable_max_hz as number | undefined) ?? null,
     };
-  }, [sensorSummaries, uncertaintyBudgets, isCalibrated, activeOds, validity, summary]);
+  }, [sensorSummaries, selectedSensorId, uncertaintyBudgets, isCalibrated, activeOds, validity, summary]);
+
+  const targetMagnifyHz =
+    magnifyFreqOverride?.scope === activeScope
+      ? magnifyFreqOverride.hz
+      : heroStats.freqNum ?? activeOds?.frequency_hz ?? null;
+
+  const handleRunMagnify = async (explicitHz?: number) => {
+    setMagnifyBusy(true);
+    setMagnifyState((prev) =>
+      prev?.scope === activeScope
+        ? { ...prev, error: null }
+        : { scope: activeScope, result: null, error: null, expanded: false },
+    );
+    try {
+      const rpmVal = nominalRpm.trim() !== "" && Number(nominalRpm) > 0 ? Number(nominalRpm) : undefined;
+      const effFreqHz =
+        explicitHz ??
+        (effectiveMachineType === "STRUCTURAL"
+          ? targetMagnifyHz ?? (heroStats.usableMaxHz ? Math.min(20, heroStats.usableMaxHz * 0.5) : 20)
+          : undefined);
+      const tSpec = sensors.find((s) => s.role === "TARGET");
+      const aSpec = sensors.find((s) => s.role === "STATIC_ANCHOR");
+      const toRoi = (s?: VirtualSensorSpecV2) =>
+        s ? { x: s.bbox_xywh[0], y: s.bbox_xywh[1], width: s.bbox_xywh[2], height: s.bbox_xywh[3] } : undefined;
+
+      const res =
+        activeRun?.run_id && (uploadId || effFreqHz != null)
+          ? await api.magnifyDiagnostics({
+              run_id: activeRun.run_id,
+              harmonic_order: effectiveMachineType === "STRUCTURAL" || effFreqHz != null ? 0 : magnifyOrder,
+              target_freq_hz: effFreqHz,
+              gain: magGain,
+              nominal_rpm_override: rpmVal,
+            })
+          : await api.magnifyPreset({
+              preset_id: uploadId ? undefined : selectedPresetId,
+              upload_id: uploadId || undefined,
+              harmonic_order: effectiveMachineType === "STRUCTURAL" || effFreqHz != null ? 0 : magnifyOrder,
+              target_freq_hz: effFreqHz,
+              gain: magGain,
+              nominal_rpm_override: rpmVal,
+              fps_override:
+                fpsOverride.trim() !== "" && Number(fpsOverride) > 0 ? Number(fpsOverride) : undefined,
+              target_roi: toRoi(tSpec),
+              anchor_roi: toRoi(aSpec),
+            });
+      setMagnifyState({
+        scope: activeScope,
+        result: res,
+        error: null,
+        expanded: false,
+      });
+    } catch (err) {
+      setMagnifyState({
+        scope: activeScope,
+        result: null,
+        error: err instanceof Error ? err.message : "Magnification failed.",
+        expanded: false,
+      });
+    } finally {
+      setMagnifyBusy(false);
+    }
+  };
 
   const nyquistHz = useMemo(() => {
     const fps = Number(summary?.fps_used || fpsOverride || previewFps || 60);
@@ -540,175 +867,361 @@ export const InspectWorkspace: React.FC<InspectWorkspaceProps> = ({
     >
       {/* LEFT STAGE (~62%) */}
       <section className="lg:w-[62%] flex flex-col min-h-0 min-w-0 border-r border-[var(--border-hairline)] p-2.5 gap-2">
-        {/* Compact Acquisition & Execution Strip */}
-        <div className="surface-card rounded-lg px-2.5 py-1.5 flex flex-wrap items-center justify-between gap-2 shrink-0 text-xs">
-          <div className="flex flex-wrap items-center gap-1.5 min-w-0">
-            <select
-              data-testid="select-inspect-preset"
-              value={uploadId ? "__upload__" : selectedPresetId}
-              onChange={(e) => {
-                if (e.target.value !== "__upload__") {
-                  onUploadIdChange(null);
-                  onSelectPresetId(e.target.value);
-                }
-              }}
-              className="font-mono text-[11px] px-2 py-1 rounded border border-[var(--border-hairline)] bg-[var(--bg-subtle)] max-w-[230px]"
-            >
-              {presets.map((p) => (
-                <option key={p.preset_id} value={p.preset_id} disabled={!p.exists}>
-                  {p.label} {!p.exists ? "(Missing)" : ""}
-                </option>
-              ))}
-              {uploadId && <option value="__upload__">Uploaded clip ({uploadId})</option>}
-            </select>
+        {/* Unified Inspect Action Bar + Collapsible Settings Popover */}
+        <div
+          ref={settingsWrapRef}
+          className="surface-card rounded-lg px-3 py-2 flex flex-col gap-2 shrink-0 text-xs relative z-20"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            {/* Left Group: Video Preset, Upload, Settings */}
+            <div className="flex flex-wrap items-center gap-2 min-w-0">
+              <select
+                data-testid="select-inspect-preset"
+                value={uploadId ? "__upload__" : selectedPresetId}
+                onChange={(e) => {
+                  if (e.target.value !== "__upload__") {
+                    onUploadIdChange(null);
+                    onSelectPresetId(e.target.value);
+                  }
+                }}
+                className="h-9 font-mono text-[13px] px-2.5 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-subtle)] max-w-[235px]"
+              >
+                {realPresets.length > 0 && (
+                  <optgroup label="Real Hardware Benchmarks">
+                    {realPresets.map((p) => (
+                      <option key={p.preset_id} value={p.preset_id} disabled={!p.exists}>
+                        {p.label} {!p.exists ? "(Missing)" : ""}
+                      </option>
+                    ))}
+                  </optgroup>
+                )}
+                {syntheticPresets.length > 0 && (
+                  <optgroup label="Synthetic Validation Fixtures (CI)">
+                    {syntheticPresets.map((p) => (
+                      <option key={p.preset_id} value={p.preset_id} disabled={!p.exists}>
+                        {p.label} {!p.exists ? "(Missing)" : ""}
+                      </option>
+                    ))}
+                  </optgroup>
+                )}
+                {uploadId && <option value="__upload__">Uploaded clip ({uploadId})</option>}
+              </select>
 
-            <input
-              ref={fileInputRef}
-              type="file"
-              accept="video/*"
-              onChange={handleUploadFile}
-              className="hidden"
-            />
-            <button
-              type="button"
-              data-testid="btn-inspect-upload"
-              onClick={() => fileInputRef.current?.click()}
-              className="flex items-center gap-1 px-2 py-1 rounded border border-[var(--border-hairline)] bg-[var(--bg-subtle)] hover:bg-[var(--bg-subtle-hover)] text-[11px] cursor-pointer"
-            >
-              <Upload className="w-3 h-3" />
-              <span>Upload</span>
-            </button>
-
-            <select
-              data-testid="select-shutter-mode"
-              aria-label="Shutter mode"
-              value={shutterMode}
-              onChange={(e) => setShutterMode(e.target.value as ShutterModeV2)}
-              className="font-mono text-[11px] px-1.5 py-1 rounded border border-[var(--border-hairline)] bg-[var(--bg-subtle)]"
-            >
-              <option value="GLOBAL">GLOBAL</option>
-              <option value="ROLLING">ROLLING</option>
-              <option value="UNKNOWN">UNKNOWN</option>
-            </select>
-
-            <label className="flex items-center gap-1 text-[10px] font-mono text-[var(--text-secondary)]">
-              <span>FPS</span>
               <input
-                type="number"
-                value={fpsOverride}
-                onChange={(e) => onFpsOverrideChange(e.target.value)}
-                placeholder="Auto"
-                className="w-12 px-1.5 py-0.5 rounded border border-[var(--border-hairline)] bg-[var(--bg-subtle)] text-[var(--text-primary)]"
+                ref={fileInputRef}
+                type="file"
+                accept="video/*"
+                onChange={handleUploadFile}
+                className="hidden"
               />
-            </label>
+              <button
+                type="button"
+                data-testid="btn-inspect-upload"
+                onClick={() => fileInputRef.current?.click()}
+                className="h-9 flex items-center gap-1.5 px-3 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-subtle)] hover:bg-[var(--bg-subtle-hover)] text-[13px] font-medium cursor-pointer transition-colors"
+              >
+                <Upload className="w-4 h-4 shrink-0" />
+                <span>Upload</span>
+              </button>
 
-            <label className="flex items-center gap-1 text-[10px] font-mono text-[var(--text-secondary)]">
-              <span>Exp µs</span>
-              <input
-                type="number"
-                value={exposureUs}
-                onChange={(e) => setExposureUs(e.target.value)}
-                className="w-14 px-1.5 py-0.5 rounded border border-[var(--border-hairline)] bg-[var(--bg-subtle)] text-[var(--text-primary)]"
-              />
-            </label>
+              <div>
+                <button
+                  type="button"
+                  data-testid="btn-inspect-settings"
+                  aria-expanded={settingsOpen}
+                  onClick={() => setSettingsOpen((o) => !o)}
+                  title={`${Math.round(cameraPreflight.effFps)} FPS · ${shutterMode} · N=${welchN}`}
+                  className={`h-9 flex items-center gap-1.5 px-3 rounded-lg border text-[13px] font-medium cursor-pointer transition-colors ${
+                    settingsOpen
+                      ? "border-[var(--accent-telemetry)] bg-[var(--accent-telemetry-dim)] text-[var(--accent-telemetry)]"
+                      : "border-[var(--border-hairline)] bg-[var(--bg-subtle)] hover:bg-[var(--bg-subtle-hover)] text-[var(--text-primary)]"
+                  }`}
+                >
+                  <SlidersHorizontal className="w-4 h-4 shrink-0" />
+                  <span>Settings</span>
+                  <ChevronDown className="w-3.5 h-3.5 opacity-75 shrink-0" />
+                </button>
+              </div>
 
-            <label className="flex items-center gap-1 text-[10px] font-mono text-[var(--text-secondary)]">
-              <span>RPM</span>
-              <input
-                type="number"
-                value={nominalRpm}
-                onChange={(e) =>
-                  setNominalRpmOverride({ presetId: selectedPresetId, val: e.target.value })
-                }
-                className="w-14 px-1.5 py-0.5 rounded border border-[var(--border-hairline)] bg-[var(--bg-subtle)] text-[var(--text-primary)]"
-              />
-            </label>
-
-            <select
-              data-testid="select-welch-n"
-              aria-label="Welch N"
-              value={welchN}
-              onChange={(e) => setWelchN(Number(e.target.value))}
-              className="font-mono text-[10px] px-1.5 py-1 rounded border border-[var(--border-hairline)] bg-[var(--bg-subtle)]"
-            >
-              {[64, 128, 256, 512].map((n) => (
-                <option key={n} value={n}>
-                  N={n}
-                </option>
-              ))}
-            </select>
-          </div>
-
-          <div className="flex items-center gap-1.5 shrink-0">
-            <button
-              type="button"
-              onClick={() => setPlaceMode(placeMode === "TARGET" ? null : "TARGET")}
-              className={`flex items-center gap-1 px-2 py-1 rounded text-[11px] font-mono border cursor-pointer ${
-                placeMode === "TARGET"
-                  ? "bg-[var(--accent-telemetry-dim)] border-[var(--accent-telemetry)] text-[var(--accent-telemetry)]"
-                  : "border-[var(--border-hairline)] bg-[var(--bg-subtle)]"
-              }`}
-            >
-              <Plus className="w-3 h-3" />T
-            </button>
-            <button
-              type="button"
-              onClick={() => setPlaceMode(placeMode === "STATIC_ANCHOR" ? null : "STATIC_ANCHOR")}
-              className={`flex items-center gap-1 px-2 py-1 rounded text-[11px] font-mono border cursor-pointer ${
-                placeMode === "STATIC_ANCHOR"
-                  ? "bg-[var(--accent-degraded-dim)] border-[var(--accent-degraded)] text-[var(--accent-degraded)]"
-                  : "border-[var(--border-hairline)] bg-[var(--bg-subtle)]"
-              }`}
-            >
-              <Plus className="w-3 h-3" />A
-            </button>
-
-            <button
-              type="button"
-              data-testid="btn-run-mesh-analysis"
-              onClick={handleRunMesh}
-              disabled={isRunning}
-              className="flex items-center gap-1.5 px-3 py-1 rounded-md bg-[var(--accent-telemetry)] text-slate-950 font-semibold text-xs cursor-pointer hover:opacity-90 disabled:opacity-50"
-            >
-              {isRunning ? (
-                <Loader2 className="w-3.5 h-3.5 animate-spin" />
-              ) : (
-                <Play className="w-3.5 h-3.5" />
+              {placeMode && (
+                <button
+                  type="button"
+                  onClick={() => setPlaceMode(null)}
+                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full border border-[var(--accent-telemetry)] bg-[var(--accent-telemetry-dim)] text-[var(--accent-telemetry)] text-xs font-mono cursor-pointer"
+                >
+                  <span>Click video to place {placeMode === "TARGET" ? "Target" : "Anchor"}</span>
+                  <X className="w-3.5 h-3.5" />
+                </button>
               )}
-              <span>{isRunning ? "Tracking..." : "Analyze Mesh"}</span>
-            </button>
+            </div>
+
+            {/* Right Group: Workspace Actions (AutoMesh, Calibrate, Baseline, Run Analysis) */}
+            <div className="flex flex-wrap items-center gap-2 shrink-0">
+              <button
+                type="button"
+                data-testid="btn-inspect-automesh"
+                onClick={onAutoMesh}
+                disabled={isAutoMeshing || isRunning}
+                title="Propose adaptive 21/31/45 virtual sensor mesh via structure tensor & CRLB"
+                className="h-9 flex items-center gap-1.5 px-3 rounded-lg text-[13px] font-medium whitespace-nowrap cursor-pointer border border-[var(--border-hairline)] bg-[var(--bg-subtle)] hover:bg-[var(--bg-subtle-hover)] disabled:opacity-50 transition-colors"
+              >
+                <Sparkles className="w-4 h-4 text-[var(--accent-telemetry)] shrink-0" />
+                <span>{isAutoMeshing ? "Meshing..." : "AutoMesh"}</span>
+              </button>
+
+              <button
+                type="button"
+                data-testid="btn-inspect-calibrate"
+                onClick={onOpenCalibrate}
+                title={
+                  calibrationLabel
+                    ? `Active calibration: ${calibrationLabel}`
+                    : "Open 4-point planar homography calibration modal"
+                }
+                className={`h-9 flex items-center gap-1.5 px-3 rounded-lg text-[13px] font-medium whitespace-nowrap cursor-pointer border transition-colors ${
+                  calibrationLabel
+                    ? "border-[var(--accent-degraded)]/50 bg-[var(--accent-degraded-dim)] text-[var(--text-primary)]"
+                    : "border-[var(--border-hairline)] bg-[var(--bg-subtle)] hover:bg-[var(--bg-subtle-hover)]"
+                }`}
+              >
+                <Ruler className="w-4 h-4 text-[var(--accent-degraded)] shrink-0" />
+                <span>Calibrate</span>
+              </button>
+
+              <button
+                type="button"
+                data-testid="btn-inspect-baseline"
+                onClick={onSaveBaseline}
+                disabled={!canSaveBaseline}
+                title="Register current measured ODS mesh as healthy SpatialBaseline"
+                className="h-9 flex items-center gap-1.5 px-3 rounded-lg text-[13px] font-medium whitespace-nowrap cursor-pointer border border-[var(--border-hairline)] bg-[var(--bg-subtle)] hover:bg-[var(--bg-subtle-hover)] disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
+              >
+                <BookmarkCheck className="w-4 h-4 text-[var(--accent-valid)] shrink-0" />
+                <span>Baseline</span>
+              </button>
+
+              <button
+                type="button"
+                data-testid="btn-run-mesh-analysis"
+                onClick={handleRunMesh}
+                disabled={isRunning}
+                className="h-9 flex items-center gap-1.5 px-3.5 rounded-lg bg-[var(--accent-telemetry)] text-slate-950 font-semibold text-[13px] cursor-pointer hover:opacity-90 disabled:opacity-50 shadow-sm whitespace-nowrap"
+              >
+                {isRunning ? (
+                  <Loader2 className="w-4 h-4 animate-spin" />
+                ) : (
+                  <Play className="w-4 h-4" />
+                )}
+                <span>{isRunning ? "Running..." : "Run Analysis"}</span>
+              </button>
+            </div>
           </div>
 
-          {/* Single-Line Camera Compatibility Preflight */}
+          {/* Single-Line Camera Compatibility Preflight Status Pill */}
           <div
             data-testid="camera-preflight-pill"
-            className={`w-full flex flex-wrap items-center justify-between gap-2 pt-1.5 border-t border-[var(--border-hairline)] text-[10px] font-mono ${
-              cameraPreflight.warn
+            className={`w-full flex flex-wrap items-center justify-between gap-2 pt-1.5 border-t border-[var(--border-hairline)] text-xs font-mono ${
+              cameraPreflight.warn && effectiveMachineType === "ROTATING"
                 ? "text-[var(--accent-degraded)]"
                 : "text-[var(--text-secondary)]"
             }`}
           >
             <span className="truncate">
-              Usable Band &lt;= {cameraPreflight.fMaxPreflight.toFixed(1)} Hz · Max 1X:{" "}
-              {cameraPreflight.max1xRpm.toLocaleString("en-US")} RPM · Max 2X:{" "}
-              {cameraPreflight.max2xRpm.toLocaleString("en-US")} RPM
+              {effectiveMachineType === "STRUCTURAL"
+                ? `Structural Band <= ${cameraPreflight.fMaxPreflight.toFixed(1)} Hz · Free Natural Modes`
+                : `Usable Band <= ${cameraPreflight.fMaxPreflight.toFixed(1)} Hz · Max 1X: ${cameraPreflight.max1xRpm.toLocaleString("en-US")} RPM · Max 2X: ${cameraPreflight.max2xRpm.toLocaleString("en-US")} RPM`}
             </span>
-            {cameraPreflight.warn && (
+            {cameraPreflight.warn && effectiveMachineType === "ROTATING" && (
               <span
                 data-testid="camera-preflight-warning"
-                className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded border border-amber-500/40 bg-amber-500/10 text-[var(--accent-degraded)] font-semibold shrink-0"
+                className="inline-flex items-center gap-1 px-2 py-0.5 rounded border border-amber-500/40 bg-amber-500/10 text-[var(--accent-degraded)] font-semibold shrink-0"
               >
-                <AlertTriangle className="w-3 h-3 shrink-0" />
+                <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
                 {cameraPreflight.exceeds1x
                   ? "RPM exceeds camera 1X ceiling — harmonics aliased/unobservable"
                   : "RPM exceeds camera 2X ceiling — 2X harmonic unobservable"}
               </span>
             )}
           </div>
+
+          {settingsOpen && (
+            <div
+              data-testid="inspect-settings-popover"
+              role="dialog"
+              aria-label="Inspect Acquisition Settings"
+              className="solid-popover absolute left-0 top-full mt-1.5 w-[350px] sm:w-[390px] rounded-xl p-3.5 z-[999] space-y-3"
+            >
+              <div className="flex items-center justify-between text-[13px] font-semibold">
+                <span>Acquisition &amp; Sensor Controls</span>
+                <button
+                  type="button"
+                  onClick={() => setSettingsOpen(false)}
+                  className="text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
+                  aria-label="Close settings"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+
+              <div className="grid grid-cols-2 gap-2.5 text-[13px] font-mono">
+                <label className="flex flex-col gap-1">
+                  <span className="text-xs text-[var(--text-secondary)]">Shutter Mode</span>
+                  <select
+                    data-testid="select-shutter-mode"
+                    aria-label="Shutter mode"
+                    value={shutterMode}
+                    onChange={(e) =>
+                      setShutterOverride({
+                        scope: activeScope,
+                        val: e.target.value as ShutterModeV2,
+                      })
+                    }
+                    className="px-2 py-1.5 rounded border border-[var(--border-hairline)] bg-[var(--bg-subtle)] text-[var(--text-primary)]"
+                  >
+                    <option value="GLOBAL">GLOBAL</option>
+                    <option value="ROLLING">ROLLING</option>
+                    <option value="UNKNOWN">UNKNOWN</option>
+                  </select>
+                </label>
+
+                <label className="flex flex-col gap-1">
+                  <span className="text-xs text-[var(--text-secondary)]">Welch N</span>
+                  <select
+                    data-testid="select-welch-n"
+                    aria-label="Welch N"
+                    value={welchN}
+                    onChange={(e) =>
+                      setWelchOverride({
+                        scope: activeScope,
+                        val: Number(e.target.value),
+                      })
+                    }
+                    className="px-2 py-1.5 rounded border border-[var(--border-hairline)] bg-[var(--bg-subtle)] text-[var(--text-primary)]"
+                  >
+                    {[64, 128, 256, 512].map((n) => (
+                      <option key={n} value={n}>
+                        N={n}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+
+                <label className="flex flex-col gap-1">
+                  <span className="text-xs text-[var(--text-secondary)]">FPS</span>
+                  <input
+                    type="number"
+                    value={fpsOverride}
+                    onChange={(e) => onFpsOverrideChange(e.target.value)}
+                    placeholder="Auto"
+                    className="px-2 py-1.5 rounded border border-[var(--border-hairline)] bg-[var(--bg-subtle)] text-[var(--text-primary)]"
+                  />
+                </label>
+
+                <label className="flex flex-col gap-1">
+                  <span className="text-xs text-[var(--text-secondary)]">Exp µs</span>
+                  <input
+                    type="number"
+                    value={exposureUs}
+                    onChange={(e) =>
+                      setExposureOverride({ scope: activeScope, val: e.target.value })
+                    }
+                    className="px-2 py-1.5 rounded border border-[var(--border-hairline)] bg-[var(--bg-subtle)] text-[var(--text-primary)]"
+                  />
+                </label>
+
+                <div className="flex flex-col gap-1 col-span-2">
+                  <span className="text-xs text-[var(--text-secondary)]">Machine Type</span>
+                  <div className="grid grid-cols-2 gap-1.5">
+                    <button
+                      type="button"
+                      data-testid="btn-machine-rotating"
+                      onClick={() =>
+                        setMachineTypeOverride({ scope: activeScope, val: "ROTATING" })
+                      }
+                      className={`px-2 py-1.5 rounded border text-xs font-medium cursor-pointer ${
+                        effectiveMachineType === "ROTATING"
+                          ? "bg-[var(--accent-telemetry-dim)] border-[var(--accent-telemetry)] text-[var(--accent-telemetry)] font-semibold"
+                          : "border-[var(--border-hairline)] bg-[var(--bg-subtle)] text-[var(--text-secondary)]"
+                      }`}
+                    >
+                      Rotating (RPM)
+                    </button>
+                    <button
+                      type="button"
+                      data-testid="btn-machine-structural"
+                      onClick={() =>
+                        setMachineTypeOverride({ scope: activeScope, val: "STRUCTURAL" })
+                      }
+                      className={`px-2 py-1.5 rounded border text-xs font-medium cursor-pointer ${
+                        effectiveMachineType === "STRUCTURAL"
+                          ? "bg-[var(--accent-telemetry-dim)] border-[var(--accent-telemetry)] text-[var(--accent-telemetry)] font-semibold"
+                          : "border-[var(--border-hairline)] bg-[var(--bg-subtle)] text-[var(--text-secondary)]"
+                      }`}
+                    >
+                      Structural (No RPM)
+                    </button>
+                  </div>
+                </div>
+
+                {effectiveMachineType === "ROTATING" && (
+                  <label className="flex flex-col gap-1 col-span-2">
+                    <span className="text-xs text-[var(--text-secondary)]">
+                      Nominal Speed (RPM)
+                    </span>
+                    <input
+                      type="number"
+                      value={nominalRpm}
+                      placeholder="e.g. 1000"
+                      onChange={(e) =>
+                        setNominalRpmOverride({ presetId: activeScope, val: e.target.value })
+                      }
+                      className="px-2 py-1.5 rounded border border-[var(--border-hairline)] bg-[var(--bg-subtle)] text-[var(--text-primary)]"
+                    />
+                  </label>
+                )}
+              </div>
+
+              <div className="pt-2 border-t border-[var(--border-hairline)] flex items-center justify-between gap-2">
+                <span className="text-xs text-[var(--text-secondary)]">
+                  Manual Box Placement:
+                </span>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setPlaceMode(placeMode === "TARGET" ? null : "TARGET");
+                      setSettingsOpen(false);
+                    }}
+                    className={`flex items-center gap-1 px-2.5 py-1 rounded text-xs font-mono border cursor-pointer ${
+                      placeMode === "TARGET"
+                        ? "bg-[var(--accent-telemetry-dim)] border-[var(--accent-telemetry)] text-[var(--accent-telemetry)]"
+                        : "border-[var(--border-hairline)] bg-[var(--bg-subtle)]"
+                    }`}
+                  >
+                    <Plus className="w-3.5 h-3.5" />T
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setPlaceMode(placeMode === "STATIC_ANCHOR" ? null : "STATIC_ANCHOR");
+                      setSettingsOpen(false);
+                    }}
+                    className={`flex items-center gap-1 px-2.5 py-1 rounded text-xs font-mono border cursor-pointer ${
+                      placeMode === "STATIC_ANCHOR"
+                        ? "bg-[var(--accent-degraded-dim)] border-[var(--accent-degraded)] text-[var(--accent-degraded)]"
+                        : "border-[var(--border-hairline)] bg-[var(--bg-subtle)]"
+                    }`}
+                  >
+                    <Plus className="w-3.5 h-3.5" />A
+                  </button>
+                </div>
+              </div>
+            </div>
+          )}
         </div>
 
         {runError && (
-          <div className="px-3 py-1.5 rounded-md border border-rose-500/40 bg-rose-500/10 text-rose-400 text-[11px] shrink-0">
+          <div className="px-3 py-1.5 rounded-md border border-rose-500/40 bg-rose-500/10 text-rose-400 text-xs shrink-0">
             {runError}
           </div>
         )}
@@ -717,6 +1230,21 @@ export const InspectWorkspace: React.FC<InspectWorkspaceProps> = ({
         <div className="flex-1 min-h-[220px] min-w-0">
           <VibeFieldCanvas
             previewImageBase64={previewImageBase64}
+            videoStreamUrl={getVideoStreamUrl({
+              presetId: uploadId ? null : selectedPresetId,
+              uploadId,
+            })}
+            playbackTrajectories={bundleData}
+            analysisFps={Number(summary?.fps_used || fpsOverride || previewFps || 30)}
+            frameCount={Number(summary?.frames_analysed || 0) || null}
+            onPlaybackFrameChange={(frameIdx, progress01) =>
+              setPlaybackFrameState({ runId: activeRunId, frameIdx, progress01 })
+            }
+            seekRequest={seekRequest}
+            magnifyOverride={magnifyExpanded && magnifyResult ? magnifyResult : null}
+            onExitMagnifyOverride={() =>
+              setMagnifyState((prev) => (prev ? { ...prev, expanded: false } : null))
+            }
             nativeWidth={nativeWidth}
             nativeHeight={nativeHeight}
             sensors={sensors}
@@ -734,7 +1262,14 @@ export const InspectWorkspace: React.FC<InspectWorkspaceProps> = ({
             phaseDeg={phaseDeg}
             onPhaseDegChange={setPhaseDeg}
             isPlaying={isPlaying}
-            onTogglePlaying={() => setIsPlaying((p) => !p)}
+            onTogglePlaying={() =>
+              setPlayOverride({ runId: activeRunId, playing: !isPlaying })
+            }
+            playbackSubpixelHint={
+              selectedPresetId === "ladisk_plate_2d" && !uploadId
+                ? "Real motion ~0.03 mm (sub-pixel) — use Magnifier or Mode ODS to visualize deflection"
+                : null
+            }
             magGain={magGain}
             onMagGainChange={setMagGain}
             theme={theme}
@@ -746,8 +1281,7 @@ export const InspectWorkspace: React.FC<InspectWorkspaceProps> = ({
                   : "px"
             }
             onSelectSensor={(sid) => {
-              setSelectedSensorId(sid);
-              setDockTab("channels");
+              setSelectedSensorId((prev) => (prev === sid ? null : sid));
             }}
             onAcceptAutoMesh={onAcceptAutoMesh}
             onDiscardAutoMesh={onDiscardAutoMesh}
@@ -756,9 +1290,9 @@ export const InspectWorkspace: React.FC<InspectWorkspaceProps> = ({
         </div>
 
         {/* Bottom Dock Tabs: Spectrum | Channels | Magnifier */}
-        <div className="surface-card rounded-lg h-[210px] shrink-0 flex flex-col overflow-hidden">
-          <div className="h-8 px-2.5 border-b border-[var(--border-hairline)] flex items-center justify-between gap-2 shrink-0">
-            <div className="flex items-center gap-1">
+        <div className="surface-card rounded-lg h-[215px] shrink-0 flex flex-col overflow-hidden">
+          <div className="h-9 px-3 border-b border-[var(--border-hairline)] flex items-center justify-between gap-2 shrink-0">
+            <div className="flex items-center gap-1.5">
               {(
                 [
                   ["spectrum", "Spectrum"],
@@ -771,7 +1305,7 @@ export const InspectWorkspace: React.FC<InspectWorkspaceProps> = ({
                   type="button"
                   data-testid={`dock-tab-${tid}`}
                   onClick={() => setDockTab(tid)}
-                  className={`px-2 py-0.5 rounded text-[11px] font-medium cursor-pointer transition-colors ${
+                  className={`px-2.5 py-1 rounded text-[13px] font-medium cursor-pointer transition-colors ${
                     dockTab === tid
                       ? "bg-[var(--accent-telemetry-dim)] text-[var(--accent-telemetry)] font-semibold"
                       : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
@@ -782,25 +1316,45 @@ export const InspectWorkspace: React.FC<InspectWorkspaceProps> = ({
               ))}
             </div>
 
-            {odsQueryBusy && (
-              <span className="font-mono text-[10px] text-[var(--accent-telemetry)]">
-                Syncing ODS + VibeField...
-              </span>
+            {dockTab === "spectrum" && (
+              <div className="flex items-center gap-2">
+                <span className="text-xs font-mono text-[var(--text-muted)]">
+                  {liveSliceSeries
+                    ? "Cyan: live window FFT · Faint: full Welch avg · Click peak for ODS"
+                    : "Click any peak to inspect Mode Shape (ODS)"}
+                </span>
+                {(activeOds || odsQueryBusy) && (
+                  <span
+                    data-testid="badge-ods-locked-freq"
+                    className="px-2 py-0.5 rounded border border-[var(--border-strong)] bg-[var(--bg-subtle)] text-[11px] font-mono text-[var(--accent-telemetry)] whitespace-nowrap"
+                  >
+                    {activeOds
+                      ? `ODS Locked: ${activeOds.frequency_hz.toFixed(2)} Hz`
+                      : "Syncing ODS..."}
+                    {odsQueryBusy && activeOds ? " · updating" : ""}
+                  </span>
+                )}
+              </div>
             )}
           </div>
 
-          <div className="flex-1 min-h-0 p-2 overflow-hidden">
+          <div className="flex-1 min-h-0 p-2.5 overflow-hidden">
             {dockTab === "spectrum" && (
-              <SpectrumCanvas
-                series={spectrumSeries}
-                activeFreqHz={activeOds?.frequency_hz ?? null}
-                usableMaxHz={fMaxHz}
-                nyquistHz={nyquistHz}
-                nominalRpm={Number(nominalRpm) || null}
-                unitsLabel={isCalibrated ? "mm²/Hz" : "px²/Hz"}
-                theme={theme}
-                onSelectFreqHz={handleFrequencyClick}
-              />
+              <div className="h-full min-h-0 flex overflow-hidden">
+                <div className="flex-1 min-w-0 h-full min-h-0">
+                  <SpectrumCanvas
+                    series={spectrumSeries}
+                    liveSliceSeries={liveSliceSeries}
+                    activeFreqHz={activeOds?.frequency_hz ?? null}
+                    usableMaxHz={fMaxHz}
+                    nyquistHz={nyquistHz}
+                    nominalRpm={effectiveMachineType === "ROTATING" ? Number(nominalRpm) || null : null}
+                    unitsLabel={isCalibrated ? "mm²/Hz" : "px²/Hz"}
+                    theme={theme}
+                    onSelectFreqHz={handleFrequencyClick}
+                  />
+                </div>
+              </div>
             )}
 
             {dockTab === "channels" && (
@@ -813,17 +1367,17 @@ export const InspectWorkspace: React.FC<InspectWorkspaceProps> = ({
                 >
                   <table
                     data-testid="mesh-channel-table"
-                    className="w-full text-left border-collapse font-mono text-[11px]"
+                    className="w-full text-left border-collapse font-mono text-[13px]"
                   >
                     <thead>
-                      <tr className="text-[10px] uppercase tracking-wider text-[var(--text-muted)] border-b border-[var(--border-hairline)] sticky top-0 bg-[var(--bg-surface-solid)]">
-                        <th className="py-1 px-1.5">Sensor</th>
-                        <th className="py-1 px-1.5">Role</th>
-                        <th className="py-1 px-1.5">DOF</th>
-                        <th className="py-1 px-1.5">Valid</th>
-                        <th className="py-1 px-1.5">Freq</th>
-                        <th className="py-1 px-1.5">RMS Amp</th>
-                        <th className="py-1 px-1.5 text-right">95% U95</th>
+                      <tr className="text-xs uppercase tracking-wider text-[var(--text-muted)] border-b border-[var(--border-hairline)] sticky top-0 bg-[var(--bg-surface-solid)]">
+                        <th className="py-1.5 px-2">Sensor</th>
+                        <th className="py-1.5 px-2">Role</th>
+                        <th className="py-1.5 px-2">DOF</th>
+                        <th className="py-1.5 px-2">Valid</th>
+                        <th className="py-1.5 px-2">Freq</th>
+                        <th className="py-1.5 px-2">RMS Amp</th>
+                        <th className="py-1.5 px-2 text-right">95% U95</th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-[var(--border-hairline)]">
@@ -928,15 +1482,21 @@ export const InspectWorkspace: React.FC<InspectWorkspaceProps> = ({
                   </table>
                 </div>
 
-                {/* Inline Time Waveform Inset when bundle CSV loaded */}
+                {/* Inline Time Waveform Inset synced to playback playhead (click to seek) */}
                 {bundleData && (
-                  <div className="hidden xl:flex flex-col w-[260px] shrink-0 border-l border-[var(--border-hairline)] pl-2.5 gap-1">
-                    <span className="font-mono text-[10px] text-[var(--text-secondary)]">
-                      Waveform u(t) · {selectedSensorId || Object.keys(bundleData.channels)[0]}
+                  <div className="hidden md:flex flex-col w-[260px] shrink-0 border-l border-[var(--border-hairline)] pl-2.5 gap-1">
+                    <span className="font-mono text-xs text-[var(--text-secondary)]">
+                      Waveform u(t) · {selectedSensorId || Object.keys(bundleData.channels)[0]} (click to seek)
                     </span>
                     <canvas
                       ref={waveformCanvasRef}
-                      className="w-full h-[88px] rounded border border-[var(--border-hairline)]"
+                      onClick={(e) => {
+                        const rect = e.currentTarget.getBoundingClientRect();
+                        if (rect.width <= 0) return;
+                        const fraction = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
+                        setSeekRequest((prev) => ({ seq: (prev?.seq ?? 0) + 1, fraction }));
+                      }}
+                      className="w-full h-[88px] rounded border border-[var(--border-hairline)] cursor-pointer"
                     />
                   </div>
                 )}
@@ -945,55 +1505,108 @@ export const InspectWorkspace: React.FC<InspectWorkspaceProps> = ({
 
             {dockTab === "magnifier" && (
               <div className="h-full flex items-center gap-3 overflow-auto">
-                <div className="flex flex-col gap-1.5 shrink-0">
-                  <div className="text-[10px] font-mono text-amber-400 uppercase tracking-wider">
+                <div className="flex flex-col gap-2 shrink-0">
+                  <div className="text-xs font-mono text-amber-400 uppercase tracking-wider">
                     Visual Motion Magnification (Quarantined Aid)
                   </div>
-                  <div className="flex items-center gap-1">
-                    {([1, 2, 3, 4] as const).map((ord) => (
+                  {effectiveMachineType === "STRUCTURAL" ? (
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      {(diagnosticsV2?.layer1_physics?.structural_modes || []).slice(0, 3).map((m) => (
+                        <button
+                          key={`mag-mode-${m.freq_hz}`}
+                          type="button"
+                          onClick={() => {
+                            setMagnifyFreqOverride({ scope: activeScope, hz: m.freq_hz });
+                            handleRunMagnify(m.freq_hz);
+                          }}
+                          className={`px-2 py-1 rounded font-mono text-xs border cursor-pointer ${
+                            targetMagnifyHz != null && Math.abs(targetMagnifyHz - m.freq_hz) < 1.5
+                              ? "bg-[var(--accent-telemetry-dim)] border-[var(--accent-telemetry)] text-[var(--accent-telemetry)] font-semibold"
+                              : "border-[var(--border-hairline)] bg-[var(--bg-subtle)]"
+                          }`}
+                        >
+                          f{m.rank}: {m.freq_hz.toFixed(1)} Hz
+                        </button>
+                      ))}
                       <button
-                        key={ord}
                         type="button"
-                        onClick={() => setMagnifyOrder(ord)}
-                        className={`px-2 py-0.5 rounded font-mono text-[11px] border cursor-pointer ${
-                          magnifyOrder === ord
-                            ? "bg-[var(--accent-telemetry-dim)] border-[var(--accent-telemetry)] text-[var(--accent-telemetry)]"
-                            : "border-[var(--border-hairline)] bg-[var(--bg-subtle)]"
-                        }`}
+                        data-testid="btn-render-magnifier"
+                        onClick={() => handleRunMagnify()}
+                        disabled={magnifyBusy}
+                        className="px-3 py-1 rounded bg-[var(--accent-degraded)] text-slate-950 font-semibold text-xs cursor-pointer flex items-center gap-1.5"
                       >
-                        {ord}X
+                        {magnifyBusy ? (
+                          <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                        ) : (
+                          <Sparkles className="w-3.5 h-3.5" />
+                        )}
+                        Magnify {(targetMagnifyHz ?? 20).toFixed(1)} Hz
                       </button>
-                    ))}
-                    <button
-                      type="button"
-                      data-testid="btn-render-magnifier"
-                      onClick={handleRunMagnify}
-                      disabled={magnifyBusy}
-                      className="ml-2 px-2.5 py-0.5 rounded bg-[var(--accent-degraded)] text-slate-950 font-semibold text-[11px] cursor-pointer flex items-center gap-1"
-                    >
-                      {magnifyBusy ? (
-                        <Loader2 className="w-3 h-3 animate-spin" />
-                      ) : (
-                        <Sparkles className="w-3 h-3" />
-                      )}
-                      Render {magnifyOrder}X
-                    </button>
-                  </div>
-                  {magnifyError && (
-                    <span className="text-[10px] text-rose-400">{magnifyError}</span>
+                    </div>
+                  ) : (
+                    <div className="flex items-center gap-1.5">
+                      {([1, 2, 3, 4] as const).map((ord) => (
+                        <button
+                          key={ord}
+                          type="button"
+                          onClick={() => {
+                            setMagnifyOrder(ord);
+                            setMagnifyFreqOverride(null);
+                          }}
+                          className={`px-2.5 py-1 rounded font-mono text-xs border cursor-pointer ${
+                            magnifyOrder === ord && magnifyFreqOverride?.scope !== activeScope
+                              ? "bg-[var(--accent-telemetry-dim)] border-[var(--accent-telemetry)] text-[var(--accent-telemetry)]"
+                              : "border-[var(--border-hairline)] bg-[var(--bg-subtle)]"
+                          }`}
+                        >
+                          {ord}X
+                        </button>
+                      ))}
+                      <button
+                        type="button"
+                        data-testid="btn-render-magnifier"
+                        onClick={() => handleRunMagnify()}
+                        disabled={magnifyBusy}
+                        className="ml-2 px-3 py-1 rounded bg-[var(--accent-degraded)] text-slate-950 font-semibold text-xs cursor-pointer flex items-center gap-1.5"
+                      >
+                        {magnifyBusy ? (
+                          <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                        ) : (
+                          <Sparkles className="w-3.5 h-3.5" />
+                        )}
+                        {magnifyFreqOverride?.scope === activeScope
+                          ? `Magnify ${magnifyFreqOverride.hz.toFixed(1)} Hz`
+                          : `Render ${magnifyOrder}X`}
+                      </button>
+                    </div>
                   )}
-                  <span className="text-[10px] text-[var(--text-muted)] max-w-[300px]">
+                  {magnifyError && (
+                    <span className="text-xs text-rose-400">{magnifyError}</span>
+                  )}
+                  <span className="text-xs text-[var(--text-muted)] max-w-[340px]">
                     {magnifyResult?.quarantine_note ||
                       "Quarantined bandpass visualization — not used for displacement metrology or diagnostics."}
                   </span>
                 </div>
 
                 {magnifyResult && (
-                  <div className="h-full flex items-center gap-2 ml-auto">
+                  <div className="h-full flex items-center gap-2.5 ml-auto">
+                    <button
+                      type="button"
+                      data-testid="btn-expand-magnifier-stage"
+                      onClick={() =>
+                        setMagnifyState((prev) =>
+                          prev ? { ...prev, expanded: !prev.expanded } : null,
+                        )
+                      }
+                      className="px-2.5 py-1.5 rounded-lg border border-[var(--accent-telemetry)]/40 bg-[var(--accent-telemetry-dim)] text-[var(--accent-telemetry)] text-xs font-medium cursor-pointer whitespace-nowrap hover:opacity-90"
+                    >
+                      {magnifyExpanded ? "Close Main Stage" : "Expand in Main Stage"}
+                    </button>
                     {/* eslint-disable-next-line @next/next/no-img-element */}
                     <img
                       src={magnifyResult.media_data_url}
-                      alt={`Band-selective ${magnifyResult.harmonic_order}X magnification preview`}
+                      alt={`Band-selective ${magnifyResult.target_freq_hz.toFixed(1)} Hz magnification preview`}
                       className="h-full max-h-[152px] rounded border border-[var(--border-hairline)] object-contain"
                     />
                   </div>
@@ -1010,7 +1623,7 @@ export const InspectWorkspace: React.FC<InspectWorkspaceProps> = ({
           <div
             role="tablist"
             aria-label="Inspector View Mode"
-            className="grid grid-cols-2 p-0.5 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-subtle)] w-48"
+            className="grid grid-cols-2 p-0.5 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-subtle)] w-52"
           >
             <button
               type="button"
@@ -1018,7 +1631,7 @@ export const InspectWorkspace: React.FC<InspectWorkspaceProps> = ({
               data-testid="btn-view-engineer"
               aria-selected={inspectorView === "engineer"}
               onClick={() => setInspectorView("engineer")}
-              className={`px-2 py-1 rounded-md text-[11px] font-semibold cursor-pointer transition-colors ${
+              className={`px-2.5 py-1 rounded-md text-[13px] font-semibold cursor-pointer transition-colors ${
                 inspectorView === "engineer"
                   ? "bg-[var(--bg-surface-solid)] text-[var(--accent-telemetry)] border border-[var(--border-hairline)]"
                   : "text-[var(--text-secondary)] hover:text-[var(--text-primary)] border border-transparent"
@@ -1032,7 +1645,7 @@ export const InspectWorkspace: React.FC<InspectWorkspaceProps> = ({
               data-testid="btn-view-operator"
               aria-selected={inspectorView === "operator"}
               onClick={() => setInspectorView("operator")}
-              className={`px-2 py-1 rounded-md text-[11px] font-semibold cursor-pointer transition-colors ${
+              className={`px-2.5 py-1 rounded-md text-[13px] font-semibold cursor-pointer transition-colors ${
                 inspectorView === "operator"
                   ? "bg-[var(--bg-surface-solid)] text-[var(--accent-telemetry)] border border-[var(--border-hairline)]"
                   : "text-[var(--text-secondary)] hover:text-[var(--text-primary)] border border-transparent"
@@ -1043,7 +1656,7 @@ export const InspectWorkspace: React.FC<InspectWorkspaceProps> = ({
           </div>
 
           {referenceRun && (
-            <span className="px-2 py-0.5 rounded border border-[var(--accent-telemetry)]/35 bg-[var(--accent-telemetry-dim)] text-[var(--accent-telemetry)] font-mono text-[10px] truncate max-w-[180px]">
+            <span className="px-2.5 py-0.5 rounded border border-[var(--accent-telemetry)]/35 bg-[var(--accent-telemetry-dim)] text-[var(--accent-telemetry)] font-mono text-xs truncate max-w-[200px]">
               Ref: {referenceRun.run_id}
             </span>
           )}
@@ -1078,11 +1691,13 @@ export const InspectWorkspace: React.FC<InspectWorkspaceProps> = ({
               data-testid="hero-tabular-readout"
               className="surface-card rounded-lg p-3 flex flex-col gap-1 shrink-0"
             >
-              <div className="flex items-center justify-between text-[10px] font-mono text-[var(--text-secondary)]">
-                <span>PEAK STRUCTURAL RESPONSE</span>
+              <div className="flex items-center justify-between text-xs font-mono text-[var(--text-secondary)]">
+                <span>
+                  {heroStats.isExplicitFocus ? "SELECTED SENSOR RESPONSE" : "PEAK STRUCTURAL RESPONSE"}
+                </span>
                 <span
                   data-testid="uncertainty-state-pill"
-                  className={`px-1.5 py-0.5 rounded border ${
+                  className={`px-2 py-0.5 rounded border text-xs ${
                     validity?.calibration_state === "PIXEL_ONLY"
                       ? "border-sky-500/30 bg-sky-500/10 text-sky-400"
                       : "border-amber-500/30 bg-amber-500/10 text-amber-400"
@@ -1105,10 +1720,20 @@ export const InspectWorkspace: React.FC<InspectWorkspaceProps> = ({
                 )}
               </div>
 
-              <div className="flex flex-wrap items-center gap-2 text-[11px] font-mono text-[var(--text-secondary)]">
+              <div className="flex flex-wrap items-center gap-2 text-[13px] font-mono text-[var(--text-secondary)]">
                 <span>{heroStats.freqStr}</span>
                 <span>·</span>
                 <span>Sensor {heroStats.sensorId}</span>
+                {heroStats.isExplicitFocus && (
+                  <button
+                    type="button"
+                    data-testid="btn-clear-selected-sensor"
+                    onClick={() => setSelectedSensorId(null)}
+                    className="px-2 py-0.5 rounded bg-[var(--bg-subtle)] border border-[var(--border-hairline)] text-xs text-[var(--accent-telemetry)] hover:bg-[var(--bg-subtle-hover)] cursor-pointer"
+                  >
+                    Reset to peak
+                  </button>
+                )}
                 {activeOds?.baseline_mac != null && (
                   <>
                     <span>·</span>
@@ -1136,15 +1761,19 @@ export const InspectWorkspace: React.FC<InspectWorkspaceProps> = ({
               />
             )}
 
-            {/* 2. Zero-Line Harmonic Phase-Reticle Fingerprint */}
+            {/* 2. Harmonic Phase-Reticle Fingerprint / Modal Resonance Profile */}
             <div className="shrink-0">
               <HarmonicFingerprint
+                machineType={diagnosticsV2?.machine_type ?? effectiveMachineType}
+                structuralModes={diagnosticsV2?.layer1_physics?.structural_modes ?? null}
                 evidence={diagnosticsV2?.layer2_ml?.physical_evidence}
                 indicators={diagnosticsV2?.layer1_physics?.indicators ?? null}
                 spectrum={spectrumSeries[0] ?? null}
                 ods={activeOds}
+                activeFreqHz={heroStats.freqNum}
                 fMaxHz={fMaxHz}
-                nominalRpm={Number(nominalRpm) || null}
+                nominalRpm={effectiveMachineType === "ROTATING" ? Number(nominalRpm) || null : null}
+                onSelectFreqHz={handleFrequencyClick}
                 theme={theme}
               />
             </div>
@@ -1162,11 +1791,11 @@ export const InspectWorkspace: React.FC<InspectWorkspaceProps> = ({
                   }}
                 />
               ) : (
-                <div className="flex-1 flex flex-col items-center justify-center text-center p-4 gap-2 text-xs text-[var(--text-secondary)]">
+                <div className="flex-1 flex flex-col items-center justify-center text-center p-4 gap-2 text-[13px] text-[var(--text-secondary)]">
                   <Activity className="w-6 h-6 text-[var(--accent-telemetry)] opacity-60" />
                   <span className="font-medium">No diagnostic evidence loaded yet</span>
-                  <span className="text-[11px] text-[var(--text-muted)] max-w-[260px]">
-                    Click <strong>AutoMesh</strong> in the command bar or run <strong>Analyze Mesh</strong> to inspect spatial physics and gated ML triage.
+                  <span className="text-xs text-[var(--text-muted)] max-w-[280px]">
+                    Click <strong>AutoMesh</strong> or <strong>Run Analysis</strong> above to inspect spatial physics and gated ML triage.
                   </span>
                 </div>
               )}

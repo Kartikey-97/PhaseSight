@@ -5,15 +5,20 @@ import type {
   DiagnosticPhysicalEvidence,
   OdsResultV2,
   PhysicalEvidenceItemV2,
+  StructuralModePeakV2,
 } from "@/lib/types";
 
 interface HarmonicFingerprintProps {
+  machineType?: "ROTATING" | "STRUCTURAL";
+  structuralModes?: StructuralModePeakV2[] | null;
   evidence?: DiagnosticPhysicalEvidence | null;
   indicators?: PhysicalEvidenceItemV2[] | null;
   spectrum?: { freqsHz: number[]; psd: number[] } | null;
   ods?: OdsResultV2 | null;
+  activeFreqHz?: number | null;
   fMaxHz?: number | null;
   nominalRpm?: number | null;
+  onSelectFreqHz?: (freqHz: number) => void;
   theme?: "dark" | "light";
 }
 
@@ -33,14 +38,20 @@ function phaseDotColor(phaseDeg: number | null): string {
 }
 
 export const HarmonicFingerprint: React.FC<HarmonicFingerprintProps> = ({
+  machineType = "ROTATING",
+  structuralModes,
   evidence,
   indicators,
   spectrum,
   ods,
+  activeFreqHz,
   fMaxHz,
   nominalRpm,
+  onSelectFreqHz,
   theme = "dark",
 }) => {
+  const isLight = theme === "light";
+
   const f1Hz =
     nominalRpm && nominalRpm > 0
       ? nominalRpm / 60
@@ -114,6 +125,206 @@ export const HarmonicFingerprint: React.FC<HarmonicFingerprintProps> = ({
 
     return { effectiveF1, bandProminence };
   }, [spectrum, f1Hz, fMaxHz, ods?.frequency_hz]);
+
+  const resolvedStructuralModes = useMemo<StructuralModePeakV2[]>(() => {
+    if (machineType !== "STRUCTURAL") return [];
+    const base =
+      structuralModes && structuralModes.length > 0
+        ? structuralModes.filter(
+            (m) =>
+              Number.isFinite(m.freq_hz) &&
+              m.freq_hz > 0 &&
+              (!fMaxHz || m.freq_hz <= fMaxHz * 1.02),
+          )
+        : [];
+    if (base.length > 0) return base.slice(0, 6);
+    if (!spectrum || spectrum.freqsHz.length < 5 || spectrum.psd.length !== spectrum.freqsHz.length) {
+      return [];
+    }
+    const validPsd = spectrum.psd.filter((v) => Number.isFinite(v) && v > 0);
+    if (validPsd.length === 0) return [];
+    const sorted = [...validPsd].sort((a, b) => a - b);
+    const med = sorted[Math.floor(sorted.length / 2)];
+    if (!(med > 0)) return [];
+    const peaks: Array<{ freq_hz: number; prominence_db: number; psd: number }> = [];
+    for (let i = 1; i < spectrum.freqsHz.length - 1; i++) {
+      const f = spectrum.freqsHz[i];
+      const p = spectrum.psd[i];
+      if (f < 1.0 || (fMaxHz && f > fMaxHz)) continue;
+      if (p > spectrum.psd[i - 1] && p >= spectrum.psd[i + 1] && p > med * 2) {
+        peaks.push({
+          freq_hz: f,
+          prominence_db: Math.max(0, 10 * Math.log10(p / med)),
+          psd: p,
+        });
+      }
+    }
+    peaks.sort((a, b) => b.psd - a.psd);
+    const chosen: StructuralModePeakV2[] = [];
+    for (const pk of peaks) {
+      if (chosen.some((c) => Math.abs(c.freq_hz - pk.freq_hz) < 3.0)) continue;
+      chosen.push({
+        rank: chosen.length + 1,
+        freq_hz: pk.freq_hz,
+        prominence_db: pk.prominence_db,
+      });
+      if (chosen.length >= 6) break;
+    }
+    chosen.sort((a, b) => a.freq_hz - b.freq_hz);
+    return chosen.map((m, idx) => ({ ...m, rank: idx + 1 }));
+  }, [machineType, structuralModes, spectrum, fMaxHz]);
+
+  if (machineType === "STRUCTURAL") {
+    const selectedHz = activeFreqHz ?? ods?.frequency_hz ?? null;
+    const width = 400;
+    const height = 142;
+    const baseY = height - 28;
+    const maxH = 82;
+    const maxDb = Math.max(
+      40,
+      Math.ceil(
+        Math.max(...resolvedStructuralModes.map((m) => m.prominence_db), 30) / 10,
+      ) * 10,
+    );
+    const count = Math.max(1, resolvedStructuralModes.length);
+    const spanW = width - 64;
+    const step = count > 1 ? spanW / count : spanW;
+
+    return (
+      <div
+        data-testid="modal-resonance-profile"
+        className="surface-elevated rounded-lg p-3 flex flex-col gap-2"
+      >
+        <div className="flex items-center justify-between gap-2 text-xs">
+          <span className="font-semibold uppercase tracking-wider text-[var(--text-secondary)]">
+            Modal Resonance Profile (Hz)
+          </span>
+          <span className="font-mono text-xs text-[var(--text-muted)]">
+            Structural Natural Modes
+          </span>
+        </div>
+
+        <svg
+          viewBox={`0 0 ${width} ${height}`}
+          className="w-full h-[142px] overflow-visible select-none"
+          role="img"
+          aria-label="Structural modal resonance profile in hertz"
+        >
+          <line
+            x1={28}
+            y1={baseY}
+            x2={width - 8}
+            y2={baseY}
+            stroke="var(--border-strong)"
+            strokeWidth="1.2"
+          />
+          <line
+            x1={28}
+            y1={baseY - maxH}
+            x2={width - 8}
+            y2={baseY - maxH}
+            stroke="var(--border-hairline)"
+            strokeDasharray="2 3"
+          />
+          <text x={2} y={baseY - maxH + 4} fontSize="11.5" fill="var(--text-muted)" fontFamily="monospace">
+            {maxDb}
+          </text>
+          <text x={8} y={baseY + 4} fontSize="11.5" fill="var(--text-muted)" fontFamily="monospace">
+            0
+          </text>
+
+          {resolvedStructuralModes.length === 0 ? (
+            <text
+              x={width / 2}
+              y={baseY - maxH * 0.45}
+              textAnchor="middle"
+              fontSize="12"
+              fill="var(--text-muted)"
+            >
+              No distinct structural modal peaks detected above noise floor
+            </text>
+          ) : (
+            resolvedStructuralModes.map((m, idx) => {
+              const cx = 42 + idx * step + step * 0.4;
+              const barH = Math.max(4, (Math.min(maxDb, Math.max(0, m.prominence_db)) / maxDb) * maxH);
+              const tipY = baseY - barH;
+              const isSelected = Boolean(
+                selectedHz && Math.abs(m.freq_hz - selectedHz) <= Math.max(1.5, m.freq_hz * 0.06),
+              );
+              const fill = isSelected
+                ? isLight
+                  ? "#0284C7"
+                  : "#22D3EE"
+                : isLight
+                  ? "#0EA5E9"
+                  : "#38BDF8";
+
+              return (
+                <g
+                  key={`mode-${m.rank}-${m.freq_hz}`}
+                  onClick={() => onSelectFreqHz?.(m.freq_hz)}
+                  className={onSelectFreqHz ? "cursor-pointer" : undefined}
+                >
+                  {isSelected && (
+                    <rect
+                      x={cx - 24}
+                      y={12}
+                      width={48}
+                      height={height - 16}
+                      rx={6}
+                      fill={isLight ? "rgba(2, 132, 199, 0.10)" : "rgba(34, 211, 238, 0.14)"}
+                      stroke={isLight ? "rgba(2, 132, 199, 0.40)" : "rgba(34, 211, 238, 0.45)"}
+                      strokeWidth="1"
+                    />
+                  )}
+                  <rect
+                    x={cx - 10}
+                    y={tipY}
+                    width={20}
+                    height={barH}
+                    rx={3}
+                    fill={fill}
+                    opacity={isSelected ? 1 : 0.82}
+                  />
+                  <text
+                    x={cx}
+                    y={Math.max(12, tipY - 5)}
+                    textAnchor="middle"
+                    fontSize="11.5"
+                    fontWeight="600"
+                    fontFamily="monospace"
+                    fill={isLight ? "#0F172A" : "#E2E8F0"}
+                  >
+                    {m.prominence_db.toFixed(0)}dB
+                  </text>
+                  <text
+                    x={cx}
+                    y={height - 5}
+                    textAnchor="middle"
+                    fontSize="12"
+                    fontWeight={isSelected ? "700" : "600"}
+                    fontFamily="monospace"
+                    fill={isSelected ? fill : "var(--text-secondary)"}
+                  >
+                    {m.freq_hz.toFixed(1)}Hz
+                  </text>
+                </g>
+              );
+            })
+          )}
+        </svg>
+
+        <div className="flex items-center justify-between text-xs font-mono text-[var(--text-muted)] pt-1 border-t border-[var(--border-hairline)]">
+          <span>
+            {resolvedStructuralModes[0]
+              ? `f1 = ${resolvedStructuralModes[0].freq_hz.toFixed(2)} Hz`
+              : "Awaiting modal scan"}
+          </span>
+          <span>Click mode bar to inspect ODS</span>
+        </div>
+      </div>
+    );
+  }
 
   const effectiveF1 = f1Hz ?? standaloneMetrics?.effectiveF1 ?? null;
 
@@ -260,23 +471,22 @@ export const HarmonicFingerprint: React.FC<HarmonicFingerprintProps> = ({
         },
       ];
 
-  const isLight = theme === "light";
-  const width = 360;
-  const height = 108;
-  const baseY = hasBaselineDelta ? 54 : height - 18;
-  const maxHalf = hasBaselineDelta ? 36 : 70;
+  const width = 400;
+  const height = 142;
+  const baseY = hasBaselineDelta ? 74 : height - 24;
+  const maxHalf = hasBaselineDelta ? 44 : 88;
   const dbSpan = hasBaselineDelta ? 20 : 60;
 
   return (
     <div
       data-testid="harmonic-fingerprint"
-      className="surface-elevated rounded-lg p-2.5 flex flex-col gap-1.5"
+      className="surface-elevated rounded-lg p-3 flex flex-col gap-2"
     >
-      <div className="flex items-center justify-between text-[10px]">
+      <div className="flex items-center justify-between gap-2 text-xs">
         <span className="font-semibold uppercase tracking-wider text-[var(--text-secondary)]">
           Harmonic Phase-Reticle Fingerprint
         </span>
-        <span className="font-mono text-[var(--text-muted)]">
+        <span className="font-mono text-xs text-[var(--text-muted)]">
           {hasBaselineDelta
             ? evidence?.observability_tier || "BASELINE_DELTA"
             : "Standalone Prominence"}
@@ -286,7 +496,7 @@ export const HarmonicFingerprint: React.FC<HarmonicFingerprintProps> = ({
 
       <svg
         viewBox={`0 0 ${width} ${height}`}
-        className="w-full h-[108px] overflow-visible"
+        className="w-full h-[142px] overflow-visible"
         role="img"
         aria-label={
           hasBaselineDelta
@@ -309,62 +519,70 @@ export const HarmonicFingerprint: React.FC<HarmonicFingerprintProps> = ({
 
         {/* Baseline / Noise-Floor Reference Horizon */}
         <line
-          x1={20}
+          x1={28}
           y1={baseY}
-          x2={width - 10}
+          x2={width - 8}
           y2={baseY}
           stroke="var(--border-strong)"
-          strokeWidth="1"
+          strokeWidth="1.2"
           strokeDasharray="3 3"
         />
         {!hasBaselineDelta && (
           <>
             <line
-              x1={20}
+              x1={28}
               y1={baseY - maxHalf * 0.5}
-              x2={width - 10}
+              x2={width - 8}
               y2={baseY - maxHalf * 0.5}
               stroke="var(--border-hairline)"
-              strokeWidth="0.75"
+              strokeWidth="0.9"
               strokeDasharray="2 3"
             />
-            <text x={2} y={baseY - maxHalf + 4} fontSize="8" fill="var(--text-muted)" fontFamily="monospace">
+            <text x={2} y={baseY - maxHalf + 4} fontSize="11.5" fill="var(--text-muted)" fontFamily="monospace">
               60
             </text>
-            <text x={2} y={baseY - maxHalf * 0.5 + 3} fontSize="8" fill="var(--text-muted)" fontFamily="monospace">
+            <text x={2} y={baseY - maxHalf * 0.5 + 4} fontSize="11.5" fill="var(--text-muted)" fontFamily="monospace">
               30
             </text>
-            <text x={2} y={baseY + 3} fontSize="8" fill="var(--text-muted)" fontFamily="monospace">
+            <text x={6} y={baseY + 4} fontSize="11.5" fill="var(--text-muted)" fontFamily="monospace">
               0
             </text>
           </>
         )}
         {hasBaselineDelta && (
           <>
-            <text x={2} y={baseY + 3} fontSize="8" fill="var(--text-muted)" fontFamily="monospace">
+            <text x={8} y={baseY + 4} fontSize="11.5" fill="var(--text-muted)" fontFamily="monospace">
               0
             </text>
-            <text x={2} y={18} fontSize="8" fill="var(--text-muted)" fontFamily="monospace">
+            <text x={2} y={24} fontSize="11.5" fill="var(--text-muted)" fontFamily="monospace">
               +20
             </text>
-            <text x={2} y={height - 14} fontSize="8" fill="var(--text-muted)" fontFamily="monospace">
+            <text x={2} y={height - 20} fontSize="11.5" fill="var(--text-muted)" fontFamily="monospace">
               -20
             </text>
           </>
         )}
 
         {slots.map((slot, idx) => {
-          const cx = 40 + idx * 41;
+          const cx = 56 + idx * 45;
           const freqAtOrder =
             slot.orderMultiple && effectiveF1 ? slot.orderMultiple * effectiveF1 : null;
           const maskedBeyondFmax =
             Boolean(fMaxHz && freqAtOrder && freqAtOrder > fMaxHz);
+          const selectedHz = activeFreqHz ?? ods?.frequency_hz ?? null;
+          const isOrderSelected = Boolean(
+            !maskedBeyondFmax &&
+              freqAtOrder &&
+              selectedHz &&
+              Math.abs(freqAtOrder - selectedHz) <= Math.max(0.75, freqAtOrder * 0.12),
+          );
 
           const hasVal = typeof slot.dbVal === "number" && Number.isFinite(slot.dbVal);
+          const rawDb = hasVal ? (slot.dbVal as number) : 0;
           const clamped = hasVal
             ? hasBaselineDelta
-              ? Math.max(-dbSpan, Math.min(dbSpan, slot.dbVal as number))
-              : Math.max(0, Math.min(dbSpan, slot.dbVal as number))
+              ? Math.max(-dbSpan, Math.min(dbSpan, rawDb))
+              : Math.max(0, Math.min(dbSpan, rawDb))
             : 0;
           const barLen = (clamped / dbSpan) * maxHalf;
           const tipY = baseY - barLen;
@@ -381,40 +599,106 @@ export const HarmonicFingerprint: React.FC<HarmonicFingerprintProps> = ({
                   ? "#0284C7"
                   : "#38BDF8"
                 : "#64748B";
+          const valLabel =
+            hasVal && Math.abs(rawDb) >= 0.5
+              ? `${hasBaselineDelta && rawDb > 0 ? "+" : ""}${rawDb.toFixed(1)}`
+              : null;
+          const labelY =
+            clamped >= 0
+              ? Math.max(13, tipY - 10)
+              : Math.min(height - 24, tipY + 17);
 
           return (
             <g key={slot.label}>
+              {isOrderSelected && (
+                <rect
+                  x={cx - 19}
+                  y={16}
+                  width={38}
+                  height={height - 38}
+                  rx={6}
+                  fill={isLight ? "rgba(2, 132, 199, 0.10)" : "rgba(56, 189, 248, 0.12)"}
+                  stroke={isLight ? "rgba(2, 132, 199, 0.35)" : "rgba(56, 189, 248, 0.42)"}
+                  strokeWidth="1"
+                />
+              )}
               {maskedBeyondFmax ? (
                 <rect
-                  x={cx - 14}
-                  y={16}
-                  width={28}
-                  height={height - 34}
-                  rx={3}
+                  x={cx - 15}
+                  y={20}
+                  width={30}
+                  height={height - 44}
+                  rx={4}
                   fill="url(#fmax-hatch)"
                   stroke="var(--border-hairline)"
-                  strokeWidth="0.75"
+                  strokeWidth="0.9"
                 />
               ) : (
                 <>
+                  {hasVal && (
+                    <line
+                      x1={cx}
+                      y1={baseY}
+                      x2={cx}
+                      y2={tipY}
+                      stroke={barColor}
+                      strokeWidth={9}
+                      strokeLinecap="round"
+                      opacity={isOrderSelected ? 0.34 : 0.16}
+                    />
+                  )}
                   <line
                     x1={cx}
                     y1={baseY}
                     x2={cx}
                     y2={hasVal ? tipY : baseY}
                     stroke={barColor}
-                    strokeWidth={hasVal ? 3 : 1.2}
+                    strokeWidth={hasVal ? 4 : 1.5}
                     strokeLinecap="round"
                   />
                   {hasVal && (
-                    <circle
-                      cx={cx}
-                      cy={tipY}
-                      r={3.5}
-                      fill={dotColor}
-                      stroke={isLight ? "#FFFFFF" : "#0A0B0E"}
-                      strokeWidth="1.2"
-                    />
+                    <>
+                      {isOrderSelected && (
+                        <circle
+                          cx={cx}
+                          cy={tipY}
+                          r={8.5}
+                          fill="none"
+                          stroke={isLight ? "#0284C7" : "#38BDF8"}
+                          strokeWidth="1.5"
+                          opacity="0.85"
+                        />
+                      )}
+                      <circle
+                        cx={cx}
+                        cy={tipY}
+                        r={5.5}
+                        fill={dotColor}
+                        stroke={isLight ? "#FFFFFF" : "#0A0B0E"}
+                        strokeWidth="1.8"
+                      />
+                      {valLabel && (
+                        <text
+                          x={cx}
+                          y={labelY}
+                          textAnchor="middle"
+                          fontSize="11.5"
+                          fontWeight="600"
+                          fontFamily="monospace"
+                          fill={
+                            isElevated
+                              ? isLight
+                                ? "#DC2626"
+                                : "#FCA5A5"
+                              : isLight
+                                ? "#0F172A"
+                                : "#E2E8F0"
+                          }
+                        >
+                          {valLabel}
+                        </text>
+                      )}
+                    </>
                   )}
                 </>
               )}
@@ -422,9 +706,18 @@ export const HarmonicFingerprint: React.FC<HarmonicFingerprintProps> = ({
                 x={cx}
                 y={height - 4}
                 textAnchor="middle"
-                fontSize="9"
+                fontSize="12"
+                fontWeight={isOrderSelected ? "700" : "500"}
                 fontFamily="monospace"
-                fill={maskedBeyondFmax ? "var(--text-muted)" : "var(--text-secondary)"}
+                fill={
+                  isOrderSelected
+                    ? isLight
+                      ? "#0284C7"
+                      : "#38BDF8"
+                    : maskedBeyondFmax
+                      ? "var(--text-muted)"
+                      : "var(--text-secondary)"
+                }
               >
                 {slot.label}
               </text>
@@ -433,19 +726,19 @@ export const HarmonicFingerprint: React.FC<HarmonicFingerprintProps> = ({
         })}
       </svg>
 
-      <div className="flex items-center justify-between text-[9px] font-mono text-[var(--text-muted)] pt-0.5 border-t border-[var(--border-hairline)]">
-        <span className="flex items-center gap-2">
+      <div className="flex items-center justify-between text-xs font-mono text-[var(--text-muted)] pt-1 border-t border-[var(--border-hairline)]">
+        <span className="flex items-center gap-2.5">
           <span className="inline-flex items-center gap-1">
-            <span className="w-1.5 h-1.5 rounded-full bg-sky-400" /> 0°
+            <span className="w-2 h-2 rounded-full bg-sky-400" /> 0°
           </span>
           <span className="inline-flex items-center gap-1">
-            <span className="w-1.5 h-1.5 rounded-full bg-amber-400" /> 90°
+            <span className="w-2 h-2 rounded-full bg-amber-400" /> 90°
           </span>
           <span className="inline-flex items-center gap-1">
-            <span className="w-1.5 h-1.5 rounded-full bg-rose-500" /> 180°
+            <span className="w-2 h-2 rounded-full bg-rose-500" /> 180°
           </span>
         </span>
-        <span>Hatched = beyond fmax</span>
+        <span>dB peak labels · Hatched &gt; fmax</span>
       </div>
     </div>
   );

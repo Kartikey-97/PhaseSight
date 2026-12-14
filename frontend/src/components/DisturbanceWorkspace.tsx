@@ -36,6 +36,22 @@ const DEFAULT_CONFIG: DisturbanceConfigV3 = {
   seed: 42,
 };
 
+const DISTURBANCE_REF_CALIBRATION: CameraCalibrationV2 = {
+  calibration_id: "disturbance_lab_ref_planar",
+  level: "PLANAR_CALIBRATED",
+  camera_matrix_k: null,
+  dist_coeffs: null,
+  homography_px_to_mm: [
+    [0.25, 0.0, 0.0],
+    [0.0, 0.25, 0.0],
+    [0.0, 0.0, 1.0],
+  ],
+  scalar_mm_per_px: null,
+  reprojection_rmse_px: 0.25,
+  physical_scale_rel_unc: 0.01,
+  plane_label: "disturbance_reference_plane",
+};
+
 const SWEEP_GRIDS: Record<DisturbanceSweepParamV3, number[]> = {
   camera_shake_px: [0, 2, 4, 6, 9, 12],
   camera_roll_deg: [0, 0.5, 1.0, 2.0, 3.0, 4.0],
@@ -59,25 +75,39 @@ export const DisturbanceWorkspace: React.FC<DisturbanceWorkspaceProps> = ({
 }) => {
   const curveWrapRef = useRef<HTMLDivElement | null>(null);
   const curveCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const previewWrapRef = useRef<HTMLDivElement | null>(null);
+  const previewCanvasRef = useRef<HTMLCanvasElement | null>(null);
 
   const [config, setConfig] = useState<DisturbanceConfigV3>(DEFAULT_CONFIG);
+  const [lastVerifiedCfgKey, setLastVerifiedCfgKey] = useState<string | null>(null);
   const [sweepParam, setSweepParam] = useState<DisturbanceSweepParamV3>("camera_shake_px");
   const [busySingle, setBusySingle] = useState<boolean>(false);
   const [busySweep, setBusySweep] = useState<boolean>(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [curveSize, setCurveSize] = useState<{ w: number; h: number }>({ w: 460, h: 240 });
+  const [previewSize, setPreviewSize] = useState<{ w: number; h: number }>({ w: 560, h: 300 });
   const [presetDims, setPresetDims] = useState<{ w: number; h: number }>({ w: 640, h: 480 });
+  const [cleanPreviewImg, setCleanPreviewImg] = useState<HTMLImageElement | null>(null);
 
   useEffect(() => {
     let cancelled = false;
     api
       .getPreview({ preset_id: selectedPresetId })
       .then((res) => {
-        if (!cancelled) {
-          setPresetDims({
-            w: res.frame_width || res.width || 640,
-            h: res.frame_height || res.height || 480,
-          });
+        if (cancelled) return;
+        setPresetDims({
+          w: res.frame_width || res.width || 640,
+          h: res.frame_height || res.height || 480,
+        });
+        const rawB64 = res.preview_image_base64 || res.preview_png_base64;
+        if (rawB64) {
+          const img = new Image();
+          img.onload = () => {
+            if (!cancelled) setCleanPreviewImg(img);
+          };
+          img.src = rawB64.startsWith("data:")
+            ? rawB64
+            : `data:image/png;base64,${rawB64}`;
         }
       })
       .catch(() => {});
@@ -86,42 +116,86 @@ export const DisturbanceWorkspace: React.FC<DisturbanceWorkspaceProps> = ({
     };
   }, [selectedPresetId]);
 
+  const selectedPresetMeta = useMemo(
+    () => presets.find((p) => p.preset_id === selectedPresetId) || null,
+    [presets, selectedPresetId],
+  );
+
+  // Always match the selected Disturbance preset's curated ROIs first (never leak another clip's ROIs)
   const effectiveSensors = useMemo(() => {
+    if (selectedPresetMeta?.default_sensors && selectedPresetMeta.default_sensors.length > 0) {
+      return selectedPresetMeta.default_sensors;
+    }
+    if (selectedPresetMeta?.default_target_roi || selectedPresetMeta?.default_anchor_roi) {
+      const tRoi = selectedPresetMeta.default_target_roi || {
+        x: Math.round(presetDims.w * 0.48),
+        y: Math.round(presetDims.h * 0.3),
+        width: 64,
+        height: 64,
+      };
+      const aRoi = selectedPresetMeta.default_anchor_roi || {
+        x: Math.round(presetDims.w * 0.12),
+        y: Math.round(presetDims.h * 0.28),
+        width: 64,
+        height: 64,
+      };
+      return [
+        {
+          sensor_id: "T1",
+          label: "Disturbance Target",
+          role: "TARGET" as const,
+          asset_id: "default_asset",
+          bbox_xywh: [tRoi.x, tRoi.y, Math.min(64, tRoi.width), Math.min(64, tRoi.height)] as [
+            number,
+            number,
+            number,
+            number,
+          ],
+          ref_center_px: [
+            tRoi.x + Math.min(64, tRoi.width) / 2,
+            tRoi.y + Math.min(64, tRoi.height) / 2,
+          ] as [number, number],
+          tracker_algo: "AUTO" as const,
+          dof_mode: "2D_FULL" as const,
+          plane_relation: "UNKNOWN_DEPTH" as const,
+        },
+        {
+          sensor_id: "A1",
+          label: "Disturbance Anchor",
+          role: "STATIC_ANCHOR" as const,
+          asset_id: "default_asset",
+          bbox_xywh: [aRoi.x, aRoi.y, Math.min(64, aRoi.width), Math.min(64, aRoi.height)] as [
+            number,
+            number,
+            number,
+            number,
+          ],
+          ref_center_px: [
+            aRoi.x + Math.min(64, aRoi.width) / 2,
+            aRoi.y + Math.min(64, aRoi.height) / 2,
+          ] as [number, number],
+          tracker_algo: "AUTO" as const,
+          dof_mode: "2D_FULL" as const,
+          plane_relation: "COPLANAR_VERIFIED" as const,
+        },
+      ];
+    }
     const fits =
       sensors.length > 0 &&
       sensors.every((s) => {
         const [bx, by, bw, bh] = s.bbox_xywh;
         return bx >= 0 && by >= 0 && bx + bw <= presetDims.w && by + bh <= presetDims.h;
       });
-    if (fits) return sensors;
-    const preset = presets.find((p) => p.preset_id === selectedPresetId);
-    const tRoi = preset?.default_target_roi || { x: Math.round(presetDims.w * 0.48), y: Math.round(presetDims.h * 0.3), width: 64, height: 64 };
-    const aRoi = preset?.default_anchor_roi || { x: Math.round(presetDims.w * 0.12), y: Math.round(presetDims.h * 0.28), width: 64, height: 64 };
-    return [
-      {
-        sensor_id: "T1",
-        label: "Disturbance Target",
-        role: "TARGET" as const,
-        asset_id: "default_asset",
-        bbox_xywh: [tRoi.x, tRoi.y, Math.min(64, tRoi.width), Math.min(64, tRoi.height)] as [number, number, number, number],
-        ref_center_px: [tRoi.x + Math.min(64, tRoi.width) / 2, tRoi.y + Math.min(64, tRoi.height) / 2] as [number, number],
-        tracker_algo: "AUTO" as const,
-        dof_mode: "2D_FULL" as const,
-        plane_relation: "UNKNOWN_DEPTH" as const,
-      },
-      {
-        sensor_id: "A1",
-        label: "Disturbance Anchor",
-        role: "STATIC_ANCHOR" as const,
-        asset_id: "default_asset",
-        bbox_xywh: [aRoi.x, aRoi.y, Math.min(64, aRoi.width), Math.min(64, aRoi.height)] as [number, number, number, number],
-        ref_center_px: [aRoi.x + Math.min(64, aRoi.width) / 2, aRoi.y + Math.min(64, aRoi.height) / 2] as [number, number],
-        tracker_algo: "AUTO" as const,
-        dof_mode: "2D_FULL" as const,
-        plane_relation: "COPLANAR_VERIFIED" as const,
-      },
-    ];
-  }, [sensors, presetDims, presets, selectedPresetId]);
+    return fits ? sensors : [];
+  }, [selectedPresetMeta, presetDims, sensors]);
+
+  const effectiveDisturbanceCal = useMemo(
+    () =>
+      selectedPresetMeta?.default_calibration ??
+      activeCalibration ??
+      DISTURBANCE_REF_CALIBRATION,
+    [selectedPresetMeta, activeCalibration],
+  );
 
   useEffect(() => {
     const el = curveWrapRef.current;
@@ -140,24 +214,171 @@ export const DisturbanceWorkspace: React.FC<DisturbanceWorkspaceProps> = ({
     return () => ro.disconnect();
   }, []);
 
+  useEffect(() => {
+    const el = previewWrapRef.current;
+    if (!el || typeof ResizeObserver === "undefined") return;
+    const ro = new ResizeObserver((entries) => {
+      for (const e of entries) {
+        if (e.contentRect.width > 20 && e.contentRect.height > 20) {
+          setPreviewSize({
+            w: Math.floor(e.contentRect.width),
+            h: Math.floor(e.contentRect.height),
+          });
+        }
+      }
+    });
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
+
+  const currentCfgKey = useMemo(() => JSON.stringify(config), [config]);
+  const showBackendResultImage = Boolean(
+    experimentResult?.preview_corrupted_jpeg_b64 &&
+      lastVerifiedCfgKey === currentCfgKey,
+  );
+
+  // Instant 0 ms interactive client-side disturbance canvas renderer
+  useEffect(() => {
+    if (showBackendResultImage) return;
+    const canvas = previewCanvasRef.current;
+    const img = cleanPreviewImg;
+    if (!canvas || !img) return;
+    const ctx = canvas.getContext("2d");
+    if (!ctx) return;
+
+    const dpr = typeof window !== "undefined" ? Math.min(window.devicePixelRatio || 1, 2) : 1;
+    const cw = Math.max(120, previewSize.w);
+    const ch = Math.max(120, previewSize.h);
+    canvas.width = cw * dpr;
+    canvas.height = ch * dpr;
+
+    let rafId = 0;
+    const renderFrame = (timeMs: number) => {
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      ctx.clearRect(0, 0, cw, ch);
+
+      const scale = Math.min(cw / Math.max(1, img.width), ch / Math.max(1, img.height));
+      const dw = img.width * scale;
+      const dh = img.height * scale;
+      const dx0 = (cw - dw) * 0.5;
+      const dy0 = (ch - dh) * 0.5;
+
+      const phase = (timeMs / 1000) * Math.PI * 2;
+      const shakeOffsetX =
+        config.camera_shake_px > 0
+          ? Math.sin(phase * 3.1) * config.camera_shake_px * scale * 0.85
+          : 0;
+      const shakeOffsetY =
+        config.camera_shake_px > 0
+          ? Math.cos(phase * 2.4) * config.camera_shake_px * scale * 0.65
+          : 0;
+      const rollRad = (config.camera_roll_deg * Math.PI) / 180;
+      const rsShearPx =
+        config.rolling_shutter_row_us != null && config.rolling_shutter_row_us > 0
+          ? Math.min(28, (config.rolling_shutter_row_us / 120) * 18) * Math.sin(phase * 1.4)
+          : 0;
+
+      ctx.save();
+      const blurPx = Math.max(0, config.blur_sigma_px * 0.9);
+      const brightPct =
+        config.lighting_flicker_amp > 0
+          ? Math.max(35, 100 - config.lighting_flicker_amp * 140 + Math.sin(phase * 5.0) * config.lighting_flicker_amp * 35)
+          : 100;
+      ctx.filter = `blur(${blurPx.toFixed(1)}px) brightness(${brightPct.toFixed(0)}%)`;
+
+      const cx = cw * 0.5;
+      const cy = ch * 0.5;
+      ctx.translate(cx + shakeOffsetX, cy + shakeOffsetY);
+      ctx.rotate(rollRad);
+
+      if (Math.abs(rsShearPx) > 0.25) {
+        const bands = 14;
+        const srcBandH = img.height / bands;
+        const dstBandH = dh / bands;
+        for (let b = 0; b < bands; b++) {
+          const normY = b / Math.max(1, bands - 1) - 0.5;
+          const rowShift = normY * rsShearPx * 2;
+          ctx.drawImage(
+            img,
+            0,
+            b * srcBandH,
+            img.width,
+            srcBandH,
+            -dw * 0.5 + rowShift,
+            -dh * 0.5 + b * dstBandH,
+            dw,
+            dstBandH + 0.6,
+          );
+        }
+      } else {
+        ctx.drawImage(img, -dw * 0.5, -dh * 0.5, dw, dh);
+      }
+
+      if (config.camera_shake_px >= 1.0) {
+        ctx.globalAlpha = 0.26;
+        ctx.drawImage(
+          img,
+          -dw * 0.5 - shakeOffsetX * 1.35,
+          -dh * 0.5 - shakeOffsetY * 1.35,
+          dw,
+          dh,
+        );
+      }
+      ctx.restore();
+
+      // Synthetic grain overlay when light flicker / gain drop is elevated
+      if (config.lighting_flicker_amp >= 0.05) {
+        ctx.save();
+        ctx.fillStyle = theme === "light" ? "rgba(15, 23, 42, 0.14)" : "rgba(255, 255, 255, 0.10)";
+        const dots = Math.min(260, Math.round(config.lighting_flicker_amp * 550));
+        for (let i = 0; i < dots; i++) {
+          const px = dx0 + (((i * 97 + Math.round(timeMs * 0.2)) % 997) / 997) * dw;
+          const py = dy0 + (((i * 193 + Math.round(timeMs * 0.15)) % 991) / 991) * dh;
+          ctx.fillRect(px, py, 1.5, 1.5);
+        }
+        ctx.restore();
+      }
+
+      if (
+        config.camera_shake_px > 0 ||
+        config.lighting_flicker_amp > 0 ||
+        (config.rolling_shutter_row_us ?? 0) > 0
+      ) {
+        rafId = window.requestAnimationFrame(renderFrame);
+      }
+    };
+
+    renderFrame(performance.now());
+    return () => {
+      if (rafId) window.cancelAnimationFrame(rafId);
+    };
+  }, [cleanPreviewImg, config, previewSize, showBackendResultImage, theme]);
+
   const runSingle = async (overrideCfg?: DisturbanceConfigV3) => {
-    if (sensors.length === 0) {
+    if (effectiveSensors.length === 0) {
       setErrorMsg("At least one target sensor is required (click AutoMesh first).");
       return;
     }
     const cfg = overrideCfg || config;
+    const cfgKey = JSON.stringify(cfg);
     setBusySingle(true);
     setErrorMsg(null);
     try {
       const resp = await api.runDisturbanceLab({
         preset_id: selectedPresetId,
         sensors: effectiveSensors,
-        calibration: activeCalibration || undefined,
-        max_frames: 120,
+        calibration: effectiveDisturbanceCal,
+        fps_override: selectedPresetMeta?.recommended_fps_override ?? undefined,
+        nominal_rpm: selectedPresetMeta?.recommended_nominal_rpm ?? undefined,
+        exposure_us: selectedPresetMeta?.recommended_exposure_us ?? 500,
+        max_frames: 72,
         nperseg: 64,
         config: cfg,
       });
-      if (resp.result) onExperimentResultChange(resp.result);
+      if (resp.result) {
+        setLastVerifiedCfgKey(cfgKey);
+        onExperimentResultChange(resp.result);
+      }
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : "Disturbance injection failed.");
     } finally {
@@ -176,8 +397,11 @@ export const DisturbanceWorkspace: React.FC<DisturbanceWorkspaceProps> = ({
       const resp = await api.runDisturbanceLab({
         preset_id: selectedPresetId,
         sensors: effectiveSensors,
-        calibration: activeCalibration || undefined,
-        max_frames: 96,
+        calibration: effectiveDisturbanceCal,
+        fps_override: selectedPresetMeta?.recommended_fps_override ?? undefined,
+        nominal_rpm: selectedPresetMeta?.recommended_nominal_rpm ?? undefined,
+        exposure_us: selectedPresetMeta?.recommended_exposure_us ?? 500,
+        max_frames: 72,
         nperseg: 64,
         config: DEFAULT_CONFIG,
         sweep_param: sweepParam,
@@ -314,8 +538,12 @@ export const DisturbanceWorkspace: React.FC<DisturbanceWorkspaceProps> = ({
             <FlaskConical className="w-4 h-4 text-[var(--accent-telemetry)]" />
             <span className="font-semibold">Physical Disturbance Stress Lab</span>
             <select
+              data-testid="select-disturbance-preset"
               value={selectedPresetId}
-              onChange={(e) => onSelectPresetId(e.target.value)}
+              onChange={(e) => {
+                onSelectPresetId(e.target.value);
+                setLastVerifiedCfgKey(null);
+              }}
               className="font-mono text-[11px] px-2 py-0.5 rounded border border-[var(--border-hairline)] bg-[var(--bg-subtle)] max-w-[180px]"
             >
               {presets.map((p) => (
@@ -329,6 +557,19 @@ export const DisturbanceWorkspace: React.FC<DisturbanceWorkspaceProps> = ({
           <div className="flex items-center gap-1.5">
             <button
               type="button"
+              data-testid="btn-reset-disturbance"
+              onClick={() => {
+                setConfig(DEFAULT_CONFIG);
+                runSingle(DEFAULT_CONFIG);
+              }}
+              className="px-2 py-1 rounded border border-emerald-500/40 bg-emerald-500/10 text-emerald-400 text-[11px] font-medium cursor-pointer hover:bg-emerald-500/20"
+            >
+              Healthy (0.0)
+            </button>
+
+            <button
+              type="button"
+              data-testid="btn-trigger-rejection"
               onClick={() => {
                 const heavy: DisturbanceConfigV3 = {
                   camera_shake_px: 10.0,
@@ -367,8 +608,11 @@ export const DisturbanceWorkspace: React.FC<DisturbanceWorkspaceProps> = ({
         )}
 
         {/* Corrupted Optical Preview */}
-        <div className="viewfinder-surface relative flex-1 min-h-[190px] rounded-lg overflow-hidden flex items-center justify-center">
-          {corruptedSrc ? (
+        <div
+          ref={previewWrapRef}
+          className="viewfinder-surface relative flex-1 min-h-[190px] rounded-lg overflow-hidden flex items-center justify-center"
+        >
+          {showBackendResultImage && corruptedSrc ? (
             // eslint-disable-next-line @next/next/no-img-element
             <img
               src={corruptedSrc}
@@ -376,17 +620,40 @@ export const DisturbanceWorkspace: React.FC<DisturbanceWorkspaceProps> = ({
               className="max-w-full max-h-full object-contain"
             />
           ) : (
-            <div
-              className={`${theme === "light" ? "glass-pill-light text-slate-700" : "glass-pill text-zinc-300"} px-4 py-2 rounded-lg text-xs`}
-            >
-              Adjust sliders and click <strong>Inject &amp; Test</strong> to observe real optical tracking degradation
+            <canvas
+              ref={previewCanvasRef}
+              data-testid="disturbance-live-preview-canvas"
+              className="w-full h-full block"
+            />
+          )}
+
+          {!showBackendResultImage && cleanPreviewImg && (
+            <div className="pointer-events-none absolute top-2.5 left-2.5">
+              <div
+                className={`${theme === "light" ? "glass-pill-light text-slate-800" : "glass-pill text-zinc-200"} px-2.5 py-1 rounded font-mono text-xs`}
+              >
+                Live Slider Preview · Click <strong>Inject &amp; Test</strong> for optical metrology check
+                {config.frame_drop_rate > 0 ? ` · Drops ${(config.frame_drop_rate * 100).toFixed(0)}%` : ""}
+              </div>
             </div>
           )}
 
-          {experimentResult && (
+          {(busySingle || busySweep) && (
+            <div className="pointer-events-none absolute bottom-2.5 right-2.5">
+              <div
+                data-testid="disturbance-progress-badge"
+                className={`${theme === "light" ? "glass-pill-light text-sky-700" : "glass-pill text-sky-300"} px-3 py-1 rounded-full font-mono text-xs flex items-center gap-1.5`}
+              >
+                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                <span>Running optical metrology gates...</span>
+              </div>
+            </div>
+          )}
+
+          {experimentResult && showBackendResultImage && (
             <div className="absolute top-2.5 left-2.5 right-2.5 flex items-center justify-between gap-2 pointer-events-none">
               <div
-                className={`${theme === "light" ? "glass-pill-light text-slate-900" : "glass-pill"} px-2.5 py-1 rounded font-mono text-[10px]`}
+                className={`${theme === "light" ? "glass-pill-light text-slate-900" : "glass-pill"} px-2.5 py-1 rounded font-mono text-xs`}
               >
                 {experimentResult.baseline_validity_state} →{" "}
                 <strong
@@ -408,7 +675,7 @@ export const DisturbanceWorkspace: React.FC<DisturbanceWorkspaceProps> = ({
                 </strong>
               </div>
               <div
-                className={`${theme === "light" ? "glass-pill-light text-slate-800" : "glass-pill text-zinc-300"} px-2.5 py-1 rounded font-mono text-[10px]`}
+                className={`${theme === "light" ? "glass-pill-light text-slate-800" : "glass-pill text-zinc-300"} px-2.5 py-1 rounded font-mono text-xs`}
               >
                 Valid {(experimentResult.perturbed_valid_frame_fraction * 100).toFixed(0)}% · ZNCC{" "}
                 {(experimentResult.perturbed_mean_zncc ?? 0).toFixed(3)} · Kept{" "}
@@ -419,7 +686,7 @@ export const DisturbanceWorkspace: React.FC<DisturbanceWorkspaceProps> = ({
         </div>
 
         {/* 6 Physical Disturbance Sliders */}
-        <div className="surface-card rounded-lg p-3 grid grid-cols-2 sm:grid-cols-3 gap-x-4 gap-y-2.5 shrink-0 text-[11px]">
+        <div className="surface-card rounded-lg p-3 grid grid-cols-2 sm:grid-cols-3 gap-x-4 gap-y-2.5 shrink-0 text-xs">
           <label className="flex flex-col gap-1">
             <div className="flex justify-between font-mono">
               <span>Camera Shake</span>
@@ -542,15 +809,15 @@ export const DisturbanceWorkspace: React.FC<DisturbanceWorkspaceProps> = ({
                 <Lock className="w-4 h-4 shrink-0" />
                 Hard AI Interlock Engaged — Diagnostics Locked
               </span>
-              <span className="px-2 py-0.5 rounded font-mono text-[10px] bg-rose-950/60 border border-rose-500/40 text-rose-300">
+              <span className="px-2 py-0.5 rounded font-mono text-xs bg-rose-950/60 border border-rose-500/40 text-rose-300">
                 {experimentResult?.layer2_ml_status}
               </span>
             </div>
-            <p className="text-[11px] text-[var(--text-secondary)]">
+            <p className="text-xs text-[var(--text-secondary)]">
               Disturbance crossed physical validity gates. Rather than emitting corrupted fault labels, ML diagnostics automatically abstained.
             </p>
             {experimentResult?.perturbed_reasons?.length ? (
-              <div className="flex flex-wrap gap-1 font-mono text-[10px]">
+              <div className="flex flex-wrap gap-1 font-mono text-xs">
                 {experimentResult.perturbed_reasons.map((r) => (
                   <span
                     key={r}
@@ -592,8 +859,8 @@ export const DisturbanceWorkspace: React.FC<DisturbanceWorkspaceProps> = ({
         <div className="surface-card rounded-xl p-3 flex-1 min-h-0 flex flex-col gap-2 overflow-hidden">
           <div className="flex flex-wrap items-center justify-between gap-2 shrink-0">
             <div>
-              <h3 className="text-xs font-semibold">Operating Boundary Sweep</h3>
-              <span className="text-[10px] font-mono text-[var(--text-muted)]">
+              <h3 className="text-[13px] font-semibold">Operating Boundary Sweep</h3>
+              <span className="text-xs font-mono text-[var(--text-muted)]">
                 RMSE Displacement Error (px) vs Physical Disturbance Regime
               </span>
             </div>
@@ -602,7 +869,7 @@ export const DisturbanceWorkspace: React.FC<DisturbanceWorkspaceProps> = ({
               <select
                 value={sweepParam}
                 onChange={(e) => setSweepParam(e.target.value as DisturbanceSweepParamV3)}
-                className="font-mono text-[11px] px-2 py-1 rounded border border-[var(--border-hairline)] bg-[var(--bg-subtle)]"
+                className="font-mono text-xs px-2 py-1 rounded border border-[var(--border-hairline)] bg-[var(--bg-subtle)]"
               >
                 <option value="camera_shake_px">Camera Shake (px)</option>
                 <option value="camera_roll_deg">Camera Roll (deg)</option>
@@ -617,9 +884,9 @@ export const DisturbanceWorkspace: React.FC<DisturbanceWorkspaceProps> = ({
                 data-testid="btn-run-disturbance-sweep"
                 onClick={runSweep}
                 disabled={busySweep}
-                className="px-2.5 py-1 rounded bg-[var(--accent-telemetry-dim)] border border-[var(--accent-telemetry)]/40 text-[var(--accent-telemetry)] font-semibold text-[11px] cursor-pointer flex items-center gap-1"
+                className="px-2.5 py-1 rounded bg-[var(--accent-telemetry-dim)] border border-[var(--accent-telemetry)]/40 text-[var(--accent-telemetry)] font-semibold text-xs cursor-pointer flex items-center gap-1"
               >
-                {busySweep && <Loader2 className="w-3 h-3 animate-spin" />}
+                {busySweep && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
                 Sweep Curve
               </button>
             </div>
@@ -632,7 +899,7 @@ export const DisturbanceWorkspace: React.FC<DisturbanceWorkspaceProps> = ({
             <canvas ref={curveCanvasRef} className="w-full h-full block" />
           </div>
 
-          <div className="flex items-center gap-4 text-[10px] font-mono text-[var(--text-muted)] shrink-0">
+          <div className="flex items-center gap-4 text-xs font-mono text-[var(--text-muted)] shrink-0">
             <span className="flex items-center gap-1">
               <span className="w-2 h-2 rounded-full bg-emerald-500" /> VALID
             </span>

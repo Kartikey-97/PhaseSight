@@ -5,7 +5,6 @@ import type { HealthStatus, ValidityStateV2 } from "@/lib/types";
 import { api } from "@/lib/api";
 import {
   Activity,
-  BookmarkCheck,
   ChevronDown,
   Compass,
   Crosshair,
@@ -15,10 +14,8 @@ import {
   Loader2,
   Play,
   Radio,
-  Ruler,
   ShieldAlert,
   ShieldCheck,
-  Sparkles,
   SunMedium,
   Moon,
   X,
@@ -45,7 +42,7 @@ export const GUIDED_DEMO_STEPS: ReadonlyArray<{
     step: 1,
     label: "1 AutoMesh & VibeField",
     takeaway:
-      "Multi-point IC-GN mesh, static anchor confirmation, and bounded Convex-Hull VibeField ODS.",
+      "2D Structural Plate (1,000 FPS) AutoMesh, calibrated planar scale, and bounded Convex-Hull VibeField ODS.",
     tab: "inspect",
   },
   {
@@ -82,14 +79,8 @@ interface AppShellProps {
   guidedDemoBusy?: boolean;
   onToggleGuidedDemo: () => void;
   onSelectDemoStep: (step: GuidedDemoStep) => void;
-  onAutoMesh: () => void;
-  onSaveBaseline: () => void;
-  onOpenCalibrate: () => void;
   onExportBundle: () => void;
-  canSaveBaseline: boolean;
   canExportBundle: boolean;
-  isAutoMeshing?: boolean;
-  calibrationLabel?: string;
   children: React.ReactNode;
 }
 
@@ -116,14 +107,8 @@ export const AppShell: React.FC<AppShellProps> = ({
   guidedDemoBusy = false,
   onToggleGuidedDemo,
   onSelectDemoStep,
-  onAutoMesh,
-  onSaveBaseline,
-  onOpenCalibrate,
   onExportBundle,
-  canSaveBaseline,
   canExportBundle,
-  isAutoMeshing = false,
-  calibrationLabel,
   children,
 }) => {
   const [health, setHealth] = useState<HealthStatus | null>(null);
@@ -188,109 +173,108 @@ export const AppShell: React.FC<AppShellProps> = ({
 
   return (
     <div className="h-[100dvh] w-full overflow-hidden flex flex-col bg-[var(--bg-canvas)] text-[var(--text-primary)]">
-      {/* 48px Frosted-Glass Single-Row Top Command Bar */}
+      {/* 56px Frosted-Glass Single-Row Top Command Bar */}
       <header
         data-testid="top-command-bar"
-        className="h-12 shrink-0 glass-bar border-b px-3 lg:px-4 flex items-center justify-between gap-2 z-40"
+        className="h-14 shrink-0 glass-bar border-b px-4 flex items-center justify-between gap-3 z-40"
       >
-        {/* Left: Brand Identity & Primary Segmented Workspaces */}
-        <div className="flex items-center gap-2.5 min-w-0">
-          <div className="flex items-center gap-2 shrink-0 pr-1">
-            <svg
-              width="20"
-              height="20"
-              viewBox="0 0 24 24"
-              fill="none"
-              aria-hidden="true"
-              className="shrink-0"
-            >
-              <circle
-                cx="12"
-                cy="12"
-                r="9.25"
-                stroke="#38BDF8"
-                strokeWidth="1.4"
-                strokeOpacity="0.85"
-              />
-              <circle
-                cx="12"
-                cy="12"
-                r="4.25"
-                stroke="#F59E0B"
-                strokeWidth="1.2"
-                strokeDasharray="2 2"
-              />
-              <path
-                d="M12 1.5V5M12 19V22.5M1.5 12H5M19 12H22.5"
-                stroke="#38BDF8"
-                strokeWidth="1.4"
-                strokeLinecap="round"
-              />
-              <path
-                d="M7.5 12C9 9.5 10.5 14.5 12 12C13.5 9.5 15 14.5 16.5 12"
-                stroke="#10B981"
-                strokeWidth="1.5"
-                strokeLinecap="round"
-              />
-            </svg>
-            <div className="flex items-baseline gap-1.5">
-              <span className="text-[13px] font-semibold tracking-tight whitespace-nowrap">
-                PhaseSight
-              </span>
-              <span
-                className={`hidden xl:inline-block w-1.5 h-1.5 rounded-full ${
-                  health ? "bg-emerald-500" : "bg-amber-500"
-                }`}
-                title={health ? `Engine Ready · ${health.architecture}` : "Connecting to engine"}
-              />
-            </div>
-          </div>
-
-          <nav
-            aria-label="Primary Workspaces"
-            className="segmented-track flex items-center gap-0.5 p-0.5 rounded-lg shrink-0"
+        {/* Left: Brand Identity */}
+        <div className="flex items-center gap-2 shrink-0">
+          <svg
+            width="22"
+            height="22"
+            viewBox="0 0 24 24"
+            fill="none"
+            aria-hidden="true"
+            className="shrink-0"
           >
-            {NAV_ITEMS.map((item) => {
-              const Icon = item.icon;
-              const active = currentTab === item.id;
-              return (
-                <button
-                  key={item.id}
-                  type="button"
-                  data-testid={`nav-tab-${item.id}`}
-                  aria-current={active ? "page" : undefined}
-                  onClick={() => onTabChange(item.id)}
-                  className={`flex items-center gap-1 px-2 py-1 rounded-md text-xs font-medium whitespace-nowrap cursor-pointer transition-all ${
-                    active
-                      ? "segmented-pill-active font-semibold"
-                      : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
-                  }`}
-                >
-                  <Icon className="w-3.5 h-3.5 shrink-0" />
-                  <span>{item.label}</span>
-                </button>
-              );
-            })}
-          </nav>
+            <circle
+              cx="12"
+              cy="12"
+              r="9.25"
+              stroke="#38BDF8"
+              strokeWidth="1.4"
+              strokeOpacity="0.85"
+            />
+            <circle
+              cx="12"
+              cy="12"
+              r="4.25"
+              stroke="#F59E0B"
+              strokeWidth="1.2"
+              strokeDasharray="2 2"
+            />
+            <path
+              d="M12 1.5V5M12 19V22.5M1.5 12H5M19 12H22.5"
+              stroke="#38BDF8"
+              strokeWidth="1.4"
+              strokeLinecap="round"
+            />
+            <path
+              d="M7.5 12C9 9.5 10.5 14.5 12 12C13.5 9.5 15 14.5 16.5 12"
+              stroke="#10B981"
+              strokeWidth="1.5"
+              strokeLinecap="round"
+            />
+          </svg>
+          <div className="flex items-center gap-1.5">
+            <span className="text-[16px] font-semibold tracking-tight whitespace-nowrap">
+              PhaseSight
+            </span>
+            <span
+              className={`hidden xl:inline-block w-2 h-2 rounded-full ${
+                health ? "bg-emerald-500" : "bg-amber-500"
+              }`}
+              title={health ? `Engine Ready · ${health.architecture}` : "Connecting to engine"}
+            />
+          </div>
+        </div>
 
+        {/* Center: Comfortable Workspace Navigation */}
+        <nav
+          aria-label="Primary Workspaces"
+          className="segmented-track flex items-center gap-1 p-1 rounded-xl shrink-0"
+        >
+          {NAV_ITEMS.map((item) => {
+            const Icon = item.icon;
+            const active = currentTab === item.id;
+            return (
+              <button
+                key={item.id}
+                type="button"
+                data-testid={`nav-tab-${item.id}`}
+                aria-current={active ? "page" : undefined}
+                onClick={() => onTabChange(item.id)}
+                className={`h-9 flex items-center gap-1.5 px-3.5 rounded-lg text-[13.5px] font-medium whitespace-nowrap cursor-pointer transition-all ${
+                  active
+                    ? "segmented-pill-active font-semibold"
+                    : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                }`}
+              >
+                <Icon className="w-[15px] h-[15px] shrink-0" />
+                <span>{item.label}</span>
+              </button>
+            );
+          })}
+        </nav>
+
+        {/* Right: Guided Demo + Compact Trust Pill + Export + Theme Toggle */}
+        <div className="flex items-center gap-2 min-w-0 shrink-0">
           <button
             type="button"
             data-testid="btn-guided-demo-toggle"
             aria-pressed={guidedDemoActive}
             onClick={onToggleGuidedDemo}
-            className={`flex items-center gap-1 px-2 py-1 rounded-lg text-xs font-medium whitespace-nowrap shrink-0 cursor-pointer border transition-colors ${
+            className={`h-9 flex items-center gap-1.5 px-3 rounded-lg text-[13px] font-medium whitespace-nowrap shrink-0 cursor-pointer border transition-colors ${
               guidedDemoActive
                 ? "bg-[var(--accent-telemetry)] text-slate-950 border-transparent font-semibold"
                 : "border-[var(--border-hairline)] bg-[var(--bg-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
             }`}
           >
-            <Play className="w-3 h-3 shrink-0" />
+            <Play className="w-3.5 h-3.5 shrink-0" />
             <span>Guided Demo</span>
           </button>
-        </div>
 
-        {/* Center/Right: Never-Truncated Measurement Trust Annunciator + Reason Popover */}
-        <div className="flex items-center gap-1.5 min-w-0 shrink-0">
           <div ref={trustWrapRef} className="relative shrink-0">
             <button
               type="button"
@@ -298,7 +282,7 @@ export const AppShell: React.FC<AppShellProps> = ({
               aria-expanded={trustPopoverOpen}
               onClick={() => setTrustPopoverOpen((o) => !o)}
               title={trustAnnunciator.detail || trustAnnunciator.label}
-              className={`flex items-center gap-1 px-2.5 py-1 rounded-full border text-[11px] font-mono font-semibold whitespace-nowrap cursor-pointer transition-opacity hover:opacity-90 ${trustStyles}`}
+              className={`h-8 flex items-center gap-1.5 px-3 rounded-full border text-[12.5px] font-mono font-semibold whitespace-nowrap cursor-pointer transition-opacity hover:opacity-90 ${trustStyles}`}
             >
               {trustAnnunciator.state === "VALID" ? (
                 <ShieldCheck className="w-3.5 h-3.5 shrink-0" />
@@ -309,19 +293,17 @@ export const AppShell: React.FC<AppShellProps> = ({
               )}
               <span>{trustAnnunciator.label}</span>
               {(trustAnnunciator.reasons?.length ?? 0) > 0 && (
-                <ChevronDown className="w-3 h-3 opacity-70 shrink-0" />
+                <ChevronDown className="w-3.5 h-3.5 opacity-70 shrink-0" />
               )}
             </button>
 
             {trustPopoverOpen && (
               <div
                 data-testid="trust-reasons-popover"
-                className={`absolute right-0 top-9 z-50 w-80 rounded-xl p-3 text-xs shadow-2xl border ${
-                  theme === "light" ? "glass-pill-light" : "glass-pill"
-                }`}
+                className="solid-popover absolute right-0 top-10 z-[999] w-96 rounded-xl p-3.5 text-xs"
               >
-                <div className="flex items-center justify-between pb-1.5 mb-2 border-b border-[var(--border-hairline)]">
-                  <span className="font-mono font-semibold text-[11px]">
+                <div className="flex items-center justify-between pb-2 mb-2 border-b border-[var(--border-hairline)]">
+                  <span className="font-mono font-semibold text-xs">
                     Measurement Trust · {trustAnnunciator.state}
                   </span>
                   <button
@@ -329,24 +311,24 @@ export const AppShell: React.FC<AppShellProps> = ({
                     onClick={() => setTrustPopoverOpen(false)}
                     className="p-0.5 rounded opacity-70 hover:opacity-100 cursor-pointer"
                   >
-                    <X className="w-3.5 h-3.5" />
+                    <X className="w-4 h-4" />
                   </button>
                 </div>
                 {trustAnnunciator.coverage && (
-                  <div className="font-mono text-[10px] opacity-80 mb-2">
+                  <div className="font-mono text-xs opacity-85 mb-2">
                     Coverage: {trustAnnunciator.coverage}
                   </div>
                 )}
                 {trustAnnunciator.reasons && trustAnnunciator.reasons.length > 0 ? (
-                  <div className="flex flex-col gap-1">
-                    <span className="text-[10px] font-mono uppercase opacity-70">
+                  <div className="flex flex-col gap-1.5">
+                    <span className="text-xs font-mono uppercase opacity-75">
                       Canonical Gate Notices
                     </span>
-                    <div className="flex flex-wrap gap-1">
+                    <div className="flex flex-wrap gap-1.5">
                       {trustAnnunciator.reasons.map((r) => (
                         <span
                           key={r}
-                          className="px-1.5 py-0.5 rounded bg-[var(--bg-subtle)] border border-[var(--border-hairline)] font-mono text-[10px]"
+                          className="px-2 py-0.5 rounded bg-[var(--bg-subtle)] border border-[var(--border-hairline)] font-mono text-xs"
                         >
                           {r}
                         </span>
@@ -354,7 +336,7 @@ export const AppShell: React.FC<AppShellProps> = ({
                     </div>
                   </div>
                 ) : (
-                  <div className="text-[11px] opacity-80">
+                  <div className="text-xs opacity-85">
                     All acquisition, ego-motion, parallax, and coherence gates satisfied.
                   </div>
                 )}
@@ -364,50 +346,11 @@ export const AppShell: React.FC<AppShellProps> = ({
 
           <button
             type="button"
-            data-testid="btn-topbar-automesh"
-            onClick={onAutoMesh}
-            disabled={isAutoMeshing}
-            title="Propose adaptive 21/31/45 virtual sensor mesh via structure tensor & CRLB"
-            className="flex items-center gap-1 px-2 py-1 rounded-md text-xs font-medium whitespace-nowrap shrink-0 cursor-pointer border border-[var(--border-hairline)] bg-[var(--bg-subtle)] hover:bg-[var(--bg-subtle-hover)] disabled:opacity-50 transition-colors"
-          >
-            <Sparkles className="w-3.5 h-3.5 text-[var(--accent-telemetry)] shrink-0" />
-            <span>{isAutoMeshing ? "Meshing..." : "AutoMesh"}</span>
-          </button>
-
-          <button
-            type="button"
-            data-testid="btn-topbar-baseline"
-            onClick={onSaveBaseline}
-            disabled={!canSaveBaseline}
-            title="Register current measured ODS mesh as healthy SpatialBaseline"
-            className="flex items-center gap-1 px-2 py-1 rounded-md text-xs font-medium whitespace-nowrap shrink-0 cursor-pointer border border-[var(--border-hairline)] bg-[var(--bg-subtle)] hover:bg-[var(--bg-subtle-hover)] disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
-          >
-            <BookmarkCheck className="w-3.5 h-3.5 text-[var(--accent-valid)] shrink-0" />
-            <span>Baseline</span>
-          </button>
-
-          <button
-            type="button"
-            data-testid="btn-topbar-calibrate"
-            onClick={onOpenCalibrate}
-            title={
-              calibrationLabel
-                ? `Active calibration: ${calibrationLabel}`
-                : "Open 4-point planar homography calibration modal"
-            }
-            className="flex items-center gap-1 px-2 py-1 rounded-md text-xs font-medium whitespace-nowrap shrink-0 cursor-pointer border border-[var(--border-hairline)] bg-[var(--bg-subtle)] hover:bg-[var(--bg-subtle-hover)] transition-colors"
-          >
-            <Ruler className="w-3.5 h-3.5 text-[var(--accent-degraded)] shrink-0" />
-            <span>Calibrate</span>
-          </button>
-
-          <button
-            type="button"
             data-testid="btn-topbar-export"
             onClick={onExportBundle}
             disabled={!canExportBundle}
             title="Download reproducible audit ZIP (manifest.json + displacements.csv)"
-            className="flex items-center gap-1 px-2 py-1 rounded-md text-xs font-medium whitespace-nowrap shrink-0 cursor-pointer border border-[var(--border-hairline)] bg-[var(--bg-subtle)] hover:bg-[var(--bg-subtle-hover)] disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
+            className="h-9 flex items-center gap-1.5 px-3 rounded-lg text-[13px] font-medium whitespace-nowrap shrink-0 cursor-pointer border border-[var(--border-hairline)] bg-[var(--bg-subtle)] hover:bg-[var(--bg-subtle-hover)] disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
           >
             <Download className="w-3.5 h-3.5 shrink-0" />
             <span>Export</span>
@@ -423,12 +366,12 @@ export const AppShell: React.FC<AppShellProps> = ({
             title={
               theme === "dark" ? "Spatial Obsidian (Dark) — Switch to Alabaster" : "Spatial Alabaster (Light) — Switch to Obsidian"
             }
-            className="w-7 h-7 flex items-center justify-center rounded-md shrink-0 cursor-pointer border border-[var(--border-hairline)] bg-[var(--bg-subtle)] hover:bg-[var(--bg-subtle-hover)] transition-colors"
+            className="w-9 h-9 flex items-center justify-center rounded-lg shrink-0 cursor-pointer border border-[var(--border-hairline)] bg-[var(--bg-subtle)] hover:bg-[var(--bg-subtle-hover)] transition-colors"
           >
             {theme === "dark" ? (
-              <SunMedium className="w-3.5 h-3.5 text-amber-400" />
+              <SunMedium className="w-4 h-4 text-amber-400" />
             ) : (
-              <Moon className="w-3.5 h-3.5 text-slate-700" />
+              <Moon className="w-4 h-4 text-slate-700" />
             )}
           </button>
         </div>
@@ -439,10 +382,10 @@ export const AppShell: React.FC<AppShellProps> = ({
         <div
           role="status"
           data-testid="engine-wakeup-banner"
-          className="h-7 shrink-0 border-b border-amber-500/30 bg-amber-500/10 px-3 lg:px-4 flex items-center justify-between gap-2 text-[11px] font-mono text-amber-300 z-30"
+          className="h-8 shrink-0 border-b border-amber-500/30 bg-amber-500/10 px-4 flex items-center justify-between gap-2 text-xs font-mono text-amber-300 z-30"
         >
           <div className="flex items-center gap-2 min-w-0">
-            <Loader2 className="w-3 h-3 animate-spin shrink-0 text-amber-400" />
+            <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0 text-amber-400" />
             <span className="truncate">
               Connecting to analysis engine...
               {engineEverReady
@@ -450,19 +393,19 @@ export const AppShell: React.FC<AppShellProps> = ({
                 : " Initial cold container wake-up can take 15–30 s."}
             </span>
           </div>
-          <span className="hidden sm:inline text-[10px] opacity-80 shrink-0">
+          <span className="hidden sm:inline text-xs opacity-80 shrink-0">
             Polling /api/v1/health
           </span>
         </div>
       )}
 
-      {/* Optional 36px Guided Demo Ribbon */}
+      {/* Optional 40px Guided Demo Ribbon */}
       {guidedDemoActive && (
         <div
           data-testid="guided-demo-ribbon"
-          className="h-9 shrink-0 glass-bar border-b px-3 lg:px-4 flex items-center justify-between gap-2 text-xs z-30"
+          className="h-10 shrink-0 glass-bar border-b px-4 flex items-center justify-between gap-3 text-xs z-30"
         >
-          <div className="flex items-center gap-1 shrink-0">
+          <div className="flex items-center gap-1.5 shrink-0">
             {GUIDED_DEMO_STEPS.map((item) => {
               const isCurrent = guidedDemoStep === item.step;
               return (
@@ -472,7 +415,7 @@ export const AppShell: React.FC<AppShellProps> = ({
                   data-testid={`guided-demo-step-${item.step}`}
                   disabled={guidedDemoBusy}
                   onClick={() => onSelectDemoStep(item.step)}
-                  className={`px-2 py-0.5 rounded text-[11px] font-medium whitespace-nowrap cursor-pointer border transition-colors ${
+                  className={`px-2.5 py-1 rounded-md text-xs font-medium whitespace-nowrap cursor-pointer border transition-colors ${
                     isCurrent
                       ? "bg-[var(--accent-telemetry-dim)] text-[var(--accent-telemetry)] border-[var(--accent-telemetry)]/40 font-semibold"
                       : "border-transparent text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-subtle-hover)]"
@@ -485,7 +428,7 @@ export const AppShell: React.FC<AppShellProps> = ({
           </div>
 
           <div className="flex items-center gap-2 min-w-0">
-            <span className="text-[11px] text-[var(--text-secondary)] truncate">
+            <span className="text-xs text-[var(--text-secondary)] truncate">
               {guidedDemoBusy ? "Loading live metrology demonstration..." : currentStepMeta.takeaway}
             </span>
             <button

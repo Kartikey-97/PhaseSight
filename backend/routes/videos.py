@@ -4,13 +4,18 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import hashlib
+import os
 from pathlib import Path
+import shutil
+import subprocess
 from typing import Any
 import uuid
 
 import cv2
 import numpy as np
-from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, UploadFile, status
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, Response, UploadFile, status
+from fastapi.responses import StreamingResponse
 
 from backend.deps import get_manager
 from backend.manager import MonitoringManager
@@ -254,3 +259,319 @@ async def stream_snapshot(request: StreamSnapshotRequest) -> VideoPreviewRespons
         total_frames=1,
         preview_image_base64=data_url,
     )
+
+
+def _fourcc_str(cap: cv2.VideoCapture) -> str:
+    fourcc_int = int(cap.get(cv2.CAP_PROP_FOURCC))
+    return "".join(chr((fourcc_int >> (8 * i)) & 0xFF) for i in range(4)).strip("\x00").lower()
+
+
+def _ensure_browser_stream(video_path: Path, cache_dir: Path) -> tuple[Path, str]:
+    """Return a browser-playable (path, media_type) stream, caching transcoded copies."""
+    cap = cv2.VideoCapture(str(video_path))
+    if not cap.isOpened():
+        raise FileNotFoundError(f"Could not open video file: {video_path}")
+    try:
+        fourcc = _fourcc_str(cap)
+        src_fps = float(cap.get(cv2.CAP_PROP_FPS) or 30.0)
+        if not np.isfinite(src_fps) or src_fps <= 0.0:
+            src_fps = 30.0
+        total_frames = int(cap.get(cv2.CAP_PROP_FRAME_COUNT) or 0)
+        width = int(cap.get(cv2.CAP_PROP_FRAME_WIDTH) or 0)
+        height = int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT) or 0)
+    finally:
+        cap.release()
+
+    if video_path.suffix.lower() == ".mp4" and fourcc in {"avc1", "h264", "x264"} and src_fps <= 120.0:
+        return video_path, "video/mp4"
+
+    cache_dir.mkdir(parents=True, exist_ok=True)
+    st = video_path.stat()
+    key = hashlib.sha256(
+        f"{video_path.resolve()}:{st.st_mtime_ns}:{st.st_size}:v1".encode("utf-8")
+    ).hexdigest()[:16]
+
+    target_mp4 = cache_dir / f"{key}.mp4"
+    if target_mp4.exists() and target_mp4.stat().st_size > 0:
+        return target_mp4, "video/mp4"
+
+    target_webm = cache_dir / f"{key}.webm"
+    if target_webm.exists() and target_webm.stat().st_size > 0:
+        return target_webm, "video/webm"
+
+    max_stream_frames = 300
+    stride = max(1, total_frames // max_stream_frames) if total_frames > max_stream_frames else 1
+    out_w = min(640, width) if width > 640 else width
+    if width > 0 and height > 0:
+        out_h = max(2, int(round(height * (out_w / float(width)))))
+        out_w = max(2, out_w - (out_w % 2))
+        out_h = max(2, out_h - (out_h % 2))
+    else:
+        out_w, out_h = 640, 360
+
+    ffmpeg_bin = shutil.which("ffmpeg")
+    if ffmpeg_bin:
+        tmp_mp4 = cache_dir / f"{key}.{os.getpid()}.part.mp4"
+        pts_factor = src_fps / (30.0 * float(stride))
+        vf_parts = []
+        if stride > 1:
+            vf_parts.append(f"select='not(mod(n\\,{stride}))'")
+        vf_parts.append(f"scale={out_w}:{out_h}")
+        vf_parts.append(f"setpts=({pts_factor:.6f})*PTS")
+        cmd = [
+            ffmpeg_bin,
+            "-y",
+            "-v",
+            "error",
+            "-i",
+            str(video_path),
+            "-vf",
+            ",".join(vf_parts),
+            "-r",
+            "30",
+            "-vframes",
+            str(max_stream_frames),
+            "-c:v",
+            "libx264",
+            "-pix_fmt",
+            "yuv420p",
+            "-movflags",
+            "+faststart",
+            "-preset",
+            "veryfast",
+            str(tmp_mp4),
+        ]
+        proc = subprocess.run(cmd, capture_output=True, text=True, check=False)
+        if proc.returncode == 0 and tmp_mp4.exists() and tmp_mp4.stat().st_size > 0:
+            os.replace(tmp_mp4, target_mp4)
+            return target_mp4, "video/mp4"
+        if tmp_mp4.exists():
+            tmp_mp4.unlink(missing_ok=True)
+
+    # macOS VideoToolbox H.264 (.mp4) + faststart when ffmpeg is unavailable locally.
+    avconvert_bin = shutil.which("avconvert")
+    if avconvert_bin:
+        tmp_avc_raw = cache_dir / f"{key}.{os.getpid()}.raw.mp4"
+        tmp_fast_mp4 = cache_dir / f"{key}.{os.getpid()}.fast.mp4"
+        cap_avc = cv2.VideoCapture(str(video_path))
+        writer_avc = (
+            cv2.VideoWriter(
+                str(tmp_avc_raw),
+                cv2.VideoWriter_fourcc(*"avc1"),
+                30.0,
+                (out_w, out_h),
+            )
+            if cap_avc.isOpened()
+            else None
+        )
+        if writer_avc is not None and writer_avc.isOpened():
+            written_avc = 0
+            idx_avc = 0
+            try:
+                while written_avc < max_stream_frames:
+                    ok, frame = cap_avc.read()
+                    if not ok or frame is None:
+                        break
+                    if idx_avc % stride == 0:
+                        if frame.shape[1] != out_w or frame.shape[0] != out_h:
+                            frame = cv2.resize(frame, (out_w, out_h), interpolation=cv2.INTER_AREA)
+                        writer_avc.write(frame)
+                        written_avc += 1
+                    idx_avc += 1
+            finally:
+                cap_avc.release()
+                writer_avc.release()
+            if written_avc > 0 and tmp_avc_raw.exists() and tmp_avc_raw.stat().st_size > 0:
+                proc_pass = subprocess.run(
+                    [
+                        avconvert_bin,
+                        "--source",
+                        str(tmp_avc_raw),
+                        "--preset",
+                        "PresetPassthrough",
+                        "--output",
+                        str(tmp_fast_mp4),
+                        "--replace",
+                    ],
+                    capture_output=True,
+                    text=True,
+                    check=False,
+                )
+                if proc_pass.returncode == 0 and tmp_fast_mp4.exists() and tmp_fast_mp4.stat().st_size > 0:
+                    tmp_avc_raw.unlink(missing_ok=True)
+                    os.replace(tmp_fast_mp4, target_mp4)
+                    return target_mp4, "video/mp4"
+                tmp_fast_mp4.unlink(missing_ok=True)
+                os.replace(tmp_avc_raw, target_mp4)
+                return target_mp4, "video/mp4"
+        else:
+            if cap_avc.isOpened():
+                cap_avc.release()
+            if writer_avc is not None:
+                writer_avc.release()
+        tmp_avc_raw.unlink(missing_ok=True)
+        tmp_fast_mp4.unlink(missing_ok=True)
+
+    # OpenCV software VP80 fallback (.webm) when ffmpeg/libx264 and avc1 are unavailable.
+    tmp_webm = cache_dir / f"{key}.{os.getpid()}.part.webm"
+    cap = cv2.VideoCapture(str(video_path))
+    if not cap.isOpened():
+        raise FileNotFoundError(f"Could not reopen video file: {video_path}")
+    writer = cv2.VideoWriter(
+        str(tmp_webm),
+        cv2.VideoWriter_fourcc(*"VP80"),
+        30.0,
+        (out_w, out_h),
+    )
+    if not writer.isOpened():
+        cap.release()
+        raise RuntimeError(f"Unable to initialize browser stream encoder for {video_path.name}")
+
+    written = 0
+    idx = 0
+    try:
+        while written < max_stream_frames:
+            ok, frame = cap.read()
+            if not ok or frame is None:
+                break
+            if idx % stride == 0:
+                if frame.shape[1] != out_w or frame.shape[0] != out_h:
+                    frame = cv2.resize(frame, (out_w, out_h), interpolation=cv2.INTER_AREA)
+                writer.write(frame)
+                written += 1
+            idx += 1
+    finally:
+        cap.release()
+        writer.release()
+
+    if written == 0 or not tmp_webm.exists() or tmp_webm.stat().st_size == 0:
+        tmp_webm.unlink(missing_ok=True)
+        raise RuntimeError(f"Encoded empty stream for {video_path.name}")
+
+    os.replace(tmp_webm, target_webm)
+    return target_webm, "video/webm"
+
+
+def _parse_range_header(range_header: str, file_size: int) -> tuple[int, int] | None:
+    if not range_header or not range_header.startswith("bytes=") or file_size <= 0:
+        return None
+    spec = range_header[len("bytes=") :].split(",", 1)[0].strip()
+    if "-" not in spec:
+        return None
+    start_s, end_s = spec.split("-", 1)
+    if not start_s:
+        suffix = int(end_s)
+        if suffix <= 0:
+            raise ValueError("Empty suffix range")
+        start = max(0, file_size - suffix)
+        end = file_size - 1
+    else:
+        start = int(start_s)
+        end = int(end_s) if end_s else file_size - 1
+    if start < 0 or start >= file_size or end < start:
+        raise ValueError("Range outside file size")
+    end = min(end, file_size - 1)
+    return start, end
+
+
+def _iter_file_chunks(path: Path, start: int, end: int, chunk_size: int = 65536):
+    with open(path, "rb") as fh:
+        fh.seek(start)
+        remaining = end - start + 1
+        while remaining > 0:
+            chunk = fh.read(min(chunk_size, remaining))
+            if not chunk:
+                break
+            remaining -= len(chunk)
+            yield chunk
+
+
+def _serve_range_file(path: Path, media_type: str, request: Request) -> Response:
+    file_size = path.stat().st_size
+    base_headers = {
+        "Accept-Ranges": "bytes",
+        "Cache-Control": "public, max-age=3600",
+    }
+    range_header = request.headers.get("range")
+    if range_header:
+        try:
+            parsed = _parse_range_header(range_header, file_size)
+        except ValueError:
+            return Response(
+                status_code=status.HTTP_416_RANGE_NOT_SATISFIABLE,
+                headers={**base_headers, "Content-Range": f"bytes */{file_size}"},
+            )
+        if parsed is not None:
+            start, end = parsed
+            length = end - start + 1
+            headers = {
+                **base_headers,
+                "Content-Range": f"bytes {start}-{end}/{file_size}",
+                "Content-Length": str(length),
+                "Content-Type": media_type,
+            }
+            if request.method == "HEAD":
+                return Response(
+                    status_code=status.HTTP_206_PARTIAL_CONTENT,
+                    headers=headers,
+                    media_type=media_type,
+                )
+            return StreamingResponse(
+                _iter_file_chunks(path, start, end),
+                status_code=status.HTTP_206_PARTIAL_CONTENT,
+                headers=headers,
+                media_type=media_type,
+            )
+
+    headers = {
+        **base_headers,
+        "Content-Length": str(file_size),
+    }
+    if request.method == "HEAD":
+        return Response(status_code=status.HTTP_200_OK, headers=headers, media_type=media_type)
+    return StreamingResponse(
+        _iter_file_chunks(path, 0, max(0, file_size - 1)),
+        status_code=status.HTTP_200_OK,
+        headers=headers,
+        media_type=media_type,
+    )
+
+
+@router.api_route("/stream", methods=["GET", "HEAD"])
+async def stream_video(
+    request: Request,
+    preset_id: str | None = None,
+    upload_id: str | None = None,
+    manager: MonitoringManager = Depends(get_manager),
+) -> Response:
+    if not preset_id and not upload_id:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Either preset_id or upload_id must be provided.",
+        )
+    try:
+        video_path = resolve_video_path(preset_id, upload_id, manager.uploads_dir)
+    except (FileNotFoundError, KeyError, ValueError) as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+
+    cache_dir = manager.uploads_dir.parent / "stream_cache"
+    try:
+        stream_path, media_type = await asyncio.to_thread(_ensure_browser_stream, video_path, cache_dir)
+    except (FileNotFoundError, RuntimeError, ValueError) as exc:
+        raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail=str(exc)) from exc
+
+    return _serve_range_file(stream_path, media_type, request)
+
+
+@router.api_route("/{video_id}/stream", methods=["GET", "HEAD"])
+async def stream_video_by_id(
+    video_id: str,
+    request: Request,
+    manager: MonitoringManager = Depends(get_manager),
+) -> Response:
+    is_upload = video_id.startswith("upl_") or (manager.uploads_dir / f"{video_id}.mp4").exists() or (
+        list(manager.uploads_dir.glob(f"{video_id}.*"))
+    )
+    preset_id = None if is_upload else video_id
+    upload_id = video_id if is_upload else None
+    return await stream_video(request=request, preset_id=preset_id, upload_id=upload_id, manager=manager)

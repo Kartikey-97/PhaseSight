@@ -139,7 +139,8 @@ class AssetResponse(BaseModel):
 class PresetResponse(BaseModel):
     preset_id: str
     label: str
-    category: str  # "synthetic_validation" | "rotor_benchmark"
+    category: str  # "real_benchmark" | "synthetic_validation" | "rotor_benchmark"
+    machine_type: Literal["ROTATING", "STRUCTURAL"] = "ROTATING"
     rel_path: str
     exists: bool
     recommended_fps_override: float | None
@@ -147,6 +148,11 @@ class PresetResponse(BaseModel):
     default_target_roi: dict[str, int]
     default_anchor_roi: dict[str, int]
     description: str
+    recommended_nperseg: int | None = None
+    recommended_exposure_us: float | None = None
+    recommended_nominal_rpm: float | None = None
+    default_sensors: list[dict[str, Any]] | None = None
+    default_calibration: dict[str, Any] | None = None
 
 
 class VideoPreviewResponse(BaseModel):
@@ -290,16 +296,36 @@ class DiagnosticsCopilotRequest(BaseModel):
 
 class DiagnosticsMagnifyRequest(BaseModel):
     run_id: str
-    harmonic_order: int = Field(default=2, ge=1, le=4)
+    harmonic_order: int = Field(default=2, ge=0, le=4)
+    target_freq_hz: float | None = Field(default=None, gt=0)
     gain: float = Field(default=20.0, gt=0.0, le=60.0)
     nominal_rpm_override: float | None = Field(default=None, gt=0)
 
 
 class DiagnosticsMagnifyPresetRequest(BaseModel):
-    preset_id: str
-    harmonic_order: int = Field(default=2, ge=1, le=4)
+    preset_id: str | None = None
+    upload_id: str | None = None
+    harmonic_order: int = Field(default=2, ge=0, le=4)
+    target_freq_hz: float | None = Field(default=None, gt=0)
     gain: float = Field(default=20.0, gt=0.0, le=60.0)
     nominal_rpm_override: float | None = Field(default=None, gt=0)
+    fps_override: float | None = Field(default=None, gt=0)
+    target_roi: ROISchema | None = None
+    anchor_roi: ROISchema | None = None
+
+
+class MagnifierRenderRequest(BaseModel):
+    run_id: str | None = None
+    preset_id: str | None = None
+    upload_id: str | None = None
+    harmonic_order: int | None = Field(default=None, ge=0, le=4)
+    order: int | None = Field(default=None, ge=0, le=4)
+    target_freq_hz: float | None = Field(default=None, gt=0)
+    gain: float = Field(default=20.0, gt=0.0, le=60.0)
+    nominal_rpm_override: float | None = Field(default=None, gt=0)
+    fps_override: float | None = Field(default=None, gt=0)
+    target_roi: ROISchema | None = None
+    anchor_roi: ROISchema | None = None
 
 
 class AnalyzeDemoPresetRequest(BaseModel):
@@ -418,6 +444,7 @@ class MeshRunRequest(BaseModel):
     calibration: CameraCalibrationSchema | None = None
     spatial_baseline_id: str | None = None
     nominal_rpm: float | None = Field(default=None, gt=0)
+    machine_type: Literal["ROTATING", "STRUCTURAL"] | None = None
     fps_override: float | None = Field(default=None, gt=0)
     nperseg: int = Field(default=256, ge=16)
     shutter_mode: Literal["GLOBAL", "ROLLING", "UNKNOWN"] = "UNKNOWN"
@@ -480,6 +507,7 @@ class MeshSessionStartRequest(BaseModel):
     min_valid_frame_fraction: float = Field(default=0.5, ge=0.0, le=1.0)
     pinned_ods_freq_hz: float | None = Field(default=None, gt=0)
     sensor_groups: dict[str, str] | None = None
+    force_replace: bool = True
 
 
 class MeshSessionStopRequest(BaseModel):
@@ -579,7 +607,7 @@ class DisturbanceLabRunRequest(BaseModel):
     nperseg: int = Field(default=128, ge=16)
     nominal_rpm: float | None = Field(default=None, gt=0)
     exposure_us: float | None = Field(default=500.0, gt=0)
-    max_frames: int | None = Field(default=120, ge=32)
+    max_frames: int | None = Field(default=72, ge=32)
     config: DisturbanceConfigSchema = Field(default_factory=DisturbanceConfigSchema)
     sweep_param: Literal[
         "camera_shake_px",

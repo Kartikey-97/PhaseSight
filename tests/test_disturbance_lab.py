@@ -201,3 +201,30 @@ def test_disturbance_sweep_max_frames_and_boundary_curve(tmp_path: Path) -> None
     assert curve.points[0].mean_valid_zncc is not None and curve.points[0].mean_valid_zncc > 0.9
     assert curve.points[1].perturbed_validity_state == "REJECTED"
     assert curve.points[1].layer2_ml_status == "MEASUREMENT_REJECTED"
+
+
+def test_disturbance_lab_fast_in_memory_frames_override(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Confirm Disturbance Lab processes truncated frames in memory without disk video re-encoding."""
+    import phasesight.metrology.disturbance_lab as dlab
+
+    def _forbid_disk_encode(*args, **kwargs):
+        raise AssertionError("Disturbance Lab should stream frames in memory via frames_override")
+
+    monkeypatch.setattr(dlab, "_write_lossless_or_mjpg", _forbid_disk_encode)
+
+    vid_path, sensors = _create_disturbance_test_clip(tmp_path)
+    cal = _planar_cal()
+    res = run_disturbance_experiment(
+        vid_path,
+        sensors,
+        DisturbanceConfig(blur_sigma_px=5.5),
+        calibration=cal,
+        nperseg=32,
+        max_frames=72,
+    )
+    assert res.frames_total == 72
+    assert res.baseline_validity_state == "VALID"
+    assert res.perturbed_validity_state == "REJECTED"
+    assert res.layer2_ml_status == "MEASUREMENT_REJECTED"

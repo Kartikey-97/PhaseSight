@@ -34,21 +34,26 @@ class TwoLayerDiagnosticResult:
     layer1_physics: SpatialPhysicsReport
     layer2_ml: dict[str, Any] | None
     validity_summary: dict[str, Any] = field(default_factory=dict)
+    machine_type: Literal["ROTATING", "STRUCTURAL"] = "ROTATING"
 
     def to_dict(self) -> dict[str, Any]:
         return {
             "layer1_physics": self.layer1_physics.to_dict(),
             "layer2_ml": dict(self.layer2_ml) if self.layer2_ml is not None else None,
             "validity_summary": dict(self.validity_summary),
+            "machine_type": self.machine_type,
         }
 
     @classmethod
     def from_dict(cls, data: Mapping[str, Any]) -> TwoLayerDiagnosticResult:
         raw_l2 = data.get("layer2_ml")
+        l1 = SpatialPhysicsReport.from_dict(data["layer1_physics"])
+        m_type = data.get("machine_type", l1.machine_type)
         return cls(
-            layer1_physics=SpatialPhysicsReport.from_dict(data["layer1_physics"]),
+            layer1_physics=l1,
             layer2_ml=dict(raw_l2) if isinstance(raw_l2, Mapping) else None,
             validity_summary=dict(data.get("validity_summary", {})),
+            machine_type=m_type if m_type in ("ROTATING", "STRUCTURAL") else "ROTATING",
         )
 
 
@@ -85,6 +90,7 @@ def run_two_layer_diagnostics(
     baseline_psd: np.ndarray | None = None,
     sensor_groups: Mapping[str, str] | None = None,
     force_evaluate: bool = False,
+    machine_type: Literal["ROTATING", "STRUCTURAL"] | None = None,
     model_path: Path | str | None = None,
     model_card_path: Path | str | None = None,
 ) -> TwoLayerDiagnosticResult:
@@ -96,6 +102,7 @@ def run_two_layer_diagnostics(
         sensor_groups=sensor_groups,
         baseline_summary=baseline_summary,
         primary_sensor_id=primary_sensor_id,
+        machine_type=machine_type,
     )
 
     validity: MeasurementValidity | None = _coerce_validity(mesh_result)
@@ -124,24 +131,68 @@ def run_two_layer_diagnostics(
     if f_usable is not None and not math.isfinite(f_usable):
         f_usable = None
 
-    ml_res = diagnose_spectrum_pair(
-        freqs=freqs,
-        psd=psd,
-        signal_quality=sig_qual,
-        anchor_contaminated=(sig_qual == "CONTAMINATED"),
-        nominal_rpm=nominal_rpm,
-        f_usable_hz=f_usable,
-        baseline_summary=baseline_summary,
-        baseline_freqs=baseline_freqs,
-        baseline_psd=baseline_psd,
-        force_evaluate=force_evaluate,
-        model_path=model_path,
-        model_card_path=model_card_path,
-        validity=validity,
-    )
-    ml_dict = ml_res.to_dict()
-    ml_dict["provenance_tag"] = PROVENANCE_TAG_LAYER2_ML
-    ml_dict["primary_sensor_id"] = chosen_sid or None
+    if layer1.machine_type == "STRUCTURAL":
+        if validity is not None and validity.validity_state == "REJECTED":
+            ml_status = "MEASUREMENT_REJECTED"
+            ml_reason = f"Measurement rejected by physical metrology gate: {', '.join(validity.reasons)}."
+        else:
+            ml_status = "OUTSIDE_ENVELOPE"
+            ml_reason = (
+                "Machine configured as STRUCTURAL (non-rotating structure); "
+                "accelerometer-trained 1X–4X shaft order classifier is disabled."
+            )
+        ml_dict = {
+            "status": ml_status,
+            "physical_evidence": {
+                "observability_tier": None,
+                "axis_used": "none",
+                "anchor_status": "CLEAN",
+                "nominal_rpm": None,
+                "f_usable_hz": f_usable,
+            },
+            "model_evidence": {
+                "model_architecture": "StructuralModalBypass",
+                "model_source": "rotating_order_only",
+                "candidate_mechanisms": [],
+                "abstention_label": ml_status,
+                "abstention_reason": ml_reason,
+                "inference_ms": 0.0,
+                "knn_distance": None,
+                "scope_disclosure": "Order-band ML applies strictly to rotating shafts with nominal RPM; non-rotating structures rely on Layer 1 structural modal physics.",
+            },
+            "recommended_inspection": (
+                layer1.hypotheses[0].required_verification
+                if layer1.hypotheses
+                else "Inspect Layer 1 structural natural modes, ODS amplitude hotspots, and nodal boundaries."
+            ),
+            "run_id": None,
+            "reference_source": None,
+            "reference_id": None,
+            "baseline_status": None,
+            "forced_evaluation": force_evaluate,
+            "baseline_z_scores": None,
+            "provenance_tag": PROVENANCE_TAG_LAYER2_ML,
+            "primary_sensor_id": chosen_sid or None,
+        }
+    else:
+        ml_res = diagnose_spectrum_pair(
+            freqs=freqs,
+            psd=psd,
+            signal_quality=sig_qual,
+            anchor_contaminated=(sig_qual == "CONTAMINATED"),
+            nominal_rpm=nominal_rpm,
+            f_usable_hz=f_usable,
+            baseline_summary=baseline_summary,
+            baseline_freqs=baseline_freqs,
+            baseline_psd=baseline_psd,
+            force_evaluate=force_evaluate,
+            model_path=model_path,
+            model_card_path=model_card_path,
+            validity=validity,
+        )
+        ml_dict = ml_res.to_dict()
+        ml_dict["provenance_tag"] = PROVENANCE_TAG_LAYER2_ML
+        ml_dict["primary_sensor_id"] = chosen_sid or None
 
     validity_summary: dict[str, Any] = (
         validity.to_dict()
@@ -159,4 +210,5 @@ def run_two_layer_diagnostics(
         layer1_physics=layer1,
         layer2_ml=ml_dict,
         validity_summary=validity_summary,
+        machine_type=layer1.machine_type,
     )

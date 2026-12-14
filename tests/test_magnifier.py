@@ -285,3 +285,52 @@ def test_hosted_demo_mode_caps_magnifier_and_reports_health(api_client: TestClie
         )
         assert res.frames_rendered <= 36
         assert res.mime_type == "image/webp"
+
+
+def test_api_magnifier_direct_target_freq_and_video_stream_range(api_client: TestClient):
+    """Verify direct target_freq_hz works without RPM and /videos/stream supports Byte-Range requests."""
+    if not Path("data/portable/changed.mp4").is_file():
+        pytest.skip("data/portable/changed.mp4 missing")
+
+    # Direct frequency magnification via /api/v1/diagnostics/magnify-preset without RPM
+    r_preset = api_client.post(
+        "/api/v1/diagnostics/magnify-preset",
+        json={
+            "preset_id": "portable_changed",
+            "harmonic_order": 0,
+            "target_freq_hz": 17.0,
+            "gain": 20.0,
+        },
+    )
+    assert r_preset.status_code == 200, r_preset.text
+    p_json = r_preset.json()
+    assert p_json["harmonic_order"] == 0
+    assert abs(float(p_json["target_freq_hz"]) - 17.0) < 1e-6
+    assert p_json["media_data_url"].startswith("data:image/webp;base64,")
+
+    # Unified /api/v1/magnifier/render alias (supporting direct Hz & order alias)
+    r_alias = api_client.post(
+        "/api/v1/magnifier/render",
+        json={
+            "preset_id": "portable_changed",
+            "target_freq_hz": 17.0,
+            "gain": 15.0,
+        },
+    )
+    assert r_alias.status_code == 200, r_alias.text
+    assert r_alias.json()["media_data_url"].startswith("data:image/webp;base64,")
+
+    # Stream endpoint supports GET, HEAD, and Byte-Range 206 responses
+    r_head = api_client.head("/api/v1/videos/stream", params={"preset_id": "portable_changed"})
+    assert r_head.status_code == 200
+    assert r_head.headers.get("accept-ranges") == "bytes"
+    assert int(r_head.headers.get("content-length", "0")) > 1000
+
+    r_range = api_client.get(
+        "/api/v1/videos/stream",
+        params={"preset_id": "portable_changed"},
+        headers={"Range": "bytes=0-1023"},
+    )
+    assert r_range.status_code == 206
+    assert r_range.headers.get("content-range", "").startswith("bytes 0-1023/")
+    assert len(r_range.content) == 1024

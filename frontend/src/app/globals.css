@@ -14,6 +14,7 @@
   --bg-surface-solid: #14161B;
   --bg-elevated: rgba(28, 32, 39, 0.90);
   --bg-elevated-solid: #1C2027;
+  --bg-popover: #111620;
   --bg-subtle: rgba(255, 255, 255, 0.04);
   --bg-subtle-hover: rgba(255, 255, 255, 0.075);
 
@@ -71,6 +72,7 @@ html[data-theme="light"] {
   --bg-surface-solid: #FFFFFF;
   --bg-elevated: rgba(248, 250, 252, 0.94);
   --bg-elevated-solid: #F8FAFC;
+  --bg-popover: #FFFFFF;
   --bg-subtle: rgba(15, 23, 42, 0.045);
   --bg-subtle-hover: rgba(15, 23, 42, 0.08);
 
@@ -209,6 +211,20 @@ html[data-theme="light"] .segmented-pill-active {
 .surface-elevated {
   background-color: var(--bg-elevated-solid);
   border: 1px solid var(--border-hairline);
+}
+
+.solid-popover {
+  background-color: var(--bg-popover);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  box-shadow: 0 18px 40px rgba(0, 0, 0, 0.55);
+  color: #F3F4F6;
+}
+
+html[data-theme="light"] .solid-popover {
+  background-color: #FFFFFF;
+  border: 1px solid rgba(15, 23, 42, 0.14);
+  box-shadow: 0 14px 32px rgba(15, 23, 42, 0.16);
+  color: #0F172A;
 }
 
 /* Adaptive Optical Viewfinder Well (#0A0B0E dark / #F1F5F9 architectural light matte) */

@@ -71,9 +71,31 @@ class MonitoringSession:
         self._last_timestamp_s: float | None = None
         self._last_analysis_time_s: float = 0.0
         self._last_telemetry: dict[str, Any] | None = None
+        self._last_activity_monotonic: float = time.monotonic()
+        self._active_ws_clients: int = 0
         self.error_message: str | None = None
         self.warnings: list[str] = []
         self._lock = threading.RLock()
+
+    def touch_activity(self) -> None:
+        with self._lock:
+            self._last_activity_monotonic = time.monotonic()
+
+    def increment_ws_clients(self) -> None:
+        with self._lock:
+            self._active_ws_clients += 1
+            self._last_activity_monotonic = time.monotonic()
+
+    def decrement_ws_clients(self) -> None:
+        with self._lock:
+            self._active_ws_clients = max(0, self._active_ws_clients - 1)
+            self._last_activity_monotonic = time.monotonic()
+
+    def idle_seconds(self) -> float:
+        with self._lock:
+            if self._active_ws_clients > 0:
+                return 0.0
+            return max(0.0, time.monotonic() - self._last_activity_monotonic)
 
     def ingest_patches(
         self,
@@ -128,6 +150,7 @@ class MonitoringSession:
                     self.state = "BUFFERING"
 
             self._last_timestamp_s = timestamp_s
+            self._last_activity_monotonic = time.monotonic()
 
             sample = self.tracker.process_patches(
                 target_patch, anchor_patch, timestamp_s
@@ -171,6 +194,7 @@ class MonitoringSession:
         """Signal that the next ingested frame should recalibrate references."""
         with self._lock:
             self._recalibrate_requested = True
+            self._last_activity_monotonic = time.monotonic()
 
     def mark_error(self, message: str) -> None:
         """Transition the session into ERROR state cleanly from an adapter."""
@@ -505,9 +529,29 @@ class MeshMonitoringSession:
         self._latest_preview_jpeg: bytes | None = None
         self._reference_frame_jpeg: bytes | None = None
         self._last_preview_encode_wall_s: float = 0.0
+        self._last_activity_monotonic: float = time.monotonic()
+        self._active_ws_clients: int = 0
         self.error_message: str | None = None
         self.warnings: list[str] = []
         self._lock = threading.RLock()
+
+    def touch_activity(self) -> None:
+        with self._lock:
+            self._last_activity_monotonic = time.monotonic()
+
+    def increment_ws_clients(self) -> None:
+        with self._lock:
+            self._active_ws_clients += 1
+            self._last_activity_monotonic = time.monotonic()
+
+    def decrement_ws_clients(self) -> None:
+        with self._lock:
+            self._active_ws_clients = max(0, self._active_ws_clients - 1)
+            self._last_activity_monotonic = time.monotonic()
+
+    def idle_seconds(self) -> float:
+        with self._lock:
+            return max(0.0, time.monotonic() - self._last_activity_monotonic)
 
     def _init_tracker_and_analyzer(self, frame: np.ndarray) -> None:
         gray = (
@@ -592,6 +636,7 @@ class MeshMonitoringSession:
                         self.state = "BUFFERING"
 
             self._last_timestamp_s = t_val
+            self._last_activity_monotonic = time.monotonic()
             assert self.tracker is not None
             results = self.tracker.process_frame(frame, t_val)
 
@@ -636,10 +681,12 @@ class MeshMonitoringSession:
         """Request reference T0 re-capture on the next frame."""
         with self._lock:
             self._recalibrate_requested = True
+            self._last_activity_monotonic = time.monotonic()
 
     def set_ods_frequency(self, freq_hz: float | None) -> None:
         """Dynamically pin or clear the live ODS frequency while streaming."""
         with self._lock:
+            self._last_activity_monotonic = time.monotonic()
             self.config = replace(self.config, pinned_ods_freq_hz=freq_hz)
             if self.analyzer is not None:
                 self.analyzer.set_pinned_ods_frequency(freq_hz)

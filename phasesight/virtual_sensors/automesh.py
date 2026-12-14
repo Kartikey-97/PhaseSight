@@ -473,14 +473,32 @@ def propose_virtual_sensor_mesh(
                 break
             selected_targets_raw.append(best_next)
 
-    # Select Static Anchors: strictly tracked 2D_FULL, non-overlapping with targets, lowest differential RMS
+    # Select Static Anchors: strictly tracked 2D_FULL, non-overlapping with targets, lowest differential RMS,
+    # and never trapped inside the interior bounding hull of a 2D distributed target mesh (e.g. a plate center).
     target_set_ids = {id(c) for c in selected_targets_raw}
+    in_2d_target_interior = False
+    t_min_x = t_max_x = t_min_y = t_max_y = 0.0
+    if len(selected_targets_raw) >= 3:
+        t_xs = [c["center"][0] for c in selected_targets_raw]
+        t_ys = [c["center"][1] for c in selected_targets_raw]
+        t_min_x, t_max_x = min(t_xs), max(t_xs)
+        t_min_y, t_max_y = min(t_ys), max(t_ys)
+        if (t_max_x - t_min_x) >= 60.0 and (t_max_y - t_min_y) >= 60.0:
+            in_2d_target_interior = True
+
+    def _inside_target_interior(item: dict[str, Any]) -> bool:
+        if not in_2d_target_interior:
+            return False
+        cx, cy = item["center"]
+        return (t_min_x + 8.0) <= cx <= (t_max_x - 8.0) and (t_min_y + 8.0) <= cy <= (t_max_y - 8.0)
+
     anchor_pool = [
         c
         for c in culled_pool
         if id(c) not in target_set_ids
         and c["texture_score"].dof_mode == "2D_FULL"
         and (n_preview < 2 or c["tracked_ok"])
+        and not _inside_target_interior(c)
         and not any(_boxes_overlap(c["bbox"], t["bbox"], pad=8) for t in selected_targets_raw)
         and min(
             (math.hypot(c["center"][0] - t["center"][0], c["center"][1] - t["center"][1]) for t in selected_targets_raw),
@@ -494,8 +512,7 @@ def propose_virtual_sensor_mesh(
             for c in anchor_pool
             if c["rel_rms"] is not None and float(c["rel_rms"]) < eff_motion_thresh
         ]
-        if quiet_anchors:
-            anchor_pool = quiet_anchors
+        anchor_pool = quiet_anchors
 
     def _anchor_quality(item: dict[str, Any]) -> float:
         rel_val = float(item["rel_rms"] if item["rel_rms"] is not None else 0.0)
@@ -605,6 +622,10 @@ def propose_virtual_sensor_mesh(
     if anchors_out:
         notes.append(
             "All proposed anchors default to plane_relation='UNKNOWN_DEPTH' and require explicit operator confirmation."
+        )
+    else:
+        notes.append(
+            "No genuinely stationary rigid background anchor outside target motion survived texture gates; running anchor-free (fixed camera) unless operator places an anchor manually."
         )
 
     return AutoMeshProposal(

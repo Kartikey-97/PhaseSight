@@ -275,32 +275,18 @@ def _compute_baseline_for_frames(
     from phasesight.video import analyse_video_mesh
 
     eff_nperseg = min(nperseg, max(32, len(frames_src) // 2)) if len(frames_src) < nperseg else nperseg
-    if not truncated:
-        base_res = analyse_video_mesh(
-            source_video,
-            sensors,
-            fps_override=fps,
-            nperseg=eff_nperseg,
-            shutter_mode="GLOBAL",
-            exposure_us=exposure_us,
-            calibration=calibration,
-            nominal_rpm=nominal_rpm,
-        )
-        return base_res, run_two_layer_diagnostics(base_res, nominal_rpm=nominal_rpm)
-
-    with tempfile.TemporaryDirectory(prefix="phasesight_base_cap_") as tmp_root:
-        base_vid = _write_lossless_or_mjpg(Path(tmp_root), "baseline_cap", frames_src, fps)
-        base_res = analyse_video_mesh(
-            base_vid,
-            sensors,
-            fps_override=fps,
-            nperseg=eff_nperseg,
-            shutter_mode="GLOBAL",
-            exposure_us=exposure_us,
-            calibration=calibration,
-            nominal_rpm=nominal_rpm,
-        )
-        return base_res, run_two_layer_diagnostics(base_res, nominal_rpm=nominal_rpm)
+    base_res = analyse_video_mesh(
+        source_video if not truncated else None,
+        sensors,
+        frames_override=frames_src,
+        fps_override=fps,
+        nperseg=eff_nperseg,
+        shutter_mode="GLOBAL",
+        exposure_us=exposure_us,
+        calibration=calibration,
+        nominal_rpm=nominal_rpm,
+    )
+    return base_res, run_two_layer_diagnostics(base_res, nominal_rpm=nominal_rpm)
 
 
 def run_disturbance_experiment(
@@ -439,22 +425,20 @@ def run_disturbance_experiment(
     preview_b64 = base64.b64encode(enc_buf.tobytes()).decode("ascii") if ok_enc else ""
 
     eff_shutter = "ROLLING" if config.rolling_shutter_row_us is not None else "GLOBAL"
-    with tempfile.TemporaryDirectory(prefix="phasesight_disturb_") as tmp_root:
-        tmp_dir = Path(tmp_root)
-        pert_vid = _write_lossless_or_mjpg(tmp_dir, "disturbed", pert_frames, fps)
-        pert_res = analyse_video_mesh(
-            pert_vid,
-            sensors,
-            fps_override=fps if config.frame_drop_rate == 0.0 else None,
-            timestamps_override_s=kept_timestamps if config.frame_drop_rate > 0.0 else None,
-            nperseg=min(nperseg, max(32, len(pert_frames) // 2)) if len(pert_frames) < nperseg else nperseg,
-            shutter_mode=eff_shutter,
-            exposure_us=exposure_us,
-            row_readout_us=config.rolling_shutter_row_us,
-            calibration=calibration,
-            nominal_rpm=nominal_rpm,
-        )
-        pert_diag_obj = run_two_layer_diagnostics(pert_res, nominal_rpm=nominal_rpm)
+    pert_res = analyse_video_mesh(
+        None,
+        sensors,
+        frames_override=pert_frames,
+        fps_override=fps,
+        timestamps_override_s=kept_timestamps if config.frame_drop_rate > 0.0 else None,
+        nperseg=min(nperseg, max(32, len(pert_frames) // 2)) if len(pert_frames) < nperseg else nperseg,
+        shutter_mode=eff_shutter,
+        exposure_us=exposure_us,
+        row_readout_us=config.rolling_shutter_row_us,
+        calibration=calibration,
+        nominal_rpm=nominal_rpm,
+    )
+    pert_diag_obj = run_two_layer_diagnostics(pert_res, nominal_rpm=nominal_rpm)
 
     base_val = base_res["measurement_validity"]
     pert_val = pert_res["measurement_validity"]

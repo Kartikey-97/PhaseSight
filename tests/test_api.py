@@ -1333,7 +1333,7 @@ def test_presets_hosted_samples_fallback_when_rotor_dataset_absent(tmp_path: Pat
     assert presets["rotor_4s_unb1"].exists is True
     assert presets["rotor_4s_unb1"].rel_path == "data/hosted_samples/kang_4s_rampup_demo.mp4"
     assert presets["rotor_4s_unb1"].recommended_fps_override == 250.0
-    assert presets["rotor_4s_unb1"].default_target_roi["x"] == 425
+    assert presets["rotor_4s_unb1"].default_target_roi["x"] == 435
 
     assert presets["rotor_2000rpm_unb1"].exists is False
 
@@ -1378,5 +1378,384 @@ def test_cloud_cors_vercel_origin_and_hosted_demo_health(
             )
     finally:
         reset_dependencies()
+
+
+def test_mesh_session_force_replace_stop_active_and_idle_reaper(tmp_path: Path):
+    """Starting a new mesh session auto-replaces an orphaned one (force_replace=True), /stop-active clears it, and idle timeout reaps stale sessions."""
+    temp_storage = StorageManager(db_path=":memory:", storage_root=tmp_path)
+    temp_manager = MonitoringManager(uploads_dir=tmp_path / "uploads", idle_timeout_s=0.15)
+    app.dependency_overrides[get_storage] = lambda: temp_storage
+    app.dependency_overrides[get_manager] = lambda: temp_manager
+
+    base_sensors = [
+        {
+            "sensor_id": "T1",
+            "label": "Node 1",
+            "role": "TARGET",
+            "asset_id": "cam_asset",
+            "bbox_xywh": [80, 80, 45, 45],
+            "ref_center_px": [102.5, 102.5],
+            "tracker_algo": "AUTO",
+            "dof_mode": "2D_FULL",
+            "plane_relation": "UNKNOWN_DEPTH",
+        },
+        {
+            "sensor_id": "A1",
+            "label": "Anchor 1",
+            "role": "STATIC_ANCHOR",
+            "asset_id": "cam_asset",
+            "bbox_xywh": [200, 160, 45, 45],
+            "ref_center_px": [222.5, 182.5],
+            "tracker_algo": "AUTO",
+            "dof_mode": "2D_FULL",
+            "plane_relation": "COPLANAR_VERIFIED",
+        },
+    ]
+
+    try:
+        with TestClient(app) as tc:
+            # 1. Start initial browser webcam mesh session
+            r1 = tc.post(
+                "/api/v1/sessions/mesh/start",
+                json={
+                    "source_type": "browser_webcam",
+                    "sensors": base_sensors,
+                    "fps_override": 30.0,
+                    "shutter_mode": "ROLLING",
+                    "exposure_us": 500.0,
+                },
+            )
+            assert r1.status_code == 201, r1.text
+            sid1 = r1.json()["session_id"]
+
+            # 2. Explicit force_replace=False preserves 409 guard when desired
+            r_conflict = tc.post(
+                "/api/v1/sessions/mesh/start",
+                json={
+                    "source_type": "browser_webcam",
+                    "sensors": base_sensors,
+                    "fps_override": 30.0,
+                    "shutter_mode": "ROLLING",
+                    "force_replace": False,
+                },
+            )
+            assert r_conflict.status_code == 409
+
+            # 3. Default force_replace=True cleanly terminates sid1 and starts sid2
+            r2 = tc.post(
+                "/api/v1/sessions/mesh/start",
+                json={
+                    "source_type": "browser_webcam",
+                    "sensors": base_sensors,
+                    "fps_override": 30.0,
+                    "shutter_mode": "ROLLING",
+                },
+            )
+            assert r2.status_code == 201, r2.text
+            sid2 = r2.json()["session_id"]
+            assert sid2 != sid1
+
+            act = tc.get("/api/v1/sessions/active").json()
+            assert act["active"] is True
+            assert act["session_id"] == sid2
+
+            # 4. /stop-active clears any active session immediately
+            stop_act = tc.post("/api/v1/sessions/stop-active")
+            assert stop_act.status_code == 200
+            assert stop_act.json()["stopped"] is True
+            assert stop_act.json()["session_id"] == sid2
+            assert tc.get("/api/v1/sessions/active").json()["active"] is False
+
+            # 5. Idle reaper clears orphaned session after idle_timeout_s
+            r3 = tc.post(
+                "/api/v1/sessions/mesh/start",
+                json={
+                    "source_type": "browser_webcam",
+                    "sensors": base_sensors,
+                    "fps_override": 30.0,
+                    "shutter_mode": "ROLLING",
+                },
+            )
+            assert r3.status_code == 201
+            time.sleep(0.25)
+            reaped_active = tc.get("/api/v1/sessions/active").json()
+            assert reaped_active["active"] is False
+    finally:
+        temp_manager.shutdown()
+        temp_storage.close()
+        app.dependency_overrides.clear()
+
+
+def test_ladisk_2d_preset_analysis_and_planar_vibefield(client: TestClient):
+    """Curated 2D LADISK structural plate preset includes ArUco planar calibration and renders a valid 2D VibeField."""
+    presets = {p["preset_id"]: p for p in client.get("/api/v1/videos/presets").json()}
+    ladisk = presets["ladisk_plate_2d"]
+    assert ladisk["exists"] is True
+    assert ladisk["recommended_fps_override"] == 1000.0
+    assert ladisk["recommended_nperseg"] == 64
+    assert len(ladisk["default_sensors"]) == 9
+    assert ladisk["default_calibration"]["level"] == "PLANAR_CALIBRATED"
+
+    run_resp = client.post(
+        "/api/runs/mesh",
+        json={
+            "preset_id": "ladisk_plate_2d",
+            "sensors": ladisk["default_sensors"],
+            "calibration": ladisk["default_calibration"],
+            "fps_override": 1000.0,
+            "nperseg": 64,
+            "shutter_mode": "GLOBAL",
+            "exposure_us": 100.0,
+        },
+    )
+    assert run_resp.status_code == 200, run_resp.text
+    run_data = run_resp.json()
+    assert run_data["validity"]["validity_state"] == "VALID"
+    assert run_data["summary"]["ods_units"] == "mm"
+    assert len(run_data["ods_results"]) >= 1
+
+    vf_resp = client.post(
+        f"/api/runs/mesh/{run_data['run_id']}/vibefield",
+        json={"freq_hz": run_data["ods_results"][0]["frequency_hz"]},
+    )
+    assert vf_resp.status_code == 200, vf_resp.text
+    vf = vf_resp.json()
+    assert vf["status"] == "OK"
+    assert len(vf["hull_vertices_px"]) >= 4
+
+
+def test_spatial_baseline_linkage_unlocks_layer2_ml_mechanisms(client: TestClient):
+    """Registering SpatialBaseline links baseline spectrum so subsequent faulty run emits Layer 2 candidate mechanisms."""
+    asset_resp = client.post(
+        "/api/v1/assets",
+        json={
+            "asset_id": "ast_pass_e_ml",
+            "name": "Pass E ML Verification Rotor",
+            "nominal_speed_rpm": 510.0,
+            "target_roi": {"x": 360, "y": 110, "width": 160, "height": 160},
+            "anchor_roi": {"x": 60, "y": 100, "width": 160, "height": 160},
+            "expected_fps": 60.0,
+        },
+    )
+    assert asset_resp.status_code == 201, asset_resp.text
+
+    good_cal = client.post(
+        "/api/calibrations/planar",
+        json={
+            "calibration_id": "cal_pass_e_ml",
+            "image_points_px": [[40.0, 40.0], [600.0, 40.0], [600.0, 440.0], [40.0, 440.0]],
+            "world_points_mm": [[10.0, 10.0], [150.0, 10.0], [150.0, 110.0], [10.0, 110.0]],
+        },
+    )
+    assert good_cal.status_code == 200, good_cal.text
+
+    prop = client.post(
+        "/api/automesh/propose",
+        json={
+            "preset_id": "portable_baseline",
+            "max_targets": 5,
+            "max_anchors": 2,
+            "preview_frames": 24,
+        },
+    )
+    assert prop.status_code == 200, prop.text
+    prop_data = prop.json()
+    sensors = [c["spec"] for c in prop_data["targets"]] + [
+        {**c["spec"], "plane_relation": "COPLANAR_VERIFIED"} for c in prop_data["anchors"]
+    ]
+
+    base_run_resp = client.post(
+        "/api/runs/mesh",
+        json={
+            "asset_id": "ast_pass_e_ml",
+            "preset_id": "portable_baseline",
+            "sensors": sensors,
+            "calibration_id": "cal_pass_e_ml",
+            "nominal_rpm": 510.0,
+            "fps_override": 60.0,
+            "nperseg": 128,
+            "shutter_mode": "GLOBAL",
+            "exposure_us": 1000.0,
+        },
+    )
+    assert base_run_resp.status_code == 200, base_run_resp.text
+    base_run = base_run_resp.json()
+    assert base_run["validity"]["validity_state"] in ("VALID", "DEGRADED")
+
+    sb_resp = client.post(
+        "/api/baselines/spatial",
+        json={
+            "baseline_id": "sb_pass_e_ml",
+            "asset_id": "ast_pass_e_ml",
+            "run_id": base_run["run_id"],
+        },
+    )
+    assert sb_resp.status_code == 200, sb_resp.text
+
+    changed_run_resp = client.post(
+        "/api/runs/mesh",
+        json={
+            "asset_id": "ast_pass_e_ml",
+            "preset_id": "portable_changed",
+            "sensors": sensors,
+            "calibration_id": "cal_pass_e_ml",
+            "spatial_baseline_id": "sb_pass_e_ml",
+            "nominal_rpm": 510.0,
+            "fps_override": 60.0,
+            "nperseg": 128,
+            "shutter_mode": "GLOBAL",
+            "exposure_us": 1000.0,
+        },
+    )
+    assert changed_run_resp.status_code == 200, changed_run_resp.text
+    changed_run = changed_run_resp.json()
+    assert changed_run["validity"]["validity_state"] in ("VALID", "DEGRADED")
+    l2 = changed_run["diagnostics_v2"]["layer2_ml"]
+    assert l2["status"] == "CANDIDATE_MECHANISMS", l2
+    assert len(l2["model_evidence"]["candidate_mechanisms"]) >= 1
+    assert l2["physical_evidence"]["delta_1x_db"] is not None
+    assert l2["physical_evidence"]["delta_2x_db"] is not None
+
+
+def test_hosted_samples_h264_codec_curated_presets_and_disturbance_valid(client: TestClient):
+    """Pass H regressions: H.264 hosted clips, clean Kang 1000RPM diagnostics, and 0.0 Disturbance VALID."""
+    import os
+    import cv2
+
+    hosted_dir = Path("data/hosted_samples")
+    mp4s = sorted(hosted_dir.glob("*.mp4"))
+    assert len(mp4s) == 3, f"Expected 3 hosted samples, found {mp4s}"
+    total_bytes = 0
+    for mp4 in mp4s:
+        total_bytes += os.path.getsize(mp4)
+        cap = cv2.VideoCapture(str(mp4))
+        assert cap.isOpened(), f"Could not open {mp4}"
+        fc = int(cap.get(cv2.CAP_PROP_FOURCC))
+        fcc = "".join(chr((fc >> (8 * i)) & 0xFF) for i in range(4)).strip("\x00").lower()
+        cap.release()
+        assert fcc in {"h264", "avc1", "x264"}, f"{mp4.name} must be H.264, got {fcc!r}"
+        raw = mp4.read_bytes()
+        assert b"avc1" in raw, f"{mp4.name} missing avc1 box"
+        moov_idx, mdat_idx = raw.find(b"moov"), raw.find(b"mdat")
+        assert 0 < moov_idx < mdat_idx, f"{mp4.name} missing +faststart moov before mdat"
+    assert total_bytes <= 8 * 1024 * 1024, f"Hosted samples exceed 8 MB ({total_bytes} B)"
+
+    presets = client.get("/api/v1/videos/presets").json()
+    by_id = {p["preset_id"]: p for p in presets}
+
+    # Kang 1000 RPM curated sensors: zero contaminated anchor, zero unobservable aperture, zero misalignment
+    kang = by_id["rotor_1000rpm_unb1"]
+    kang_res = client.post(
+        "/api/runs/mesh",
+        json={
+            "preset_id": "rotor_1000rpm_unb1",
+            "sensors": kang["default_sensors"],
+            "fps_override": kang["recommended_fps_override"],
+            "nperseg": kang["recommended_nperseg"],
+            "nominal_rpm": kang["recommended_nominal_rpm"],
+            "shutter_mode": "GLOBAL",
+            "exposure_us": kang["recommended_exposure_us"],
+            "machine_type": "ROTATING",
+        },
+    )
+    assert kang_res.status_code == 200, kang_res.text
+    kd = kang_res.json()
+    reasons = set(kd["validity"]["reasons"])
+    assert "CONTAMINATED_ANCHOR" not in reasons, reasons
+    assert "UNOBSERVABLE_APERTURE" not in reasons, reasons
+    assert "EXPOSURE_UNQUANTIFIED" not in reasons, reasons
+    l1_labels = [h["label"] for h in kd["diagnostics_v2"]["layer1_physics"]["hypotheses"]]
+    assert not any("Shaft Misalignment" in lbl for lbl in l1_labels), l1_labels
+
+    # Portable healthy baseline standalone never emits rotor cleaning buildup maintenance prompt
+    pb_res = client.post(
+        "/api/runs/mesh",
+        json={
+            "preset_id": "portable_baseline",
+            "sensors": [
+                {
+                    "sensor_id": "T1",
+                    "label": "T1",
+                    "role": "TARGET",
+                    "asset_id": "preset_asset",
+                    "bbox_xywh": [400, 150, 64, 64],
+                    "ref_center_px": [432.0, 182.0],
+                },
+                {
+                    "sensor_id": "A1",
+                    "label": "A1",
+                    "role": "STATIC_ANCHOR",
+                    "asset_id": "preset_asset",
+                    "bbox_xywh": [80, 60, 64, 64],
+                    "ref_center_px": [112.0, 92.0],
+                    "plane_relation": "COPLANAR_VERIFIED",
+                },
+            ],
+            "fps_override": 60.0,
+            "nperseg": 128,
+            "nominal_rpm": 510.0,
+            "shutter_mode": "GLOBAL",
+            "exposure_us": 1000.0,
+            "machine_type": "ROTATING",
+        },
+    )
+    assert pb_res.status_code == 200, pb_res.text
+    pb_text = str(pb_res.json()["diagnostics_v2"]["layer1_physics"])
+    assert "Verify rotor cleanliness/buildup" not in pb_text, pb_text
+
+    # Disturbance Lab on Steel Rotor 1000 RPM: 0.0 -> VALID (>=0.90 valid frames), blur+shake -> REJECTED + Hard AI lock
+    ref_cal = {
+        "calibration_id": "disturbance_lab_ref_planar",
+        "level": "PLANAR_CALIBRATED",
+        "homography_px_to_mm": [[0.25, 0.0, 0.0], [0.0, 0.25, 0.0], [0.0, 0.0, 1.0]],
+        "reprojection_rmse_px": 0.25,
+        "physical_scale_rel_unc": 0.01,
+    }
+    clean_dist = client.post(
+        "/api/disturbance-lab/run",
+        json={
+            "preset_id": "rotor_1000rpm_unb1",
+            "sensors": kang["default_sensors"],
+            "calibration": ref_cal,
+            "fps_override": kang["recommended_fps_override"],
+            "nominal_rpm": kang["recommended_nominal_rpm"],
+            "exposure_us": kang["recommended_exposure_us"],
+            "max_frames": 72,
+            "nperseg": 64,
+            "config": {"seed": 42},
+        },
+    )
+    assert clean_dist.status_code == 200, clean_dist.text
+    cr = clean_dist.json()["result"]
+    assert cr["perturbed_validity_state"] == "VALID", cr
+    assert cr["perturbed_valid_frame_fraction"] >= 0.90, cr
+
+    rej_dist = client.post(
+        "/api/disturbance-lab/run",
+        json={
+            "preset_id": "rotor_1000rpm_unb1",
+            "sensors": kang["default_sensors"],
+            "calibration": ref_cal,
+            "fps_override": kang["recommended_fps_override"],
+            "nominal_rpm": kang["recommended_nominal_rpm"],
+            "exposure_us": kang["recommended_exposure_us"],
+            "max_frames": 72,
+            "nperseg": 64,
+            "config": {
+                "camera_shake_px": 10.0,
+                "camera_roll_deg": 2.0,
+                "blur_sigma_px": 5.5,
+                "frame_drop_rate": 0.35,
+                "rolling_shutter_row_us": 85.0,
+                "seed": 42,
+            },
+        },
+    )
+    assert rej_dist.status_code == 200, rej_dist.text
+    rr = rej_dist.json()["result"]
+    assert rr["perturbed_validity_state"] == "REJECTED", rr
+    assert rr["layer2_ml_status"] == "MEASUREMENT_REJECTED", rr
+
+
 
 

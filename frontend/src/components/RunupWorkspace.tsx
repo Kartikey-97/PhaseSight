@@ -8,7 +8,7 @@ import type {
   TransientOdsSliceResponseV3,
   VirtualSensorSpecV2,
 } from "@/lib/types";
-import { api } from "@/lib/api";
+import { api, getVideoStreamUrl } from "@/lib/api";
 import { OSLO_LUT_256, sampleColormapLut } from "@/lib/colormaps";
 import { VibeFieldCanvas, type ViewfinderOverlayMode } from "./VibeFieldCanvas";
 import { Activity, Loader2, Play, Sparkles } from "lucide-react";
@@ -20,6 +20,7 @@ interface RunupWorkspaceProps {
   selectedPresetId: string;
   onSelectPresetId: (id: string) => void;
   sensors: VirtualSensorSpecV2[];
+  onSensorsChange?: (sensors: VirtualSensorSpecV2[]) => void;
   activeCalibration: CameraCalibrationV2 | null;
   transientResult: TransientAnalyzeResponseV3 | null;
   onTransientResultChange: (res: TransientAnalyzeResponseV3 | null) => void;
@@ -34,6 +35,7 @@ export const RunupWorkspace: React.FC<RunupWorkspaceProps> = ({
   selectedPresetId,
   onSelectPresetId,
   sensors,
+  onSensorsChange,
   activeCalibration,
   transientResult,
   onTransientResultChange,
@@ -60,6 +62,7 @@ export const RunupWorkspace: React.FC<RunupWorkspaceProps> = ({
   const [isDragging, setIsDragging] = useState<boolean>(false);
 
   const [busy, setBusy] = useState<boolean>(false);
+  const [autoMeshing, setAutoMeshing] = useState<boolean>(false);
   const [sliceBusy, setSliceBusy] = useState<boolean>(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
@@ -68,6 +71,18 @@ export const RunupWorkspace: React.FC<RunupWorkspaceProps> = ({
   const [isPlaying, setIsPlaying] = useState<boolean>(false);
   const [magGain, setMagGain] = useState<number>(15);
   const [canvasSize, setCanvasSize] = useState<{ w: number; h: number }>({ w: 680, h: 380 });
+  const [runupCustomSensors, setRunupCustomSensors] = useState<{
+    presetId: string;
+    sensors: VirtualSensorSpecV2[];
+  } | null>(null);
+  const [runupPreview, setRunupPreview] = useState<{
+    presetId: string;
+    b64: string;
+    w: number;
+    h: number;
+  } | null>(null);
+  const [seekReq, setSeekReq] = useState<{ seq: number; fraction: number } | null>(null);
+  const seekSeqRef = useRef<number>(0);
 
   useEffect(() => {
     const el = campbellWrapRef.current;
@@ -102,6 +117,39 @@ export const RunupWorkspace: React.FC<RunupWorkspaceProps> = ({
       ? fpsOverrideByPreset.val
       : String(selectedPresetMeta?.recommended_fps_override ?? 500);
 
+  const effectiveRunupSensors = useMemo(() => {
+    if (runupCustomSensors?.presetId === effectivePresetId && runupCustomSensors.sensors.length > 0) {
+      return runupCustomSensors.sensors;
+    }
+    if (selectedPresetMeta?.default_sensors && selectedPresetMeta.default_sensors.length > 0) {
+      return selectedPresetMeta.default_sensors;
+    }
+    return sensors;
+  }, [runupCustomSensors, effectivePresetId, selectedPresetMeta, sensors]);
+
+  useEffect(() => {
+    if (!effectivePresetId) return;
+    let cancelled = false;
+    (async () => {
+      try {
+        const pv = await api.getPreview({ preset_id: effectivePresetId });
+        if (!cancelled && pv.preview_image_base64) {
+          setRunupPreview({
+            presetId: effectivePresetId,
+            b64: pv.preview_image_base64,
+            w: pv.frame_width ?? pv.width ?? 1280,
+            h: pv.frame_height ?? pv.height ?? 800,
+          });
+        }
+      } catch {
+        // Ignore transient preview errors while switching presets
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [effectivePresetId]);
+
   const queryOdsSlice = useCallback(
     async (tS: number, fHz: number, tId?: string) => {
       const targetId = tId || transientResult?.transient_id;
@@ -125,14 +173,65 @@ export const RunupWorkspace: React.FC<RunupWorkspaceProps> = ({
     [transientResult?.transient_id, onSliceResultChange],
   );
 
-  const handleRunCampbell = async () => {
-    if (sensors.length === 0) {
-      setErrorMsg("At least one TARGET virtual sensor is needed (run AutoMesh first).");
-      return;
-    }
-    setBusy(true);
+  const handleRunupAutoMesh = async () => {
+    setAutoMeshing(true);
     setErrorMsg(null);
     try {
+      const prop = await api.proposeAutoMesh({
+        preset_id: effectivePresetId,
+        max_targets: 5,
+        max_anchors: 2,
+        preview_frames: 15,
+      });
+      const committed: VirtualSensorSpecV2[] = [
+        ...prop.targets.map((c) => c.spec),
+        ...prop.anchors.map((c) => ({
+          ...c.spec,
+          plane_relation: "COPLANAR_VERIFIED" as const,
+        })),
+      ];
+      if (committed.length === 0) {
+        setErrorMsg("AutoMesh found no trackable sensors on selected run-up clip.");
+        return;
+      }
+      setRunupCustomSensors({ presetId: effectivePresetId, sensors: committed });
+      onSensorsChange?.(committed);
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : "Run-up AutoMesh failed.");
+    } finally {
+      setAutoMeshing(false);
+    }
+  };
+
+  const handleRunCampbell = async () => {
+    setBusy(true);
+    setErrorMsg(null);
+    setIsPlaying(false);
+    try {
+      let sensorsToUse = effectiveRunupSensors;
+      if (sensorsToUse.length === 0) {
+        const prop = await api.proposeAutoMesh({
+          preset_id: effectivePresetId,
+          max_targets: 5,
+          max_anchors: 2,
+          preview_frames: 15,
+        });
+        sensorsToUse = [
+          ...prop.targets.map((c) => c.spec),
+          ...prop.anchors.map((c) => ({
+            ...c.spec,
+            plane_relation: "COPLANAR_VERIFIED" as const,
+          })),
+        ];
+        if (sensorsToUse.length > 0) {
+          setRunupCustomSensors({ presetId: effectivePresetId, sensors: sensorsToUse });
+          onSensorsChange?.(sensorsToUse);
+        }
+      }
+      if (sensorsToUse.length === 0) {
+        setErrorMsg("At least one TARGET virtual sensor is needed (click AutoMesh first).");
+        return;
+      }
       const preset = presets.find((p) => p.preset_id === effectivePresetId);
       const fpsVal =
         fpsOverride.trim() !== "" && Number(fpsOverride) > 0
@@ -146,7 +245,7 @@ export const RunupWorkspace: React.FC<RunupWorkspaceProps> = ({
 
       const res = await api.analyzeTransient({
         preset_id: effectivePresetId,
-        sensors,
+        sensors: sensorsToUse,
         calibration_id: activeCalibration?.homography_px_to_mm
           ? activeCalibration.calibration_id
           : undefined,
@@ -167,6 +266,11 @@ export const RunupWorkspace: React.FC<RunupWorkspaceProps> = ({
       const initF = cross?.frequency_hz ?? res.stft.ridge_freqs_hz[midIdx] ?? 20;
       setCursorTimeS(initT);
       setCursorFreqHz(initF);
+      const t0 = res.stft.times_s[0] ?? 0;
+      const t1 = res.stft.times_s[res.stft.times_s.length - 1] ?? 4;
+      const initFrac = Math.max(0, Math.min(1, (initT - t0) / Math.max(1e-6, t1 - t0)));
+      seekSeqRef.current += 1;
+      setSeekReq({ seq: seekSeqRef.current, fraction: initFrac });
       await queryOdsSlice(initT, initF, res.transient_id);
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : "Transient Campbell analysis failed.");
@@ -376,6 +480,8 @@ export const RunupWorkspace: React.FC<RunupWorkspaceProps> = ({
     const f = Math.max(0.5, fMin + (1 - ny) * (fMax - fMin));
     setCursorTimeS(t);
     setCursorFreqHz(f);
+    seekSeqRef.current += 1;
+    setSeekReq({ seq: seekSeqRef.current, fraction: nx });
 
     if (debounceTimerRef.current) clearTimeout(debounceTimerRef.current);
     debounceTimerRef.current = setTimeout(() => {
@@ -397,7 +503,10 @@ export const RunupWorkspace: React.FC<RunupWorkspaceProps> = ({
             <select
               data-testid="select-runup-preset"
               value={effectivePresetId}
-              onChange={(e) => onSelectPresetId(e.target.value)}
+              onChange={(e) => {
+                setIsPlaying(false);
+                onSelectPresetId(e.target.value);
+              }}
               className="font-mono text-[11px] px-2 py-1 rounded border border-[var(--border-hairline)] bg-[var(--bg-subtle)] max-w-[230px]"
             >
               {presets.map((p) => (
@@ -462,16 +571,32 @@ export const RunupWorkspace: React.FC<RunupWorkspaceProps> = ({
             </select>
           </div>
 
-          <button
-            type="button"
-            data-testid="btn-run-campbell"
-            onClick={handleRunCampbell}
-            disabled={busy}
-            className="flex items-center gap-1.5 px-3 py-1 rounded-md bg-[var(--accent-telemetry)] text-slate-950 font-semibold text-xs cursor-pointer hover:opacity-90 disabled:opacity-50"
-          >
-            {busy ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Play className="w-3.5 h-3.5" />}
-            <span>{busy ? "Computing STFT..." : "Compute Campbell"}</span>
-          </button>
+          <div className="flex items-center gap-2 shrink-0">
+            <button
+              type="button"
+              data-testid="btn-runup-automesh"
+              onClick={handleRunupAutoMesh}
+              disabled={autoMeshing || busy}
+              className="h-9 flex items-center gap-1.5 px-3 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-subtle)] hover:bg-[var(--bg-subtle-hover)] text-[13px] font-medium cursor-pointer disabled:opacity-50"
+            >
+              {autoMeshing ? (
+                <Loader2 className="w-4 h-4 animate-spin text-[var(--accent-telemetry)]" />
+              ) : (
+                <Sparkles className="w-4 h-4 text-[var(--accent-telemetry)]" />
+              )}
+              <span>{autoMeshing ? "Meshing..." : "AutoMesh"}</span>
+            </button>
+            <button
+              type="button"
+              data-testid="btn-run-campbell"
+              onClick={handleRunCampbell}
+              disabled={busy}
+              className="h-9 flex items-center gap-1.5 px-3.5 rounded-lg bg-[var(--accent-telemetry)] text-slate-950 font-semibold text-[13px] cursor-pointer hover:opacity-90 disabled:opacity-50"
+            >
+              {busy ? <Loader2 className="w-4 h-4 animate-spin" /> : <Play className="w-4 h-4" />}
+              <span>{busy ? "Computing STFT..." : "Compute Campbell"}</span>
+            </button>
+          </div>
         </div>
 
         {errorMsg && (
@@ -566,10 +691,22 @@ export const RunupWorkspace: React.FC<RunupWorkspaceProps> = ({
         {/* Paired Instantaneous VibeField at Slice (t, f) */}
         <div className="flex-1 min-h-[200px] overflow-hidden">
           <VibeFieldCanvas
-            previewImageBase64={previewImageBase64}
-            nativeWidth={transientResult?.frame_width || 1280}
-            nativeHeight={transientResult?.frame_height || 800}
-            sensors={sensors}
+            previewImageBase64={
+              runupPreview?.presetId === effectivePresetId ? runupPreview.b64 : previewImageBase64
+            }
+            videoStreamUrl={getVideoStreamUrl({ presetId: effectivePresetId })}
+            analysisFps={Number(fpsOverride) || selectedPresetMeta?.recommended_fps_override || 250}
+            frameCount={transientResult?.frames_analysed ?? null}
+            seekRequest={seekReq}
+            nativeWidth={
+              transientResult?.frame_width ||
+              (runupPreview?.presetId === effectivePresetId ? runupPreview.w : 1280)
+            }
+            nativeHeight={
+              transientResult?.frame_height ||
+              (runupPreview?.presetId === effectivePresetId ? runupPreview.h : 800)
+            }
+            sensors={effectiveRunupSensors}
             vibefield={sliceResult?.vibefield || null}
             ods={sliceResult?.ods || null}
             validity={transientResult?.measurement_validity || null}
@@ -607,6 +744,12 @@ export const RunupWorkspace: React.FC<RunupWorkspaceProps> = ({
                   onClick={() => {
                     setCursorTimeS(cr.time_s);
                     setCursorFreqHz(cr.frequency_hz);
+                    const frac = Math.max(
+                      0,
+                      Math.min(1, (cr.time_s - tMin) / Math.max(1e-6, tMax - tMin)),
+                    );
+                    seekSeqRef.current += 1;
+                    setSeekReq({ seq: seekSeqRef.current, fraction: frac });
                     queryOdsSlice(cr.time_s, cr.frequency_hz);
                   }}
                   className="w-full text-left px-2 py-1 rounded border border-[var(--border-hairline)] hover:bg-[var(--bg-subtle-hover)] text-[11px] font-mono flex items-center justify-between gap-2 cursor-pointer"
