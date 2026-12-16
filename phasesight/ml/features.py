@@ -347,7 +347,25 @@ def extract_order_band_summary(
             max(float(p[peak_idx]), _MIN_PSD_FLOOR) / max(bg_1x, _MIN_PSD_FLOOR)
         )
         if prom_1x_candidate_db >= 3.0:
-            f1_refined = float(f[peak_idx])
+            f_est = float(f[peak_idx])
+            # Only apply parabolic sub-bin refinement when FFT grid is coarser than 5% of nominal_f1
+            # so fine-grid transfer-function invariance (|H(f)|^2 = (2*pi*f)^4) stays exact.
+            if (
+                df > 0.05 * nominal_f1
+                and 0 < peak_idx < len(f) - 1
+                and p[peak_idx] >= p[peak_idx - 1]
+                and p[peak_idx] >= p[peak_idx + 1]
+            ):
+                y0 = math.log(max(float(p[peak_idx - 1]), _MIN_PSD_FLOOR))
+                y1 = math.log(max(float(p[peak_idx]), _MIN_PSD_FLOOR))
+                y2 = math.log(max(float(p[peak_idx + 1]), _MIN_PSD_FLOOR))
+                denom = y0 - 2.0 * y1 + y2
+                if abs(denom) > 1e-12:
+                    offset = max(-0.5, min(0.5, 0.5 * (y0 - y2) / denom))
+                    f_interp = f_est + offset * float(f[peak_idx + 1] - f[peak_idx])
+                    if eff_f_min <= f_interp <= eff_f_usable:
+                        f_est = f_interp
+            f1_refined = f_est
 
     bw = max(0.08 * f1_refined, 1.5 * df)
     band_energies: dict[str, float] = {}

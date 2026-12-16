@@ -302,6 +302,23 @@ def run_mesh_analysis(
             )
             l1_dict["caveats"] = caveats
 
+    # Attach compact canonical Welch PSD from backend CSD so frontend Spectrum never fails silently
+    # and stays 100% frequency-aligned with backend modal peaks even if export-bundle is unavailable.
+    csd_obj = mesh_res.get("csd")
+    if csd_obj is not None and hasattr(csd_obj, "freqs_hz") and hasattr(csd_obj, "psd_matrix"):
+        freqs_list = [float(x) for x in np.asarray(csd_obj.freqs_hz, dtype=np.float64)]
+        psd_mat = np.asarray(csd_obj.psd_matrix, dtype=np.float64)
+        psd_by_sensor: dict[str, list[float]] = {}
+        for idx_s, sid in enumerate(getattr(csd_obj, "sensor_ids", []) or []):
+            if idx_s < psd_mat.shape[1]:
+                psd_by_sensor[str(sid)] = [float(max(v, 0.0)) for v in psd_mat[:, idx_s]]
+        if freqs_list and psd_by_sensor:
+            mesh_res["summary_psd"] = {
+                "freqs_hz": freqs_list,
+                "psd_by_sensor": psd_by_sensor,
+                "unit": str(mesh_res.get("ods_units") or ("mm" if cal is not None else "px")),
+            }
+
     arrays = mesh_arrays_from_result(mesh_res)
     stored = storage.save_mesh_run(
         summary=mesh_res,

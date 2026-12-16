@@ -21,7 +21,14 @@ import {
   Trash2,
   X,
 } from "lucide-react";
-import { humanizeGateNotice } from "@/lib/labels";
+import {
+  humanizeAssetSlug,
+  humanizeGateNotice,
+  humanizeMlStatus,
+  humanizePhysicsStatus,
+  humanizeValidityState,
+  pluralize,
+} from "@/lib/labels";
 
 interface AssetsWorkspaceProps {
   assets: Asset[];
@@ -309,8 +316,8 @@ export const AssetsWorkspace: React.FC<AssetsWorkspaceProps> = ({
                 type="text"
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
-                placeholder="Filter Run, Machine, or ID..."
-                className="pl-7 pr-2 py-1 rounded border border-[var(--border-hairline)] bg-[var(--bg-subtle)] font-mono text-[11px] w-48"
+                placeholder="Filter runs or machines..."
+                className="pl-7 pr-2 py-1 rounded border border-[var(--border-hairline)] bg-[var(--bg-subtle)] font-sans text-[12px] w-52"
               />
             </div>
 
@@ -486,7 +493,7 @@ export const AssetsWorkspace: React.FC<AssetsWorkspaceProps> = ({
                                   {run.calibration_id || "Uncalibrated (px)"}
                                 </div>
                               </td>
-                              <td className="py-2 px-3 tabular-nums">{targetCnt} targets</td>
+                              <td className="py-2 px-3 tabular-nums">{pluralize(targetCnt, "target")}</td>
                               <td className="py-2 px-3 tabular-nums">
                                 {peakFreq != null ? `${peakFreq.toFixed(2)} Hz` : "--"}
                               </td>
@@ -558,24 +565,34 @@ export const AssetsWorkspace: React.FC<AssetsWorkspaceProps> = ({
             </table>
           </div>
 
-          {/* Registered SpatialBaselines Footer */}
+          {/* Registered Saved Baselines Footer */}
           {spatialBaselines.length > 0 && (
             <div
               data-testid="assets-spatial-baselines-footer"
-              className="px-3 py-2.5 border-t border-[var(--border-hairline)] bg-[var(--bg-surface-solid)] flex flex-wrap items-center gap-2 text-[11px] font-mono shrink-0"
+              className="px-3 py-2.5 border-t border-[var(--border-hairline)] bg-[var(--bg-surface-solid)] flex flex-wrap items-center gap-2 text-[11.5px] font-sans shrink-0"
             >
               <span className="flex items-center gap-1 text-[var(--accent-valid)] font-semibold">
                 <BookmarkCheck className="w-3.5 h-3.5" />
-                SpatialBaselines ({spatialBaselines.length}):
+                Saved Baselines ({spatialBaselines.length}):
               </span>
-              {spatialBaselines.slice(0, 4).map((sb) => (
-                <span
-                  key={sb.spatial_baseline.baseline_id}
-                  className="px-2 py-0.5 rounded bg-[var(--bg-subtle)] border border-[var(--border-hairline)] text-[10px]"
-                >
-                  {sb.spatial_baseline.baseline_id} ({sb.spatial_baseline.asset_id})
+              {spatialBaselines.slice(0, 4).map((sb) => {
+                const matchedAsset = assets.find((a) => a.asset_id === sb.spatial_baseline.asset_id);
+                const cleanName = matchedAsset?.name || humanizeAssetSlug(sb.spatial_baseline.asset_id);
+                return (
+                  <span
+                    key={sb.spatial_baseline.baseline_id}
+                    title={`${sb.spatial_baseline.baseline_id} (${sb.spatial_baseline.asset_id})`}
+                    className="px-2 py-0.5 rounded bg-[var(--bg-subtle)] border border-[var(--border-hairline)] text-[11px] text-[var(--text-primary)]"
+                  >
+                    {cleanName}
+                  </span>
+                );
+              })}
+              {spatialBaselines.length > 4 && (
+                <span className="text-[11px] text-[var(--text-muted)]">
+                  +{spatialBaselines.length - 4} more
                 </span>
-              ))}
+              )}
             </div>
           )}
         </div>
@@ -607,7 +624,7 @@ export const AssetsWorkspace: React.FC<AssetsWorkspaceProps> = ({
           <div className="surface-elevated rounded-lg p-2.5 font-mono text-[11px] space-y-1">
             <div>
               Validity:{" "}
-              <strong>{drawerRun.validity?.validity_state || "DEGRADED"}</strong>
+              <strong>{humanizeValidityState(drawerRun.validity?.validity_state || "DEGRADED")}</strong>
             </div>
             <div>
               Coverage:{" "}
@@ -648,10 +665,10 @@ export const AssetsWorkspace: React.FC<AssetsWorkspaceProps> = ({
                 Two-Layer Diagnostic Summary
               </div>
               <div className="font-semibold">
-                Layer 1: {drawerRun.diagnostics_v2.layer1_physics.status}
+                Layer 1: {humanizePhysicsStatus(drawerRun.diagnostics_v2.layer1_physics.status)}
               </div>
               <div className="text-[11px] text-[var(--text-secondary)]">
-                Layer 2: {drawerRun.diagnostics_v2.layer2_ml?.status || "ABSENT"}
+                Layer 2: {humanizeMlStatus(drawerRun.diagnostics_v2.layer2_ml?.status || "ABSENT")}
               </div>
             </div>
           )}

@@ -19,6 +19,7 @@ interface SpectrumCanvasProps {
   referenceSeries?: SpectrumSeries | null;
   liveSliceSeries?: { freqsHz: number[]; psd: number[]; label?: string } | null;
   activeFreqHz?: number | null;
+  canonicalPeaksHz?: number[] | null;
   usableMaxHz?: number | null;
   nyquistHz?: number | null;
   nominalRpm?: number | null;
@@ -32,6 +33,7 @@ export const SpectrumCanvas: React.FC<SpectrumCanvasProps> = ({
   referenceSeries,
   liveSliceSeries,
   activeFreqHz,
+  canonicalPeaksHz,
   usableMaxHz,
   nyquistHz,
   nominalRpm,
@@ -430,15 +432,22 @@ export const SpectrumCanvas: React.FC<SpectrumCanvasProps> = ({
 
   const topPeaks = useMemo(() => {
     const primary = series[0];
-    if (!primary || primary.freqsHz.length < 3) return [];
-    const peaks: Array<{ f: number; v: number }> = [];
+    if (!primary || primary.freqsHz.length < 3) {
+      if (canonicalPeaksHz && canonicalPeaksHz.length > 0) {
+        return canonicalPeaksHz.slice(0, 4).map((f) => ({ f, v: 1 }));
+      }
+      return [];
+    }
+    const dfEst =
+      primary.freqsHz.length >= 2 ? Math.abs(primary.freqsHz[1] - primary.freqsHz[0]) : 2;
+    const rawPeaks: Array<{ f: number; v: number }> = [];
     for (let i = 1; i < primary.freqsHz.length - 1; i++) {
       const f = primary.freqsHz[i];
       if (f <= 0.4) continue;
       if (usableMaxHz && f > usableMaxHz) continue;
       const v = primary.psd[i];
       if (v > primary.psd[i - 1] && v >= primary.psd[i + 1]) {
-        // 3-bin parabolic log-PSD peak interpolation so peak chips match backend 16.67 Hz precision
+        // 3-bin parabolic log-PSD peak interpolation so peak chips match backend precision
         let fInterp = f;
         const y0 = Math.log(Math.max(1e-30, primary.psd[i - 1]));
         const y1 = Math.log(Math.max(1e-30, v));
@@ -449,12 +458,32 @@ export const SpectrumCanvas: React.FC<SpectrumCanvasProps> = ({
           const df = primary.freqsHz[i + 1] - f;
           fInterp = f + offset * df;
         }
-        peaks.push({ f: fInterp, v });
+        rawPeaks.push({ f: fInterp, v });
       }
     }
-    peaks.sort((a, b) => b.v - a.v);
-    return peaks.slice(0, 4);
-  }, [series, usableMaxHz]);
+    rawPeaks.sort((a, b) => b.v - a.v);
+
+    if (canonicalPeaksHz && canonicalPeaksHz.length > 0) {
+      const merged: Array<{ f: number; v: number }> = [];
+      const dedupeTol = Math.max(dfEst * 0.9, 1.5);
+      for (const cf of canonicalPeaksHz) {
+        if (!Number.isFinite(cf) || cf <= 0.4) continue;
+        if (usableMaxHz && cf > usableMaxHz) continue;
+        if (!merged.some((m) => Math.abs(m.f - cf) < dedupeTol)) {
+          merged.push({ f: cf, v: 1 });
+        }
+      }
+      for (const pk of rawPeaks) {
+        if (merged.length >= 4) break;
+        if (!merged.some((m) => Math.abs(m.f - pk.f) < dedupeTol)) {
+          merged.push(pk);
+        }
+      }
+      return merged.slice(0, 4);
+    }
+
+    return rawPeaks.slice(0, 4);
+  }, [series, usableMaxHz, canonicalPeaksHz]);
 
   const mapPointerToFreq = (clientX: number) => {
     const canvas = canvasRef.current;

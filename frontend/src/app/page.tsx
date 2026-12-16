@@ -5,7 +5,9 @@ import type {
   Asset,
   AutoMeshProposalV3,
   CameraCalibrationV2,
+  DisturbanceConfigV3,
   DisturbanceExperimentResultV3,
+  DisturbanceSweepParamV3,
   MeasurementValidityV2,
   OdsQueryResponseV2,
   OperatingBoundaryCurveV3,
@@ -224,6 +226,7 @@ export default function PhaseSightWorkstationPage() {
   const [previewImg, setPreviewImg] = useState<string | null>(null);
   const [nativeDims, setNativeDims] = useState<{ w: number; h: number }>({ w: 640, h: 480 });
   const [previewFps, setPreviewFps] = useState<number>(60);
+  const [previewFrameCount, setPreviewFrameCount] = useState<number | null>(null);
   const [fpsOverride, setFpsOverride] = useState<string>("");
 
   const [sensors, setSensors] = useState<VirtualSensorSpecV2[]>(() =>
@@ -253,6 +256,19 @@ export default function PhaseSightWorkstationPage() {
   const [disturbanceResult, setDisturbanceResult] =
     useState<DisturbanceExperimentResultV3 | null>(null);
   const [disturbanceCurve, setDisturbanceCurve] = useState<OperatingBoundaryCurveV3 | null>(null);
+  const [disturbanceConfig, setDisturbanceConfig] = useState<DisturbanceConfigV3>({
+    camera_shake_px: 0,
+    camera_roll_deg: 0,
+    blur_sigma_px: 0,
+    lighting_flicker_amp: 0,
+    frame_drop_rate: 0,
+    rolling_shutter_row_us: null,
+    seed: 42,
+  });
+  const [disturbanceSweepParam, setDisturbanceSweepParam] =
+    useState<DisturbanceSweepParamV3>("camera_roll_deg");
+  const [preferredDiagLayer, setPreferredDiagLayer] = useState<"layer1" | "layer2">("layer1");
+  const [preferredDiagLayerSeq, setPreferredDiagLayerSeq] = useState<number>(0);
 
   // Guided Demo State
   const [guidedDemoActive, setGuidedDemoActive] = useState<boolean>(false);
@@ -397,6 +413,8 @@ export default function PhaseSightWorkstationPage() {
         if (Number.isFinite(rawContainerFps) && rawContainerFps > 0) {
           setPreviewFps(rawContainerFps);
         }
+        const rawFrameCount = Number(res.frame_count || 0);
+        setPreviewFrameCount(Number.isFinite(rawFrameCount) && rawFrameCount >= 2 ? rawFrameCount : null);
         if (res.recommended_fps_override) {
           setFpsOverride(String(res.recommended_fps_override));
         } else {
@@ -436,7 +454,7 @@ export default function PhaseSightWorkstationPage() {
           state: st,
           label:
             st === "REJECTED"
-              ? "REJECTED · ML Locked"
+              ? "REJECTED · Gate Locked"
               : st === "DEGRADED"
                 ? `DEGRADED · ${nReasons || 1} Notice${nReasons === 1 ? "" : "s"}`
                 : "Signal Valid · Gate Passed",
@@ -447,7 +465,7 @@ export default function PhaseSightWorkstationPage() {
       }
       return {
         state: "STANDBY",
-        label: "STANDBY · READY",
+        label: "Standby · Ready",
         detail: "Adjust physical disturbance sliders and click Inject & Test to verify gates",
       };
     }
@@ -457,7 +475,7 @@ export default function PhaseSightWorkstationPage() {
       }
       return {
         state: "STANDBY",
-        label: "STANDBY · READY",
+        label: "Standby · Ready",
         detail: "Click Compute Campbell to inspect transient STFT and localized validity gates",
       };
     }
@@ -467,7 +485,7 @@ export default function PhaseSightWorkstationPage() {
       }
       return {
         state: "STANDBY",
-        label: "STANDBY · READY",
+        label: "Standby · Ready",
         detail: "Start M ≤ 8 Live Mesh stream to monitor real-time tracking validity",
       };
     }
@@ -476,7 +494,7 @@ export default function PhaseSightWorkstationPage() {
     }
     return {
       state: "STANDBY",
-      label: "STANDBY · READY",
+      label: "Standby · Ready",
       detail: "Place sensors or invoke AutoMesh to execute calibrated optical metrology",
     };
   }, [tab, disturbanceResult, transientResult, liveValidity, activeRun]);
@@ -678,7 +696,9 @@ export default function PhaseSightWorkstationPage() {
         setOverlayMode(vf && vf.status === "OK" ? "phase" : "playback");
         await refreshMetadata();
       } else if (step === 2) {
-        // Step 2: Transient Run-Up Campbell Spectrogram (4s-Unb1.avi)
+        // Step 2: Transient Run-Up Campbell Spectrogram (4s-Unb1.avi) — reset stale cursor/slice first
+        setTransientResult(null);
+        setTransientSlice(null);
         const use4s = presets.some((p) => p.preset_id === "rotor_4s_unb1" && p.exists);
         const targetPreset = use4s ? "rotor_4s_unb1" : "portable_changed";
         const targetPresetMeta = presets.find((p) => p.preset_id === targetPreset);
@@ -723,29 +743,69 @@ export default function PhaseSightWorkstationPage() {
         });
         setTransientSlice(sl);
       } else if (step === 3) {
-        // Step 3: Two-Layer Fault Diagnosis on portable_changed against healthy baseline
+        // Step 3: Two-Layer Fault Diagnosis on portable_changed against healthy baseline (auto-open AI Diagnostics)
         setTab("inspect");
         setUploadId(null);
         setSelectedPresetId("portable_changed");
         setActiveCalibration(null);
         setCalibrationScope(null);
-        let sbs = await api.listSpatialBaselines(demoAssetId).catch(() => []);
-        if (sbs.length === 0) {
-          const baseProp = await api.proposeAutoMesh({
-            preset_id: "portable_baseline",
-            max_targets: 6,
-            max_anchors: 2,
-            preview_frames: 24,
+        const pbMeta = presets.find((p) => p.preset_id === "portable_baseline");
+        const tRoi = pbMeta?.default_target_roi || { x: 360, y: 110, width: 160, height: 160 };
+        const aRoi = pbMeta?.default_anchor_roi || { x: 60, y: 100, width: 160, height: 160 };
+        const pairedSensors: VirtualSensorSpecV2[] = [
+          {
+            sensor_id: "T1",
+            label: "Primary Rotor Bearing",
+            role: "TARGET",
             asset_id: demoAssetId,
+            bbox_xywh: [tRoi.x, tRoi.y, 80, 80],
+            ref_center_px: [tRoi.x + 40, tRoi.y + 40],
+            tracker_algo: "AUTO",
+            dof_mode: "2D_FULL",
+            plane_relation: "COPLANAR_VERIFIED",
+          },
+          {
+            sensor_id: "T2",
+            label: "Drive End Housing",
+            role: "TARGET",
+            asset_id: demoAssetId,
+            bbox_xywh: [tRoi.x + 80, tRoi.y + 80, 80, 80],
+            ref_center_px: [tRoi.x + 120, tRoi.y + 120],
+            tracker_algo: "AUTO",
+            dof_mode: "2D_FULL",
+            plane_relation: "COPLANAR_VERIFIED",
+          },
+          {
+            sensor_id: "A1",
+            label: "Static Reference Anchor",
+            role: "STATIC_ANCHOR",
+            asset_id: demoAssetId,
+            bbox_xywh: [aRoi.x, aRoi.y, 80, 80],
+            ref_center_px: [aRoi.x + 40, aRoi.y + 40],
+            tracker_algo: "AUTO",
+            dof_mode: "2D_FULL",
+            plane_relation: "COPLANAR_VERIFIED",
+          },
+        ];
+        setSensors(pairedSensors);
+
+        const runPairedChanged = async (sbId: string) =>
+          api.runMeshInspection({
+            asset_id: demoAssetId,
+            preset_id: "portable_changed",
+            sensors: pairedSensors,
+            spatial_baseline_id: sbId,
+            nominal_rpm: 510,
+            nperseg: 128,
+            shutter_mode: "GLOBAL",
+            exposure_us: 1000,
           });
-          const baseSensors = [
-            ...baseProp.targets.map((c) => c.spec),
-            ...baseProp.anchors.map((c) => ({ ...c.spec, plane_relation: "COPLANAR_VERIFIED" as const })),
-          ];
+
+        const createFreshBaseline = async (): Promise<string | undefined> => {
           const baseRun = await api.runMeshInspection({
             asset_id: demoAssetId,
             preset_id: "portable_baseline",
-            sensors: baseSensors,
+            sensors: pairedSensors,
             nominal_rpm: 510,
             nperseg: 128,
             shutter_mode: "GLOBAL",
@@ -754,37 +814,42 @@ export default function PhaseSightWorkstationPage() {
           const created = await api
             .createSpatialBaseline({ asset_id: demoAssetId, run_id: baseRun.run_id })
             .catch(() => null);
-          if (created) sbs = [created];
+          return created?.spatial_baseline.baseline_id;
+        };
+
+        const existingSbs = await api.listSpatialBaselines(demoAssetId).catch(() => []);
+        let sbId: string | undefined = existingSbs[0]?.spatial_baseline.baseline_id;
+        if (!sbId) {
+          sbId = await createFreshBaseline();
         }
-        const prop = await api.proposeAutoMesh({
-          preset_id: "portable_changed",
-          max_targets: 6,
-          max_anchors: 2,
-          preview_frames: 24,
-          asset_id: demoAssetId,
-        });
-        const changedSensors = [
-          ...prop.targets.map((c) => c.spec),
-          ...prop.anchors.map((c) => ({ ...c.spec, plane_relation: "COPLANAR_VERIFIED" as const })),
-        ];
-        setSensors(changedSensors);
-        const run = await api.runMeshInspection({
-          asset_id: demoAssetId,
-          preset_id: "portable_changed",
-          sensors: changedSensors,
-          spatial_baseline_id: sbs[0]?.spatial_baseline.baseline_id,
-          nominal_rpm: 510,
-          nperseg: 128,
-          shutter_mode: "GLOBAL",
-          exposure_us: 1000,
-        });
+        let run = await runPairedChanged(sbId || "");
+        if (run.diagnostics_v2?.layer2_ml?.status !== "CANDIDATE_MECHANISMS") {
+          const freshSbId = await createFreshBaseline();
+          if (freshSbId) {
+            run = await runPairedChanged(freshSbId);
+          }
+        }
         setActiveRun(run);
+        setPreferredDiagLayer("layer2");
+        setPreferredDiagLayerSeq((n) => n + 1);
         const vf = await api.computeRunVibeField(run.run_id, {}).catch(() => null);
         setActiveVibeField(vf);
         setOverlayMode("playback");
         await refreshMetadata();
       } else if (step === 4) {
-        // Step 4: Break the Measurement via Disturbance Lab -> Hard AI Interlock
+        // Step 4: Break the Measurement via Disturbance Lab -> Hard AI Interlock (sliders 100% synced!)
+        const rejectedCfg: DisturbanceConfigV3 = {
+          camera_shake_px: 10.0,
+          camera_roll_deg: 2.0,
+          blur_sigma_px: 2.8,
+          lighting_flicker_amp: 0.15,
+          frame_drop_rate: 0.35,
+          rolling_shutter_row_us: 85.0,
+          seed: 42,
+        };
+        setSelectedPresetId("portable_baseline");
+        setDisturbanceConfig(rejectedCfg);
+        setDisturbanceSweepParam("camera_roll_deg");
         setTab("disturbance");
         const prop = await api.proposeAutoMesh({
           preset_id: "portable_baseline",
@@ -802,15 +867,7 @@ export default function PhaseSightWorkstationPage() {
           sensors: distSensors,
           max_frames: 96,
           nperseg: 64,
-          config: {
-            camera_shake_px: 10.0,
-            camera_roll_deg: 2.0,
-            blur_sigma_px: 2.6,
-            lighting_flicker_amp: 0.15,
-            frame_drop_rate: 0.3,
-            rolling_shutter_row_us: 80,
-            seed: 42,
-          },
+          config: rejectedCfg,
         });
         if (resp.result) setDisturbanceResult(resp.result);
         const sweepResp = await api
@@ -828,8 +885,8 @@ export default function PhaseSightWorkstationPage() {
               rolling_shutter_row_us: null,
               seed: 42,
             },
-            sweep_param: "camera_shake_px",
-            sweep_values: [0, 3, 6, 9, 12],
+            sweep_param: "camera_roll_deg",
+            sweep_values: [0, 0.5, 1.0, 2.0, 3.0, 4.0],
           })
           .catch(() => null);
         if (sweepResp?.sweep) setDisturbanceCurve(sweepResp.sweep);
@@ -998,6 +1055,7 @@ export default function PhaseSightWorkstationPage() {
           nativeWidth={nativeDims.w}
           nativeHeight={nativeDims.h}
           previewFps={previewFps}
+          previewFrameCount={previewFrameCount}
           fpsOverride={fpsOverride}
           onFpsOverrideChange={setFpsOverride}
           sensors={sensors}
@@ -1033,6 +1091,8 @@ export default function PhaseSightWorkstationPage() {
           onOpenCalibrate={() => setIsCalModalOpen(true)}
           onJumpToRunup={() => handleTabChange("runup")}
           calibrationLabel={scopedCalibration?.calibration_id}
+          preferredDiagnosticLayer={preferredDiagLayer}
+          preferredDiagnosticLayerSeq={preferredDiagLayerSeq}
           theme={theme}
         />
       )}
@@ -1082,6 +1142,10 @@ export default function PhaseSightWorkstationPage() {
           onExperimentResultChange={setDisturbanceResult}
           boundaryCurve={disturbanceCurve}
           onBoundaryCurveChange={setDisturbanceCurve}
+          config={disturbanceConfig}
+          onConfigChange={setDisturbanceConfig}
+          sweepParam={disturbanceSweepParam}
+          onSweepParamChange={setDisturbanceSweepParam}
           theme={theme}
         />
       )}

@@ -4,6 +4,7 @@ import React, { useEffect, useMemo, useRef, useState } from "react";
 import type { CameraCalibrationV2, StoredCalibrationV2 } from "@/lib/types";
 import { api } from "@/lib/api";
 import { AlertTriangle, CheckCircle2, Loader2, Ruler, X } from "lucide-react";
+import { humanizeCalibrationLevel } from "@/lib/labels";
 
 function computeLocalJacobianFromHomography(
   u: number,
@@ -501,8 +502,8 @@ export const CalibrationModal: React.FC<CalibrationModalProps> = ({
               Planar Homography Calibration &amp; Scale Lock
             </h2>
             {activeCalibration && (
-              <span className="px-2 py-0.5 rounded font-mono text-[10px] border border-[var(--accent-valid)]/30 bg-[var(--accent-valid-dim)] text-[var(--accent-valid)]">
-                {activeCalibration.level}
+              <span className="px-2 py-0.5 rounded font-sans text-[11px] font-medium border border-[var(--accent-valid)]/30 bg-[var(--accent-valid-dim)] text-[var(--accent-valid)]">
+                {humanizeCalibrationLevel(activeCalibration.level)}
               </span>
             )}
           </div>
@@ -721,21 +722,33 @@ export const CalibrationModal: React.FC<CalibrationModalProps> = ({
                     <input
                       data-testid={`cal-row-${i}-x`}
                       value={pt.x}
-                      onChange={(e) =>
-                        setPoints((prev) =>
-                          prev.map((r, idx) => (idx === i ? { ...r, x: e.target.value } : r)),
-                        )
-                      }
+                      onChange={(e) => {
+                        const val = e.target.value;
+                        setPoints((prev) => {
+                          const next = prev.map((r, idx) => (idx === i ? { ...r, x: val } : r));
+                          if (i === 1 || i === 2) {
+                            const num = Number(val);
+                            if (Number.isFinite(num) && num > 0) setKnownWidthMm(val);
+                          }
+                          return next;
+                        });
+                      }}
                       className="min-w-0 px-1.5 py-1 rounded border border-[var(--border-hairline)] bg-[var(--bg-subtle)]"
                     />
                     <input
                       data-testid={`cal-row-${i}-y`}
                       value={pt.y}
-                      onChange={(e) =>
-                        setPoints((prev) =>
-                          prev.map((r, idx) => (idx === i ? { ...r, y: e.target.value } : r)),
-                        )
-                      }
+                      onChange={(e) => {
+                        const val = e.target.value;
+                        setPoints((prev) => {
+                          const next = prev.map((r, idx) => (idx === i ? { ...r, y: val } : r));
+                          if (i === 2 || i === 3) {
+                            const num = Number(val);
+                            if (Number.isFinite(num) && num > 0) setKnownHeightMm(val);
+                          }
+                          return next;
+                        });
+                      }}
                       className="min-w-0 px-1.5 py-1 rounded border border-[var(--border-hairline)] bg-[var(--bg-subtle)]"
                     />
                   </div>
@@ -760,7 +773,7 @@ export const CalibrationModal: React.FC<CalibrationModalProps> = ({
               >
                 <span className="flex items-center gap-1.5 whitespace-nowrap">
                   <CheckCircle2 className="w-4 h-4 shrink-0" />
-                  {fitResult.cal.level} · Scale {fitResult.sampleScale.toFixed(4)} mm/px
+                  {humanizeCalibrationLevel(fitResult.cal.level)} · Scale {fitResult.sampleScale.toFixed(4)} mm/px
                 </span>
                 <span className="whitespace-nowrap">
                   RMSE {(fitResult.cal.reprojection_rmse_px ?? 0).toFixed(3)} px
@@ -820,7 +833,7 @@ export const CalibrationModal: React.FC<CalibrationModalProps> = ({
                     <option value="">Select saved calibration...</option>
                     {savedList.map((item) => (
                       <option key={item.calibration.calibration_id} value={item.calibration.calibration_id}>
-                        {item.calibration.calibration_id} ({item.calibration.level})
+                        {item.calibration.calibration_id} ({humanizeCalibrationLevel(item.calibration.level)})
                       </option>
                     ))}
                   </select>

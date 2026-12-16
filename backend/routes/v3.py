@@ -144,7 +144,19 @@ def propose_automesh_route(
     target_x_bands: tuple[tuple[float, float], ...] | None = None
     radial_axis: tuple[float, float] | None = None
     anchor_y_exclude: tuple[float, float] | None = None
-    if request.preset_id and request.preset_id.startswith("rotor_") and frames_gray:
+    eff_max_targets = request.max_targets
+    eff_max_anchors = request.max_anchors
+    eff_min_spacing = request.min_spacing_px
+    if request.preset_id == "ladisk_plate_2d" and frames_gray:
+        # Keep 2D structural plate targets strictly inside the speckled plate interior
+        # (avoiding perimeter ArUco fiducials and dark frame edges) and well-spread for convex-hull ODS
+        target_y_band = (0.19, 0.81)
+        target_x_bands = ((0.19, 0.81),)
+        eff_max_targets = max(int(request.max_targets), 9)
+        eff_max_anchors = 0
+        if eff_min_spacing is None:
+            eff_min_spacing = max(44, int(round(min(frames_gray[0].shape[0], frames_gray[0].shape[1]) * 0.15)))
+    elif request.preset_id and request.preset_id.startswith("rotor_") and frames_gray:
         pmeta = CURATED_PRESETS.get(request.preset_id)
         if pmeta:
             h_f, w_f = int(frames_gray[0].shape[0]), int(frames_gray[0].shape[1])
@@ -178,9 +190,9 @@ def propose_automesh_route(
     try:
         proposal = propose_virtual_sensor_mesh(
             frames_gray,
-            max_targets=request.max_targets,
-            max_anchors=request.max_anchors,
-            min_spacing_px=request.min_spacing_px,
+            max_targets=eff_max_targets,
+            max_anchors=eff_max_anchors,
+            min_spacing_px=eff_min_spacing,
             candidate_subset_sizes=request.candidate_subset_sizes,
             sigma_intensity=request.sigma_intensity,
             crlb_target_px=request.crlb_target_px,

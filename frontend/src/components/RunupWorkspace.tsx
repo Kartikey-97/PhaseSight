@@ -78,8 +78,40 @@ export const RunupWorkspace: React.FC<RunupWorkspaceProps> = ({
     val: string;
   } | null>(null);
 
-  const [cursorTimeS, setCursorTimeS] = useState<number>(0);
-  const [cursorFreqHz, setCursorFreqHz] = useState<number>(20);
+  const sliceKey = sliceResult
+    ? `${transientResult?.transient_id ?? ""}:${sliceResult.time_s.toFixed(3)}:${sliceResult.freq_hz.toFixed(2)}`
+    : "";
+  const [cursorOverride, setCursorOverride] = useState<{
+    sliceKey: string;
+    t: number;
+    f: number;
+  } | null>(null);
+  const cursorTimeS =
+    cursorOverride?.sliceKey === sliceKey
+      ? cursorOverride.t
+      : (sliceResult?.time_s ?? 0);
+  const cursorFreqHz =
+    cursorOverride?.sliceKey === sliceKey
+      ? cursorOverride.f
+      : (sliceResult?.freq_hz ?? 20);
+  const setCursorTimeS = useCallback(
+    (t: number) =>
+      setCursorOverride((prev) => ({
+        sliceKey,
+        t,
+        f: prev?.sliceKey === sliceKey ? prev.f : (sliceResult?.freq_hz ?? 20),
+      })),
+    [sliceKey, sliceResult?.freq_hz],
+  );
+  const setCursorFreqHz = useCallback(
+    (f: number) =>
+      setCursorOverride((prev) => ({
+        sliceKey,
+        t: prev?.sliceKey === sliceKey ? prev.t : (sliceResult?.time_s ?? 0),
+        f,
+      })),
+    [sliceKey, sliceResult?.time_s],
+  );
   const [isDragging, setIsDragging] = useState<boolean>(false);
 
   const [busy, setBusy] = useState<boolean>(false);
@@ -407,6 +439,9 @@ export const RunupWorkspace: React.FC<RunupWorkspaceProps> = ({
       const x = xOfT(t);
       ctx.fillText(`${t.toFixed(2)}s`, Math.max(pad.l, Math.min(w - 38, x - 12)), h - 10);
     }
+    ctx.fillStyle = isLight ? "#334155" : "#CBD5E1";
+    ctx.font = "600 10px sans-serif";
+    ctx.fillText("Hz", 8, pad.t - 5);
 
     if (transientResult) {
       const campbell = transientResult.campbell;
@@ -755,16 +790,29 @@ export const RunupWorkspace: React.FC<RunupWorkspaceProps> = ({
               {transientResult ? `${transientResult.frames_analysed} frames @ ${transientResult.fps_used.toFixed(0)} FPS` : "Standby"}
             </span>
           </div>
-          <div className="flex items-baseline justify-between font-mono tabular-nums">
+          <div className="flex items-baseline justify-between font-mono tabular-nums gap-2">
             <span className="text-lg font-bold">
               {sliceResult
-                ? `${Math.max(...sliceResult.ods.amplitudes, 0).toFixed(4)} @ ${sliceResult.freq_hz.toFixed(1)} Hz`
+                ? `${Math.max(...sliceResult.ods.amplitudes, 0).toFixed(4)} ${
+                    activeCalibration && activeCalibration.level !== "PIXEL_ONLY" ? "mm" : "px"
+                  } @ ${sliceResult.freq_hz.toFixed(1)} Hz`
                 : "--"}
             </span>
-            <span className="text-xs text-[var(--text-secondary)]">
+            <span className="text-xs text-[var(--text-secondary)] shrink-0">
               t = {cursorTimeS.toFixed(2)} s
             </span>
           </div>
+          {sliceResult &&
+            (!sliceResult.vibefield ||
+              (sliceResult.vibefield.status !== "OK" &&
+                sliceResult.vibefield.status !== "COLLINEAR_1D_SUPPORT")) && (
+              <div
+                data-testid="runup-low-coherence-badge"
+                className="inline-flex items-center gap-1.5 self-start px-2 py-0.5 rounded bg-[var(--advisory-badge-bg)] border border-[var(--advisory-border)]/40 text-[11.5px] font-sans text-[var(--advisory-badge-text)]"
+              >
+                No coherent ODS at {sliceResult.freq_hz.toFixed(1)} Hz
+              </div>
+            )}
           {transientResult && (
             <div className="text-[12.5px] font-sans text-[var(--text-secondary)]">
               {activeMode === "TACHOMETER_ASSISTED"

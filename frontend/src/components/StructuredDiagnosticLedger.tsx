@@ -24,10 +24,12 @@ import {
 import { InfoTip } from "./InfoTip";
 import {
   cleanTechnicalProse,
+  humanizeAssetSlug,
   humanizeGateNotice,
   humanizeIndicatorName,
   humanizeRepairOutcome,
   humanizeSensorName,
+  humanizeValidityState,
   shortSensorCode,
 } from "@/lib/labels";
 
@@ -91,7 +93,7 @@ export const EngineerVerdictCard: React.FC<EngineerVerdictCardProps> = ({
     : mixed1x2x || peakAt2x
       ? "Elevated 1X & 2X Vibration — Unbalance / Possible Misalignment"
       : "Synchronous 1X Vibration Signature";
-  let badge = "Healthy";
+  let badge = isStructural && !hasBaselineContext ? "Screened" : "Healthy";
   let tone: "valid" | "degraded" | "rejected" = "valid";
   let takeaway = isStructural
     ? `Peak plate deflection ${ampStr} ${unit} at ${freqStr} (${humanizeSensorName(hotspotSensorId)}).`
@@ -263,6 +265,8 @@ interface StructuredDiagnosticLedgerProps {
   baselineLabel?: string | null;
   onSaveBaseline?: () => void;
   canSaveBaseline?: boolean;
+  preferredLayer?: "layer1" | "layer2";
+  preferredLayerSeq?: number;
 }
 
 export const StructuredDiagnosticLedger: React.FC<StructuredDiagnosticLedgerProps> = ({
@@ -273,8 +277,17 @@ export const StructuredDiagnosticLedger: React.FC<StructuredDiagnosticLedgerProp
   baselineLabel = null,
   onSaveBaseline,
   canSaveBaseline = false,
+  preferredLayer = "layer1",
+  preferredLayerSeq = 0,
 }) => {
-  const [layer, setLayer] = useState<"layer1" | "layer2">("layer1");
+  const [layerOverride, setLayerOverride] = useState<{
+    seq: number;
+    val: "layer1" | "layer2";
+  } | null>(null);
+  const layer =
+    layerOverride?.seq === preferredLayerSeq ? layerOverride.val : preferredLayer;
+  const setLayer = (val: "layer1" | "layer2") =>
+    setLayerOverride({ seq: preferredLayerSeq, val });
   const [detailsOpen, setDetailsOpen] = useState<boolean>(false);
   const [whyBaselineOpen, setWhyBaselineOpen] = useState<boolean>(false);
   const tab1Id = useId();
@@ -701,12 +714,14 @@ interface RepairVerificationCardProps {
   comparison: RepairComparisonSummary;
   onClearReference?: () => void;
   compact?: boolean;
+  operatorMode?: boolean;
 }
 
 export const RepairVerificationCard: React.FC<RepairVerificationCardProps> = ({
   comparison,
   onClearReference,
   compact = false,
+  operatorMode = false,
 }) => {
   const badgeCls =
     comparison.outcome === "REPAIR_VERIFIED"
@@ -750,8 +765,10 @@ export const RepairVerificationCard: React.FC<RepairVerificationCardProps> = ({
           <div className="text-[12px] font-sans font-semibold text-[var(--text-primary)]">
             Before / After Repair Verification
           </div>
-          <div className="text-[12px] font-mono text-[var(--text-secondary)] break-words">
-            {comparison.refLabel} → {comparison.curLabel}
+          <div className={`text-[12px] ${operatorMode ? "font-sans" : "font-mono"} text-[var(--text-secondary)] break-words`}>
+            {operatorMode
+              ? "Pre-repair reference → Current inspection"
+              : `${comparison.refLabel} → ${comparison.curLabel}`}
           </div>
         </div>
         <div className="flex items-center gap-1.5 shrink-0">
@@ -787,11 +804,29 @@ export const RepairVerificationCard: React.FC<RepairVerificationCardProps> = ({
 
         <div className="px-3 py-2 flex items-baseline justify-between gap-3">
           <span className="font-sans text-[var(--text-secondary)] shrink-0">
-            Mode Shape Match (MAC)
+            {operatorMode ? "Motion Pattern Match" : "Mode Shape Match (MAC)"}
           </span>
           <span className="font-mono tabular-nums text-[var(--text-primary)] text-right">
-            <strong className="font-semibold">{macText}</strong>{" "}
-            <span className="text-[var(--text-secondary)]">· {u95Text}</span>
+            {operatorMode ? (
+              <>
+                <strong className="font-semibold">
+                  {comparison.macScore != null ? `${Math.round(comparison.macScore * 100)}%` : "N/A"}
+                </strong>{" "}
+                <span className="font-sans text-[var(--text-secondary)]">
+                  ·{" "}
+                  {comparison.u95Overlap == null
+                    ? "Pending"
+                    : comparison.u95Overlap
+                      ? "Within Measurement Margin"
+                      : "Statistically Confirmed Change"}
+                </span>
+              </>
+            ) : (
+              <>
+                <strong className="font-semibold">{macText}</strong>{" "}
+                <span className="text-[var(--text-secondary)]">· {u95Text}</span>
+              </>
+            )}
           </span>
         </div>
 
@@ -806,7 +841,15 @@ export const RepairVerificationCard: React.FC<RepairVerificationCardProps> = ({
       </div>
 
       <div className="text-[12.5px] text-[var(--text-secondary)] leading-relaxed">
-        {cleanTechnicalProse(comparison.outcomeReason)}
+        {operatorMode
+          ? cleanTechnicalProse(
+              comparison.outcomeReason
+                .replace(/\bmesh_[0-9a-f]+\b/gi, "Reference run")
+                .replace(/\bDEGRADED\b/g, "Caution")
+                .replace(/\bREJECTED\b/g, "Rejected")
+                .replace(/\bVALID\b/g, "Valid"),
+            )
+          : cleanTechnicalProse(comparison.outcomeReason)}
       </div>
     </div>
   );
@@ -1035,11 +1078,18 @@ export const OperatorSummaryPanel: React.FC<OperatorSummaryPanelProps> = ({
             (l2?.status === "CANDIDATE_MECHANISMS" ? l2.recommended_inspection : null) ||
             (isStructural
               ? `Check fastener tightness and panel support stiffness near Sensor ${hotspotCode}.`
-              : `Record a healthy baseline or check shaft balance/runout if vibration near Sensor ${hotspotCode} feels elevated.`);
+              : hasBaselineContext
+                ? `Continue normal operation and re-inspect on the next scheduled maintenance cycle.`
+                : `Pin a healthy baseline or check shaft balance/runout if vibration near Sensor ${hotspotCode} feels elevated.`);
 
   const targetSummaryRows = sensorSummaries
     .filter((s) => s.spec.role === "TARGET")
     .map((s) => {
+      const odsIdx = activeOds ? activeOds.sensor_ids.indexOf(s.spec.sensor_id) : -1;
+      const odsAmp =
+        odsIdx >= 0 && activeOds && Number.isFinite(activeOds.amplitudes[odsIdx])
+          ? activeOds.amplitudes[odsIdx]
+          : null;
       const rms = Math.max(
         s.x_axis?.rms_displacement_px ?? 0,
         s.y_axis?.rms_displacement_px ?? 0,
@@ -1048,10 +1098,10 @@ export const OperatorSummaryPanel: React.FC<OperatorSummaryPanelProps> = ({
         id: s.spec.sensor_id,
         code: shortSensorCode(s.spec.sensor_id),
         validPct: Math.round((s.valid_frame_fraction ?? 0) * 100),
-        rmsPx: rms,
+        barVal: odsAmp ?? rms,
       };
     });
-  const maxTargetRms = Math.max(...targetSummaryRows.map((t) => t.rmsPx), 1e-6);
+  const maxTargetBar = Math.max(...targetSummaryRows.map((t) => t.barVal), 1e-6);
   const overallSignalPct =
     targetSummaryRows.length > 0
       ? Math.round(
@@ -1197,7 +1247,7 @@ export const OperatorSummaryPanel: React.FC<OperatorSummaryPanelProps> = ({
               <span className="text-[14px] font-medium text-[#CBD5E1] [html[data-theme=light]_&]:text-[#475569]">
                 Strongest Motion Point
               </span>
-              <span className="text-[14px] text-[var(--text-primary)] truncate">
+              <span className="text-[13.5px] text-[var(--text-primary)] leading-snug break-words">
                 {hotspotDisplay} · {domOrderText}
               </span>
             </div>
@@ -1248,7 +1298,7 @@ export const OperatorSummaryPanel: React.FC<OperatorSummaryPanelProps> = ({
           <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
             {targetSummaryRows.slice(0, 6).map((t) => {
               const isHot = t.id === hotspotSensorId;
-              const pct = Math.max(8, Math.round((t.rmsPx / maxTargetRms) * 100));
+              const pct = Math.max(8, Math.round((t.barVal / maxTargetBar) * 100));
               return (
                 <button
                   key={t.id}
@@ -1303,20 +1353,35 @@ export const OperatorSummaryPanel: React.FC<OperatorSummaryPanelProps> = ({
               const found = meshRuns.find((r) => r.run_id === e.target.value) || null;
               onSelectReferenceRun(found);
             }}
-            className="flex-1 min-w-0 font-mono text-xs px-2 py-1.5 rounded border border-[var(--border-hairline)] bg-[var(--bg-subtle)]"
+            className="flex-1 min-w-0 font-sans text-xs px-2 py-1.5 rounded border border-[var(--border-hairline)] bg-[var(--bg-subtle)]"
           >
             <option value="">None (current run only)</option>
-            {otherRuns.map((r) => (
-              <option key={r.run_id} value={r.run_id}>
-                {r.run_id} ({r.validity?.validity_state || "DEGRADED"})
-              </option>
-            ))}
+            {otherRuns.map((r) => {
+              const machineLabel = humanizeAssetSlug(r.asset_id);
+              const dt = r.timestamp ? new Date(r.timestamp) : null;
+              const timeLabel =
+                dt && !Number.isNaN(dt.getTime())
+                  ? dt.toLocaleString("en-US", {
+                      month: "short",
+                      day: "numeric",
+                      hour: "2-digit",
+                      minute: "2-digit",
+                      hour12: false,
+                    })
+                  : r.run_id;
+              return (
+                <option key={r.run_id} value={r.run_id}>
+                  {machineLabel} — {timeLabel} · {humanizeValidityState(r.validity?.validity_state || "DEGRADED")}
+                </option>
+              );
+            })}
           </select>
         </div>
 
         {repairComparison && (
           <RepairVerificationCard
             compact
+            operatorMode
             comparison={repairComparison}
             onClearReference={
               referenceRun && onSelectReferenceRun ? () => onSelectReferenceRun(null) : undefined

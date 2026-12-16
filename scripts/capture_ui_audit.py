@@ -331,7 +331,7 @@ async def main() -> None:
             await page.locator("[data-testid='badge-video-playback']").wait_for(state="visible", timeout=15000)
             await page.locator("[data-testid='inspect-standby-ready-card']").wait_for(state="visible", timeout=15000)
             standby_txt = (await page.locator("[data-testid='inspect-standby-ready-card']").text_content()) or ""
-            assert "Ready to inspect — click Run Analysis" in standby_txt, standby_txt
+            assert "Optical Vibration Inspection Ready" in standby_txt and "Run Analysis" in standby_txt, standby_txt
             assert not boot_mesh_requests, f"Boot must NOT auto-execute POST /api/runs/mesh: {boot_mesh_requests}"
             tracking_boot = False
 
@@ -919,7 +919,7 @@ async def main() -> None:
                 """() => {
                     const txt = document.querySelector("[data-testid='mesh-live-state']")?.textContent || '';
                     const m = txt.match(/buf\\s+(\\d+)/);
-                    return txt.includes('ACTIVE') && m && Number(m[1]) >= 140;
+                    return (txt.includes('Active') || txt.includes('ACTIVE')) && m && Number(m[1]) >= 140;
                 }""",
                 timeout=30000,
             )

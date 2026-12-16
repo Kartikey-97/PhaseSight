@@ -20,7 +20,12 @@ import {
   Moon,
   X,
 } from "lucide-react";
-import { cleanTechnicalProse, humanizeGateNotice } from "@/lib/labels";
+import {
+  cleanTechnicalProse,
+  humanizeGateNotice,
+  humanizeGateTitle,
+  humanizeValidityState,
+} from "@/lib/labels";
 
 export type WorkspaceTab = "inspect" | "runup" | "live" | "disturbance" | "assets";
 export type GuidedDemoStep = 1 | 2 | 3 | 4;
@@ -333,7 +338,7 @@ export const AppShell: React.FC<AppShellProps> = ({
               >
                 <div className="flex items-center justify-between pb-2.5 mb-2.5 border-b border-[var(--border-hairline)]">
                   <span className="font-sans font-semibold text-[14px] text-[var(--text-primary)]">
-                    Measurement Trust · {trustAnnunciator.state}
+                    Measurement Trust · {humanizeValidityState(trustAnnunciator.state)}
                   </span>
                   <button
                     type="button"
@@ -358,10 +363,11 @@ export const AppShell: React.FC<AppShellProps> = ({
                       {trustAnnunciator.reasons.map((r) => (
                         <div
                           key={r}
+                          title={r}
                           className="rounded-lg bg-[var(--bg-subtle)] border border-[var(--border-hairline)] p-2.5 flex flex-col gap-1"
                         >
-                          <span className="self-start px-2 py-0.5 rounded bg-[var(--bg-surface-solid)] border border-[var(--border-hairline)] font-mono text-[12px] font-medium text-[var(--text-primary)]">
-                            {r}
+                          <span className="self-start px-2 py-0.5 rounded bg-[var(--bg-surface-solid)] border border-[var(--border-hairline)] font-sans text-[12px] font-semibold text-[var(--text-primary)]">
+                            {humanizeGateTitle(r)}
                           </span>
                           <span className="text-[13px] text-[var(--text-secondary)] leading-snug">
                             {humanizeGateNotice(r)}

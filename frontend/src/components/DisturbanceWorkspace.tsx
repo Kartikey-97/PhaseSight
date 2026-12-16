@@ -25,6 +25,10 @@ interface DisturbanceWorkspaceProps {
   onExperimentResultChange: (res: DisturbanceExperimentResultV3 | null) => void;
   boundaryCurve: OperatingBoundaryCurveV3 | null;
   onBoundaryCurveChange: (curve: OperatingBoundaryCurveV3 | null) => void;
+  config?: DisturbanceConfigV3;
+  onConfigChange?: (cfg: DisturbanceConfigV3) => void;
+  sweepParam?: DisturbanceSweepParamV3;
+  onSweepParamChange?: (param: DisturbanceSweepParamV3) => void;
   theme?: "dark" | "light";
 }
 
@@ -73,16 +77,35 @@ export const DisturbanceWorkspace: React.FC<DisturbanceWorkspaceProps> = ({
   onExperimentResultChange,
   boundaryCurve,
   onBoundaryCurveChange,
+  config: controlledConfig,
+  onConfigChange,
+  sweepParam: controlledSweepParam,
+  onSweepParamChange,
   theme = "dark",
 }) => {
   const curveWrapRef = useRef<HTMLDivElement | null>(null);
   const curveCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const previewWrapRef = useRef<HTMLDivElement | null>(null);
   const previewCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const inFlightSingleRef = useRef<boolean>(false);
 
-  const [config, setConfig] = useState<DisturbanceConfigV3>(DEFAULT_CONFIG);
+  const [internalConfig, setInternalConfig] = useState<DisturbanceConfigV3>(DEFAULT_CONFIG);
+  const config = controlledConfig ?? internalConfig;
+  const setConfig = (
+    updater: DisturbanceConfigV3 | ((prev: DisturbanceConfigV3) => DisturbanceConfigV3),
+  ) => {
+    const next = typeof updater === "function" ? updater(config) : updater;
+    if (onConfigChange) onConfigChange(next);
+    else setInternalConfig(next);
+  };
   const [lastVerifiedCfgKey, setLastVerifiedCfgKey] = useState<string | null>(null);
-  const [sweepParam, setSweepParam] = useState<DisturbanceSweepParamV3>("camera_shake_px");
+  const [internalSweepParam, setInternalSweepParam] =
+    useState<DisturbanceSweepParamV3>("camera_roll_deg");
+  const sweepParam = controlledSweepParam ?? internalSweepParam;
+  const setSweepParam = (next: DisturbanceSweepParamV3) => {
+    if (onSweepParamChange) onSweepParamChange(next);
+    else setInternalSweepParam(next);
+  };
   const [busySingle, setBusySingle] = useState<boolean>(false);
   const [busySweep, setBusySweep] = useState<boolean>(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
@@ -234,9 +257,13 @@ export const DisturbanceWorkspace: React.FC<DisturbanceWorkspaceProps> = ({
   }, []);
 
   const currentCfgKey = useMemo(() => JSON.stringify(config), [config]);
+  const resultCfgKey = useMemo(
+    () => (experimentResult?.config ? JSON.stringify(experimentResult.config) : null),
+    [experimentResult],
+  );
   const showBackendResultImage = Boolean(
     experimentResult?.preview_corrupted_jpeg_b64 &&
-      lastVerifiedCfgKey === currentCfgKey,
+      (lastVerifiedCfgKey === currentCfgKey || resultCfgKey === currentCfgKey),
   );
 
   // Instant 0 ms interactive client-side disturbance canvas renderer
@@ -357,12 +384,14 @@ export const DisturbanceWorkspace: React.FC<DisturbanceWorkspaceProps> = ({
   }, [cleanPreviewImg, config, previewSize, showBackendResultImage, theme]);
 
   const runSingle = async (overrideCfg?: DisturbanceConfigV3) => {
+    if (inFlightSingleRef.current) return;
     if (effectiveSensors.length === 0) {
       setErrorMsg("At least one target sensor is required (click AutoMesh first).");
       return;
     }
     const cfg = overrideCfg || config;
     const cfgKey = JSON.stringify(cfg);
+    inFlightSingleRef.current = true;
     setBusySingle(true);
     setErrorMsg(null);
     try {
@@ -384,6 +413,7 @@ export const DisturbanceWorkspace: React.FC<DisturbanceWorkspaceProps> = ({
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : "Disturbance injection failed.");
     } finally {
+      inFlightSingleRef.current = false;
       setBusySingle(false);
     }
   };
@@ -518,9 +548,7 @@ export const DisturbanceWorkspace: React.FC<DisturbanceWorkspaceProps> = ({
 
   const isLocked =
     experimentResult != null &&
-    (experimentResult.perturbed_validity_state === "REJECTED" ||
-      experimentResult.layer2_ml_status === "MEASUREMENT_REJECTED" ||
-      !experimentResult.perturbed_permitted_analyses.includes("ML_DIAGNOSTICS"));
+    experimentResult.perturbed_validity_state === "REJECTED";
 
   const corruptedSrc = useMemo(() => {
     const b64 = experimentResult?.preview_corrupted_jpeg_b64;
@@ -545,6 +573,8 @@ export const DisturbanceWorkspace: React.FC<DisturbanceWorkspaceProps> = ({
               onChange={(e) => {
                 onSelectPresetId(e.target.value);
                 setLastVerifiedCfgKey(null);
+                onExperimentResultChange(null);
+                onBoundaryCurveChange(null);
               }}
               className="h-8 font-sans text-[12.5px] font-medium px-2 rounded-md border border-[var(--border-hairline)] bg-[var(--bg-subtle)] text-[var(--text-primary)] max-w-[200px] truncate cursor-pointer"
             >
@@ -588,11 +618,12 @@ export const DisturbanceWorkspace: React.FC<DisturbanceWorkspaceProps> = ({
                       key={qp.tid}
                       type="button"
                       data-testid={qp.tid}
+                      disabled={busySingle}
                       onClick={() => {
                         setConfig(qp.cfg);
                         runSingle(qp.cfg);
                       }}
-                      className={`relative z-10 px-2 py-1 rounded text-[11.5px] font-sans font-medium whitespace-nowrap cursor-pointer transition-colors ${
+                      className={`relative z-10 px-2 py-1 rounded text-[11.5px] font-sans font-medium whitespace-nowrap cursor-pointer disabled:opacity-50 transition-colors ${
                         activeIdx === idx
                           ? "text-[var(--accent-telemetry)] font-semibold"
                           : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
@@ -608,6 +639,7 @@ export const DisturbanceWorkspace: React.FC<DisturbanceWorkspaceProps> = ({
             <button
               type="button"
               data-testid="btn-trigger-rejection"
+              disabled={busySingle}
               onClick={() => {
                 const heavy: DisturbanceConfigV3 = {
                   camera_shake_px: 10.0,
@@ -621,7 +653,7 @@ export const DisturbanceWorkspace: React.FC<DisturbanceWorkspaceProps> = ({
                 setConfig(heavy);
                 runSingle(heavy);
               }}
-              className="h-8 px-2.5 rounded-md border border-rose-500/40 bg-rose-500/10 text-rose-400 text-[12px] font-medium cursor-pointer hover:bg-rose-500/20"
+              className="h-8 px-2.5 rounded-md border border-rose-500/40 bg-rose-500/10 text-rose-400 text-[12px] font-medium cursor-pointer hover:bg-rose-500/20 disabled:opacity-50"
             >
               Trigger Rejection
             </button>
@@ -858,9 +890,7 @@ export const DisturbanceWorkspace: React.FC<DisturbanceWorkspaceProps> = ({
                 />
               </span>
               <span className="px-2 py-0.5 rounded font-sans text-xs font-medium bg-[var(--accent-fault-dim)] border border-[var(--accent-fault)]/40 text-[var(--accent-fault)]">
-                {experimentResult?.layer2_ml_status === "MEASUREMENT_REJECTED"
-                  ? "Classifier Locked"
-                  : experimentResult?.layer2_ml_status}
+                Gate Locked
               </span>
             </div>
             <p className="text-[13.5px] text-[var(--text-secondary)] leading-relaxed">
@@ -881,28 +911,64 @@ export const DisturbanceWorkspace: React.FC<DisturbanceWorkspaceProps> = ({
             ) : null}
           </div>
         ) : experimentResult ? (
-          <div className="surface-card rounded-xl p-3.5 flex items-center justify-between gap-2 shrink-0 text-xs">
-            <div className="flex items-center gap-2">
-              {experimentResult.perturbed_validity_state === "VALID" ? (
-                <ShieldCheck className="w-4 h-4 text-emerald-400 shrink-0" />
-              ) : (
-                <AlertTriangle className="w-4 h-4 text-amber-400 shrink-0" />
-              )}
-              <div>
-                <div className="font-semibold text-[13.5px]">
-                  Gate State: {experimentResult.perturbed_validity_state} ·{" "}
-                  {experimentResult.layer2_ml_status === "OUTSIDE_ENVELOPE"
-                    ? "Baseline Required"
-                    : experimentResult.layer2_ml_status === "MEASUREMENT_REJECTED"
-                      ? "Classifier Locked"
-                      : experimentResult.layer2_ml_status}
-                </div>
-                <div className="text-[11px] font-mono text-[var(--text-secondary)]">
-                  RMSE {experimentResult.rms_error_px?.toFixed(4) ?? "--"} px · Δf{" "}
-                  {experimentResult.freq_error_hz?.toFixed(2) ?? "--"} Hz
-                </div>
+          <div
+            data-testid={
+              experimentResult.perturbed_validity_state === "VALID"
+                ? "disturbance-gates-passed-banner"
+                : "disturbance-gates-degraded-banner"
+            }
+            className={`rounded-xl border p-3.5 flex flex-col gap-2 shrink-0 text-xs ${
+              experimentResult.perturbed_validity_state === "VALID"
+                ? "border-[var(--accent-valid)]/35 bg-[var(--accent-valid-dim)]"
+                : "border-[var(--advisory-border)]/45 bg-[var(--advisory-bg)]"
+            }`}
+          >
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                {experimentResult.perturbed_validity_state === "VALID" ? (
+                  <ShieldCheck className="w-4 h-4 text-[var(--accent-valid)] shrink-0" />
+                ) : (
+                  <AlertTriangle className="w-4 h-4 text-[var(--accent-degraded)] shrink-0" />
+                )}
+                <span className="font-semibold text-[14px] text-[var(--text-primary)]">
+                  {experimentResult.perturbed_validity_state === "VALID"
+                    ? "Gates Passed — Measurement Valid"
+                    : "Gates Degraded — Advisory Caution"}
+                </span>
               </div>
+              <span
+                className={`px-2 py-0.5 rounded-full font-sans text-[11.5px] font-semibold border ${
+                  experimentResult.perturbed_validity_state === "VALID"
+                    ? "bg-[var(--bg-surface-solid)] border-[var(--accent-valid)]/40 text-[var(--accent-valid)]"
+                    : "bg-[var(--advisory-badge-bg)] border-[var(--advisory-border)]/45 text-[var(--advisory-badge-text)]"
+                }`}
+              >
+                Gate State: {experimentResult.perturbed_validity_state}
+              </span>
             </div>
+            <p className="text-[13px] text-[var(--text-secondary)] leading-relaxed">
+              {experimentResult.perturbed_validity_state === "VALID"
+                ? "Optical acquisition, tracking correlation, and stability gates passed. Baseline-relative AI fault ranking activates when a saved healthy baseline is linked."
+                : "Mild disturbance reduced signal margin without triggering hard rejection. Verify acquisition stability before trending."}
+            </p>
+            <div className="text-[11.5px] font-mono text-[var(--text-secondary)] tabular-nums">
+              RMSE {experimentResult.rms_error_px?.toFixed(4) ?? "--"} px · Δf{" "}
+              {experimentResult.freq_error_hz?.toFixed(2) ?? "--"} Hz
+            </div>
+            {experimentResult.perturbed_reasons?.length > 0 &&
+              experimentResult.perturbed_validity_state !== "VALID" && (
+                <div className="flex flex-wrap gap-1.5 font-sans text-xs">
+                  {experimentResult.perturbed_reasons.map((r) => (
+                    <span
+                      key={r}
+                      title={r}
+                      className="px-2 py-0.5 rounded bg-[var(--advisory-badge-bg)] border border-[var(--advisory-border)]/35 text-[var(--advisory-badge-text)]"
+                    >
+                      {humanizeGateNotice(r)}
+                    </span>
+                  ))}
+                </div>
+              )}
           </div>
         ) : (
           <div className="surface-card rounded-xl p-3.5 text-xs text-[var(--text-secondary)] shrink-0">
@@ -954,15 +1020,15 @@ export const DisturbanceWorkspace: React.FC<DisturbanceWorkspaceProps> = ({
             <canvas ref={curveCanvasRef} className="w-full h-full block" />
           </div>
 
-          <div className="flex items-center gap-4 text-xs font-mono text-[var(--text-muted)] shrink-0">
-            <span className="flex items-center gap-1">
-              <span className="w-2 h-2 rounded-full bg-emerald-500" /> VALID
+          <div className="flex items-center gap-4 text-xs font-sans text-[var(--text-muted)] shrink-0">
+            <span className="flex items-center gap-1.5">
+              <span className="w-2 h-2 rounded-full bg-emerald-500" /> Valid
             </span>
-            <span className="flex items-center gap-1">
-              <span className="w-2 h-2 rounded-full bg-amber-500" /> DEGRADED
+            <span className="flex items-center gap-1.5">
+              <span className="w-2 h-2 rounded-full bg-amber-500" /> Degraded
             </span>
-            <span className="flex items-center gap-1">
-              <span className="w-2 h-2 rounded-full bg-rose-500" /> REJECTED (AI Locked)
+            <span className="flex items-center gap-1.5">
+              <span className="w-2 h-2 rounded-full bg-rose-500" /> Rejected (Gate Locked)
             </span>
           </div>
         </div>

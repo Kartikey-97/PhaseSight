@@ -38,7 +38,14 @@ import {
   Upload,
   Video,
 } from "lucide-react";
-import { shortSensorCode } from "@/lib/labels";
+import {
+  humanizeDofMode,
+  humanizeLiveState,
+  humanizePhysicsStatus,
+  humanizeTimebaseSource,
+  humanizeValidityState,
+  shortSensorCode,
+} from "@/lib/labels";
 
 interface LiveWorkspaceProps {
   presets: Preset[];
@@ -899,7 +906,7 @@ export const LiveWorkspace: React.FC<LiveWorkspaceProps> = ({
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     ctx.clearRect(0, 0, cw, ch);
 
-    if (!sessionId && sourceType !== "browser_webcam") return;
+    if (!sessionId && sourceType !== "browser_webcam" && sourceType !== "replay") return;
 
     const fw = Math.max(
       1,
@@ -2073,8 +2080,11 @@ export const LiveWorkspace: React.FC<LiveWorkspaceProps> = ({
           data-testid="live-mesh-persisted-report"
           className="px-3 py-1.5 rounded border border-[var(--accent-telemetry)]/40 bg-[var(--accent-telemetry-dim)] text-xs flex items-center justify-between gap-2 shrink-0"
         >
-          <span className="font-mono text-xs">
-            Session persisted as run <strong>{persistedReportRun.run_id}</strong> ({persistedReportRun.validity?.validity_state})
+          <span className="font-sans text-xs">
+            Saved inspection run ·{" "}
+            <strong className="text-[var(--text-primary)]">
+              Signal {humanizeValidityState(persistedReportRun.validity?.validity_state)}
+            </strong>
           </span>
           {onOpenRunInInspect && (
             <button
@@ -2317,7 +2327,7 @@ export const LiveWorkspace: React.FC<LiveWorkspaceProps> = ({
                     }`}
                   />
                   <span>
-                    {liveState}
+                    {humanizeLiveState(liveState)}
                     {telemetry ? ` · ${telemetry.measured_fps.toFixed(1)} FPS · buf ${telemetry.buffer_filled}` : ""}
                   </span>
                 </div>
@@ -2385,13 +2395,7 @@ export const LiveWorkspace: React.FC<LiveWorkspaceProps> = ({
               </span>
               <span className="text-[var(--text-secondary)] truncate font-mono">
                 {telemetry
-                  ? `Drops ${telemetry.dropped_frames} · ${
-                      telemetry.timebase_source === "ASSUMED_UNIFORM"
-                        ? "Uniform clock"
-                        : telemetry.timebase_source === "LIVE_TIMESTAMPS"
-                          ? "Live clock"
-                          : telemetry.timebase_source
-                    }`
+                  ? `Drops ${telemetry.dropped_frames} · ${humanizeTimebaseSource(telemetry.timebase_source)}`
                   : `Buffer target M=${safeLiveSensors.length}`}
               </span>
             </div>
@@ -2399,14 +2403,7 @@ export const LiveWorkspace: React.FC<LiveWorkspaceProps> = ({
             <div className="flex flex-col gap-0.5 min-w-0">
               <span className="text-[var(--text-muted)] uppercase text-[11px] font-semibold">Physics Screening</span>
               <span className="font-semibold truncate text-[var(--text-primary)]">
-                {(() => {
-                  const l1 = telemetry?.layer1_status;
-                  if (!l1 || l1 === "STANDBY") return "Standby";
-                  if (l1 === "EVIDENCE_AVAILABLE") return "Physics Active";
-                  if (l1 === "LOCKED") return "Locked";
-                  if (l1 === "NO_SPECTRUM") return "Warming Up";
-                  return l1;
-                })()}
+                {humanizePhysicsStatus(telemetry?.layer1_status)}
               </span>
               <span className="text-[var(--text-secondary)] truncate">
                 {telemetry?.layer1_summary?.top_hypothesis?.label ||
@@ -2468,7 +2465,7 @@ export const LiveWorkspace: React.FC<LiveWorkspaceProps> = ({
                   {liveChannelRows.map(({ row, budget }) => (
                     <tr key={row.spec.sensor_id}>
                       <td className="py-1 px-1.5 font-semibold">{shortSensorCode(row.spec.sensor_id)}</td>
-                      <td className="py-1 px-1.5">{row.spec.dof_mode}</td>
+                      <td className="py-1 px-1.5 font-sans text-[12px]">{humanizeDofMode(row.spec.dof_mode)}</td>
                       <td className="py-1 px-1.5 tabular-nums">
                         {(row.valid_frame_fraction * 100).toFixed(0)}%
                       </td>

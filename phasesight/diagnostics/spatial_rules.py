@@ -611,7 +611,13 @@ def evaluate_spatial_physics(
             if psd_info is not None and len(psd_info[0]) >= 3:
                 _freqs_arr, _psd_arr, _ = psd_info
                 _idx = int(np.argmin(np.abs(_freqs_arr - disp_1x_hz)))
-                if 0 < _idx < len(_freqs_arr) - 1 and _psd_arr[_idx] >= _psd_arr[_idx - 1] and _psd_arr[_idx] >= _psd_arr[_idx + 1]:
+                # Only apply parabolic bin refinement if f1_refined_hz sits directly on a discrete FFT bin
+                if (
+                    abs(disp_1x_hz - float(_freqs_arr[_idx])) < 1e-6
+                    and 0 < _idx < len(_freqs_arr) - 1
+                    and _psd_arr[_idx] >= _psd_arr[_idx - 1]
+                    and _psd_arr[_idx] >= _psd_arr[_idx + 1]
+                ):
                     _y0 = math.log(max(float(_psd_arr[_idx - 1]), 1e-30))
                     _y1 = math.log(max(float(_psd_arr[_idx]), 1e-30))
                     _y2 = math.log(max(float(_psd_arr[_idx + 1]), 1e-30))
@@ -631,20 +637,20 @@ def evaluate_spatial_physics(
                 )
             )
             if prom_2x_db is not None:
-                ratio_val = float(ratio_2x_1x_db or 0.0)
-                if ratio_val < -3.0:
+                prom_margin_db = float(prom_1x_db) - float(prom_2x_db)
+                if prom_margin_db > 3.0:
                     interp_2x = (
-                        f"1X running-speed energy dominates by {abs(ratio_val):.1f} dB — "
+                        f"1X peak prominence leads 2X by {prom_margin_db:.1f} dB — "
                         f"low 2X harmonic activity."
                     )
-                elif abs(ratio_val) <= 3.0:
+                elif abs(prom_margin_db) <= 3.0:
                     interp_2x = (
-                        f"Matched 1X/2X energy ({ratio_val:+.1f} dB ratio) — "
+                        f"Matched 1X/2X peak prominence ({-prom_margin_db:+.1f} dB) — "
                         f"link a healthy baseline to track 2X growth."
                     )
                 else:
                     interp_2x = (
-                        f"2X exceeds 1X by +{ratio_val:.1f} dB — "
+                        f"2X peak prominence exceeds 1X by +{-prom_margin_db:.1f} dB — "
                         f"link baseline to separate coupling offset from optical glare."
                     )
                 indicators.append(

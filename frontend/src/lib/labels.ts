@@ -71,6 +71,112 @@ export function humanizeGateNotice(reason: string): string {
   return map[reason] || reason.replace(/_/g, " ").toLowerCase().replace(/^\w/, (c) => c.toUpperCase());
 }
 
+export function humanizeGateTitle(reason: string): string {
+  const map: Record<string, string> = {
+    CONTAMINATED_ANCHOR: "Anchor Vibration Detected",
+    EXCESSIVE_CAMERA_SHAKE: "Excessive Camera Shake",
+    EXCESSIVE_CAMERA_ROLL: "Excessive Camera Roll",
+    PARALLAX_EXCEEDS_SNR: "Depth Parallax Exceeds SNR",
+    DEGRADED_PARALLAX_UNVERIFIED: "Planar Alignment Unverified",
+    NO_VALID_SENSORS: "No Valid Sensors",
+    INSUFFICIENT_BANDWIDTH: "Insufficient Frame Rate",
+    LOW_TEXTURE_SNR: "Low Surface Contrast",
+    EGO_RESIDUAL_HIGH: "High Ego-Motion Residual",
+    ROLLING_SHUTTER_RISK: "Rolling Shutter Skew",
+    PIXEL_ONLY: "Uncalibrated Pixel Scale",
+    PIXEL_ONLY_UNCALIBRATED: "Uncalibrated Pixel Scale",
+    MODEL_ESTIMATED_UNVALIDATED: "Model-Estimated Uncertainty",
+    UNOBSERVABLE_APERTURE: "1D Edge Aperture",
+    EXPOSURE_UNQUANTIFIED: "Exposure Time Unspecified",
+  };
+  return (
+    map[reason] ||
+    reason
+      .replace(/_/g, " ")
+      .toLowerCase()
+      .replace(/\b\w/g, (c) => c.toUpperCase())
+  );
+}
+
+export function humanizeDofMode(dofMode: string | null | undefined): string {
+  if (!dofMode) return "--";
+  if (dofMode === "2D_FULL") return "2D Tracking";
+  if (dofMode === "1D_DIRECTIONAL") return "1D Radial";
+  if (dofMode === "REJECTED") return "Rejected";
+  return dofMode.replace(/_/g, " ").toLowerCase().replace(/\b\w/g, (c) => c.toUpperCase());
+}
+
+export function humanizeLiveState(state: string | null | undefined): string {
+  if (!state) return "Standby";
+  if (state === "ACTIVE") return "Active";
+  if (state === "WARMING_UP") return "Warming Up";
+  if (state === "STOPPED") return "Stopped";
+  if (state === "IDLE") return "Standby";
+  if (state === "ERROR") return "Error";
+  return state.replace(/_/g, " ").toLowerCase().replace(/\b\w/g, (c) => c.toUpperCase());
+}
+
+export function humanizePhysicsStatus(status: string | null | undefined): string {
+  if (!status || status === "STANDBY") return "Standby";
+  if (status === "EVIDENCE_AVAILABLE") return "Physics Active";
+  if (status === "HEALTHY_CONSISTENT") return "Screening Complete";
+  if (status === "SINGLE_CHANNEL_LIMITED") return "Single-Channel Screening";
+  if (status === "INSUFFICIENT_MEASUREMENT_VALIDITY") return "Insufficient Signal Validity";
+  if (status === "LOCKED") return "Locked";
+  if (status === "NO_SPECTRUM") return "Warming Up";
+  return status.replace(/_/g, " ").toLowerCase().replace(/\b\w/g, (c) => c.toUpperCase());
+}
+
+export function humanizeMlStatus(status: string | null | undefined): string {
+  if (!status || status === "ABSENT") return "Not Run";
+  if (status === "CANDIDATE_MECHANISMS") return "Fault Ranking Active";
+  if (status === "MEASUREMENT_REJECTED") return "Locked — Measurement Rejected";
+  if (status === "OUTSIDE_ENVELOPE") return "Baseline Pending";
+  if (status === "BASELINE_REQUIRED") return "Baseline Required";
+  return status.replace(/_/g, " ").toLowerCase().replace(/\b\w/g, (c) => c.toUpperCase());
+}
+
+export function humanizeValidityState(state: string | null | undefined): string {
+  if (!state) return "Standby";
+  if (state === "VALID") return "Valid";
+  if (state === "DEGRADED") return "Degraded";
+  if (state === "REJECTED") return "Rejected";
+  if (state === "STANDBY") return "Standby";
+  return state.replace(/_/g, " ").toLowerCase().replace(/\b\w/g, (c) => c.toUpperCase());
+}
+
+export function humanizeCalibrationLevel(level: string | null | undefined): string {
+  if (!level) return "Uncalibrated";
+  if (level === "PLANAR_CALIBRATED" || level === "CALIBRATED_PLANAR") return "Planar Calibrated";
+  if (level === "SCALAR_APPROXIMATE" || level === "CALIBRATED_SCALAR") return "Scalar Scale";
+  if (level === "PIXEL_ONLY") return "Uncalibrated (px)";
+  return level.replace(/_/g, " ").toLowerCase().replace(/\b\w/g, (c) => c.toUpperCase());
+}
+
+export function humanizeTimebaseSource(src: string | null | undefined): string {
+  if (!src) return "Fixed FPS";
+  if (src === "ASSUMED_UNIFORM" || src === "explicit_fps_override") return "Fixed FPS";
+  if (src === "LIVE_TIMESTAMPS") return "Live Clock";
+  return src.replace(/_/g, " ").toLowerCase().replace(/\b\w/g, (c) => c.toUpperCase());
+}
+
+export function humanizeAssetSlug(assetId: string | null | undefined): string {
+  if (!assetId) return "Machine Fixture";
+  const map: Record<string, string> = {
+    steel_rotor_rig: "Steel Rotor Test Rig",
+    ladisk_plate_2d_fixture: "2D Aluminum Plate",
+    portable_rotor_bench: "Portable Rotor Bench",
+    portable_rotor_510: "Portable Rotor Bench",
+    guided_demo_rotor: "Portable Rotor Bench",
+  };
+  if (map[assetId]) return map[assetId];
+  return assetId.replace(/_/g, " ").replace(/\b\w/g, (c) => c.toUpperCase());
+}
+
+export function pluralize(count: number, singular: string, plural?: string): string {
+  return `${count} ${count === 1 ? singular : (plural ?? `${singular}s`)}`;
+}
+
 export function humanizeRepairOutcome(outcome: string): string {
   if (outcome === "REPAIR_VERIFIED") return "Repair Verified";
   if (outcome === "DEGRADATION_DETECTED") return "Vibration Elevated";
