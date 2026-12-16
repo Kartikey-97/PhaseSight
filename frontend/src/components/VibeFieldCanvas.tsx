@@ -571,8 +571,8 @@ export const VibeFieldCanvas: React.FC<VibeFieldCanvasProps> = ({
   );
 
   const fittedMediaBox = useMemo(() => {
-    const availW = Math.max(120, viewportSize.w - 2);
-    const availH = Math.max(100, viewportSize.h - 2);
+    const availW = Math.max(120, viewportSize.w - 14);
+    const availH = Math.max(100, viewportSize.h - 14);
     const widthDrivenScale = availW / Math.max(1, nativeWidth);
     const heightDrivenScale = availH / Math.max(1, nativeHeight);
     const fitScale = Math.min(widthDrivenScale, heightDrivenScale);
@@ -1805,15 +1805,15 @@ export const VibeFieldCanvas: React.FC<VibeFieldCanvasProps> = ({
         </div>
       )}
 
-      {/* Aspect-Matched Optical Hero Canvas + Inner-Right Frosted Colorbar Pill */}
+      {/* Aspect-Matched Optical Hero Canvas mounted in Recessed Bench Well */}
       <div
         ref={stageViewportRef}
-        className="relative flex-1 min-h-0 flex items-center justify-center overflow-hidden p-0"
+        className="optical-bench-well relative flex-1 min-h-0 flex items-center justify-center overflow-hidden p-1.5"
       >
         <div
           ref={canvasWrapRef}
           style={{ width: `${fittedMediaBox.w}px`, height: `${fittedMediaBox.h}px` }}
-          className="relative shrink-0 overflow-hidden"
+          className="optical-media-frame relative shrink-0 overflow-hidden bg-black"
         >
           <canvas
             ref={canvasRef}

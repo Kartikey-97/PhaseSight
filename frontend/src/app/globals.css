@@ -18,14 +18,24 @@
   --bg-subtle: rgba(241, 245, 249, 0.04);
   --bg-subtle-hover: rgba(241, 245, 249, 0.08);
 
-  /* Optical Viewfinder stays deep obsidian in Dark theme */
+  /* Optical Viewfinder & Recessed Wells */
   --bg-viewfinder: #0A0D12;
   --bg-viewfinder-panel: rgba(17, 22, 31, 0.90);
+  --bg-well: #0B0F16;
+  --bench-dot: rgba(148, 163, 184, 0.085);
 
-  /* Hairlines */
-  --border-hairline: #222A38;
-  --border-strong: #2E394B;
+  /* Hairlines (softer, non-chalky instrument seams) */
+  --border-hairline: #1E2634;
+  --border-strong: #2B3648;
   --border-highlight: #3D4B63;
+
+  /* Milled Elevation Shadows */
+  --shadow-card: 0 1px 2px rgba(0, 0, 0, 0.28), inset 0 1px 0 rgba(255, 255, 255, 0.055);
+  --shadow-well: inset 0 1px 3px rgba(0, 0, 0, 0.36);
+  --shadow-media: 0 10px 30px rgba(0, 0, 0, 0.52), 0 0 0 1px rgba(255, 255, 255, 0.09);
+  --shadow-popover: 0 16px 40px -4px rgba(0, 0, 0, 0.62), 0 4px 12px rgba(0, 0, 0, 0.35), inset 0 1px 0 rgba(255, 255, 255, 0.08);
+  --range-track: rgba(148, 163, 184, 0.22);
+  --range-thumb-ring: #0F172A;
 
   /* Typography */
   --text-primary: #F1F5F9;
@@ -84,10 +94,19 @@ html[data-theme="light"] {
   /* Ceramic Light Viewfinder Well (#F1F5F9 architectural matte) */
   --bg-viewfinder: #F1F5F9;
   --bg-viewfinder-panel: rgba(255, 255, 255, 0.92);
+  --bg-well: #F8FAFC;
+  --bench-dot: rgba(15, 23, 42, 0.075);
 
   --border-hairline: #E2E8F0;
   --border-strong: #CBD5E1;
   --border-highlight: #94A3B8;
+
+  --shadow-card: 0 1px 2px rgba(15, 23, 42, 0.045), 0 4px 12px -4px rgba(15, 23, 42, 0.04), inset 0 1px 0 rgba(255, 255, 255, 0.92);
+  --shadow-well: inset 0 1px 2px rgba(15, 23, 42, 0.055);
+  --shadow-media: 0 8px 24px -4px rgba(15, 23, 42, 0.14), 0 0 0 1px rgba(15, 23, 42, 0.10);
+  --shadow-popover: 0 14px 34px -4px rgba(15, 23, 42, 0.14), 0 4px 10px rgba(15, 23, 42, 0.06), inset 0 1px 0 rgba(255, 255, 255, 0.95);
+  --range-track: rgba(15, 23, 42, 0.14);
+  --range-thumb-ring: #FFFFFF;
 
   --text-primary: #0F172A;
   --text-secondary: #475569;
@@ -199,50 +218,74 @@ html[data-theme="light"] .segmented-pill-active {
 .surface-card {
   background-color: var(--bg-surface-solid);
   border: 1px solid var(--border-hairline);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.055);
-}
-
-html[data-theme="light"] .surface-card {
-  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04);
+  box-shadow: var(--shadow-card);
 }
 
 .surface-elevated {
   background-color: var(--bg-elevated-solid);
   border: 1px solid var(--border-hairline);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.04);
+}
+
+html[data-theme="light"] .surface-elevated {
+  background-color: #F8FAFC;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.85);
+}
+
+.recessed-well {
+  background-color: var(--bg-well);
+  border: 1px solid var(--border-hairline);
+  box-shadow: var(--shadow-well);
+}
+
+.optical-bench-well {
+  background-color: var(--bg-viewfinder);
+  background-image: radial-gradient(var(--bench-dot) 1px, transparent 1px);
+  background-size: 16px 16px;
+  box-shadow: inset 0 0 28px rgba(0, 0, 0, 0.24);
+}
+
+html[data-theme="light"] .optical-bench-well {
+  box-shadow: inset 0 1px 6px rgba(15, 23, 42, 0.06);
+}
+
+.optical-media-frame {
+  box-shadow: var(--shadow-media);
+  border-radius: 4px;
 }
 
 .solid-popover {
-  background-color: rgba(23, 29, 40, 0.92);
+  background-color: rgba(20, 26, 36, 0.95);
   backdrop-filter: blur(22px);
   -webkit-backdrop-filter: blur(22px);
-  border: 1px solid rgba(255, 255, 255, 0.12);
-  box-shadow: 0 14px 36px rgba(0, 0, 0, 0.58), inset 0 1px 0 rgba(255, 255, 255, 0.08);
+  border: 1px solid rgba(255, 255, 255, 0.11);
+  box-shadow: var(--shadow-popover);
   color: #F1F5F9;
 }
 
 html[data-theme="light"] .solid-popover {
-  background-color: rgba(255, 255, 255, 0.92);
+  background-color: rgba(255, 255, 255, 0.96);
   backdrop-filter: blur(22px);
   -webkit-backdrop-filter: blur(22px);
-  border: 1px solid #E2E8F0;
-  box-shadow: 0 10px 28px rgba(15, 23, 42, 0.12), inset 0 1px 0 rgba(255, 255, 255, 0.9);
+  border: 1px solid #DCE3EE;
+  box-shadow: var(--shadow-popover);
   color: #0F172A;
 }
 
-/* Adaptive Optical Viewfinder Well (#0A0D12 Obsidian Dark / #F1F5F9 Ceramic Light matte) */
+/* Adaptive Optical Viewfinder Well (#090C11 Obsidian Dark / #EEF2F7 Ceramic Light matte) */
 .viewfinder-surface {
   color-scheme: dark;
-  background-color: #0A0D12;
+  background-color: var(--bg-viewfinder);
   color: #F1F5F9;
-  border: 1px solid #222A38;
+  border: 1px solid var(--border-hairline);
   accent-color: #38BDF8;
 }
 
 html[data-theme="light"] .viewfinder-surface {
   color-scheme: light;
-  background-color: #F1F5F9;
+  background-color: var(--bg-viewfinder);
   color: #0F172A;
-  border: 1px solid #E2E8F0;
+  border: 1px solid var(--border-hairline);
   accent-color: #0284C7;
 }
 
@@ -252,6 +295,17 @@ html[data-theme="light"] .viewfinder-surface {
 
 .hatch-rejected-surface {
   background-image: var(--hatch-pattern);
+}
+
+/* Native browser surfaces themed to instrument palette */
+::selection {
+  background-color: var(--accent-telemetry-dim);
+  color: var(--text-primary);
+}
+
+:focus-visible {
+  outline: 2px solid var(--accent-telemetry);
+  outline-offset: 1px;
 }
 
 /* Native top-layer modal overscroll rules */
@@ -276,9 +330,53 @@ dialog::backdrop {
   overscroll-behavior: contain;
 }
 
-/* Subtle range inputs aligned with instrument accent */
+/* Precision-milled instrument range sliders */
 input[type="range"] {
+  -webkit-appearance: none;
+  appearance: none;
+  background: transparent;
+  height: 18px;
+  cursor: pointer;
   accent-color: var(--accent-telemetry);
+}
+
+input[type="range"]::-webkit-slider-runnable-track {
+  height: 4px;
+  border-radius: 9999px;
+  background: var(--range-track);
+}
+
+input[type="range"]::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 13px;
+  height: 13px;
+  margin-top: -4.5px;
+  border-radius: 9999px;
+  background: var(--accent-telemetry);
+  border: 2px solid var(--range-thumb-ring);
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.35);
+  transition: transform 120ms ease, box-shadow 120ms ease;
+}
+
+input[type="range"]:hover::-webkit-slider-thumb {
+  transform: scale(1.1);
+}
+
+input[type="range"]::-moz-range-track {
+  height: 4px;
+  border-radius: 9999px;
+  background: var(--range-track);
+}
+
+input[type="range"]::-moz-range-thumb {
+  width: 13px;
+  height: 13px;
+  border-radius: 9999px;
+  background: var(--accent-telemetry);
+  border: 2px solid var(--range-thumb-ring);
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.35);
+  transition: transform 120ms ease;
 }
 
 /* Clean WebKit scrollbar fallback */

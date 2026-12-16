@@ -275,7 +275,7 @@ export const AssetsWorkspace: React.FC<AssetsWorkspaceProps> = ({
       {/* Left Main Ledger */}
       <div className="flex-1 min-w-0 flex flex-col overflow-hidden">
         {/* Flat Unboxed Hairline Filter & Asset Bar */}
-        <div className="border-b border-[var(--border-hairline)] px-3 py-2 flex flex-wrap items-center justify-between gap-2 shrink-0 text-xs">
+        <div className="border-b border-[var(--border-hairline)] bg-[var(--bg-surface-solid)] px-3 py-1.5 flex flex-wrap items-center justify-between gap-2 shrink-0 text-xs">
           <div className="flex flex-wrap items-center gap-2">
             <div className="flex items-center gap-1.5 font-semibold pr-2 border-r border-[var(--border-hairline)]">
               <Database className="w-4 h-4 text-[var(--accent-telemetry)]" />
@@ -379,12 +379,12 @@ export const AssetsWorkspace: React.FC<AssetsWorkspaceProps> = ({
                 const found = assets.find((a) => a.asset_id === e.target.value) || null;
                 onSelectActiveAsset(found);
               }}
-              className="font-mono text-[11px] px-2 py-1 rounded border border-[var(--border-hairline)] bg-[var(--bg-subtle)]"
+              className="h-8 font-sans text-[12px] px-2.5 rounded-md border border-[var(--border-hairline)] bg-[var(--bg-subtle)] hover:border-[var(--border-strong)] cursor-pointer transition-colors"
             >
               <option value="">All Assets</option>
               {assets.map((a) => (
                 <option key={a.asset_id} value={a.asset_id}>
-                  {a.name} ({a.asset_id})
+                  {a.name}
                 </option>
               ))}
             </select>
@@ -392,7 +392,7 @@ export const AssetsWorkspace: React.FC<AssetsWorkspaceProps> = ({
             <button
               type="button"
               onClick={onRefresh}
-              className="px-2.5 py-1 rounded border border-[var(--border-hairline)] bg-[var(--bg-subtle)] hover:bg-[var(--bg-subtle-hover)] text-[11px] cursor-pointer"
+              className="h-8 px-2.5 rounded-md border border-[var(--border-hairline)] bg-[var(--bg-subtle)] hover:border-[var(--border-strong)] hover:bg-[var(--bg-subtle-hover)] text-[12px] font-medium cursor-pointer transition-colors"
             >
               Refresh
             </button>
@@ -403,7 +403,7 @@ export const AssetsWorkspace: React.FC<AssetsWorkspaceProps> = ({
               onClick={handleClearHistory}
               disabled={clearing || meshRuns.length === 0}
               title="Delete non-pinned inspection runs from local history"
-              className="inline-flex items-center gap-1 px-2.5 py-1 rounded border border-rose-500/35 bg-rose-500/10 text-rose-400 hover:bg-rose-500/20 text-[11px] font-medium cursor-pointer disabled:opacity-45"
+              className="h-8 inline-flex items-center gap-1 px-2.5 rounded-md border border-rose-500/35 bg-rose-500/10 text-rose-400 hover:bg-rose-500/20 text-[12px] font-medium cursor-pointer disabled:opacity-45 transition-colors"
             >
               <Trash2 className="w-3 h-3" />
               <span>{clearing ? "Clearing..." : "Clear History"}</span>
@@ -605,17 +605,32 @@ export const AssetsWorkspace: React.FC<AssetsWorkspaceProps> = ({
           data-testid="v2-mesh-history-drawer"
           className="w-[380px] shrink-0 border-l border-[var(--border-hairline)] surface-card p-3 flex flex-col gap-3 overflow-y-auto text-xs"
         >
-          <div className="flex items-center justify-between border-b border-[var(--border-hairline)] pb-2">
-            <div>
-              <h3 className="font-mono font-semibold text-sm">{drawerRun.run_id}</h3>
-              <span className="text-[10px] font-mono text-[var(--text-muted)]">
-                {drawerRun.timestamp}
+          <div className="flex items-center justify-between border-b border-[var(--border-hairline)] pb-2.5">
+            <div className="min-w-0">
+              <h3 className="font-mono font-semibold text-[13.5px] text-[var(--text-primary)] truncate">
+                {drawerRun.run_id}
+              </h3>
+              <span className="text-[11px] font-sans text-[var(--text-muted)]">
+                {(() => {
+                  const d = new Date(drawerRun.timestamp);
+                  return Number.isNaN(d.getTime())
+                    ? drawerRun.timestamp
+                    : d.toLocaleString("en-US", {
+                        month: "short",
+                        day: "numeric",
+                        year: "numeric",
+                        hour: "2-digit",
+                        minute: "2-digit",
+                        second: "2-digit",
+                        hour12: false,
+                      });
+                })()}
               </span>
             </div>
             <button
               type="button"
               onClick={() => setDrawerRun(null)}
-              className="p-1 rounded hover:bg-[var(--bg-subtle-hover)] cursor-pointer"
+              className="p-1 rounded-md hover:bg-[var(--bg-subtle-hover)] cursor-pointer transition-colors"
             >
               <X className="w-4 h-4" />
             </button>
@@ -673,12 +688,12 @@ export const AssetsWorkspace: React.FC<AssetsWorkspaceProps> = ({
             </div>
           )}
 
-          <div className="mt-auto flex flex-col gap-2 pt-2 border-t border-[var(--border-hairline)]">
+          <div className="mt-auto flex flex-col gap-2 pt-3 border-t border-[var(--border-hairline)]">
             <button
               type="button"
               data-testid="btn-open-drawer-in-inspect"
               onClick={() => onOpenRunInInspect(drawerRun)}
-              className="w-full py-2 px-3 rounded-lg bg-[var(--accent-telemetry)] text-slate-950 [html[data-theme=light]_&]:text-white font-semibold text-xs flex items-center justify-center gap-1.5 cursor-pointer hover:opacity-90"
+              className="h-9 w-full px-3 rounded-md bg-[var(--accent-telemetry)] text-slate-950 [html[data-theme=light]_&]:text-white font-semibold text-[12.5px] flex items-center justify-center gap-1.5 cursor-pointer hover:brightness-105 shadow-sm transition-all"
             >
               <ExternalLink className="w-3.5 h-3.5" />
               Open Run in Inspect
@@ -689,7 +704,7 @@ export const AssetsWorkspace: React.FC<AssetsWorkspaceProps> = ({
                 type="button"
                 data-testid="btn-compare-as-reference"
                 onClick={() => onCompareAsReference(drawerRun)}
-                className="w-full py-2 px-3 rounded-lg border border-[var(--accent-telemetry)]/50 bg-[var(--accent-telemetry-dim)] text-[var(--accent-telemetry)] hover:opacity-90 font-semibold text-xs flex items-center justify-center gap-1.5 cursor-pointer"
+                className="h-9 w-full px-3 rounded-md border border-[var(--accent-telemetry)]/45 bg-[var(--accent-telemetry-dim)] text-[var(--accent-telemetry)] hover:brightness-110 font-medium text-[12.5px] flex items-center justify-center gap-1.5 cursor-pointer transition-all"
               >
                 <BookmarkCheck className="w-3.5 h-3.5" />
                 Compare as Pre-Repair Reference
@@ -699,7 +714,7 @@ export const AssetsWorkspace: React.FC<AssetsWorkspaceProps> = ({
             <button
               type="button"
               onClick={() => handleDownloadZip(drawerRun.run_id)}
-              className="w-full py-2 px-3 rounded-lg border border-[var(--border-strong)] hover:bg-[var(--bg-subtle-hover)] font-medium text-xs flex items-center justify-center gap-1.5 cursor-pointer"
+              className="h-9 w-full px-3 rounded-md border border-[var(--border-strong)] bg-[var(--bg-subtle)] hover:bg-[var(--bg-subtle-hover)] font-medium text-[12.5px] flex items-center justify-center gap-1.5 cursor-pointer transition-colors"
             >
               <Download className="w-3.5 h-3.5" />
               Download Audit Bundle (.zip)

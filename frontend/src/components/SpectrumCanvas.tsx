@@ -616,7 +616,10 @@ export const SpectrumCanvas: React.FC<SpectrumCanvasProps> = ({
         </div>
       </div>
 
-      <div ref={wrapRef} className="flex-1 min-h-0 rounded-lg overflow-hidden border border-[var(--border-hairline)]">
+      <div
+        ref={wrapRef}
+        className="recessed-well relative flex-1 min-h-0 rounded-lg overflow-hidden"
+      >
         <canvas
           ref={canvasRef}
           data-testid="spectrum-canvas"
@@ -631,6 +634,16 @@ export const SpectrumCanvas: React.FC<SpectrumCanvasProps> = ({
             if (p && p.freq > 0.2) onSelectFreqHz?.(p.freq);
           }}
         />
+        {series.length === 0 && (
+          <div
+            data-testid="spectrum-standby-overlay"
+            className="pointer-events-none absolute inset-0 flex items-center justify-center"
+          >
+            <span className="px-3 py-1 rounded-md border border-[var(--border-hairline)] bg-[var(--bg-surface-solid)]/90 text-[12px] font-sans text-[var(--text-muted)] shadow-sm">
+              Run analysis to compute live Welch PSD
+            </span>
+          </div>
+        )}
       </div>
     </div>
   );

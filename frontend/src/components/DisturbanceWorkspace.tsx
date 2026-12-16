@@ -563,8 +563,8 @@ export const DisturbanceWorkspace: React.FC<DisturbanceWorkspaceProps> = ({
     >
       {/* LEFT PANE: Corrupted Frame Preview + 6 Physical Sliders */}
       <section className="lg:w-[54%] flex flex-col min-h-0 min-w-0 border-r border-[var(--border-hairline)] overflow-hidden">
-        {/* Flat Unboxed Hairline Toolbar */}
-        <div className="border-b border-[var(--border-hairline)] px-3 py-1.5 flex flex-wrap items-center justify-between gap-2 shrink-0 text-xs">
+        {/* Flat Unboxed Hairline Toolbar matching Inspect */}
+        <div className="border-b border-[var(--border-hairline)] bg-[var(--bg-surface-solid)] px-3 py-1.5 flex flex-wrap items-center justify-between gap-2 shrink-0 text-xs">
           <div className="flex items-center gap-2">
             <FlaskConical className="w-4 h-4 text-[var(--accent-telemetry)]" />
             <select
@@ -576,7 +576,7 @@ export const DisturbanceWorkspace: React.FC<DisturbanceWorkspaceProps> = ({
                 onExperimentResultChange(null);
                 onBoundaryCurveChange(null);
               }}
-              className="h-8 font-sans text-[12.5px] font-medium px-2 rounded-md border border-[var(--border-hairline)] bg-[var(--bg-subtle)] text-[var(--text-primary)] max-w-[200px] truncate cursor-pointer"
+              className="h-8 font-sans text-[12.5px] font-medium px-2.5 rounded-md border border-[var(--border-hairline)] bg-[var(--bg-subtle)] hover:border-[var(--border-strong)] text-[var(--text-primary)] max-w-[210px] truncate cursor-pointer transition-colors"
             >
               {presets.map((p) => (
                 <option key={p.preset_id} value={p.preset_id} disabled={!p.exists}>
@@ -681,17 +681,17 @@ export const DisturbanceWorkspace: React.FC<DisturbanceWorkspaceProps> = ({
           </div>
         )}
 
-        {/* Corrupted Optical Preview */}
+        {/* Corrupted Optical Preview mounted in Recessed Bench Well */}
         <div
           ref={previewWrapRef}
-          className="viewfinder-surface relative flex-1 min-h-[190px] rounded-lg overflow-hidden flex items-center justify-center"
+          className="viewfinder-surface optical-bench-well relative flex-1 min-h-[190px] rounded-lg overflow-hidden flex items-center justify-center p-2"
         >
           {showBackendResultImage && corruptedSrc ? (
             // eslint-disable-next-line @next/next/no-img-element
             <img
               src={corruptedSrc}
               alt="Corrupted frame under active physical disturbances"
-              className="max-w-full max-h-full object-contain"
+              className="optical-media-frame w-full h-full object-contain bg-black"
             />
           ) : (
             <canvas
@@ -877,7 +877,7 @@ export const DisturbanceWorkspace: React.FC<DisturbanceWorkspaceProps> = ({
         {isLocked ? (
           <div
             data-testid="disturbance-ai-locked-banner"
-            className="hatch-lock-surface rounded-xl border border-rose-500/45 p-3.5 flex flex-col gap-2 shrink-0 text-xs"
+            className="hatch-lock-surface rounded-lg border border-rose-500/45 p-3.5 flex flex-col gap-2 shrink-0 text-xs"
           >
             <div className="flex items-center justify-between gap-2">
               <span className="flex items-center gap-2 font-semibold text-[var(--accent-fault)] text-sm">
@@ -917,7 +917,7 @@ export const DisturbanceWorkspace: React.FC<DisturbanceWorkspaceProps> = ({
                 ? "disturbance-gates-passed-banner"
                 : "disturbance-gates-degraded-banner"
             }
-            className={`rounded-xl border p-3.5 flex flex-col gap-2 shrink-0 text-xs ${
+            className={`rounded-lg border p-3.5 flex flex-col gap-2 shrink-0 text-xs ${
               experimentResult.perturbed_validity_state === "VALID"
                 ? "border-[var(--accent-valid)]/35 bg-[var(--accent-valid-dim)]"
                 : "border-[var(--advisory-border)]/45 bg-[var(--advisory-bg)]"
@@ -971,13 +971,13 @@ export const DisturbanceWorkspace: React.FC<DisturbanceWorkspaceProps> = ({
               )}
           </div>
         ) : (
-          <div className="surface-card rounded-xl p-3.5 text-xs text-[var(--text-secondary)] shrink-0">
+          <div className="surface-card rounded-lg p-3.5 text-xs text-[var(--text-secondary)] shrink-0">
             Inject physical noise to test whether camera shake, roll, motion blur, or rolling shutter cross the refusal threshold.
           </div>
         )}
 
         {/* Operating Boundary Curve Controls & Canvas */}
-        <div className="surface-card rounded-xl p-3 flex-1 min-h-0 flex flex-col gap-2 overflow-hidden">
+        <div className="surface-card rounded-lg p-3 flex-1 min-h-0 flex flex-col gap-2 overflow-hidden">
           <div className="flex flex-wrap items-center justify-between gap-2 shrink-0">
             <div>
               <h3 className="text-[13px] font-semibold">Operating Boundary Sweep</h3>
@@ -990,7 +990,7 @@ export const DisturbanceWorkspace: React.FC<DisturbanceWorkspaceProps> = ({
               <select
                 value={sweepParam}
                 onChange={(e) => setSweepParam(e.target.value as DisturbanceSweepParamV3)}
-                className="font-mono text-xs px-2 py-1 rounded border border-[var(--border-hairline)] bg-[var(--bg-subtle)]"
+                className="h-8 font-mono text-xs px-2 rounded-md border border-[var(--border-hairline)] bg-[var(--bg-subtle)] hover:border-[var(--border-strong)] cursor-pointer transition-colors"
               >
                 <option value="camera_shake_px">Camera Shake (px)</option>
                 <option value="camera_roll_deg">Camera Roll (deg)</option>
@@ -1005,7 +1005,7 @@ export const DisturbanceWorkspace: React.FC<DisturbanceWorkspaceProps> = ({
                 data-testid="btn-run-disturbance-sweep"
                 onClick={runSweep}
                 disabled={busySweep}
-                className="px-2.5 py-1 rounded bg-[var(--accent-telemetry-dim)] border border-[var(--accent-telemetry)]/40 text-[var(--accent-telemetry)] font-semibold text-xs cursor-pointer flex items-center gap-1"
+                className="h-8 px-2.5 rounded-md bg-[var(--accent-telemetry-dim)] border border-[var(--accent-telemetry)]/40 text-[var(--accent-telemetry)] hover:brightness-110 font-semibold text-xs cursor-pointer flex items-center gap-1 transition-all"
               >
                 {busySweep && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
                 Sweep Curve
@@ -1015,7 +1015,7 @@ export const DisturbanceWorkspace: React.FC<DisturbanceWorkspaceProps> = ({
 
           <div
             ref={curveWrapRef}
-            className="flex-1 min-h-[170px] rounded-lg border border-[var(--border-hairline)] overflow-hidden"
+            className="recessed-well flex-1 min-h-[170px] rounded-lg overflow-hidden"
           >
             <canvas ref={curveCanvasRef} className="w-full h-full block" />
           </div>

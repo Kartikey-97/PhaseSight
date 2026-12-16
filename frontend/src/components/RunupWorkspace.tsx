@@ -557,7 +557,7 @@ export const RunupWorkspace: React.FC<RunupWorkspaceProps> = ({
         {/* Flat Unboxed Hairline Toolbar matching Inspect */}
         <div
           ref={settingsWrapRef}
-          className="border-b border-[var(--border-hairline)] px-3 py-1.5 flex items-center justify-between gap-2 shrink-0 relative z-20"
+          className="border-b border-[var(--border-hairline)] bg-[var(--bg-surface-solid)] px-3 py-1.5 flex items-center justify-between gap-2 shrink-0 relative z-20"
         >
           <div className="flex items-center gap-1.5 min-w-0">
             <select
@@ -567,7 +567,7 @@ export const RunupWorkspace: React.FC<RunupWorkspaceProps> = ({
                 setIsPlaying(false);
                 onSelectPresetId(e.target.value);
               }}
-              className="h-8 font-sans text-[12.5px] font-medium px-2 rounded-md border border-[var(--border-hairline)] bg-[var(--bg-subtle)] text-[var(--text-primary)] max-w-[260px] truncate cursor-pointer"
+              className="h-8 font-sans text-[12.5px] font-medium px-2.5 rounded-md border border-[var(--border-hairline)] bg-[var(--bg-subtle)] hover:border-[var(--border-strong)] text-[var(--text-primary)] max-w-[260px] truncate cursor-pointer transition-colors"
             >
               {presets.map((p) => (
                 <option key={p.preset_id} value={p.preset_id} disabled={!p.exists}>
@@ -581,15 +581,19 @@ export const RunupWorkspace: React.FC<RunupWorkspaceProps> = ({
               data-testid="btn-runup-settings"
               aria-expanded={settingsOpen}
               onClick={() => setSettingsOpen((o) => !o)}
-              className={`h-8 shrink-0 flex items-center gap-1.5 px-2.5 rounded-md border text-[13px] font-medium whitespace-nowrap cursor-pointer transition-colors ${
+              className={`h-8 shrink-0 flex items-center gap-1.5 px-2.5 rounded-md border text-[12.5px] font-medium whitespace-nowrap cursor-pointer transition-colors ${
                 settingsOpen
-                  ? "border-[var(--accent-telemetry)]/50 bg-[var(--accent-telemetry-dim)] text-[var(--accent-telemetry)]"
-                  : "border-transparent hover:border-[var(--border-hairline)] hover:bg-[var(--bg-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                  ? "border-[var(--accent-telemetry)]/55 bg-[var(--accent-telemetry-dim)] text-[var(--accent-telemetry)]"
+                  : "border-[var(--border-hairline)] bg-[var(--bg-subtle)] hover:border-[var(--border-strong)] hover:bg-[var(--bg-subtle-hover)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
               }`}
             >
               <SlidersHorizontal className="w-3.5 h-3.5 shrink-0" />
               <span>Settings</span>
-              <ChevronDown className="w-3.5 h-3.5 opacity-75 shrink-0" />
+              <ChevronDown
+                className={`w-3.5 h-3.5 opacity-75 shrink-0 transition-transform duration-150 ${
+                  settingsOpen ? "rotate-180" : ""
+                }`}
+              />
             </button>
           </div>
 
@@ -721,7 +725,7 @@ export const RunupWorkspace: React.FC<RunupWorkspaceProps> = ({
         <div
           ref={campbellWrapRef}
           data-testid="campbell-canvas-container"
-          className="viewfinder-surface relative flex-1 min-h-0 rounded-lg border border-[var(--border-hairline)] overflow-hidden"
+          className="viewfinder-surface recessed-well relative flex-1 min-h-0 rounded-lg overflow-hidden"
         >
           <canvas
             ref={campbellCanvasRef}
@@ -781,8 +785,11 @@ export const RunupWorkspace: React.FC<RunupWorkspaceProps> = ({
             <span className="flex items-center gap-2 font-medium">
               Localized Transient Slice
               {transientResult && sliceResult && !busy && !sliceBusy && (
-                <span data-testid="campbell-result-ready" className="text-[var(--accent-valid)] font-semibold">
-                  READY
+                <span
+                  data-testid="campbell-result-ready"
+                  className="px-2 py-0.5 rounded-full border border-[var(--accent-valid)]/35 bg-[var(--accent-valid-dim)] text-[var(--accent-valid)] text-[11px] font-semibold"
+                >
+                  Ready
                 </span>
               )}
             </span>
@@ -886,7 +893,7 @@ export const RunupWorkspace: React.FC<RunupWorkspaceProps> = ({
                     setSeekReq({ seq: seekSeqRef.current, fraction: frac });
                     queryOdsSlice(cr.time_s, cr.frequency_hz);
                   }}
-                  className="w-full text-left px-2 py-1 rounded border border-[var(--border-hairline)] hover:bg-[var(--bg-subtle-hover)] text-[11px] font-mono flex items-center justify-between gap-2 cursor-pointer"
+                  className="w-full text-left px-2.5 py-1.5 rounded-md border border-[var(--border-hairline)] bg-[var(--bg-subtle)]/40 hover:border-[var(--border-strong)] hover:bg-[var(--bg-subtle-hover)] text-[11.5px] font-mono flex items-center justify-between gap-2 cursor-pointer transition-colors"
                 >
                   <span>
                     <strong className="text-[var(--accent-degraded)]">{cr.frequency_hz.toFixed(1)} Hz</strong>{" "}

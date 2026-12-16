@@ -1134,10 +1134,10 @@ export const InspectWorkspace: React.FC<InspectWorkspaceProps> = ({
         {/* Flat Unboxed Single-Row Inspect Action Bar + Collapsible Settings Popover */}
         <div
           ref={settingsWrapRef}
-          className="border-b border-[var(--border-hairline)] px-2.5 py-1.5 flex items-center justify-between gap-1.5 shrink-0 relative z-20"
+          className="border-b border-[var(--border-hairline)] bg-[var(--bg-surface-solid)] px-3 py-1.5 flex items-center justify-between gap-2 shrink-0 relative z-20"
         >
-          {/* Left Group: Full-width Readable Video Preset, Upload, Settings */}
-          <div className="flex items-center gap-1 min-w-0 flex-1">
+          {/* Left Group: Source Selection (Preset · Upload · Settings) */}
+          <div className="flex items-center gap-1.5 min-w-0 flex-1">
             <select
               data-testid="select-inspect-preset"
               value={uploadId ? "__upload__" : selectedPresetId}
@@ -1147,7 +1147,7 @@ export const InspectWorkspace: React.FC<InspectWorkspaceProps> = ({
                   onSelectPresetId(e.target.value);
                 }
               }}
-              className="h-8 font-sans text-[12.5px] font-medium px-2 rounded-md border border-[var(--border-hairline)] bg-[var(--bg-subtle)] text-[var(--text-primary)] min-w-[210px] w-full max-w-[270px] truncate cursor-pointer"
+              className="h-8 font-sans text-[12.5px] font-medium px-2.5 rounded-md border border-[var(--border-hairline)] bg-[var(--bg-subtle)] hover:border-[var(--border-strong)] text-[var(--text-primary)] min-w-[205px] w-full max-w-[270px] truncate cursor-pointer transition-colors"
             >
               {realPresets.length > 0 && (
                 <optgroup label="Real Hardware Benchmarks">
@@ -1183,7 +1183,7 @@ export const InspectWorkspace: React.FC<InspectWorkspaceProps> = ({
               onClick={() => fileInputRef.current?.click()}
               title="Upload a custom video clip"
               aria-label="Upload a custom video clip"
-              className="h-8 shrink-0 flex items-center gap-1.5 px-1.5 2xl:px-2 rounded-md border border-transparent hover:border-[var(--border-hairline)] hover:bg-[var(--bg-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] text-[12.5px] font-medium whitespace-nowrap cursor-pointer transition-colors"
+              className="h-8 shrink-0 flex items-center gap-1.5 px-2 rounded-md border border-[var(--border-hairline)] bg-[var(--bg-subtle)] hover:border-[var(--border-strong)] hover:bg-[var(--bg-subtle-hover)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] text-[12px] font-medium whitespace-nowrap cursor-pointer transition-colors"
             >
               <Upload className="w-3.5 h-3.5 shrink-0" />
               <span className="hidden 2xl:inline">Upload</span>
@@ -1196,15 +1196,19 @@ export const InspectWorkspace: React.FC<InspectWorkspaceProps> = ({
               aria-label="Acquisition and Sensor Settings"
               onClick={() => setSettingsOpen((o) => !o)}
               title={`Acquisition Settings · ${Math.round(cameraPreflight.effFps)} FPS · ${shutterMode} · N=${welchN}`}
-              className={`h-8 shrink-0 flex items-center gap-0.5 px-1.5 2xl:px-2 rounded-md border text-[12.5px] font-medium whitespace-nowrap cursor-pointer transition-colors ${
+              className={`h-8 shrink-0 flex items-center gap-1 px-2 rounded-md border text-[12px] font-medium whitespace-nowrap cursor-pointer transition-colors ${
                 settingsOpen
-                  ? "border-[var(--accent-telemetry)]/50 bg-[var(--accent-telemetry-dim)] text-[var(--accent-telemetry)]"
-                  : "border-transparent hover:border-[var(--border-hairline)] hover:bg-[var(--bg-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                  ? "border-[var(--accent-telemetry)]/55 bg-[var(--accent-telemetry-dim)] text-[var(--accent-telemetry)]"
+                  : "border-[var(--border-hairline)] bg-[var(--bg-subtle)] hover:border-[var(--border-strong)] hover:bg-[var(--bg-subtle-hover)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
               }`}
             >
               <SlidersHorizontal className="w-3.5 h-3.5 shrink-0" />
-              <span className="hidden 2xl:inline">Settings</span>
-              <ChevronDown className="w-3 h-3 opacity-75 shrink-0" />
+              <span className="hidden min-[1380px]:inline">Settings</span>
+              <ChevronDown
+                className={`w-3 h-3 opacity-75 shrink-0 transition-transform duration-150 ${
+                  settingsOpen ? "rotate-180" : ""
+                }`}
+              />
             </button>
 
             {placeMode && (
@@ -1219,8 +1223,13 @@ export const InspectWorkspace: React.FC<InspectWorkspaceProps> = ({
             )}
           </div>
 
-          {/* Right Group: Clean Quiet Utility Buttons (AutoMesh | Calibrate | Baseline) + Cobalt CTA */}
-          <div className="flex items-center gap-1 shrink-0">
+          <span
+            aria-hidden="true"
+            className="hidden sm:block h-4 w-px bg-[var(--border-hairline)] shrink-0"
+          />
+
+          {/* Right Group: Clean Quiet Utility Buttons (AutoMesh | Calibrate | Baseline) + Primary Cobalt CTA */}
+          <div className="flex items-center gap-1.5 shrink-0">
             <div className="inline-flex items-center gap-0.5">
               <button
                 type="button"
@@ -1228,7 +1237,7 @@ export const InspectWorkspace: React.FC<InspectWorkspaceProps> = ({
                 onClick={onAutoMesh}
                 disabled={isAutoMeshing || isRunning}
                 title="Propose adaptive 21/31/45 virtual sensor mesh via structure tensor & CRLB"
-                className="h-8 flex items-center gap-1 px-1.5 rounded-md text-[12px] font-medium whitespace-nowrap cursor-pointer text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-subtle)] disabled:opacity-50 transition-colors"
+                className="h-8 flex items-center gap-1 px-2 rounded-md text-[12px] font-medium whitespace-nowrap cursor-pointer text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-subtle-hover)] disabled:opacity-50 transition-colors"
               >
                 <LayoutGrid className="w-3.5 h-3.5 shrink-0" />
                 <span>{isAutoMeshing ? "Meshing..." : "AutoMesh"}</span>
@@ -1243,7 +1252,7 @@ export const InspectWorkspace: React.FC<InspectWorkspaceProps> = ({
                     ? `Active calibration: ${calibrationLabel}`
                     : "Open 4-point planar homography calibration modal"
                 }
-                className={`h-8 flex items-center gap-1 px-1.5 rounded-md text-[12px] font-medium whitespace-nowrap cursor-pointer hover:bg-[var(--bg-subtle)] transition-colors ${
+                className={`h-8 flex items-center gap-1 px-2 rounded-md text-[12px] font-medium whitespace-nowrap cursor-pointer hover:bg-[var(--bg-subtle-hover)] transition-colors ${
                   calibrationLabel
                     ? "text-[var(--text-primary)] font-semibold"
                     : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
@@ -1259,7 +1268,7 @@ export const InspectWorkspace: React.FC<InspectWorkspaceProps> = ({
                 onClick={onSaveBaseline}
                 disabled={!canSaveBaseline}
                 title="Register current measured ODS mesh as healthy baseline"
-                className="h-8 flex items-center gap-1 px-1.5 rounded-md text-[12px] font-medium whitespace-nowrap cursor-pointer text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-subtle)] disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
+                className="h-8 flex items-center gap-1 px-2 rounded-md text-[12px] font-medium whitespace-nowrap cursor-pointer text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-subtle-hover)] disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
               >
                 <BookmarkCheck className="w-3.5 h-3.5 shrink-0" />
                 <span>Baseline</span>
@@ -1271,7 +1280,7 @@ export const InspectWorkspace: React.FC<InspectWorkspaceProps> = ({
               data-testid="btn-run-mesh-analysis"
               onClick={handleRunMesh}
               disabled={isRunning}
-              className={`h-8 flex items-center gap-1.5 px-2.5 rounded-md bg-[var(--accent-telemetry)] font-semibold text-[12.5px] cursor-pointer hover:opacity-90 disabled:opacity-50 whitespace-nowrap ${
+              className={`h-8 flex items-center gap-1.5 px-3 rounded-md bg-[var(--accent-telemetry)] font-semibold text-[12.5px] cursor-pointer hover:brightness-105 active:scale-[0.99] disabled:opacity-50 whitespace-nowrap shadow-sm transition-all ${
                 theme === "light" ? "text-white" : "text-slate-950"
               }`}
             >
@@ -1566,7 +1575,7 @@ export const InspectWorkspace: React.FC<InspectWorkspaceProps> = ({
         </div>
 
         {/* Bottom Dock Tabs: Spectrum | Channels | Magnifier | ?  +  ODS Locked Badge */}
-        <div className="border-t border-[var(--border-hairline)] bg-[var(--bg-surface-solid)] h-[232px] shrink-0 flex flex-col overflow-hidden">
+        <div className="border-t border-[var(--border-hairline)] bg-[var(--bg-surface-solid)] h-[214px] shrink-0 flex flex-col overflow-hidden">
           <div className="h-8 px-3 border-b border-[var(--border-hairline)] flex items-center justify-between gap-2 shrink-0 overflow-hidden">
             <div className="flex items-center gap-1 shrink-0 whitespace-nowrap">
               {(
@@ -2081,72 +2090,117 @@ export const InspectWorkspace: React.FC<InspectWorkspaceProps> = ({
         ) : !activeRun ? (
           <div
             data-testid="inspect-standby-ready-card"
-            className="surface-card rounded-lg p-5 flex-1 min-h-0 flex flex-col justify-center gap-4"
+            className="flex flex-col gap-2.5"
           >
-            <div className="flex items-start gap-3">
-              <div className="w-9 h-9 rounded-lg bg-[var(--accent-telemetry-dim)] border border-[var(--accent-telemetry)]/35 flex items-center justify-center shrink-0">
-                <Activity className="w-5 h-5 text-[var(--accent-telemetry)]" />
+            {/* Instrument Standby Header Card (top-aligned, matching Verdict geometry) */}
+            <div className="surface-card rounded-lg p-3.5 flex flex-col gap-2">
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2 min-w-0">
+                  <span className="w-2 h-2 rounded-full bg-[var(--accent-telemetry)] shrink-0" />
+                  <h2 className="text-[14.5px] font-semibold text-[var(--text-primary)] leading-snug truncate">
+                    Optical Vibration Inspection Ready
+                  </h2>
+                </div>
+                <button
+                  type="button"
+                  data-testid="btn-preflight-run-analysis"
+                  onClick={handleRunMesh}
+                  disabled={isRunning}
+                  className="h-7 shrink-0 inline-flex items-center gap-1.5 px-2.5 rounded-md border border-[var(--accent-telemetry)]/40 bg-[var(--accent-telemetry-dim)]/70 hover:bg-[var(--accent-telemetry-dim)] text-[var(--accent-telemetry)] font-medium text-[12px] cursor-pointer disabled:opacity-50 transition-colors"
+                >
+                  {isRunning ? <Loader2 className="w-3 h-3 animate-spin" /> : <Play className="w-3 h-3" />}
+                  <span>{isRunning ? "Running..." : "Run Analysis"}</span>
+                </button>
               </div>
-              <div className="space-y-1 min-w-0">
-                <h2 className="text-[15px] font-semibold text-[var(--text-primary)] leading-snug">
-                  Optical Vibration Inspection Ready
-                </h2>
-                <p className="text-[13px] text-[var(--text-secondary)] leading-relaxed">
-                  Subpixel phase-correlation tracks invisible machine motion directly from video without physical accelerometers.
-                </p>
+              <p className="text-[13px] text-[var(--text-secondary)] leading-relaxed">
+                Subpixel phase-correlation tracks micro-motion directly from video frames without physical accelerometers.
+              </p>
+            </div>
+
+            {/* Structured Acquisition & Mesh Pre-Flight Ledger */}
+            <div className="surface-card rounded-lg overflow-hidden">
+              <div className="px-3.5 py-2 border-b border-[var(--border-hairline)] flex items-center justify-between gap-2 text-[12px]">
+                <span className="font-semibold text-[var(--text-primary)]">
+                  Pre-Flight Configuration
+                </span>
+                <span className="font-mono text-[11.5px] text-[var(--text-muted)] tabular-nums">
+                  {Math.round(cameraPreflight.effFps)} FPS · N={welchN}
+                </span>
+              </div>
+
+              <div className="divide-y divide-[var(--border-hairline)] text-[12.5px]">
+                <div className="px-3.5 py-2.5 flex items-start justify-between gap-3">
+                  <div className="flex items-start gap-2.5 min-w-0">
+                    <span className="mt-1 w-2.5 h-2.5 rounded-[3px] border border-[var(--accent-telemetry)] bg-[var(--accent-telemetry-dim)] shrink-0" />
+                    <div className="min-w-0">
+                      <div className="font-medium text-[var(--text-primary)]">Target Sensors</div>
+                      <div className="text-[12px] text-[var(--text-secondary)] leading-snug">
+                        White/cyan ROIs measure subpixel deflection and mode shape (ODS).
+                      </div>
+                    </div>
+                  </div>
+                  <span className="font-mono text-[12px] font-medium text-[var(--text-primary)] whitespace-nowrap tabular-nums shrink-0">
+                    {pluralize(sensors.filter((s) => s.role === "TARGET").length, "sensor")}
+                  </span>
+                </div>
+
+                <div className="px-3.5 py-2.5 flex items-start justify-between gap-3">
+                  <div className="flex items-start gap-2.5 min-w-0">
+                    <span className="mt-1 w-2.5 h-2.5 rounded-[3px] border border-amber-400 bg-amber-400/20 shrink-0" />
+                    <div className="min-w-0">
+                      <div className="font-medium text-[var(--text-primary)]">Reference Anchors</div>
+                      <div className="text-[12px] text-[var(--text-secondary)] leading-snug">
+                        Amber brackets cancel camera shake and gate out vibrating mounts.
+                      </div>
+                    </div>
+                  </div>
+                  <span className="font-mono text-[12px] font-medium text-[var(--text-primary)] whitespace-nowrap tabular-nums shrink-0">
+                    {pluralize(sensors.filter((s) => s.role === "STATIC_ANCHOR").length, "anchor")}
+                  </span>
+                </div>
+
+                <div className="px-3.5 py-2.5 flex items-start justify-between gap-3">
+                  <div className="flex items-start gap-2.5 min-w-0">
+                    <span className="mt-1 w-2.5 h-2.5 rounded-full bg-emerald-400 shrink-0" />
+                    <div className="min-w-0">
+                      <div className="font-medium text-[var(--text-primary)]">Alias-Free Band</div>
+                      <div className="text-[12px] text-[var(--text-secondary)] leading-snug truncate">
+                        {selectedPresetMeta?.label || (uploadId ? "Uploaded Video" : selectedPresetId)}
+                      </div>
+                    </div>
+                  </div>
+                  <span className="font-mono text-[12px] font-medium text-[var(--accent-valid)] whitespace-nowrap tabular-nums shrink-0">
+                    ≤ {cameraPreflight.fMaxPreflight.toFixed(1)} Hz
+                  </span>
+                </div>
+
+                <div className="px-3.5 py-2.5 flex items-center justify-between gap-3">
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    <Ruler className="w-3.5 h-3.5 text-[var(--text-muted)] shrink-0" />
+                    <span className="font-medium text-[var(--text-primary)]">Spatial Scale</span>
+                  </div>
+                  <div className="flex items-center gap-2 shrink-0">
+                    <span className="font-mono text-[12px] text-[var(--text-secondary)] whitespace-nowrap">
+                      {isCalibrated ? calibrationLabel || "Planar (mm)" : "Uncalibrated (px)"}
+                    </span>
+                    {!isCalibrated && (
+                      <button
+                        type="button"
+                        onClick={onOpenCalibrate}
+                        className="text-[11.5px] font-medium text-[var(--accent-telemetry)] hover:underline cursor-pointer"
+                      >
+                        Calibrate
+                      </button>
+                    )}
+                  </div>
+                </div>
               </div>
             </div>
 
-            <div className="rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-subtle)] divide-y divide-[var(--border-hairline)] text-[12.5px]">
-              <div className="px-3 py-2 flex items-start gap-2.5">
-                <span className="mt-1 w-2.5 h-2.5 rounded-sm border border-[var(--accent-telemetry)] bg-[var(--accent-telemetry-dim)] shrink-0" />
-                <div>
-                  <span className="font-semibold text-[var(--text-primary)]">
-                    Target Sensors ({pluralize(sensors.filter((s) => s.role === "TARGET").length, "sensor")})
-                  </span>
-                  <p className="text-[var(--text-secondary)] leading-snug">
-                    White/cyan ROIs measure subpixel shaft or plate deflection and mode shape (ODS).
-                  </p>
-                </div>
-              </div>
-              <div className="px-3 py-2 flex items-start gap-2.5">
-                <span className="mt-1 w-2.5 h-2.5 rounded-sm border border-amber-400 bg-amber-400/20 shrink-0" />
-                <div>
-                  <span className="font-semibold text-[var(--text-primary)]">
-                    Static Reference Anchors ({pluralize(sensors.filter((s) => s.role === "STATIC_ANCHOR").length, "anchor")})
-                  </span>
-                  <p className="text-[var(--text-secondary)] leading-snug">
-                    Amber corner brackets cancel camera shake and gate out vibrating mounts automatically.
-                  </p>
-                </div>
-              </div>
-              <div className="px-3 py-2 flex items-start gap-2.5">
-                <span className="mt-1 w-2.5 h-2.5 rounded-full bg-emerald-400 shrink-0" />
-                <div>
-                  <span className="font-semibold text-[var(--text-primary)]">
-                    Usable Band ≤ {cameraPreflight.fMaxPreflight.toFixed(1)} Hz
-                  </span>
-                  <p className="text-[var(--text-secondary)] leading-snug">
-                    Alias-free ceiling at {Math.round(cameraPreflight.effFps)} FPS for{" "}
-                    {selectedPresetMeta?.label || (uploadId ? "Uploaded Video" : selectedPresetId)}.
-                  </p>
-                </div>
-              </div>
-            </div>
-
-            <div className="flex items-center gap-2">
-              <button
-                type="button"
-                data-testid="btn-preflight-run-analysis"
-                onClick={handleRunMesh}
-                disabled={isRunning}
-                className={`flex-1 h-9 flex items-center justify-center gap-2 px-4 rounded-lg bg-[var(--accent-telemetry)] font-semibold text-[13.5px] cursor-pointer hover:opacity-90 disabled:opacity-50 ${
-                  theme === "light" ? "text-white" : "text-slate-950"
-                }`}
-              >
-                {isRunning ? <Loader2 className="w-4 h-4 animate-spin" /> : <Play className="w-4 h-4" />}
-                <span>{isRunning ? "Running Analysis..." : "Run Analysis"}</span>
-              </button>
+            {/* Quiet Workflow Note */}
+            <div className="recessed-well rounded-lg px-3.5 py-2.5 text-[12px] text-[var(--text-secondary)] leading-relaxed">
+              Use <strong className="text-[var(--text-primary)] font-medium">AutoMesh</strong> to refine placements or{" "}
+              <strong className="text-[var(--text-primary)] font-medium">Run Analysis</strong> in the toolbar to compute ODS, Welch PSD, and two-layer diagnostics.
             </div>
           </div>
         ) : (

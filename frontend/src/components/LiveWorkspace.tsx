@@ -1686,7 +1686,7 @@ export const LiveWorkspace: React.FC<LiveWorkspaceProps> = ({
       className="flex-1 min-h-0 flex flex-col overflow-hidden"
     >
       {/* Flat Unboxed Source & Stream Controls Bar */}
-      <div className="px-4 py-2 border-b border-[var(--border-hairline)] bg-[var(--bg-surface)] flex flex-wrap items-center justify-between gap-2 shrink-0 text-xs">
+      <div className="px-3 py-1.5 border-b border-[var(--border-hairline)] bg-[var(--bg-surface-solid)] flex flex-wrap items-center justify-between gap-2 shrink-0 text-xs">
         <div className="flex flex-wrap items-center gap-2">
           <div className="relative grid grid-cols-3 p-0.5 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-subtle)]">
             <span
@@ -1758,7 +1758,7 @@ export const LiveWorkspace: React.FC<LiveWorkspaceProps> = ({
                   }
                 }}
                 disabled={Boolean(sessionId)}
-                className="h-9 font-mono text-[13px] px-2.5 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-subtle)] max-w-[215px]"
+                className="h-8 font-sans text-[12.5px] font-medium px-2.5 rounded-md border border-[var(--border-hairline)] bg-[var(--bg-subtle)] hover:border-[var(--border-strong)] max-w-[215px] cursor-pointer transition-colors"
               >
                 {presets.map((p) => (
                   <option key={p.preset_id} value={p.preset_id} disabled={!p.exists}>
@@ -1772,7 +1772,7 @@ export const LiveWorkspace: React.FC<LiveWorkspaceProps> = ({
                 type="button"
                 onClick={() => fileInputRef.current?.click()}
                 disabled={Boolean(sessionId)}
-                className="h-9 flex items-center gap-1.5 px-2.5 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-subtle)] hover:bg-[var(--bg-subtle-hover)] text-[13px] cursor-pointer"
+                className="h-8 flex items-center gap-1.5 px-2.5 rounded-md border border-[var(--border-hairline)] bg-[var(--bg-subtle)] hover:border-[var(--border-strong)] hover:bg-[var(--bg-subtle-hover)] text-[12.5px] font-medium cursor-pointer transition-colors"
               >
                 <Upload className="w-3.5 h-3.5" />
                 Upload
@@ -1801,7 +1801,7 @@ export const LiveWorkspace: React.FC<LiveWorkspaceProps> = ({
                 ? "Deterministically place 4 targets inside Machine Box and 1–2 corner anchors outside"
                 : "Auto-detect high-texture targets & static anchor directly on the active Live source"
             }
-            className="h-9 flex items-center gap-1.5 px-2.5 rounded-lg text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-subtle)] text-[13px] font-medium cursor-pointer disabled:opacity-45 transition-colors"
+            className="h-8 flex items-center gap-1.5 px-2.5 rounded-md text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-subtle-hover)] text-[12.5px] font-medium cursor-pointer disabled:opacity-45 transition-colors"
           >
             {autoPlacing ? (
               <Loader2 className="w-3.5 h-3.5 animate-spin" />
@@ -1872,10 +1872,10 @@ export const LiveWorkspace: React.FC<LiveWorkspaceProps> = ({
               data-testid="btn-live-settings"
               onClick={() => setStreamSettingsOpen((o) => !o)}
               aria-expanded={streamSettingsOpen}
-              className={`h-9 flex items-center gap-1.5 px-2.5 rounded-lg text-[13px] font-medium cursor-pointer transition-colors ${
+              className={`h-8 flex items-center gap-1.5 px-2.5 rounded-md border text-[12.5px] font-medium cursor-pointer transition-colors ${
                 streamSettingsOpen
-                  ? "border border-[var(--accent-telemetry)]/50 bg-[var(--accent-telemetry-dim)] text-[var(--accent-telemetry)]"
-                  : "text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-subtle)]"
+                  ? "border-[var(--accent-telemetry)]/55 bg-[var(--accent-telemetry-dim)] text-[var(--accent-telemetry)]"
+                  : "border-[var(--border-hairline)] bg-[var(--bg-subtle)] hover:border-[var(--border-strong)] hover:bg-[var(--bg-subtle-hover)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
               }`}
             >
               <SlidersHorizontal className="w-3.5 h-3.5" />
@@ -1883,13 +1883,13 @@ export const LiveWorkspace: React.FC<LiveWorkspaceProps> = ({
               <span className="font-mono text-xs text-[var(--text-muted)]">
                 M={cappedSensors.length}/8
               </span>
-              <ChevronDown className="w-3.5 h-3.5 opacity-70" />
+              <ChevronDown className={`w-3.5 h-3.5 opacity-70 transition-transform duration-150 ${streamSettingsOpen ? "rotate-180" : ""}`} />
             </button>
 
             {streamSettingsOpen && (
               <div
                 data-testid="live-settings-popover"
-                className="solid-popover absolute left-0 top-full mt-1.5 w-[270px] rounded-xl border border-[var(--border-strong)] p-3 shadow-xl z-40 flex flex-col gap-2.5 text-xs"
+                className="solid-popover absolute left-0 top-full mt-1.5 w-[270px] rounded-xl p-3 z-40 flex flex-col gap-2.5 text-xs"
               >
                 <div className="flex items-center justify-between gap-2">
                   <span className="font-mono text-[11px] text-[var(--text-secondary)]">
@@ -1905,11 +1905,11 @@ export const LiveWorkspace: React.FC<LiveWorkspaceProps> = ({
                       })
                     }
                     disabled={Boolean(sessionId)}
-                    className="h-8 font-mono text-xs px-2 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-subtle)]"
+                    className="h-8 font-sans text-xs px-2 rounded-md border border-[var(--border-hairline)] bg-[var(--bg-subtle)]"
                   >
-                    <option value="GLOBAL">GLOBAL</option>
-                    <option value="ROLLING">ROLLING</option>
-                    <option value="UNKNOWN">UNKNOWN</option>
+                    <option value="GLOBAL">Global Shutter</option>
+                    <option value="ROLLING">Rolling Shutter</option>
+                    <option value="UNKNOWN">Unknown</option>
                   </select>
                 </div>
 
@@ -1974,13 +1974,13 @@ export const LiveWorkspace: React.FC<LiveWorkspaceProps> = ({
                   placeholder="Pin Hz"
                   value={pinFreqInput}
                   onChange={(e) => setPinFreqInput(e.target.value)}
-                  className="h-9 w-20 font-mono text-[13px] px-2 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-subtle)]"
+                  className="h-8 w-20 font-mono text-[12.5px] px-2 rounded-md border border-[var(--border-hairline)] bg-[var(--bg-subtle)]"
                 />
                 <button
                   type="button"
                   data-testid="btn-pin-ods-freq"
                   onClick={handlePinFreq}
-                  className="h-9 px-2.5 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-subtle)] hover:bg-[var(--bg-subtle-hover)] text-[13px] flex items-center gap-1 cursor-pointer"
+                  className="h-8 px-2.5 rounded-md border border-[var(--border-hairline)] bg-[var(--bg-subtle)] hover:border-[var(--border-strong)] hover:bg-[var(--bg-subtle-hover)] text-[12.5px] font-medium flex items-center gap-1 cursor-pointer transition-colors"
                 >
                   <Pin className="w-3.5 h-3.5" />
                   Pin
@@ -1992,9 +1992,9 @@ export const LiveWorkspace: React.FC<LiveWorkspaceProps> = ({
                 data-testid="btn-capture-mesh-snapshot"
                 onClick={handleSnapshot}
                 disabled={snapBusy}
-                className="h-9 flex items-center gap-1.5 px-3 rounded-lg border border-emerald-500/40 bg-emerald-500/10 text-emerald-400 font-medium text-[13px] cursor-pointer"
+                className="h-8 flex items-center gap-1.5 px-2.5 rounded-md border border-emerald-500/40 bg-emerald-500/10 hover:bg-emerald-500/18 text-emerald-400 font-medium text-[12.5px] cursor-pointer transition-colors"
               >
-                <BookmarkCheck className="w-4 h-4" />
+                <BookmarkCheck className="w-3.5 h-3.5" />
                 {snapBusy ? "Saving..." : "Save Snapshot"}
               </button>
             </>
@@ -2010,9 +2010,9 @@ export const LiveWorkspace: React.FC<LiveWorkspaceProps> = ({
                   setErrMsg(err instanceof Error ? err.message : "Camera permission denied."),
                 );
               }}
-              className="h-9 flex items-center gap-1.5 px-3 rounded-lg text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-subtle)] text-[13px] cursor-pointer transition-colors"
+              className="h-8 flex items-center gap-1.5 px-2.5 rounded-md text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-subtle-hover)] text-[12.5px] cursor-pointer transition-colors"
             >
-              <Camera className="w-4 h-4" />
+              <Camera className="w-3.5 h-3.5" />
               Preview Camera
             </button>
           )}
@@ -2023,11 +2023,11 @@ export const LiveWorkspace: React.FC<LiveWorkspaceProps> = ({
                 data-testid="btn-start-mesh-session"
                 onClick={handleStart}
                 disabled={starting}
-                className={`h-9 flex items-center gap-1.5 px-3.5 rounded-lg bg-[var(--accent-telemetry)] font-semibold text-[13px] cursor-pointer hover:opacity-90 disabled:opacity-50 ${
+                className={`h-8 flex items-center gap-1.5 px-3 rounded-md bg-[var(--accent-telemetry)] font-semibold text-[12.5px] cursor-pointer hover:brightness-105 disabled:opacity-50 shadow-sm transition-all ${
                   theme === "light" ? "text-white" : "text-slate-950"
                 }`}
               >
-                {starting ? <Loader2 className="w-4 h-4 animate-spin" /> : <Play className="w-4 h-4" />}
+                {starting ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Play className="w-3.5 h-3.5" />}
                 <span>{starting ? "Starting..." : "Start Stream"}</span>
               </button>
               {serverActiveSessionId && (
@@ -2037,7 +2037,7 @@ export const LiveWorkspace: React.FC<LiveWorkspaceProps> = ({
                   onClick={handleStop}
                   disabled={stopping}
                   title={`Stop active backend session ${serverActiveSessionId}`}
-                  className="h-9 flex items-center gap-1.5 px-3 rounded-lg border border-rose-500/45 bg-rose-500/15 text-rose-300 font-semibold text-[13px] cursor-pointer hover:bg-rose-500/25"
+                  className="h-8 flex items-center gap-1.5 px-2.5 rounded-md border border-rose-500/45 bg-rose-500/15 text-rose-300 font-semibold text-[12.5px] cursor-pointer hover:bg-rose-500/25 transition-colors"
                 >
                   <Square className="w-3.5 h-3.5" />
                   <span>{stopping ? "Stopping..." : "Stop Active Session"}</span>
@@ -2050,7 +2050,7 @@ export const LiveWorkspace: React.FC<LiveWorkspaceProps> = ({
               data-testid="btn-stop-mesh-session"
               onClick={handleStop}
               disabled={stopping}
-              className="h-9 flex items-center gap-1.5 px-3.5 rounded-lg bg-rose-500 text-white font-semibold text-[13px] cursor-pointer"
+              className="h-8 flex items-center gap-1.5 px-3 rounded-md bg-rose-600 hover:bg-rose-500 text-white font-semibold text-[12.5px] cursor-pointer shadow-sm transition-colors"
             >
               <Square className="w-3.5 h-3.5" />
               <span>{stopping ? "Stopping..." : "Stop & Save"}</span>
@@ -2104,12 +2104,12 @@ export const LiveWorkspace: React.FC<LiveWorkspaceProps> = ({
         <div className="lg:col-span-7 flex flex-col gap-2.5 min-h-0 overflow-hidden">
           <div
             ref={leftSlotRef}
-            className="flex-1 min-h-0 flex items-center justify-center overflow-hidden"
+            className="optical-bench-well flex-1 min-h-0 rounded-lg border border-[var(--border-hairline)] flex items-center justify-center overflow-hidden p-1.5"
           >
             <div
               ref={viewfinderWrapRef}
               style={{ width: `${fittedW}px`, height: `${fittedH}px` }}
-              className="viewfinder-surface relative rounded-lg overflow-hidden flex items-center justify-center shrink-0"
+              className="optical-media-frame relative overflow-hidden bg-black flex items-center justify-center shrink-0"
             >
               {sourceType === "browser_webcam" ? (
                 <>
@@ -2336,7 +2336,7 @@ export const LiveWorkspace: React.FC<LiveWorkspaceProps> = ({
                   <div
                     className={`${theme === "light" ? "glass-pill-light text-slate-800" : "glass-pill"} px-2.5 py-1 rounded font-mono text-xs`}
                   >
-                    {telemetry.validity.validity_state} ·{" "}
+                    {humanizeValidityState(telemetry.validity.validity_state)} ·{" "}
                     {telemetry.validity.uncertainty_state ===
                     "MODEL_ESTIMATED_UNVALIDATED"
                       ? "U95 Model-Est."
@@ -2434,7 +2434,7 @@ export const LiveWorkspace: React.FC<LiveWorkspaceProps> = ({
                 ))}
               </div>
             </div>
-            <div className="flex-1 min-h-0 rounded border border-[var(--border-hairline)] overflow-hidden">
+            <div className="recessed-well flex-1 min-h-0 rounded-md overflow-hidden">
               <canvas ref={oscCanvasRef} data-testid="mesh-live-oscilloscope" className="w-full h-full block" />
             </div>
           </div>
@@ -2503,7 +2503,7 @@ export const LiveWorkspace: React.FC<LiveWorkspaceProps> = ({
                   : "Buffering..."}
               </span>
             </div>
-            <div className="flex-1 min-h-0 rounded border border-[var(--border-hairline)] overflow-hidden">
+            <div className="recessed-well flex-1 min-h-0 rounded-md overflow-hidden">
               <canvas ref={fftCanvasRef} data-testid="mesh-live-fft" className="w-full h-full block" />
             </div>
           </div>
