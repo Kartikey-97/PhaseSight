@@ -4,7 +4,7 @@ import React, { useEffect, useMemo, useRef, useState } from "react";
 import { OKABE_ITO_PALETTE } from "@/lib/colormaps";
 import { shortSensorCode } from "@/lib/labels";
 
-const SPECTRUM_PAD = { l: 46, r: 14, t: 26, b: 24 } as const;
+const SPECTRUM_PAD = { l: 46, r: 14, t: 24, b: 26 } as const;
 
 export interface SpectrumSeries {
   id: string;
@@ -158,7 +158,7 @@ export const SpectrumCanvas: React.FC<SpectrumCanvasProps> = ({
     ctx.strokeStyle = isLight ? "rgba(15, 23, 42, 0.09)" : "rgba(241, 245, 249, 0.08)";
     ctx.lineWidth = 1;
     ctx.font = "12px monospace";
-    ctx.fillStyle = isLight ? "#475569" : "#A8B5C7";
+    ctx.fillStyle = isLight ? "#475569" : "#B6C2D2";
     const dbStep = 20;
     for (let db = fBounds.minDb; db <= fBounds.maxDb; db += dbStep) {
       const y = yOfDb(db);
@@ -231,7 +231,7 @@ export const SpectrumCanvas: React.FC<SpectrumCanvasProps> = ({
           ctx.moveTo(x, pad.t);
           ctx.lineTo(x, pad.t + ph);
           ctx.stroke();
-          ctx.fillStyle = isLight ? "#475569" : "#A8B5C7";
+          ctx.fillStyle = isLight ? "#475569" : "#B6C2D2";
           ctx.font = "600 11.5px monospace";
           ctx.textAlign = "center";
           ctx.fillText(`${ord}X`, x, pad.t - 8);
@@ -587,9 +587,10 @@ export const SpectrumCanvas: React.FC<SpectrumCanvasProps> = ({
         </div>
       </div>
 
-      <div ref={wrapRef} className="flex-1 min-h-[184px] rounded-lg overflow-hidden border border-[var(--border-hairline)]">
+      <div ref={wrapRef} className="flex-1 min-h-0 rounded-lg overflow-hidden border border-[var(--border-hairline)]">
         <canvas
           ref={canvasRef}
+          data-testid="spectrum-canvas"
           className="w-full h-full block cursor-crosshair"
           onMouseMove={(e) => {
             const p = mapPointerToFreq(e.clientX);

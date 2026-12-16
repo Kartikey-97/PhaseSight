@@ -2017,7 +2017,7 @@ export const VibeFieldCanvas: React.FC<VibeFieldCanvasProps> = ({
 
         <div className="flex items-center gap-3 shrink-0">
           {activeTargets.length > 0 && (
-            <div className="hidden sm:flex items-center gap-1.5 text-[12.5px] text-[#A8B5C7] [html[data-theme=light]_&]:text-[#475569]">
+            <div className="hidden sm:flex items-center gap-1.5 text-[12.5px] text-[#B6C2D2] [html[data-theme=light]_&]:text-[#475569]">
               <span className="flex items-center gap-0.5">
                 {activeTargets.slice(0, 4).map((t, idx) => (
                   <span
@@ -2032,7 +2032,7 @@ export const VibeFieldCanvas: React.FC<VibeFieldCanvasProps> = ({
             </div>
           )}
 
-          <div className="flex items-center gap-1.5 text-[12.5px] font-mono tabular-nums text-[#A8B5C7] [html[data-theme=light]_&]:text-[#475569]">
+          <div className="flex items-center gap-1.5 text-[12.5px] font-mono tabular-nums text-[#B6C2D2] [html[data-theme=light]_&]:text-[#475569]">
             <div
               className="h-1.5 border-x border-b border-current"
               style={{ width: `${Math.min(90, scaleBar.widthPx)}px` }}
@@ -2046,7 +2046,7 @@ export const VibeFieldCanvas: React.FC<VibeFieldCanvasProps> = ({
       {showTransport && (
         <div
           data-testid="vibefield-transport-pill"
-          className="shrink-0 border-t border-[var(--border-hairline)] bg-[var(--bg-surface-solid)] px-3 py-1 flex items-center justify-between gap-2 text-xs overflow-x-auto"
+          className="shrink-0 border-t border-[var(--border-hairline)] bg-[var(--bg-surface-solid)] px-3 py-1 flex flex-wrap items-center justify-between gap-2 text-xs"
         >
           {/* Group 1: View Mode + ODS Sub-Modes */}
           <div className="flex items-center gap-1.5 shrink-0">

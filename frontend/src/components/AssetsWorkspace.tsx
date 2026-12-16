@@ -21,6 +21,7 @@ import {
   Trash2,
   X,
 } from "lucide-react";
+import { humanizeGateNotice } from "@/lib/labels";
 
 interface AssetsWorkspaceProps {
   assets: Asset[];
@@ -265,31 +266,42 @@ export const AssetsWorkspace: React.FC<AssetsWorkspaceProps> = ({
       className="flex-1 min-h-0 flex overflow-hidden"
     >
       {/* Left Main Ledger */}
-      <div className="flex-1 min-w-0 flex flex-col p-3 pb-4 gap-2.5 overflow-hidden">
-        {/* Top Filter & Asset Ribbon */}
-        <div className="surface-card rounded-lg px-3 py-2 flex flex-wrap items-center justify-between gap-2 shrink-0 text-xs">
+      <div className="flex-1 min-w-0 flex flex-col overflow-hidden">
+        {/* Flat Unboxed Hairline Filter & Asset Bar */}
+        <div className="border-b border-[var(--border-hairline)] px-3 py-2 flex flex-wrap items-center justify-between gap-2 shrink-0 text-xs">
           <div className="flex flex-wrap items-center gap-2">
             <div className="flex items-center gap-1.5 font-semibold pr-2 border-r border-[var(--border-hairline)]">
               <Database className="w-4 h-4 text-[var(--accent-telemetry)]" />
               <span>Audit History ({filteredRuns.length})</span>
             </div>
 
-            <div className="flex items-center p-0.5 rounded border border-[var(--border-hairline)] bg-[var(--bg-subtle)]">
-              {(["ALL", "VALID", "DEGRADED", "REJECTED"] as const).map((st) => (
-                <button
-                  key={st}
-                  type="button"
-                  onClick={() => setFilterState(st)}
-                  className={`px-2 py-0.5 rounded text-[11px] font-mono cursor-pointer ${
-                    filterState === st
-                      ? "bg-[var(--accent-telemetry-dim)] text-[var(--accent-telemetry)] font-semibold"
-                      : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
-                  }`}
-                >
-                  {st === "ALL" ? "All Runs" : st}
-                </button>
-              ))}
-            </div>
+            {(() => {
+              const states = ["ALL", "VALID", "DEGRADED", "REJECTED"] as const;
+              const sIdx = Math.max(0, states.indexOf(filterState));
+              return (
+                <div className="relative grid grid-cols-4 p-0.5 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-subtle)]">
+                  <div
+                    aria-hidden="true"
+                    className="pointer-events-none absolute top-0.5 bottom-0.5 left-0.5 w-[calc(25%-1px)] rounded-md bg-[var(--bg-surface-solid)] border border-[var(--border-hairline)] transition-transform duration-200 ease-out"
+                    style={{ transform: `translateX(${sIdx * 100}%)` }}
+                  />
+                  {states.map((st) => (
+                    <button
+                      key={st}
+                      type="button"
+                      onClick={() => setFilterState(st)}
+                      className={`relative z-10 px-2 py-0.5 rounded text-[11px] font-sans font-medium whitespace-nowrap cursor-pointer transition-colors ${
+                        filterState === st
+                          ? "text-[var(--accent-telemetry)] font-semibold"
+                          : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                      }`}
+                    >
+                      {st === "ALL" ? "All Runs" : st === "VALID" ? "Valid" : st === "DEGRADED" ? "Degraded" : "Rejected"}
+                    </button>
+                  ))}
+                </div>
+              );
+            })()}
 
             <div className="relative">
               <Search className="w-3.5 h-3.5 text-[var(--text-muted)] absolute left-2 top-1/2 -translate-y-1/2" />
@@ -319,27 +331,38 @@ export const AssetsWorkspace: React.FC<AssetsWorkspaceProps> = ({
           </div>
 
           <div className="flex items-center gap-2">
-            <div
-              role="group"
-              aria-label="Group runs by timeframe"
-              className="flex items-center p-0.5 rounded border border-[var(--border-hairline)] bg-[var(--bg-subtle)]"
-            >
-              {(["day", "week", "month", "flat"] as const).map((gm) => (
-                <button
-                  key={gm}
-                  type="button"
-                  data-testid={`btn-group-${gm}`}
-                  onClick={() => setGroupBy(gm)}
-                  className={`px-2 py-0.5 rounded text-[11px] font-sans capitalize cursor-pointer ${
-                    groupBy === gm
-                      ? "bg-[var(--accent-telemetry-dim)] text-[var(--accent-telemetry)] font-semibold"
-                      : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
-                  }`}
+            {(() => {
+              const modes = ["day", "week", "month", "flat"] as const;
+              const mIdx = Math.max(0, modes.indexOf(groupBy));
+              return (
+                <div
+                  role="group"
+                  aria-label="Group runs by timeframe"
+                  className="relative grid grid-cols-4 p-0.5 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-subtle)]"
                 >
-                  {gm}
-                </button>
-              ))}
-            </div>
+                  <div
+                    aria-hidden="true"
+                    className="pointer-events-none absolute top-0.5 bottom-0.5 left-0.5 w-[calc(25%-1px)] rounded-md bg-[var(--bg-surface-solid)] border border-[var(--border-hairline)] transition-transform duration-200 ease-out"
+                    style={{ transform: `translateX(${mIdx * 100}%)` }}
+                  />
+                  {modes.map((gm) => (
+                    <button
+                      key={gm}
+                      type="button"
+                      data-testid={`btn-group-${gm}`}
+                      onClick={() => setGroupBy(gm)}
+                      className={`relative z-10 px-2 py-0.5 rounded text-[11px] font-sans capitalize cursor-pointer transition-colors ${
+                        groupBy === gm
+                          ? "text-[var(--accent-telemetry)] font-semibold"
+                          : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                      }`}
+                    >
+                      {gm}
+                    </button>
+                  ))}
+                </div>
+              );
+            })()}
 
             <select
               data-testid="select-active-asset"
@@ -382,6 +405,7 @@ export const AssetsWorkspace: React.FC<AssetsWorkspaceProps> = ({
         </div>
 
         {/* Runs Ledger Table */}
+        <div className="p-3 pb-4 flex-1 min-h-0 flex flex-col overflow-hidden">
         <div className="surface-card rounded-lg flex-1 min-h-0 flex flex-col overflow-hidden">
           <div className="flex-1 overflow-auto">
             <table
@@ -555,6 +579,7 @@ export const AssetsWorkspace: React.FC<AssetsWorkspaceProps> = ({
             </div>
           )}
         </div>
+        </div>
       </div>
 
       {/* Right Provenance & Audit Inspector Drawer */}
@@ -587,25 +612,30 @@ export const AssetsWorkspace: React.FC<AssetsWorkspaceProps> = ({
             <div>
               Coverage:{" "}
               <span className="text-[var(--accent-degraded)]">
-                {drawerRun.validity?.uncertainty_state || "MODEL_ESTIMATED_LAB_UNVALIDATED"}
+                {drawerRun.validity?.uncertainty_state === "MODEL_ESTIMATED_UNVALIDATED"
+                  ? "Model-Estimated Bounds"
+                  : drawerRun.validity?.uncertainty_state === "EMPIRICALLY_VALIDATED"
+                    ? "Empirically Validated"
+                    : "Estimated Bounds"}
               </span>
             </div>
-            <div>Calibration: {drawerRun.calibration_id || "PIXEL_ONLY"}</div>
+            <div>Calibration: {drawerRun.calibration_id || "Uncalibrated (px)"}</div>
             <div>Baseline Ref: {drawerRun.spatial_baseline_id || "None"}</div>
           </div>
 
           {drawerRun.validity?.reasons?.length ? (
             <div className="flex flex-col gap-1">
               <span className="text-[10px] font-mono uppercase text-[var(--text-muted)]">
-                Triggered Gate Reasons
+                Triggered Gate Notices
               </span>
-              <div className="flex flex-wrap gap-1 font-mono text-[10px]">
+              <div className="flex flex-wrap gap-1 font-sans text-[11px]">
                 {drawerRun.validity.reasons.map((r) => (
                   <span
                     key={r}
-                    className="px-1.5 py-0.5 rounded bg-[var(--bg-subtle)] border border-[var(--border-hairline)]"
+                    title={r}
+                    className="px-2 py-0.5 rounded bg-[var(--bg-subtle)] border border-[var(--border-hairline)]"
                   >
-                    {r}
+                    {humanizeGateNotice(r)}
                   </span>
                 ))}
               </div>

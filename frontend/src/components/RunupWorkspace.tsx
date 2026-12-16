@@ -11,7 +11,7 @@ import type {
 import { api, getVideoStreamUrl } from "@/lib/api";
 import { OSLO_LUT_256, sampleColormapLut } from "@/lib/colormaps";
 import { VibeFieldCanvas, type ViewfinderOverlayMode } from "./VibeFieldCanvas";
-import { Activity, LayoutGrid, Loader2, Play } from "lucide-react";
+import { Activity, ChevronDown, LayoutGrid, Loader2, Play, SlidersHorizontal, X } from "lucide-react";
 import { InfoTip } from "./InfoTip";
 
 const CAMPBELL_PAD = { l: 46, r: 18, t: 18, b: 32 } as const;
@@ -53,6 +53,26 @@ export const RunupWorkspace: React.FC<RunupWorkspaceProps> = ({
   const [rpmStart, setRpmStart] = useState<string>("600");
   const [rpmEnd, setRpmEnd] = useState<string>("3000");
   const [nperseg, setNperseg] = useState<number>(128);
+  const [settingsOpen, setSettingsOpen] = useState<boolean>(false);
+  const settingsWrapRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (!settingsOpen) return;
+    const onDown = (e: MouseEvent) => {
+      if (settingsWrapRef.current && !settingsWrapRef.current.contains(e.target as Node)) {
+        setSettingsOpen(false);
+      }
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setSettingsOpen(false);
+    };
+    window.addEventListener("mousedown", onDown);
+    window.addEventListener("keydown", onKey);
+    return () => {
+      window.removeEventListener("mousedown", onDown);
+      window.removeEventListener("keydown", onKey);
+    };
+  }, [settingsOpen]);
   const [fpsOverrideByPreset, setFpsOverrideByPreset] = useState<{
     presetId: string;
     val: string;
@@ -497,10 +517,14 @@ export const RunupWorkspace: React.FC<RunupWorkspaceProps> = ({
       data-testid="runup-workspace"
       className="flex-1 min-h-0 flex flex-col lg:flex-row overflow-hidden"
     >
-      {/* LEFT STAGE: Synchronized STFT / Campbell Spectrogram */}
-      <section className="lg:w-[62%] flex flex-col min-h-0 min-w-0 border-r border-[var(--border-hairline)] p-2.5 gap-2">
-        <div className="surface-card rounded-lg px-2.5 py-1.5 flex flex-wrap items-center justify-between gap-2 shrink-0 text-xs">
-          <div className="flex flex-wrap items-center gap-1.5">
+      {/* LEFT STAGE (~56%): Synchronized STFT / Campbell Spectrogram */}
+      <section className="lg:w-[56%] flex flex-col min-h-0 min-w-0 border-r border-[var(--border-hairline)] overflow-hidden">
+        {/* Flat Unboxed Hairline Toolbar matching Inspect */}
+        <div
+          ref={settingsWrapRef}
+          className="border-b border-[var(--border-hairline)] px-3 py-1.5 flex items-center justify-between gap-2 shrink-0 relative z-20"
+        >
+          <div className="flex items-center gap-1.5 min-w-0">
             <select
               data-testid="select-runup-preset"
               value={effectivePresetId}
@@ -508,7 +532,7 @@ export const RunupWorkspace: React.FC<RunupWorkspaceProps> = ({
                 setIsPlaying(false);
                 onSelectPresetId(e.target.value);
               }}
-              className="font-mono text-[11px] px-2 py-1 rounded border border-[var(--border-hairline)] bg-[var(--bg-subtle)] max-w-[230px]"
+              className="h-8 font-sans text-[12.5px] font-medium px-2 rounded-md border border-[var(--border-hairline)] bg-[var(--bg-subtle)] text-[var(--text-primary)] max-w-[260px] truncate cursor-pointer"
             >
               {presets.map((p) => (
                 <option key={p.preset_id} value={p.preset_id} disabled={!p.exists}>
@@ -519,71 +543,33 @@ export const RunupWorkspace: React.FC<RunupWorkspaceProps> = ({
 
             <button
               type="button"
-              onClick={() => setTachAssisted((v) => !v)}
-              className={`px-2 py-1 rounded border text-[11px] font-mono cursor-pointer ${
-                tachAssisted
-                  ? "bg-[var(--accent-telemetry-dim)] border-[var(--accent-telemetry)] text-[var(--accent-telemetry)] font-semibold"
-                  : "border-[var(--border-hairline)] bg-[var(--bg-subtle)] text-[var(--text-secondary)]"
+              data-testid="btn-runup-settings"
+              aria-expanded={settingsOpen}
+              onClick={() => setSettingsOpen((o) => !o)}
+              className={`h-8 shrink-0 flex items-center gap-1.5 px-2.5 rounded-md border text-[13px] font-medium whitespace-nowrap cursor-pointer transition-colors ${
+                settingsOpen
+                  ? "border-[var(--accent-telemetry)]/50 bg-[var(--accent-telemetry-dim)] text-[var(--accent-telemetry)]"
+                  : "border-transparent hover:border-[var(--border-hairline)] hover:bg-[var(--bg-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
               }`}
             >
-              {tachAssisted ? "Tachometer-Assisted (RPM)" : "Ridge Only (Tach-Less)"}
+              <SlidersHorizontal className="w-3.5 h-3.5 shrink-0" />
+              <span>Settings</span>
+              <ChevronDown className="w-3.5 h-3.5 opacity-75 shrink-0" />
             </button>
-
-            {tachAssisted && (
-              <div className="flex items-center gap-1 font-mono text-[10px]">
-                <input
-                  type="number"
-                  value={rpmStart}
-                  onChange={(e) => setRpmStart(e.target.value)}
-                  className="w-14 px-1 py-0.5 rounded border border-[var(--border-hairline)] bg-[var(--bg-subtle)]"
-                  title="Start RPM"
-                />
-                <span>→</span>
-                <input
-                  type="number"
-                  value={rpmEnd}
-                  onChange={(e) => setRpmEnd(e.target.value)}
-                  className="w-14 px-1 py-0.5 rounded border border-[var(--border-hairline)] bg-[var(--bg-subtle)]"
-                  title="End RPM"
-                />
-              </div>
-            )}
-
-            <label className="flex items-center gap-1 font-mono text-[10px] text-[var(--text-secondary)]">
-              <span>FPS</span>
-              <input
-                type="number"
-                value={fpsOverride}
-                onChange={(e) =>
-                  setFpsOverrideByPreset({ presetId: effectivePresetId, val: e.target.value })
-                }
-                className="w-12 px-1 py-0.5 rounded border border-[var(--border-hairline)] bg-[var(--bg-subtle)] text-[var(--text-primary)]"
-              />
-            </label>
-
-            <select
-              value={nperseg}
-              onChange={(e) => setNperseg(Number(e.target.value))}
-              className="font-mono text-[10px] px-1.5 py-1 rounded border border-[var(--border-hairline)] bg-[var(--bg-subtle)]"
-            >
-              <option value={64}>STFT N=64</option>
-              <option value={128}>STFT N=128</option>
-              <option value={256}>STFT N=256</option>
-            </select>
           </div>
 
-          <div className="flex items-center gap-2 shrink-0">
+          <div className="flex items-center gap-1.5 shrink-0">
             <button
               type="button"
               data-testid="btn-runup-automesh"
               onClick={handleRunupAutoMesh}
               disabled={autoMeshing || busy}
-              className="h-9 flex items-center gap-1.5 px-3 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-subtle)] hover:bg-[var(--bg-subtle-hover)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] text-[13px] font-medium cursor-pointer disabled:opacity-50 transition-colors"
+              className="h-8 flex items-center gap-1.5 px-2.5 rounded-md text-[13px] font-medium cursor-pointer text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-subtle)] disabled:opacity-50 transition-colors"
             >
               {autoMeshing ? (
-                <Loader2 className="w-4 h-4 animate-spin" />
+                <Loader2 className="w-3.5 h-3.5 animate-spin" />
               ) : (
-                <LayoutGrid className="w-4 h-4" />
+                <LayoutGrid className="w-3.5 h-3.5" />
               )}
               <span>{autoMeshing ? "Meshing..." : "AutoMesh"}</span>
             </button>
@@ -592,23 +578,101 @@ export const RunupWorkspace: React.FC<RunupWorkspaceProps> = ({
               data-testid="btn-run-campbell"
               onClick={handleRunCampbell}
               disabled={busy}
-              className={`h-9 flex items-center gap-1.5 px-3.5 rounded-lg bg-[var(--accent-telemetry)] font-semibold text-[13px] cursor-pointer hover:opacity-90 disabled:opacity-50 ${
+              className={`h-8 flex items-center gap-1.5 px-3 rounded-md bg-[var(--accent-telemetry)] font-semibold text-[13px] cursor-pointer hover:opacity-90 disabled:opacity-50 ${
                 theme === "light" ? "text-white" : "text-slate-950"
               }`}
             >
-              {busy ? <Loader2 className="w-4 h-4 animate-spin" /> : <Play className="w-4 h-4" />}
+              {busy ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Play className="w-3.5 h-3.5" />}
               <span>{busy ? "Computing STFT..." : "Compute Campbell"}</span>
             </button>
           </div>
+
+          {settingsOpen && (
+            <div
+              data-testid="runup-settings-popover"
+              className="solid-popover absolute left-3 top-full mt-1.5 w-[320px] rounded-xl p-3.5 z-[999] space-y-2.5 text-[13px]"
+            >
+              <div className="flex items-center justify-between font-semibold">
+                <span>Campbell &amp; STFT Settings</span>
+                <button
+                  type="button"
+                  onClick={() => setSettingsOpen(false)}
+                  className="text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[var(--text-secondary)]">Order Tracking</span>
+                <button
+                  type="button"
+                  onClick={() => setTachAssisted((v) => !v)}
+                  className={`px-2.5 py-1 rounded border text-xs font-sans font-medium cursor-pointer ${
+                    tachAssisted
+                      ? "bg-[var(--accent-telemetry-dim)] border-[var(--accent-telemetry)] text-[var(--accent-telemetry)] font-semibold"
+                      : "border-[var(--border-hairline)] bg-[var(--bg-subtle)] text-[var(--text-secondary)]"
+                  }`}
+                >
+                  {tachAssisted ? "Tachometer-Assisted" : "Tachometer-Free Ridge"}
+                </button>
+              </div>
+              {tachAssisted && (
+                <div className="flex items-center justify-between gap-2 font-mono text-xs">
+                  <span className="font-sans text-[var(--text-secondary)]">RPM Sweep</span>
+                  <div className="flex items-center gap-1">
+                    <input
+                      type="number"
+                      value={rpmStart}
+                      onChange={(e) => setRpmStart(e.target.value)}
+                      className="w-16 px-1.5 py-1 rounded border border-[var(--border-hairline)] bg-[var(--bg-subtle)]"
+                      title="Start RPM"
+                    />
+                    <span>→</span>
+                    <input
+                      type="number"
+                      value={rpmEnd}
+                      onChange={(e) => setRpmEnd(e.target.value)}
+                      className="w-16 px-1.5 py-1 rounded border border-[var(--border-hairline)] bg-[var(--bg-subtle)]"
+                      title="End RPM"
+                    />
+                  </div>
+                </div>
+              )}
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[var(--text-secondary)]">Camera FPS</span>
+                <input
+                  type="number"
+                  value={fpsOverride}
+                  onChange={(e) =>
+                    setFpsOverrideByPreset({ presetId: effectivePresetId, val: e.target.value })
+                  }
+                  className="w-20 px-2 py-1 rounded border border-[var(--border-hairline)] bg-[var(--bg-subtle)] font-mono text-xs text-[var(--text-primary)]"
+                />
+              </div>
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[var(--text-secondary)]">STFT Window</span>
+                <select
+                  value={nperseg}
+                  onChange={(e) => setNperseg(Number(e.target.value))}
+                  className="font-mono text-xs px-2 py-1 rounded border border-[var(--border-hairline)] bg-[var(--bg-subtle)]"
+                >
+                  <option value={64}>N=64</option>
+                  <option value={128}>N=128</option>
+                  <option value={256}>N=256</option>
+                </select>
+              </div>
+            </div>
+          )}
         </div>
 
+        <div className="p-2.5 flex-1 min-h-0 flex flex-col gap-2">
         {errorMsg && (
           <div className="px-3 py-1.5 rounded border border-rose-500/40 bg-rose-500/10 text-rose-400 text-xs shrink-0">
             {errorMsg}
           </div>
         )}
 
-        <div className="px-1 flex items-center gap-1.5 text-xs text-[var(--text-secondary)] shrink-0">
+        <div className="px-1 flex items-center gap-1.5 text-[12.5px] text-[var(--text-secondary)] shrink-0">
           <span className="truncate">
             Campbell spectrogram maps frequency vs. time ridges as rotor speed crosses structural resonances.
           </span>
@@ -622,7 +686,7 @@ export const RunupWorkspace: React.FC<RunupWorkspaceProps> = ({
         <div
           ref={campbellWrapRef}
           data-testid="campbell-canvas-container"
-          className="viewfinder-surface relative flex-1 min-h-0 rounded-lg border border-white/10 overflow-hidden"
+          className="viewfinder-surface relative flex-1 min-h-0 rounded-lg border border-[var(--border-hairline)] overflow-hidden"
         >
           <canvas
             ref={campbellCanvasRef}
@@ -641,16 +705,22 @@ export const RunupWorkspace: React.FC<RunupWorkspaceProps> = ({
           <div className="pointer-events-none absolute top-2.5 left-12 right-3 flex items-center justify-between gap-2">
             <div
               data-testid="campbell-mode-disclosure"
-              className={`${theme === "light" ? "glass-pill-light text-slate-800" : "glass-pill text-slate-100"} px-2.5 py-1 rounded text-[10px] font-mono`}
+              className={`pointer-events-auto inline-flex items-center gap-1.5 ${theme === "light" ? "glass-pill-light text-slate-800" : "glass-pill text-slate-100"} px-2.5 py-1 rounded text-[11.5px] font-sans font-medium`}
             >
-              {activeMode === "TACHOMETER_ASSISTED"
-                ? "Tachometer-Assisted (RPM Sliced Order Tracking)"
-                : "TACHOMETER_LESS_RIDGE_ESTIMATE (Ridge Only — No External Tachometer)"}
+              <span>
+                {activeMode === "TACHOMETER_ASSISTED"
+                  ? "Tachometer-Assisted Order Tracking"
+                  : "Tachometer-Free Ridge Tracking"}
+              </span>
+              <InfoTip
+                title="Ridge vs. Tachometer Mode"
+                body="Estimates dominant frequency ridges directly from multi-sensor optical STFT without requiring an external tachometer pulse sensor."
+              />
             </div>
             <div
-              className={`${theme === "light" ? "glass-pill-light text-amber-700" : "glass-pill text-amber-300"} px-2 py-1 rounded text-[10px] font-mono shrink-0`}
+              className={`${theme === "light" ? "glass-pill-light text-amber-800" : "glass-pill text-amber-300"} px-2.5 py-1 rounded text-[11.5px] font-mono tabular-nums shrink-0`}
             >
-              Cursor t={cursorTimeS.toFixed(2)} s · f={cursorFreqHz.toFixed(1)} Hz
+              t={cursorTimeS.toFixed(2)} s · f={cursorFreqHz.toFixed(1)} Hz
               {sliceBusy ? " · slicing..." : ""}
             </div>
           </div>
@@ -658,30 +728,31 @@ export const RunupWorkspace: React.FC<RunupWorkspaceProps> = ({
           {!transientResult && (
             <div className="pointer-events-none absolute inset-0 flex items-center justify-center">
               <div
-                className={`${theme === "light" ? "glass-pill-light text-slate-700" : "glass-pill text-zinc-300"} px-4 py-2 rounded-lg text-xs`}
+                className={`${theme === "light" ? "glass-pill-light text-slate-700" : "glass-pill text-zinc-200"} px-4 py-2 rounded-lg text-[13px]`}
               >
                 Click <strong>Compute Campbell</strong> to map non-stationary time-frequency ridges &amp; resonance crossings
               </div>
             </div>
           )}
         </div>
+        </div>
       </section>
 
-      {/* RIGHT STAGE (~38%): Slice Readouts + Paired Time-Localized VibeField */}
-      <aside className="lg:w-[38%] flex flex-col min-h-0 min-w-0 p-3 gap-2.5 overflow-hidden">
+      {/* RIGHT STAGE (~44%): Slice Readouts + Paired Time-Localized VibeField */}
+      <aside className="lg:w-[44%] flex flex-col min-h-0 min-w-0 p-2.5 gap-2.5 overflow-hidden">
         {/* Slice Telemetry Header */}
         <div className="surface-card rounded-lg p-3 flex flex-col gap-1 shrink-0">
-          <div className="flex items-center justify-between text-[10px] font-mono text-[var(--text-secondary)]">
-            <span className="flex items-center gap-2">
-              LOCALIZED TRANSIENT SLICE (t, f)
+          <div className="flex items-center justify-between text-[12px] font-sans text-[var(--text-secondary)]">
+            <span className="flex items-center gap-2 font-medium">
+              Localized Transient Slice
               {transientResult && sliceResult && !busy && !sliceBusy && (
                 <span data-testid="campbell-result-ready" className="text-[var(--accent-valid)] font-semibold">
                   READY
                 </span>
               )}
             </span>
-            <span className="text-[var(--accent-telemetry)]">
-              {transientResult ? `${transientResult.frames_analysed} frames @ ${transientResult.fps_used.toFixed(0)} FPS` : "IDLE"}
+            <span className="font-mono text-[12px] text-[var(--accent-telemetry)]">
+              {transientResult ? `${transientResult.frames_analysed} frames @ ${transientResult.fps_used.toFixed(0)} FPS` : "Standby"}
             </span>
           </div>
           <div className="flex items-baseline justify-between font-mono tabular-nums">
@@ -695,8 +766,10 @@ export const RunupWorkspace: React.FC<RunupWorkspaceProps> = ({
             </span>
           </div>
           {transientResult && (
-            <div className="text-[11px] font-mono text-[var(--text-secondary)]">
-              {transientResult.campbell.mode_disclosure}
+            <div className="text-[12.5px] font-sans text-[var(--text-secondary)]">
+              {activeMode === "TACHOMETER_ASSISTED"
+                ? "Tachometer-assisted order tracking along programmed speed sweep."
+                : "Tachometer-free STFT ridge tracking across transient speed sweep."}
             </div>
           )}
         </div>

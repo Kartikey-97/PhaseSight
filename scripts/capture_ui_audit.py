@@ -373,7 +373,9 @@ async def main() -> None:
             )
             if has_rotor_boot:
                 boot_trust = (await page.locator("[data-testid='trust-annunciator-pill']").text_content()) or ""
-                assert "VALID" in boot_trust, f"Clean Steel Rotor 1000RPM should report VALID, got {boot_trust!r}"
+                assert "VALID" in boot_trust or "Signal Valid" in boot_trust, (
+                    f"Clean Steel Rotor 1000RPM should report VALID / Signal Valid, got {boot_trust!r}"
+                )
                 boot_l1 = (await page.locator("[data-testid='panel-layer1-physics']").text_content()) or ""
                 assert "Shaft Misalignment" not in boot_l1, f"Boot 1000RPM falsely emitted Shaft Misalignment: {boot_l1!r}"
                 assert await page.locator("[data-testid^='layer1-hypothesis-']").count() == 0, (
@@ -573,7 +575,9 @@ async def main() -> None:
                     timeout=45000,
                 )
                 lad_trust = (await page.locator("[data-testid='trust-annunciator-pill']").text_content()) or ""
-                assert "VALID" in lad_trust, f"Expected ladisk AutoMesh -> Confirm -> Run Analysis to be VALID, got {lad_trust!r}"
+                assert "VALID" in lad_trust or "Signal Valid" in lad_trust, (
+                    f"Expected ladisk AutoMesh -> Confirm -> Run Analysis to be VALID / Signal Valid, got {lad_trust!r}"
+                )
 
                 await page.select_option("[data-testid='select-inspect-preset']", "ladisk_plate_2d")
                 await page.wait_for_timeout(600)
@@ -666,6 +670,14 @@ async def main() -> None:
                 return { ok: mr.right <= pr.right + 1 && pill.scrollWidth <= pill.clientWidth + 1, prR: pr.right, mrR: mr.right, sw: pill.scrollWidth, cw: pill.clientWidth };
             }""")
             assert pill_fit["ok"], f"Transport pill clipped Mesh button: {pill_fit}"
+            spec_fit = await page.evaluate("""() => {
+                const sc = document.querySelector("[data-testid='spectrum-canvas']");
+                if (!sc) return { ok: false, reason: 'missing' };
+                const r = sc.getBoundingClientRect();
+                const txt = document.querySelector("[data-testid='inspect-workspace']")?.textContent || "";
+                return { ok: r.bottom <= window.innerHeight + 1 && !txt.includes("PIXEL_ONLY"), bottom: r.bottom, innerH: window.innerHeight, hasRawEnum: txt.includes("PIXEL_ONLY") };
+            }""")
+            assert spec_fit["ok"], f"Spectrum clipped or raw PIXEL_ONLY visible in 01_inspect_dark: {spec_fit}"
             await page.screenshot(path=str(out_dir / "01_inspect_dark_vibefield.png"), animations="disabled", timeout=60000)
 
             # Screen 02: Toggle Spatial Alabaster Light Theme & verify #F1F5F9 matte viewfinder
@@ -845,6 +857,25 @@ async def main() -> None:
             await page.click("[data-testid='runup-workspace'] [data-testid='btn-overlay-phase']")
             await page.wait_for_timeout(350)
             await assert_layout_clean("04_runup_campbell")
+            runup_fit = await page.evaluate("""() => {
+                const ws = document.querySelector("[data-testid='runup-workspace']");
+                const pill = ws?.querySelector("[data-testid='vibefield-transport-pill']");
+                const mesh = ws?.querySelector("[data-testid='btn-toggle-wireframe-mesh']");
+                const txt = ws?.textContent || "";
+                const pr = pill?.getBoundingClientRect();
+                const mr = mesh?.getBoundingClientRect();
+                const meshOk = !mr || !pr || (mr.right <= pr.right + 1 && mr.right <= window.innerWidth + 1);
+                return {
+                    meshOk,
+                    hasRawTach: txt.includes("TACHOMETER_LESS_RIDGE_ESTIMATE"),
+                    hasCleanTach: txt.includes("Tachometer-Free Ridge Tracking"),
+                    prR: pr?.right,
+                    mrR: mr?.right,
+                    innerW: window.innerWidth,
+                };
+            }""")
+            assert runup_fit["meshOk"], f"Run-up clipped Mesh button: {runup_fit}"
+            assert not runup_fit["hasRawTach"] and runup_fit["hasCleanTach"], f"Run-up ridge label check failed: {runup_fit}"
             await page.screenshot(path=str(out_dir / "04_runup_campbell_dark.png"), animations="disabled", timeout=60000)
 
             # Screen 05: Live Multi-Sensor Stream (Stream Settings popover + compact Rolling pill + Draw Machine Box + deterministic placement)
@@ -917,14 +948,19 @@ async def main() -> None:
             await page.select_option("[data-testid='select-disturbance-preset']", "portable_baseline")
             await page.wait_for_timeout(400)
             await page.locator("[data-testid='disturbance-live-preview-canvas']").wait_for(state="visible", timeout=5000)
-            # Verify Camera Roll quick-preset flags EXCESSIVE_CAMERA_ROLL and NOT EXCESSIVE_CAMERA_SHAKE
+            # Verify Camera Roll quick-preset flags camera rotation/roll and NOT translational camera shake
             await page.click("[data-testid='btn-preset-roll']")
             await page.wait_for_function(
-                "() => (document.querySelector(\"[data-testid='disturbance-workspace']\")?.textContent || '').includes('EXCESSIVE_CAMERA_ROLL')",
+                """() => {
+                    const txt = document.querySelector("[data-testid='disturbance-workspace']")?.textContent || '';
+                    return txt.includes('Excessive camera rotation / roll') || txt.includes('EXCESSIVE_CAMERA_ROLL');
+                }""",
                 timeout=25000,
             )
             roll_txt = (await page.locator("[data-testid='disturbance-workspace']").text_content()) or ""
-            assert "EXCESSIVE_CAMERA_SHAKE" not in roll_txt, f"Pure roll falsely emitted EXCESSIVE_CAMERA_SHAKE: {roll_txt!r}"
+            assert "EXCESSIVE_CAMERA_SHAKE" not in roll_txt and "Excessive translational camera shake" not in roll_txt, (
+                f"Pure roll falsely emitted translational camera shake: {roll_txt!r}"
+            )
             await page.click("[data-testid='btn-trigger-rejection']")
             await page.locator("[data-testid='disturbance-ai-locked-banner']").wait_for(state="visible", timeout=25000)
             await page.click("[data-testid='btn-run-disturbance-sweep']")
@@ -955,6 +991,8 @@ async def main() -> None:
                 assert "manifest.json" in names and "displacements.csv" in names, f"Incomplete ZIP: {names}"
 
             await assert_layout_clean("07_assets_history_drawer")
+            assets_txt = (await page.locator("[data-testid='assets-workspace']").text_content()) or ""
+            assert "PIXEL_ONLY" not in assets_txt, f"Raw PIXEL_ONLY visible in Assets workspace: {assets_txt[:300]!r}"
             await page.screenshot(path=str(out_dir / "07_assets_history_drawer.png"), animations="disabled", timeout=60000)
 
             # Screen 10: Operator Mode + Before/After Repair Verification (1440x900)

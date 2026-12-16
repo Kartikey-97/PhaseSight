@@ -13,6 +13,7 @@ import type {
 import { api } from "@/lib/api";
 import { AlertTriangle, FlaskConical, Loader2, Lock, Play, ShieldCheck } from "lucide-react";
 import { InfoTip } from "./InfoTip";
+import { humanizeGateNotice } from "@/lib/labels";
 
 interface DisturbanceWorkspaceProps {
   presets: Preset[];
@@ -533,11 +534,11 @@ export const DisturbanceWorkspace: React.FC<DisturbanceWorkspaceProps> = ({
       className="flex-1 min-h-0 flex flex-col lg:flex-row overflow-hidden"
     >
       {/* LEFT PANE: Corrupted Frame Preview + 6 Physical Sliders */}
-      <section className="lg:w-[54%] flex flex-col min-h-0 min-w-0 border-r border-[var(--border-hairline)] p-3 gap-2.5 overflow-hidden">
-        <div className="surface-card rounded-lg px-2.5 py-1.5 flex flex-wrap items-center justify-between gap-2 shrink-0 text-xs">
+      <section className="lg:w-[54%] flex flex-col min-h-0 min-w-0 border-r border-[var(--border-hairline)] overflow-hidden">
+        {/* Flat Unboxed Hairline Toolbar */}
+        <div className="border-b border-[var(--border-hairline)] px-3 py-1.5 flex flex-wrap items-center justify-between gap-2 shrink-0 text-xs">
           <div className="flex items-center gap-2">
             <FlaskConical className="w-4 h-4 text-[var(--accent-telemetry)]" />
-            <span className="font-semibold">Physical Disturbance Stress Lab</span>
             <select
               data-testid="select-disturbance-preset"
               value={selectedPresetId}
@@ -545,7 +546,7 @@ export const DisturbanceWorkspace: React.FC<DisturbanceWorkspaceProps> = ({
                 onSelectPresetId(e.target.value);
                 setLastVerifiedCfgKey(null);
               }}
-              className="font-mono text-[11px] px-2 py-0.5 rounded border border-[var(--border-hairline)] bg-[var(--bg-subtle)] max-w-[180px]"
+              className="h-8 font-sans text-[12.5px] font-medium px-2 rounded-md border border-[var(--border-hairline)] bg-[var(--bg-subtle)] text-[var(--text-primary)] max-w-[200px] truncate cursor-pointer"
             >
               {presets.map((p) => (
                 <option key={p.preset_id} value={p.preset_id} disabled={!p.exists}>
@@ -556,55 +557,53 @@ export const DisturbanceWorkspace: React.FC<DisturbanceWorkspaceProps> = ({
           </div>
 
           <div className="flex flex-wrap items-center gap-1.5">
-            <button
-              type="button"
-              data-testid="btn-reset-disturbance"
-              onClick={() => {
-                setConfig(DEFAULT_CONFIG);
-                runSingle(DEFAULT_CONFIG);
-              }}
-              className="px-2 py-1 rounded border border-emerald-500/40 bg-emerald-500/10 text-emerald-400 text-[11px] font-medium cursor-pointer hover:bg-emerald-500/20"
-            >
-              Healthy (0.0)
-            </button>
-
-            {(
-              [
-                [
-                  "btn-preset-shake",
-                  "Camera Shake",
-                  { ...DEFAULT_CONFIG, camera_shake_px: 3.5 },
-                ],
-                [
-                  "btn-preset-roll",
-                  "Camera Roll",
-                  { ...DEFAULT_CONFIG, camera_roll_deg: 3.5 },
-                ],
-                [
-                  "btn-preset-blur",
-                  "Motion Blur",
-                  { ...DEFAULT_CONFIG, blur_sigma_px: 4.0 },
-                ],
-                [
-                  "btn-preset-lowlight",
-                  "Low Light",
-                  { ...DEFAULT_CONFIG, lighting_flicker_amp: 0.45 },
-                ],
-              ] as const
-            ).map(([tid, label, presetCfg]) => (
-              <button
-                key={tid}
-                type="button"
-                data-testid={tid}
-                onClick={() => {
-                  setConfig(presetCfg);
-                  runSingle(presetCfg);
-                }}
-                className="px-2 py-1 rounded border border-[var(--border-hairline)] bg-[var(--bg-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-subtle-hover)] text-[11px] font-medium cursor-pointer"
-              >
-                {label}
-              </button>
-            ))}
+            {(() => {
+              const quickPresets = [
+                { tid: "btn-reset-disturbance", label: "Healthy", cfg: DEFAULT_CONFIG },
+                { tid: "btn-preset-shake", label: "Shake", cfg: { ...DEFAULT_CONFIG, camera_shake_px: 3.5 } },
+                { tid: "btn-preset-roll", label: "Roll", cfg: { ...DEFAULT_CONFIG, camera_roll_deg: 3.5 } },
+                { tid: "btn-preset-blur", label: "Blur", cfg: { ...DEFAULT_CONFIG, blur_sigma_px: 4.0 } },
+                { tid: "btn-preset-lowlight", label: "Low Light", cfg: { ...DEFAULT_CONFIG, lighting_flicker_amp: 0.45 } },
+              ] as const;
+              const activeIdx = quickPresets.findIndex(
+                (q) =>
+                  Math.abs(q.cfg.camera_shake_px - config.camera_shake_px) < 0.05 &&
+                  Math.abs(q.cfg.camera_roll_deg - config.camera_roll_deg) < 0.05 &&
+                  Math.abs(q.cfg.blur_sigma_px - config.blur_sigma_px) < 0.05 &&
+                  Math.abs(q.cfg.lighting_flicker_amp - config.lighting_flicker_amp) < 0.01 &&
+                  config.frame_drop_rate === 0 &&
+                  config.rolling_shutter_row_us == null,
+              );
+              return (
+                <div className="relative grid grid-cols-5 p-0.5 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-subtle)]">
+                  {activeIdx >= 0 && (
+                    <div
+                      aria-hidden="true"
+                      className="pointer-events-none absolute top-0.5 bottom-0.5 left-0.5 w-[calc(20%-1px)] rounded-md bg-[var(--bg-surface-solid)] border border-[var(--border-hairline)] transition-transform duration-200 ease-out"
+                      style={{ transform: `translateX(${activeIdx * 100}%)` }}
+                    />
+                  )}
+                  {quickPresets.map((qp, idx) => (
+                    <button
+                      key={qp.tid}
+                      type="button"
+                      data-testid={qp.tid}
+                      onClick={() => {
+                        setConfig(qp.cfg);
+                        runSingle(qp.cfg);
+                      }}
+                      className={`relative z-10 px-2 py-1 rounded text-[11.5px] font-sans font-medium whitespace-nowrap cursor-pointer transition-colors ${
+                        activeIdx === idx
+                          ? "text-[var(--accent-telemetry)] font-semibold"
+                          : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                      }`}
+                    >
+                      {qp.label}
+                    </button>
+                  ))}
+                </div>
+              );
+            })()}
 
             <button
               type="button"
@@ -622,7 +621,7 @@ export const DisturbanceWorkspace: React.FC<DisturbanceWorkspaceProps> = ({
                 setConfig(heavy);
                 runSingle(heavy);
               }}
-              className="px-2 py-1 rounded border border-rose-500/40 bg-rose-500/10 text-rose-400 text-[11px] font-medium cursor-pointer hover:bg-rose-500/20"
+              className="h-8 px-2.5 rounded-md border border-rose-500/40 bg-rose-500/10 text-rose-400 text-[12px] font-medium cursor-pointer hover:bg-rose-500/20"
             >
               Trigger Rejection
             </button>
@@ -632,7 +631,7 @@ export const DisturbanceWorkspace: React.FC<DisturbanceWorkspaceProps> = ({
               data-testid="btn-run-disturbance-single"
               onClick={() => runSingle()}
               disabled={busySingle}
-              className={`h-8 flex items-center gap-1.5 px-3 rounded-lg bg-[var(--accent-telemetry)] font-semibold text-xs cursor-pointer hover:opacity-90 disabled:opacity-50 ${
+              className={`h-8 flex items-center gap-1.5 px-3 rounded-md bg-[var(--accent-telemetry)] font-semibold text-[13px] cursor-pointer hover:opacity-90 disabled:opacity-50 ${
                 theme === "light" ? "text-white" : "text-slate-950"
               }`}
             >
@@ -641,6 +640,8 @@ export const DisturbanceWorkspace: React.FC<DisturbanceWorkspaceProps> = ({
             </button>
           </div>
         </div>
+
+        <div className="flex-1 min-h-0 flex flex-col p-3 gap-2.5 overflow-hidden">
 
         {errorMsg && (
           <div className="px-3 py-1.5 rounded border border-rose-500/40 bg-rose-500/10 text-rose-400 text-[11px] shrink-0">
@@ -835,6 +836,7 @@ export const DisturbanceWorkspace: React.FC<DisturbanceWorkspaceProps> = ({
             />
           </label>
         </div>
+        </div>
       </section>
 
       {/* RIGHT PANE: Hard AI Interlock Card + Operating Boundary Curve */}
@@ -855,21 +857,24 @@ export const DisturbanceWorkspace: React.FC<DisturbanceWorkspaceProps> = ({
                   body="Whenever severe camera shake, rotation, motion blur, or lighting instability compromises measurement SNR, AI fault prediction locks automatically to eliminate false positives."
                 />
               </span>
-              <span className="px-2 py-0.5 rounded font-mono text-xs bg-[var(--accent-fault-dim)] border border-[var(--accent-fault)]/40 text-[var(--accent-fault)]">
-                {experimentResult?.layer2_ml_status}
+              <span className="px-2 py-0.5 rounded font-sans text-xs font-medium bg-[var(--accent-fault-dim)] border border-[var(--accent-fault)]/40 text-[var(--accent-fault)]">
+                {experimentResult?.layer2_ml_status === "MEASUREMENT_REJECTED"
+                  ? "Classifier Locked"
+                  : experimentResult?.layer2_ml_status}
               </span>
             </div>
-            <p className="text-xs text-[var(--text-secondary)]">
-              Disturbance crossed physical validity gates. Rather than emitting corrupted fault labels, ML diagnostics automatically abstained.
+            <p className="text-[13.5px] text-[var(--text-secondary)] leading-relaxed">
+              Disturbance crossed physical validity gates. Rather than emitting corrupted fault labels, AI diagnostics automatically abstained.
             </p>
             {experimentResult?.perturbed_reasons?.length ? (
-              <div className="flex flex-wrap gap-1 font-mono text-xs">
+              <div className="flex flex-wrap gap-1.5 font-sans text-xs">
                 {experimentResult.perturbed_reasons.map((r) => (
                   <span
                     key={r}
-                    className="px-1.5 py-0.5 rounded bg-rose-950/60 border border-rose-500/30 text-rose-300"
+                    title={r}
+                    className="px-2 py-0.5 rounded bg-[var(--accent-fault-dim)] border border-[var(--accent-fault)]/30 text-[var(--accent-fault)]"
                   >
-                    {r}
+                    {humanizeGateNotice(r)}
                   </span>
                 ))}
               </div>
@@ -884,9 +889,13 @@ export const DisturbanceWorkspace: React.FC<DisturbanceWorkspaceProps> = ({
                 <AlertTriangle className="w-4 h-4 text-amber-400 shrink-0" />
               )}
               <div>
-                <div className="font-semibold">
-                  Gate State: {experimentResult.perturbed_validity_state} · ML:{" "}
-                  {experimentResult.layer2_ml_status}
+                <div className="font-semibold text-[13.5px]">
+                  Gate State: {experimentResult.perturbed_validity_state} ·{" "}
+                  {experimentResult.layer2_ml_status === "OUTSIDE_ENVELOPE"
+                    ? "Baseline Required"
+                    : experimentResult.layer2_ml_status === "MEASUREMENT_REJECTED"
+                      ? "Classifier Locked"
+                      : experimentResult.layer2_ml_status}
                 </div>
                 <div className="text-[11px] font-mono text-[var(--text-secondary)]">
                   RMSE {experimentResult.rms_error_px?.toFixed(4) ?? "--"} px · Δf{" "}

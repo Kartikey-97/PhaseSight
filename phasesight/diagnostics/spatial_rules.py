@@ -1036,12 +1036,24 @@ def evaluate_spatial_physics(
         (delta_1x_db is not None and delta_1x_db >= 4.0)
         or (amp_ratio_1x is not None and amp_ratio_1x >= 1.4)
     )
+    has_matched_1x_2x = (
+        delta_1x_db is None
+        and delta_2x_db is None
+        and amp_ratio_1x is None
+        and prom_1x_db is not None
+        and prom_2x_db is not None
+        and prom_1x_db >= 10.0
+        and prom_2x_db >= 10.0
+        and ratio_2x_1x_db is not None
+        and abs(float(ratio_2x_1x_db)) <= 3.0
+    )
     has_standalone_1x = (
         delta_1x_db is None
         and amp_ratio_1x is None
         and prom_1x_db is not None
         and prom_1x_db >= 10.0
         and (ratio_2x_1x_db is None or ratio_2x_1x_db < 3.0)
+        and not has_matched_1x_2x
     )
     has_1x_growth = eff_machine_type == "ROTATING" and (has_baselined_1x_growth or has_standalone_1x)
     if eff_machine_type == "ROTATING":
@@ -1064,7 +1076,27 @@ def evaluate_spatial_physics(
         if joint_amp_ratio is not None and joint_amp_ratio >= 2.5:
             unb_contra.append(f"Sharp structural foot-to-housing discontinuity ({joint_amp_ratio:.2f}x)")
 
-        if has_1x_growth and (delta_2x_db is None or delta_1x_db is None or (delta_2x_db - delta_1x_db) < 3.0) and not hypotheses_conflict_only(joint_amp_ratio, mac_1x, spatial_baseline):
+        if has_matched_1x_2x and not hypotheses_conflict_only(joint_amp_ratio, mac_1x, spatial_baseline):
+            f1_lbl = (
+                float(nominal_rpm) / 60.0
+                if nominal_rpm is not None and float(nominal_rpm) > 0.0
+                else (float(order_sum.f1_refined_hz) if order_sum is not None else 0.0)
+            )
+            hypotheses.append(
+                FaultHypothesis(
+                    hypothesis_id="mixed_1x_2x_screening",
+                    label="Elevated 1X & 2X Vibration — Unbalance / Possible Misalignment",
+                    confidence_tier="MODERATE",
+                    supporting_evidence=[
+                        f"Matched 1X ({f1_lbl:.1f} Hz, {float(prom_1x_db):.1f} dB) and 2X ({2.0 * f1_lbl:.1f} Hz, {float(prom_2x_db):.1f} dB) energy (ratio {float(ratio_2x_1x_db):+.1f} dB)"
+                    ],
+                    contradicting_evidence=[
+                        "No healthy reference baseline attached to separate coupling misalignment from unbalance or optical glare",
+                    ],
+                    required_verification="Link a healthy baseline run or verify coupling alignment and rotor balance.",
+                )
+            )
+        elif has_1x_growth and (delta_2x_db is None or delta_1x_db is None or (delta_2x_db - delta_1x_db) < 3.0) and not hypotheses_conflict_only(joint_amp_ratio, mac_1x, spatial_baseline):
             tier_u: ConfidenceTier = (
                 "HIGH"
                 if (mac_1x is not None and mac_1x >= 0.90 and not unb_contra and len(unb_supp) >= 2)

@@ -1041,8 +1041,8 @@ export const InspectWorkspace: React.FC<InspectWorkspaceProps> = ({
       data-testid="inspect-workspace"
       className="flex-1 min-h-0 flex flex-col lg:flex-row overflow-hidden"
     >
-      {/* LEFT STAGE (~55% -> exact 16:10 edge-to-edge full width with taller Spectrum dock above 900px fold) */}
-      <section className="lg:w-[55%] flex flex-col min-h-0 min-w-0 border-r border-[var(--border-hairline)] overflow-y-auto">
+      {/* LEFT STAGE (~55%): Fits cleanly within 100vh without clipping bottom Spectrum X-axis ticks */}
+      <section className="lg:w-[55%] flex flex-col min-h-0 min-w-0 border-r border-[var(--border-hairline)] overflow-hidden">
         {/* Flat Unboxed Single-Row Inspect Action Bar + Collapsible Settings Popover */}
         <div
           ref={settingsWrapRef}
@@ -1376,14 +1376,14 @@ export const InspectWorkspace: React.FC<InspectWorkspaceProps> = ({
         )}
 
         {/* Primary Optical Viewfinder Stage (Preflight Status Header + Unobstructed Edge-to-Edge Hero + Footer/Transport) */}
-        <div className="flex-1 min-h-[260px] min-w-0 flex flex-col overflow-hidden bg-[var(--bg-surface-solid)]">
+        <div className="flex-1 min-h-[220px] min-w-0 flex flex-col overflow-hidden bg-[var(--bg-surface-solid)]">
           {/* Subtle single-line camera preflight strip integrated into the stage header (projector-safe contrast) */}
           <div
             data-testid="camera-preflight-pill"
             className={`h-6 px-3 shrink-0 border-b border-[var(--border-hairline)] flex items-center justify-between gap-2 text-[12.5px] font-mono tabular-nums ${
               cameraPreflight.warn && effectiveMachineType === "ROTATING"
                 ? "text-[var(--accent-degraded)]"
-                : "text-[#CBD5E1] [html[data-theme=light]_&]:text-[#475569]"
+                : "text-[#B6C2D2] [html[data-theme=light]_&]:text-[#475569]"
             }`}
           >
             <span className="truncate">
@@ -1475,7 +1475,7 @@ export const InspectWorkspace: React.FC<InspectWorkspaceProps> = ({
         </div>
 
         {/* Bottom Dock Tabs: Spectrum | Channels | Magnifier | ?  +  ODS Locked Badge */}
-        <div className="border-t border-[var(--border-hairline)] bg-[var(--bg-surface-solid)] h-[242px] shrink-0 flex flex-col overflow-hidden">
+        <div className="border-t border-[var(--border-hairline)] bg-[var(--bg-surface-solid)] h-[232px] shrink-0 flex flex-col overflow-hidden">
           <div className="h-8 px-3 border-b border-[var(--border-hairline)] flex items-center justify-between gap-2 shrink-0 overflow-hidden">
             <div className="flex items-center gap-1 shrink-0 whitespace-nowrap">
               {(
@@ -1942,8 +1942,10 @@ export const InspectWorkspace: React.FC<InspectWorkspaceProps> = ({
             unit={heroStats.unit}
             freqNum={heroStats.freqNum}
             freqStr={heroStats.freqStr}
+            nominalRpm={effectiveMachineType === "ROTATING" ? Number(nominalRpm) || null : null}
             isCalibrated={isCalibrated}
             sensors={sensors}
+            sensorSummaries={sensorSummaries}
             spotlightSensorId={spotlightSensorId}
             onSpotlightSensor={(sid) => {
               setSpotlightSensorId(sid);
@@ -1981,6 +1983,8 @@ export const InspectWorkspace: React.FC<InspectWorkspaceProps> = ({
                 ampStr={heroStats.ampStr}
                 unit={heroStats.unit}
                 freqStr={heroStats.freqStr}
+                freqNum={heroStats.freqNum}
+                nominalRpm={effectiveMachineType === "ROTATING" ? Number(nominalRpm) || null : null}
                 hotspotSensorId={heroStats.sensorId}
               />
             )}
@@ -2102,6 +2106,7 @@ export const InspectWorkspace: React.FC<InspectWorkspaceProps> = ({
                   validityV2={validity}
                   isCalibrated={isCalibrated}
                   calibrationLabel={calibrationLabel}
+                  baselineLabel={linkedSpatialBaseline?.spatial_baseline.baseline_id ?? activeSpatialBaselineId}
                   onSaveBaseline={onSaveBaseline}
                   canSaveBaseline={canSaveBaseline}
                 />

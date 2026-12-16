@@ -1676,12 +1676,21 @@ export const LiveWorkspace: React.FC<LiveWorkspaceProps> = ({
   return (
     <div
       data-testid="live-mesh-panel"
-      className="flex-1 min-h-0 flex flex-col p-3 gap-2.5 overflow-hidden"
+      className="flex-1 min-h-0 flex flex-col overflow-hidden"
     >
-      {/* Source & Stream Controls Bar */}
-      <div className="surface-card rounded-lg px-3 py-2 flex flex-wrap items-center justify-between gap-2 shrink-0 text-xs">
+      {/* Flat Unboxed Source & Stream Controls Bar */}
+      <div className="px-4 py-2 border-b border-[var(--border-hairline)] bg-[var(--bg-surface)] flex flex-wrap items-center justify-between gap-2 shrink-0 text-xs">
         <div className="flex flex-wrap items-center gap-2">
-          <div className="flex items-center p-0.5 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-subtle)]">
+          <div className="relative grid grid-cols-3 p-0.5 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-subtle)]">
+            <span
+              aria-hidden="true"
+              style={{
+                transform: `translateX(${
+                  Math.max(0, (["replay", "browser_webcam", "rtsp"] as const).indexOf(sourceType)) * 100
+                }%)`,
+              }}
+              className="pointer-events-none absolute top-0.5 bottom-0.5 left-0.5 w-[calc((100%-4px)/3)] rounded-md bg-[var(--accent-telemetry-dim)] border border-[var(--accent-telemetry)]/40 transition-transform duration-200 ease-out"
+            />
             {(
               [
                 ["replay", "Replay", Video],
@@ -1710,19 +1719,16 @@ export const LiveWorkspace: React.FC<LiveWorkspaceProps> = ({
                       ? "Local workstation only — RTSP ingestion is disabled on remote hosted deployments"
                       : undefined
                   }
-                  className={`h-8 flex items-center gap-1.5 px-2.5 rounded-md text-[13px] font-medium ${
+                  className={`relative z-10 h-8 flex items-center justify-center gap-1.5 px-3 rounded-md text-[13px] font-medium transition-colors ${
                     rtspRemoteBlocked
                       ? "opacity-45 cursor-not-allowed text-[var(--text-muted)]"
                       : sourceType === id
-                        ? "bg-[var(--accent-telemetry-dim)] text-[var(--accent-telemetry)] font-semibold cursor-pointer"
+                        ? "text-[var(--accent-telemetry)] font-semibold cursor-pointer"
                         : "text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
                   }`}
                 >
                   <Icon className="w-3.5 h-3.5" />
                   <span>{lbl}</span>
-                  {rtspRemoteBlocked && (
-                    <span className="text-xs font-mono opacity-80">Local workstation only</span>
-                  )}
                 </button>
               );
             })}
@@ -1788,7 +1794,7 @@ export const LiveWorkspace: React.FC<LiveWorkspaceProps> = ({
                 ? "Deterministically place 4 targets inside Machine Box and 1–2 corner anchors outside"
                 : "Auto-detect high-texture targets & static anchor directly on the active Live source"
             }
-            className="h-9 flex items-center gap-1.5 px-2.5 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-subtle)] hover:bg-[var(--bg-subtle-hover)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] text-[13px] font-medium cursor-pointer disabled:opacity-45 transition-colors"
+            className="h-9 flex items-center gap-1.5 px-2.5 rounded-lg text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-subtle)] text-[13px] font-medium cursor-pointer disabled:opacity-45 transition-colors"
           >
             {autoPlacing ? (
               <Loader2 className="w-3.5 h-3.5 animate-spin" />
@@ -1826,7 +1832,7 @@ export const LiveWorkspace: React.FC<LiveWorkspaceProps> = ({
                   setSnapNotice("Reset webcam Machine Box and sensors to default layout.");
                 }}
                 title="Reset Machine Box and webcam sensor placements"
-                className="h-9 flex items-center gap-1 px-2.5 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-subtle)] hover:bg-[var(--bg-subtle-hover)] text-[13px] cursor-pointer"
+                className="h-9 flex items-center gap-1 px-2.5 rounded-lg text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-subtle)] text-[13px] cursor-pointer transition-colors"
               >
                 <RotateCcw className="w-3.5 h-3.5" />
                 <span>Clear / Reset Box</span>
@@ -1859,10 +1865,10 @@ export const LiveWorkspace: React.FC<LiveWorkspaceProps> = ({
               data-testid="btn-live-settings"
               onClick={() => setStreamSettingsOpen((o) => !o)}
               aria-expanded={streamSettingsOpen}
-              className={`h-9 flex items-center gap-1.5 px-2.5 rounded-lg border text-[13px] font-medium cursor-pointer ${
+              className={`h-9 flex items-center gap-1.5 px-2.5 rounded-lg text-[13px] font-medium cursor-pointer transition-colors ${
                 streamSettingsOpen
-                  ? "border-[var(--accent-telemetry)] bg-[var(--accent-telemetry-dim)] text-[var(--accent-telemetry)]"
-                  : "border-[var(--border-hairline)] bg-[var(--bg-subtle)] hover:bg-[var(--bg-subtle-hover)]"
+                  ? "border border-[var(--accent-telemetry)]/50 bg-[var(--accent-telemetry-dim)] text-[var(--accent-telemetry)]"
+                  : "text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-subtle)]"
               }`}
             >
               <SlidersHorizontal className="w-3.5 h-3.5" />
@@ -1997,7 +2003,7 @@ export const LiveWorkspace: React.FC<LiveWorkspaceProps> = ({
                   setErrMsg(err instanceof Error ? err.message : "Camera permission denied."),
                 );
               }}
-              className="h-9 flex items-center gap-1.5 px-3 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-subtle)] hover:bg-[var(--bg-subtle-hover)] text-[13px] cursor-pointer"
+              className="h-9 flex items-center gap-1.5 px-3 rounded-lg text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-subtle)] text-[13px] cursor-pointer transition-colors"
             >
               <Camera className="w-4 h-4" />
               Preview Camera
@@ -2046,6 +2052,7 @@ export const LiveWorkspace: React.FC<LiveWorkspaceProps> = ({
         </div>
       </div>
 
+      <div className="flex-1 min-h-0 flex flex-col p-3 gap-2.5 overflow-hidden">
       {errMsg && (
         <div className="px-3 py-1.5 rounded border border-rose-500/40 bg-rose-500/10 text-rose-400 text-xs shrink-0">
           {errMsg}
@@ -2330,13 +2337,20 @@ export const LiveWorkspace: React.FC<LiveWorkspaceProps> = ({
             </div>
           </div>
 
-          <div className="surface-card rounded-lg px-3 py-2 grid grid-cols-2 sm:grid-cols-4 gap-3 shrink-0 font-mono text-xs">
+          <div className="surface-card rounded-lg px-3 py-2 grid grid-cols-2 sm:grid-cols-4 gap-3 shrink-0 text-xs">
             <div className="flex flex-col gap-0.5 min-w-0">
-              <span className="text-[var(--text-muted)] uppercase">Ego-Motion Tier</span>
+              <span className="text-[var(--text-muted)] uppercase text-[11px] font-semibold">Ego-Motion Tier</span>
               <span className="font-semibold truncate text-[var(--text-primary)]">
-                {telemetry?.ego_motion_summary?.tier_used || "STANDBY"}
+                {(() => {
+                  const tier = telemetry?.ego_motion_summary?.tier_used;
+                  if (tier === "TIER2_SIMILARITY") return "Similarity Transform";
+                  if (tier === "TIER1_TRANSLATION") return "Translation Anchor";
+                  if (tier === "TIER3_HOMOGRAPHY") return "Homography Lock";
+                  if (tier === "NO_EGO_CORRECTION" || tier === "UNANCHORED") return "No Anchor Lock";
+                  return tier || "Standby";
+                })()}
               </span>
-              <span className="text-[var(--text-secondary)] truncate">
+              <span className="text-[var(--text-secondary)] truncate font-mono">
                 {telemetry?.ego_motion_summary
                   ? `Anchor RMS ${telemetry.ego_motion_summary.anchor_rms_px.toFixed(3)} px`
                   : "No active reference"}
@@ -2344,13 +2358,13 @@ export const LiveWorkspace: React.FC<LiveWorkspaceProps> = ({
             </div>
 
             <div className="flex flex-col gap-0.5 min-w-0">
-              <span className="text-[var(--text-muted)] uppercase">Usable Envelope</span>
-              <span className="font-semibold truncate text-[var(--text-primary)]">
+              <span className="text-[var(--text-muted)] uppercase text-[11px] font-semibold">Usable Envelope</span>
+              <span className="font-semibold truncate text-[var(--text-primary)] font-mono">
                 {telemetry?.validity?.frequency_envelope
                   ? `fmax ${telemetry.validity.frequency_envelope.f_max_hz.toFixed(1)} Hz`
                   : "--"}
               </span>
-              <span className="text-[var(--text-secondary)] truncate">
+              <span className="text-[var(--text-secondary)] truncate font-mono">
                 {telemetry?.validity?.frequency_envelope?.phase_f_max_hz != null
                   ? `Phase <= ${telemetry.validity.frequency_envelope.phase_f_max_hz.toFixed(1)} Hz`
                   : "Cross-phase uncalibrated"}
@@ -2358,21 +2372,41 @@ export const LiveWorkspace: React.FC<LiveWorkspaceProps> = ({
             </div>
 
             <div className="flex flex-col gap-0.5 min-w-0">
-              <span className="text-[var(--text-muted)] uppercase">Timing &amp; Sync</span>
+              <span className="text-[var(--text-muted)] uppercase text-[11px] font-semibold">Timing &amp; Sync</span>
               <span className="font-semibold truncate text-[var(--text-primary)]">
-                {telemetry ? `${telemetry.timing_status}` : "IDLE"}
+                {(() => {
+                  const ts = telemetry?.timing_status;
+                  if (!ts) return "Idle";
+                  if (ts === "ASSUMED_UNIFORM" || ts === "UNIFORM_NOMINAL") return "Uniform Frame Rate";
+                  if (ts === "SYNCED" || ts === "LOCKED") return "Timestamps Synced";
+                  if (ts === "DROPS_DETECTED" || ts === "JITTER") return "Frame Drops Detected";
+                  return ts;
+                })()}
               </span>
-              <span className="text-[var(--text-secondary)] truncate">
+              <span className="text-[var(--text-secondary)] truncate font-mono">
                 {telemetry
-                  ? `Drops ${telemetry.dropped_frames} · ${telemetry.timebase_source}`
+                  ? `Drops ${telemetry.dropped_frames} · ${
+                      telemetry.timebase_source === "ASSUMED_UNIFORM"
+                        ? "Uniform clock"
+                        : telemetry.timebase_source === "LIVE_TIMESTAMPS"
+                          ? "Live clock"
+                          : telemetry.timebase_source
+                    }`
                   : `Buffer target M=${safeLiveSensors.length}`}
               </span>
             </div>
 
             <div className="flex flex-col gap-0.5 min-w-0">
-              <span className="text-[var(--text-muted)] uppercase">Layer 1 Physics</span>
+              <span className="text-[var(--text-muted)] uppercase text-[11px] font-semibold">Physics Screening</span>
               <span className="font-semibold truncate text-[var(--text-primary)]">
-                {telemetry?.layer1_status || "STANDBY"}
+                {(() => {
+                  const l1 = telemetry?.layer1_status;
+                  if (!l1 || l1 === "STANDBY") return "Standby";
+                  if (l1 === "EVIDENCE_AVAILABLE") return "Physics Active";
+                  if (l1 === "LOCKED") return "Locked";
+                  if (l1 === "NO_SPECTRUM") return "Warming Up";
+                  return l1;
+                })()}
               </span>
               <span className="text-[var(--text-secondary)] truncate">
                 {telemetry?.layer1_summary?.top_hypothesis?.label ||
@@ -2477,6 +2511,7 @@ export const LiveWorkspace: React.FC<LiveWorkspaceProps> = ({
             </div>
           </div>
         </div>
+      </div>
       </div>
     </div>
   );

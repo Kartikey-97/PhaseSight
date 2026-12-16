@@ -55,7 +55,10 @@ function buildTrustAnnunciatorFromValidity(v: MeasurementValidityV2): TrustAnnun
         ? `DEGRADED · ${nReasons} Notice${nReasons > 1 ? "s" : ""}`
         : `DEGRADED · ${calTag}`;
   } else if (st === "VALID") {
-    label = calTag ? `VALID · ${calTag}` : "VALID · READY";
+    label =
+      v.calibration_state === "PIXEL_ONLY"
+        ? "Signal Valid · Uncalibrated"
+        : "Signal Valid · Calibrated";
   }
   const fmaxTxt =
     v.frequency_envelope?.f_max_hz != null
@@ -436,7 +439,7 @@ export default function PhaseSightWorkstationPage() {
               ? "REJECTED · ML Locked"
               : st === "DEGRADED"
                 ? `DEGRADED · ${nReasons || 1} Notice${nReasons === 1 ? "" : "s"}`
-                : "VALID · Gate Passed",
+                : "Signal Valid · Gate Passed",
           detail: disturbanceResult.perturbed_reasons.join(" · "),
           reasons: disturbanceResult.perturbed_reasons,
           coverage: `Valid ${(disturbanceResult.perturbed_valid_frame_fraction * 100).toFixed(0)}% · ZNCC ${(disturbanceResult.perturbed_mean_zncc ?? 0).toFixed(3)}`,

@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useMemo } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import type {
   DiagnosticPhysicalEvidence,
   OdsResultV2,
@@ -47,6 +47,22 @@ export const HarmonicFingerprint: React.FC<HarmonicFingerprintProps> = ({
   theme = "dark",
 }) => {
   const isLight = theme === "light";
+  const svgWrapRef = useRef<HTMLDivElement | null>(null);
+  const [cardWidth, setCardWidth] = useState<number>(560);
+
+  useEffect(() => {
+    const el = svgWrapRef.current;
+    if (!el || typeof ResizeObserver === "undefined") return;
+    const ro = new ResizeObserver((entries) => {
+      for (const e of entries) {
+        if (e.contentRect.width > 120) {
+          setCardWidth(Math.floor(e.contentRect.width));
+        }
+      }
+    });
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
 
   const f1Hz =
     nominalRpm && nominalRpm > 0
@@ -174,19 +190,21 @@ export const HarmonicFingerprint: React.FC<HarmonicFingerprintProps> = ({
 
   if (machineType === "STRUCTURAL") {
     const selectedHz = activeFreqHz ?? ods?.frequency_hz ?? null;
-    const width = 440;
-    const height = 136;
+    const width = Math.max(320, cardWidth);
+    const height = 138;
     const baseY = height - 24;
-    const maxH = 82;
+    const maxH = 84;
     const maxDb = Math.max(
       45,
       Math.ceil(
         Math.max(...resolvedStructuralModes.map((m) => m.prominence_db), 30) / 15,
       ) * 15,
     );
+    const leftPad = 36;
+    const rightPad = 6;
     const count = Math.max(1, resolvedStructuralModes.length);
-    const spanW = width - 48;
-    const step = count > 1 ? spanW / count : spanW;
+    const spanW = width - leftPad - rightPad;
+    const step = spanW / count;
 
     return (
       <div
@@ -210,53 +228,54 @@ export const HarmonicFingerprint: React.FC<HarmonicFingerprintProps> = ({
           </span>
         </div>
 
-        <svg
-          viewBox={`0 0 ${width} ${height}`}
-          className="w-full h-[136px] overflow-visible select-none"
-          role="img"
-          aria-label="Structural modal resonance profile in hertz"
-        >
-          {[0, 1 / 3, 2 / 3, 1].map((frac) => {
-            const y = baseY - maxH * frac;
-            const dbTick = Math.round(maxDb * frac);
-            return (
-              <g key={frac}>
-                <line
-                  x1={34}
-                  y1={y}
-                  x2={width - 4}
-                  y2={y}
-                  stroke={frac === 0 ? "var(--border-strong)" : "var(--border-hairline)"}
-                  strokeWidth={frac === 0 ? "1.1" : "0.9"}
-                  strokeDasharray={frac === 0 ? undefined : "2 3"}
-                />
-                <text
-                  x={29}
-                  y={y + 3.5}
-                  textAnchor="end"
-                  fontSize="12"
-                  fill={isLight ? "#475569" : "#A8B5C7"}
-                  className="font-mono tabular-nums"
-                >
-                  {dbTick === maxDb ? `${dbTick} dB` : dbTick}
-                </text>
-              </g>
-            );
-          })}
+        <div ref={svgWrapRef} className="w-full">
+          <svg
+            viewBox={`0 0 ${width} ${height}`}
+            className="w-full h-[138px] overflow-visible select-none"
+            role="img"
+            aria-label="Structural modal resonance profile in hertz"
+          >
+            {[0, 1 / 3, 2 / 3, 1].map((frac) => {
+              const y = baseY - maxH * frac;
+              const dbTick = Math.round(maxDb * frac);
+              return (
+                <g key={frac}>
+                  <line
+                    x1={leftPad}
+                    y1={y}
+                    x2={width - rightPad}
+                    y2={y}
+                    stroke={frac === 0 ? "var(--border-strong)" : "var(--border-hairline)"}
+                    strokeWidth={frac === 0 ? "1.1" : "0.9"}
+                    strokeDasharray={frac === 0 ? undefined : "2 3"}
+                  />
+                  <text
+                    x={leftPad - 5}
+                    y={y + 3.5}
+                    textAnchor="end"
+                    fontSize="12"
+                    fill={isLight ? "#475569" : "#B6C2D2"}
+                    className="font-mono tabular-nums"
+                  >
+                    {dbTick === maxDb ? `${dbTick} dB` : dbTick}
+                  </text>
+                </g>
+              );
+            })}
 
-          {resolvedStructuralModes.length === 0 ? (
-            <text
-              x={width / 2}
-              y={baseY - maxH * 0.45}
-              textAnchor="middle"
-              fontSize="12"
-              fill="var(--text-muted)"
-            >
-              No distinct structural modal peaks detected above noise floor
-            </text>
-          ) : (
-            resolvedStructuralModes.map((m, idx) => {
-              const cx = 42 + idx * step + step * 0.4;
+            {resolvedStructuralModes.length === 0 ? (
+              <text
+                x={width / 2}
+                y={baseY - maxH * 0.45}
+                textAnchor="middle"
+                fontSize="12"
+                fill="var(--text-muted)"
+              >
+                No distinct structural modal peaks detected above noise floor
+              </text>
+            ) : (
+              resolvedStructuralModes.map((m, idx) => {
+                const cx = leftPad + idx * step + step * 0.5;
               const barH = Math.max(4, (Math.min(maxDb, Math.max(0, m.prominence_db)) / maxDb) * maxH);
               const tipY = baseY - barH;
               const isSelected = Boolean(
@@ -315,6 +334,7 @@ export const HarmonicFingerprint: React.FC<HarmonicFingerprintProps> = ({
             })
           )}
         </svg>
+        </div>
       </div>
     );
   }
@@ -437,8 +457,11 @@ export const HarmonicFingerprint: React.FC<HarmonicFingerprintProps> = ({
         },
       ];
 
-  const width = 440;
-  const height = 136;
+  const width = Math.max(320, cardWidth);
+  const height = 138;
+  const leftPad = 38;
+  const rightPad = 6;
+  const slotStep = (width - leftPad - rightPad) / slots.length;
   const baseY = hasBaselineDelta ? 72 : height - 22;
   const maxHalf = hasBaselineDelta ? 42 : 84;
   const dbSpan = hasBaselineDelta ? 20 : 45;
@@ -486,16 +509,17 @@ export const HarmonicFingerprint: React.FC<HarmonicFingerprintProps> = ({
         </div>
       )}
 
-      <svg
-        viewBox={`0 0 ${width} ${height}`}
-        className="w-full h-[132px] overflow-visible select-none"
-        role="img"
-        aria-label={
-          hasBaselineDelta
-            ? "Harmonic order amplitude delta vs baseline and phase fingerprint"
-            : "Harmonic order standalone prominence in decibels above median floor and phase fingerprint"
-        }
-      >
+      <div ref={svgWrapRef} className="w-full">
+        <svg
+          viewBox={`0 0 ${width} ${height}`}
+          className="w-full h-[138px] overflow-visible select-none"
+          role="img"
+          aria-label={
+            hasBaselineDelta
+              ? "Harmonic order amplitude delta vs baseline and phase fingerprint"
+              : "Harmonic order standalone prominence in decibels above median floor and phase fingerprint"
+          }
+        >
         <defs>
           <pattern id="fmax-hatch" width="6" height="6" patternTransform="rotate(-45)" patternUnits="userSpaceOnUse">
             <line
@@ -515,20 +539,20 @@ export const HarmonicFingerprint: React.FC<HarmonicFingerprintProps> = ({
             return (
               <g key={tickDb}>
                 <line
-                  x1={36}
+                  x1={leftPad}
                   y1={y}
-                  x2={width - 4}
+                  x2={width - rightPad}
                   y2={y}
                   stroke={tickDb === 0 ? "var(--border-strong)" : "var(--border-hairline)"}
                   strokeWidth={tickDb === 0 ? "1.1" : "0.9"}
                   strokeDasharray={tickDb === 0 ? undefined : "2 3"}
                 />
                 <text
-                  x={32}
+                  x={leftPad - 5}
                   y={y + 3.5}
                   textAnchor="end"
                   fontSize="12"
-                  fill={isLight ? "#475569" : "#A8B5C7"}
+                  fill={isLight ? "#475569" : "#B6C2D2"}
                   className="font-mono tabular-nums"
                 >
                   {tickDb === 45 ? "45 dB" : tickDb}
@@ -539,28 +563,28 @@ export const HarmonicFingerprint: React.FC<HarmonicFingerprintProps> = ({
         ) : (
           <>
             <line
-              x1={36}
+              x1={leftPad}
               y1={baseY}
-              x2={width - 4}
+              x2={width - rightPad}
               y2={baseY}
               stroke="var(--border-strong)"
               strokeWidth="1.1"
               strokeDasharray="3 3"
             />
-            <text x={32} y={baseY + 3.5} textAnchor="end" fontSize="12" fill={isLight ? "#475569" : "#A8B5C7"} className="font-mono tabular-nums">
+            <text x={leftPad - 5} y={baseY + 3.5} textAnchor="end" fontSize="12" fill={isLight ? "#475569" : "#B6C2D2"} className="font-mono tabular-nums">
               0 dB
             </text>
-            <text x={32} y={baseY - maxHalf + 4} textAnchor="end" fontSize="12" fill={isLight ? "#475569" : "#A8B5C7"} className="font-mono tabular-nums">
+            <text x={leftPad - 5} y={baseY - maxHalf + 4} textAnchor="end" fontSize="12" fill={isLight ? "#475569" : "#B6C2D2"} className="font-mono tabular-nums">
               +20
             </text>
-            <text x={32} y={baseY + maxHalf + 4} textAnchor="end" fontSize="12" fill={isLight ? "#475569" : "#A8B5C7"} className="font-mono tabular-nums">
+            <text x={leftPad - 5} y={baseY + maxHalf + 4} textAnchor="end" fontSize="12" fill={isLight ? "#475569" : "#B6C2D2"} className="font-mono tabular-nums">
               -20
             </text>
           </>
         )}
 
         {slots.map((slot, idx) => {
-          const cx = 62 + idx * 51;
+          const cx = leftPad + (idx + 0.5) * slotStep;
           const freqAtOrder =
             slot.orderMultiple && effectiveF1 ? slot.orderMultiple * effectiveF1 : null;
           const maskedBeyondFmax =
@@ -686,7 +710,7 @@ export const HarmonicFingerprint: React.FC<HarmonicFingerprintProps> = ({
                       ? "var(--text-muted)"
                       : isLight
                         ? "#475569"
-                        : "#A8B5C7"
+                        : "#B6C2D2"
                 }
                 className="font-mono tabular-nums"
               >
@@ -695,7 +719,8 @@ export const HarmonicFingerprint: React.FC<HarmonicFingerprintProps> = ({
             </g>
           );
         })}
-      </svg>
+        </svg>
+      </div>
     </div>
   );
 };

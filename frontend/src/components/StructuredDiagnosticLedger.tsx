@@ -3,6 +3,7 @@
 import React, { useId, useState } from "react";
 import type {
   MeasurementValidityV2,
+  MeshSensorSummaryEntryV2,
   OdsResultV2,
   StoredMeshRunV2,
   TwoLayerDiagnosticResultV2,
@@ -36,6 +37,8 @@ interface EngineerVerdictCardProps {
   ampStr: string;
   unit: string;
   freqStr: string;
+  freqNum?: number | null;
+  nominalRpm?: number | null;
   hotspotSensorId: string;
 }
 
@@ -46,6 +49,8 @@ export const EngineerVerdictCard: React.FC<EngineerVerdictCardProps> = ({
   ampStr,
   unit,
   freqStr,
+  freqNum = null,
+  nominalRpm = null,
   hotspotSensorId,
 }) => {
   const [reasoningOpen, setReasoningOpen] = useState(false);
@@ -60,16 +65,39 @@ export const EngineerVerdictCard: React.FC<EngineerVerdictCardProps> = ({
     l2?.model_evidence?.model_architecture === "StructuralModalBypass";
   const hasBaselineContext = l2?.baseline_status === "WITHIN_BASELINE";
 
+  const p1xInd = l1.indicators.find((i) => i.indicator_name === "order_1x_prominence_db")?.value;
+  const p2xInd = l1.indicators.find((i) => i.indicator_name === "order_2x_prominence_db")?.value;
+  const f1Nom = nominalRpm && nominalRpm > 0 ? nominalRpm / 60 : null;
+  const peakAt2x = Boolean(
+    !isStructural && f1Nom && freqNum && Math.abs(freqNum / f1Nom - 2.0) <= 0.2,
+  );
+  const mixed1x2x = Boolean(
+    !isStructural &&
+      p1xInd != null &&
+      p2xInd != null &&
+      p1xInd >= 10 &&
+      p2xInd >= 10 &&
+      Math.abs(p2xInd - p1xInd) <= 3.0,
+  );
+  const topAiCand =
+    l2?.status === "CANDIDATE_MECHANISMS" && l2.model_evidence?.candidate_mechanisms?.[0]
+      ? l2.model_evidence.candidate_mechanisms[0]
+      : null;
+
   let title = isStructural
     ? hasBaselineContext
       ? "Healthy Structural Response"
       : "Structural Modal Screening Complete"
-    : "Synchronous 1X Vibration Signature";
+    : mixed1x2x || peakAt2x
+      ? "Elevated 1X & 2X Vibration — Unbalance / Possible Misalignment"
+      : "Synchronous 1X Vibration Signature";
   let badge = "Healthy";
   let tone: "valid" | "degraded" | "rejected" = "valid";
   let takeaway = isStructural
     ? `Peak plate deflection ${ampStr} ${unit} at ${freqStr} (${humanizeSensorName(hotspotSensorId)}).`
-    : `Dominant shaft response at ${freqStr} (${ampStr} ${unit} at ${humanizeSensorName(hotspotSensorId)}). Pin a healthy baseline to track changes over time.`;
+    : mixed1x2x || peakAt2x
+      ? `Matched 1X (${f1Nom ? f1Nom.toFixed(1) : "--"} Hz) and 2X (${f1Nom ? (2 * f1Nom).toFixed(1) : "--"} Hz) energy — link a healthy baseline or verify alignment and balance.`
+      : `Dominant shaft response at ${freqStr} (${ampStr} ${unit} at ${humanizeSensorName(hotspotSensorId)}). Pin a healthy baseline to track changes over time.`;
 
   if (valState === "REJECTED" || l1.status === "INSUFFICIENT_MEASUREMENT_VALIDITY") {
     title = "Hard AI Interlock — Measurement Rejected";
@@ -87,24 +115,40 @@ export const EngineerVerdictCard: React.FC<EngineerVerdictCardProps> = ({
       ? `${humanizeGateNotice(primaryRejectionReason)}. Correct acquisition conditions before interpreting vibration modes.`
       : "Quality gate blocked diagnostics due to unstable tracking or insufficient motion SNR.";
   } else {
-    // Always lead the verdict headline with the diagnostic physics finding even when degraded
     if (l1.hypotheses.length > 0) {
-      title = l1.hypotheses[0].label;
+      if ((mixed1x2x || peakAt2x) && l1.hypotheses[0].hypothesis_id === "mass_unbalance") {
+        title = "Elevated 1X & 2X Vibration — Unbalance / Possible Misalignment";
+        badge = "Advisory";
+        tone = "degraded";
+        takeaway = `Matched 1X and 2X energy (peak at ${freqStr}) — link a healthy baseline or verify alignment and balance.`;
+      } else {
+        title = l1.hypotheses[0].label;
+        badge = "Advisory";
+        tone = "degraded";
+        takeaway =
+          cleanTechnicalProse(
+            l1.hypotheses[0].supporting_evidence[0] ||
+              l1.hypotheses[0].required_verification,
+          ) || `Elevated vibration response observed at ${freqStr}.`;
+      }
+    } else if (!isStructural && (mixed1x2x || peakAt2x)) {
       badge = "Advisory";
       tone = "degraded";
-      takeaway =
-        cleanTechnicalProse(
-          l1.hypotheses[0].supporting_evidence[0] ||
-            l1.hypotheses[0].required_verification,
-        ) || `Elevated vibration response observed at ${freqStr}.`;
-    } else if (!isStructural) {
-      title = "Synchronous 1X Vibration Signature";
     }
     if (compromisedGate) {
       badge = "Advisory";
       tone = "degraded";
     }
   }
+
+  const aiDiffersNote =
+    topAiCand &&
+    valState !== "REJECTED" &&
+    l1.hypotheses[0] &&
+    !l1.hypotheses[0].hypothesis_id.includes(topAiCand.mechanism) &&
+    topAiCand.mechanism !== "healthy"
+      ? `Physics notes ${l1.hypotheses[0].label.toLowerCase()}; AI pattern prior leans ${topAiCand.label} (${(topAiCand.probability * 100).toFixed(0)}%).`
+      : null;
 
   const cardSurfaceStyle =
     tone === "rejected"
@@ -176,6 +220,11 @@ export const EngineerVerdictCard: React.FC<EngineerVerdictCardProps> = ({
               data-testid="verdict-reasoning-details"
               className="mt-2 pt-2 border-t border-[var(--border-hairline)] flex flex-col gap-1.5 text-[13px] leading-relaxed"
             >
+              {aiDiffersNote && (
+                <div className="text-[var(--accent-telemetry)] font-medium">
+                  Cross-layer note: <span className="text-[var(--text-primary)] font-normal">{aiDiffersNote}</span>
+                </div>
+              )}
               {l1.hypotheses.map((hyp) => (
                 <div key={hyp.hypothesis_id} className="flex flex-col gap-1">
                   {hyp.supporting_evidence.length > 0 && (
@@ -211,6 +260,7 @@ interface StructuredDiagnosticLedgerProps {
   validityV2?: MeasurementValidityV2 | null;
   isCalibrated?: boolean;
   calibrationLabel?: string | null;
+  baselineLabel?: string | null;
   onSaveBaseline?: () => void;
   canSaveBaseline?: boolean;
 }
@@ -220,6 +270,7 @@ export const StructuredDiagnosticLedger: React.FC<StructuredDiagnosticLedgerProp
   validityV2,
   isCalibrated = false,
   calibrationLabel = null,
+  baselineLabel = null,
   onSaveBaseline,
   canSaveBaseline = false,
 }) => {
@@ -460,40 +511,62 @@ export const StructuredDiagnosticLedger: React.FC<StructuredDiagnosticLedgerProp
               </div>
             ) : l2.status === "CANDIDATE_MECHANISMS" &&
               l2.model_evidence?.candidate_mechanisms?.length ? (
-              <div className="rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-subtle)] p-3 flex flex-col gap-2.5 text-[13.5px]">
-                <div className="flex items-center justify-between border-b border-[var(--border-hairline)] pb-1.5">
+              <div className="rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-subtle)] p-3.5 flex flex-col gap-2.5 text-[14px]">
+                <div className="flex items-center justify-between gap-2 border-b border-[var(--border-hairline)] pb-1.5">
                   <span data-testid="layer2-ml-title" className="font-semibold text-[var(--text-primary)]">
-                    Candidate Fault Ranking
+                    Signature Similarity ({l2.model_evidence.candidate_mechanisms.length} trained fault classes)
                   </span>
                   {l2.model_evidence?.knn_distance != null && (
-                    <span className="font-mono text-xs tabular-nums text-[var(--text-muted)]">
-                      kNN d={l2.model_evidence.knn_distance.toFixed(2)}
+                    <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded border border-[var(--border-hairline)] bg-[var(--bg-surface-solid)] font-mono text-[11.5px] tabular-nums text-[var(--text-secondary)] shrink-0">
+                      <span>Match distance: {l2.model_evidence.knn_distance.toFixed(2)}</span>
+                      <InfoTip
+                        align="right"
+                        title="Nearest Training Signature Distance"
+                        body="Distance to nearest training signature — lower is closer; > 2.5 triggers out-of-distribution abstention."
+                      />
                     </span>
                   )}
                 </div>
 
+                {(l2.reference_id || baselineLabel || l2.baseline_status === "WITHIN_BASELINE") && (
+                  <div className="text-[12.5px] text-[var(--text-secondary)]">
+                    Deltas computed vs. saved baseline{" "}
+                    <span className="font-mono text-[var(--text-primary)]">
+                      {l2.reference_id || baselineLabel || "pinned"}
+                    </span>
+                  </div>
+                )}
+
                 <div className="flex flex-col gap-2">
-                  {l2.model_evidence.candidate_mechanisms.map((cand, i) => (
-                    <div key={cand.mechanism} className="flex flex-col gap-1">
-                      <div className="flex items-center justify-between text-[13.5px]">
-                        <span className={i === 0 ? "font-semibold text-[var(--text-primary)]" : "text-[var(--text-secondary)]"}>
-                          {i + 1}. {cand.label}
-                        </span>
-                        <span className="font-mono font-semibold tabular-nums">
-                          {(cand.probability * 100).toFixed(1)}%
-                        </span>
+                  {l2.model_evidence.candidate_mechanisms.map((cand, i) => {
+                    const topBarCls =
+                      cand.probability >= 0.7
+                        ? "bg-[var(--accent-fault)]"
+                        : "bg-[var(--accent-degraded)]";
+                    return (
+                      <div key={cand.mechanism} className="flex flex-col gap-1">
+                        <div className="flex items-center justify-between text-[13.5px]">
+                          <span className={i === 0 ? "font-semibold text-[var(--text-primary)]" : "text-[var(--text-secondary)]"}>
+                            {i + 1}. {cand.label}
+                          </span>
+                          <span className="font-mono font-semibold tabular-nums">
+                            {(cand.probability * 100).toFixed(1)}%
+                          </span>
+                        </div>
+                        <div className="h-2 rounded-full bg-[var(--bg-surface-solid)] overflow-hidden">
+                          <div
+                            className={`h-full rounded-full ${
+                              i === 0 ? topBarCls : "bg-slate-500/60"
+                            }`}
+                            style={{ width: `${Math.min(100, cand.probability * 100)}%` }}
+                          />
+                        </div>
                       </div>
-                      <div className="h-2 rounded-full bg-[var(--bg-surface-solid)] overflow-hidden">
-                        <div
-                          className="h-full rounded-full bg-[var(--accent-telemetry)]"
-                          style={{ width: `${Math.min(100, cand.probability * 100)}%` }}
-                        />
-                      </div>
-                    </div>
-                  ))}
+                    );
+                  })}
                 </div>
 
-                <div className="pt-1.5 border-t border-[var(--border-hairline)] text-[13px] text-[var(--text-secondary)]">
+                <div className="pt-1.5 border-t border-[var(--border-hairline)] text-[14px] text-[#CBD5E1] [html[data-theme=light]_&]:text-[#334155]">
                   <strong className="text-[var(--text-primary)]">Verify:</strong> {cleanTechnicalProse(l2.recommended_inspection)}
                 </div>
               </div>
@@ -572,14 +645,14 @@ export const StructuredDiagnosticLedger: React.FC<StructuredDiagnosticLedgerProp
         )}
       </div>
 
-      {/* Collapsible Methodology & Calibration Status Footer Accordion */}
-      <div className="border-t border-[var(--border-hairline)] pt-2 shrink-0">
+      {/* Visually Separated Recessed Footer Card for Methodology & Calibration Status */}
+      <div className="mt-3 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-subtle)] px-3 py-2 shrink-0 flex flex-col gap-1.5">
         <button
           type="button"
           data-testid="btn-metrology-details-toggle"
           aria-expanded={detailsOpen}
           onClick={() => setDetailsOpen((o) => !o)}
-          className="w-full flex items-center justify-between gap-2 text-[13.5px] font-sans font-medium text-[#CBD5E1] [html[data-theme=light]_&]:text-[#334155] hover:text-[var(--text-primary)] cursor-pointer py-1"
+          className="w-full flex items-center justify-between gap-2 text-[13px] font-sans font-medium text-[#CBD5E1] [html[data-theme=light]_&]:text-[#334155] hover:text-[var(--text-primary)] cursor-pointer"
         >
           <span className="inline-flex items-center gap-1.5">
             <Info className="w-4 h-4 text-[var(--text-muted)] shrink-0" />
@@ -595,7 +668,7 @@ export const StructuredDiagnosticLedger: React.FC<StructuredDiagnosticLedgerProp
         {detailsOpen && (
           <div
             data-testid="metrology-details-panel"
-            className="mt-1.5 rounded-lg bg-[var(--bg-subtle)] border border-[var(--border-hairline)] p-3 text-[13px] leading-relaxed text-[#CBD5E1] [html[data-theme=light]_&]:text-[#475569] space-y-1.5 max-h-36 overflow-y-auto"
+            className="mt-1 rounded-md bg-[var(--bg-surface-solid)] border border-[var(--border-hairline)] p-2.5 text-[13px] leading-relaxed text-[#CBD5E1] [html[data-theme=light]_&]:text-[#475569] space-y-1.5 max-h-36 overflow-y-auto"
           >
             {secondaryIndicators.map((ind) => (
               <div key={ind.indicator_name} className="flex items-center justify-between gap-2">
@@ -613,14 +686,12 @@ export const StructuredDiagnosticLedger: React.FC<StructuredDiagnosticLedgerProp
             )}
           </div>
         )}
-      </div>
-
-      {/* Single Concise Screening Scope Footer */}
-      <div
-        data-testid="diagnostic-scope-footer"
-        className="pt-1.5 border-t border-[var(--border-hairline)] text-[12px] text-[var(--text-secondary)] shrink-0"
-      >
-        Optical vibration screening only — confirm candidate findings physically
+        <div
+          data-testid="diagnostic-scope-footer"
+          className="pt-1 border-t border-[var(--border-hairline)] text-[12px] text-[var(--text-secondary)]"
+        >
+          Optical vibration screening only — confirm candidate findings physically
+        </div>
       </div>
     </div>
   );
@@ -752,8 +823,10 @@ interface OperatorSummaryPanelProps {
   unit: string;
   freqStr: string;
   freqNum?: number | null;
+  nominalRpm?: number | null;
   isCalibrated?: boolean;
   sensors: VirtualSensorSpecV2[];
+  sensorSummaries?: MeshSensorSummaryEntryV2[];
   spotlightSensorId: string | null;
   onSpotlightSensor: (sid: string | null) => void;
   meshRuns: StoredMeshRunV2[];
@@ -782,8 +855,10 @@ export const OperatorSummaryPanel: React.FC<OperatorSummaryPanelProps> = ({
   unit,
   freqStr,
   freqNum = null,
+  nominalRpm = null,
   isCalibrated = false,
   sensors,
+  sensorSummaries = [],
   spotlightSensorId,
   onSpotlightSensor,
   meshRuns,
@@ -800,15 +875,41 @@ export const OperatorSummaryPanel: React.FC<OperatorSummaryPanelProps> = ({
   const l1Hyps = diagnosticsV2?.layer1_physics?.hypotheses || [];
   const l1Inds = diagnosticsV2?.layer1_physics?.indicators || [];
   const l2 = diagnosticsV2?.layer2_ml;
+  const isStructural =
+    (diagnosticsV2?.machine_type ?? diagnosticsV2?.layer1_physics?.machine_type) === "STRUCTURAL";
   const hasBaselineContext =
     Boolean(activeRun?.spatial_baseline_id) ||
     Boolean(referenceRun) ||
     l2?.baseline_status === "WITHIN_BASELINE";
 
-  // Strictly gated plain-English status headline & badge (never dumps raw enum tokens in headline)
+  const structModes = diagnosticsV2?.layer1_physics?.structural_modes || [];
+  const p1x = l1Inds.find((i) => i.indicator_name === "order_1x_prominence_db")?.value;
+  const p2x = l1Inds.find((i) => i.indicator_name === "order_2x_prominence_db")?.value;
+  const freqHzNum = freqNum ?? activeOds?.frequency_hz ?? null;
+  const f1Nom = !isStructural && nominalRpm && nominalRpm > 0 ? nominalRpm / 60 : null;
+  const actualOrder = f1Nom && freqHzNum ? Math.round(freqHzNum / f1Nom) : null;
+  const matchedOrder =
+    actualOrder != null && f1Nom != null && Math.abs(freqHzNum! / f1Nom - actualOrder) <= 0.2
+      ? actualOrder
+      : null;
+  const mixed1x2x = Boolean(
+    !isStructural &&
+      p1x != null &&
+      p2x != null &&
+      p1x >= 10 &&
+      p2x >= 10 &&
+      Math.abs(p2x - p1x) <= 3.0,
+  );
+  const topAiCand =
+    l2?.status === "CANDIDATE_MECHANISMS" && l2.model_evidence?.candidate_mechanisms?.[0]
+      ? l2.model_evidence.candidate_mechanisms[0]
+      : null;
+
+  // Strictly gated plain-English technician headline & severity stage
   let headline = "Ready to inspect — click Run Analysis to track vibration";
   let statusBadge = "Standby";
   let headlineTone: "valid" | "degraded" | "rejected" | "neutral" = "neutral";
+  let urgencyStage: "OK" | "Watch" | "Inspect" | "Stop" = "OK";
   let subDetail = "Preview paused at 0.00 s with staged virtual sensors. Run Analysis to inspect.";
 
   if (activeRun) {
@@ -816,6 +917,7 @@ export const OperatorSummaryPanel: React.FC<OperatorSummaryPanelProps> = ({
       headline = "Re-Shoot Video — Quality Check Failed";
       statusBadge = "Re-Shoot";
       headlineTone = "rejected";
+      urgencyStage = "Stop";
       const primaryRejectionReason =
         reasons.find(
           (r) =>
@@ -831,24 +933,44 @@ export const OperatorSummaryPanel: React.FC<OperatorSummaryPanelProps> = ({
       headline = "Re-Shoot Video — Camera or Anchor Unstable";
       statusBadge = "Unstable";
       headlineTone = "degraded";
+      urgencyStage = "Inspect";
       subDetail = `${humanizeGateNotice(compromisedGate)}. Move reference anchors onto stationary background structure.`;
+    } else if (topAiCand && topAiCand.mechanism === "shaft_misalignment") {
+      headline = "Possible Shaft Misalignment or Unbalance";
+      statusBadge = "Inspect";
+      headlineTone = "degraded";
+      urgencyStage = topAiCand.probability >= 0.7 ? "Inspect" : "Watch";
+      subDetail = `AI pattern prior leans ${topAiCand.label} (${(topAiCand.probability * 100).toFixed(0)}%). Check coupling alignment first, then rotor balance.`;
+    } else if (mixed1x2x || matchedOrder === 2) {
+      headline = "Possible Shaft Misalignment or Unbalance";
+      statusBadge = "Watch";
+      headlineTone = "degraded";
+      urgencyStage = "Watch";
+      subDetail = "Both 1X and 2X shaft speeds show clear energy. Check coupling alignment and rotor balance, or link a healthy baseline.";
     } else if (
       repairComparison?.outcome === "DEGRADATION_DETECTED" ||
       l1Hyps.length > 0 ||
       l2?.status === "CANDIDATE_MECHANISMS"
     ) {
-      headline = "Inspect Machine — Vibration Change Detected";
+      headline =
+        l1Hyps[0]?.hypothesis_id === "mass_unbalance"
+          ? "Check Rotor Balance & Shaft Runout"
+          : "Inspect Machine — Vibration Change Detected";
       statusBadge = "Inspect";
       headlineTone = "degraded";
+      urgencyStage = "Inspect";
       subDetail =
-        l1Hyps[0]?.label ||
-        (repairComparison?.pctChange != null
-          ? `Peak vibration changed ${repairComparison.pctChange > 0 ? "+" : ""}${repairComparison.pctChange.toFixed(1)}% vs baseline.`
-          : "Elevated vibration pattern detected above baseline.");
+        l1Hyps[0]?.hypothesis_id === "mass_unbalance"
+          ? `Dominant 1X running-speed vibration measured at ${ampStr} ${unit}. Verify rotor cleanliness and balance trim.`
+          : cleanTechnicalProse(l1Hyps[0]?.label) ||
+            (repairComparison?.pctChange != null
+              ? `Peak vibration changed ${repairComparison.pctChange > 0 ? "+" : ""}${repairComparison.pctChange.toFixed(1)}% vs baseline.`
+              : "Elevated vibration pattern detected above baseline.");
     } else if (hasBaselineContext && validity != null) {
       headline = "Machine Healthy — Within Baseline";
       statusBadge = "Healthy";
       headlineTone = "valid";
+      urgencyStage = "OK";
       subDetail =
         repairComparison?.outcome === "REPAIR_VERIFIED"
           ? "Post-repair vibration reduction confirmed below normal operating limits."
@@ -857,16 +979,11 @@ export const OperatorSummaryPanel: React.FC<OperatorSummaryPanelProps> = ({
       headline = "Screening Complete — Pin Baseline to Confirm Health";
       statusBadge = "Screened";
       headlineTone = "neutral";
+      urgencyStage = "OK";
       subDetail = `Peak vibration measured at ${ampStr} ${unit}. Pin a healthy reference run to track future wear.`;
     }
   }
 
-  const isStructural =
-    (diagnosticsV2?.machine_type ?? diagnosticsV2?.layer1_physics?.machine_type) === "STRUCTURAL";
-  const structModes = diagnosticsV2?.layer1_physics?.structural_modes || [];
-  const p1x = l1Inds.find((i) => i.indicator_name === "order_1x_prominence_db")?.value;
-  const p2x = l1Inds.find((i) => i.indicator_name === "order_2x_prominence_db")?.value;
-  const freqHzNum = freqNum ?? activeOds?.frequency_hz ?? null;
   const cpmText = !isStructural && freqHzNum ? ` (${Math.round(freqHzNum * 60).toLocaleString("en-US")} CPM)` : "";
   const domOrderText = isStructural
     ? structModes.length > 0
@@ -877,13 +994,23 @@ export const OperatorSummaryPanel: React.FC<OperatorSummaryPanelProps> = ({
       : freqHzNum != null
         ? `Primary mode at ${freqHzNum.toFixed(1)} Hz`
         : "Structural modes measured"
-    : p1x != null && p2x != null
-      ? p2x > p1x + 3
-        ? `2X harmonic prominent (${p2x.toFixed(1)} dB)`
-        : `1X running speed dominant (${p1x.toFixed(1)} dB)`
-      : freqHzNum != null
-        ? `Dominant peak at ${freqHzNum.toFixed(1)} Hz`
-        : "Dominant shaft motion tracked";
+    : matchedOrder === 2 && p2x != null
+      ? mixed1x2x
+        ? `2X running speed (${p2x.toFixed(1)} dB) · 1X & 2X both elevated`
+        : `2X running speed (${p2x.toFixed(1)} dB)`
+      : matchedOrder === 1 && p1x != null
+        ? mixed1x2x && p2x != null
+          ? `1X (${p1x.toFixed(1)} dB) & 2X (${p2x.toFixed(1)} dB) both elevated`
+          : `1X running speed dominant (${p1x.toFixed(1)} dB)`
+        : p1x != null && p2x != null
+          ? p2x > p1x + 3
+            ? `2X harmonic prominent (${p2x.toFixed(1)} dB)`
+            : mixed1x2x
+              ? `1X & 2X both elevated (${p1x.toFixed(1)} / ${p2x.toFixed(1)} dB)`
+              : `1X running speed dominant (${p1x.toFixed(1)} dB)`
+          : freqHzNum != null
+            ? `Peak at ${freqHzNum.toFixed(1)} Hz`
+            : "Dominant shaft motion tracked";
 
   const hotspotCode = shortSensorCode(hotspotSensorId);
   const hotspotSpec = sensors.find((s) => s.sensor_id === hotspotSensorId);
@@ -900,11 +1027,37 @@ export const OperatorSummaryPanel: React.FC<OperatorSummaryPanelProps> = ({
   const recommendedCheck =
     valState === "REJECTED"
       ? "Improve surface lighting or stabilize the camera tripod, then recapture video."
-      : l1Hyps[0]?.required_verification ||
-        (l2?.status === "CANDIDATE_MECHANISMS" ? l2.recommended_inspection : null) ||
-        (isStructural
-          ? `Check fastener tightness and panel support stiffness near Sensor ${hotspotCode}.`
-          : `Record a healthy baseline or check shaft balance/runout if vibration near Sensor ${hotspotCode} feels elevated.`);
+      : topAiCand && topAiCand.mechanism === "shaft_misalignment"
+        ? "Check coupling alignment first, then inspect rotor balance and bearing clearance."
+        : mixed1x2x || matchedOrder === 2
+          ? `Check coupling alignment first, then rotor balance near Sensor ${hotspotCode}, or pin a healthy baseline.`
+          : l1Hyps[0]?.required_verification ||
+            (l2?.status === "CANDIDATE_MECHANISMS" ? l2.recommended_inspection : null) ||
+            (isStructural
+              ? `Check fastener tightness and panel support stiffness near Sensor ${hotspotCode}.`
+              : `Record a healthy baseline or check shaft balance/runout if vibration near Sensor ${hotspotCode} feels elevated.`);
+
+  const targetSummaryRows = sensorSummaries
+    .filter((s) => s.spec.role === "TARGET")
+    .map((s) => {
+      const rms = Math.max(
+        s.x_axis?.rms_displacement_px ?? 0,
+        s.y_axis?.rms_displacement_px ?? 0,
+      );
+      return {
+        id: s.spec.sensor_id,
+        code: shortSensorCode(s.spec.sensor_id),
+        validPct: Math.round((s.valid_frame_fraction ?? 0) * 100),
+        rmsPx: rms,
+      };
+    });
+  const maxTargetRms = Math.max(...targetSummaryRows.map((t) => t.rmsPx), 1e-6);
+  const overallSignalPct =
+    targetSummaryRows.length > 0
+      ? Math.round(
+          targetSummaryRows.reduce((acc, t) => acc + t.validPct, 0) / targetSummaryRows.length,
+        )
+      : 100;
 
   const titleToneCls =
     headlineTone === "rejected"
@@ -922,34 +1075,10 @@ export const OperatorSummaryPanel: React.FC<OperatorSummaryPanelProps> = ({
       data-testid="operator-summary-panel"
       className="flex-1 min-h-0 overflow-y-auto pr-1 flex flex-col gap-2.5"
     >
-      {/* Pre-Repair Reference Quick Selector */}
-      <div className="surface-card rounded-lg px-3 py-2 flex items-center justify-between gap-2 text-xs">
-        <span className="font-mono text-xs uppercase text-[var(--text-muted)] shrink-0">
-          Pre-Repair Ref
-        </span>
-        <select
-          data-testid="select-pre-repair-ref"
-          value={referenceRun?.run_id || ""}
-          onChange={(e) => {
-            if (!onSelectReferenceRun) return;
-            const found = meshRuns.find((r) => r.run_id === e.target.value) || null;
-            onSelectReferenceRun(found);
-          }}
-          className="flex-1 min-w-0 font-mono text-xs px-2 py-1 rounded border border-[var(--border-hairline)] bg-[var(--bg-subtle)]"
-        >
-          <option value="">None (current run only)</option>
-          {otherRuns.map((r) => (
-            <option key={r.run_id} value={r.run_id}>
-              {r.run_id} ({r.validity?.validity_state || "DEGRADED"})
-            </option>
-          ))}
-        </select>
-      </div>
-
-      {/* Machine Status Banner */}
+      {/* Machine Status Banner with 4-Step Severity Bar (OK | Watch | Inspect | Stop) */}
       <div
         data-testid="operator-status-card"
-        className={`rounded-lg border p-3.5 flex flex-col gap-1.5 ${
+        className={`rounded-lg border p-3.5 flex flex-col gap-2 ${
           headlineTone === "rejected"
             ? "border-[var(--accent-fault)]/35 border-l-[3px] border-l-[var(--accent-fault)] bg-[var(--accent-fault-dim)]"
             : headlineTone === "degraded"
@@ -1004,6 +1133,37 @@ export const OperatorSummaryPanel: React.FC<OperatorSummaryPanelProps> = ({
         >
           {headline}
         </div>
+
+        {/* 4-Step Visual Severity Scale */}
+        <div
+          data-testid="operator-severity-scale"
+          className="grid grid-cols-4 gap-1 pt-0.5"
+        >
+          {(["OK", "Watch", "Inspect", "Stop"] as const).map((lvl) => {
+            const isActive = activeRun != null && urgencyStage === lvl;
+            const activeCls =
+              lvl === "OK"
+                ? "bg-emerald-500 text-slate-950 font-semibold border-emerald-400"
+                : lvl === "Watch"
+                  ? "bg-amber-400 text-slate-950 font-semibold border-amber-300"
+                  : lvl === "Inspect"
+                    ? "bg-orange-500 text-white font-semibold border-orange-400"
+                    : "bg-rose-500 text-white font-semibold border-rose-400";
+            return (
+              <div
+                key={lvl}
+                className={`py-1 px-2 rounded border text-center text-[11.5px] font-sans transition-colors ${
+                  isActive
+                    ? activeCls
+                    : "border-[var(--border-hairline)] bg-[var(--bg-surface-solid)]/60 text-[var(--text-muted)]"
+                }`}
+              >
+                {lvl}
+              </div>
+            );
+          })}
+        </div>
+
         <p
           className={`text-[14px] leading-relaxed ${
             headlineTone === "degraded" ? "text-[var(--advisory-text)]/95" : "text-[#CBD5E1] [html[data-theme=light]_&]:text-[#334155]"
@@ -1071,15 +1231,99 @@ export const OperatorSummaryPanel: React.FC<OperatorSummaryPanelProps> = ({
         </div>
       )}
 
-      {/* Before-vs-After Repair Verification Card */}
-      {repairComparison && (
-        <RepairVerificationCard
-          comparison={repairComparison}
-          onClearReference={
-            referenceRun && onSelectReferenceRun ? () => onSelectReferenceRun(null) : undefined
-          }
-        />
+      {/* Hotspot & Sensor Health Summary */}
+      {activeRun && targetSummaryRows.length > 0 && (
+        <div
+          data-testid="operator-sensor-health-card"
+          className="surface-card rounded-lg p-3.5 flex flex-col gap-2 shrink-0"
+        >
+          <div className="flex items-center justify-between gap-2 text-[13px]">
+            <span className="font-semibold text-[var(--text-primary)]">
+              Hotspot &amp; Sensor Health Summary
+            </span>
+            <span className="font-mono text-[12px] text-[var(--accent-valid)] tabular-nums">
+              Signal Quality: {overallSignalPct}% tracked
+            </span>
+          </div>
+          <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
+            {targetSummaryRows.slice(0, 6).map((t) => {
+              const isHot = t.id === hotspotSensorId;
+              const pct = Math.max(8, Math.round((t.rmsPx / maxTargetRms) * 100));
+              return (
+                <button
+                  key={t.id}
+                  type="button"
+                  onClick={() => onSpotlightSensor(spotlightSensorId === t.id ? null : t.id)}
+                  className={`p-2 rounded-md border text-left transition-colors cursor-pointer ${
+                    isHot
+                      ? "border-[var(--accent-telemetry)]/55 bg-[var(--accent-telemetry-dim)]"
+                      : "border-[var(--border-hairline)] bg-[var(--bg-subtle)] hover:bg-[var(--bg-subtle-hover)]"
+                  }`}
+                >
+                  <div className="flex items-center justify-between text-[12px] font-mono">
+                    <span className="font-semibold text-[var(--text-primary)]">
+                      {t.code}
+                      {isHot ? " · Peak" : ""}
+                    </span>
+                    <span className="text-[var(--text-secondary)] tabular-nums">
+                      {t.validPct}%
+                    </span>
+                  </div>
+                  <div className="mt-1 h-1.5 rounded-full bg-[var(--bg-surface-solid)] overflow-hidden">
+                    <div
+                      className={`h-full rounded-full ${
+                        isHot ? "bg-[var(--accent-telemetry)]" : "bg-slate-400"
+                      }`}
+                      style={{ width: `${pct}%` }}
+                    />
+                  </div>
+                </button>
+              );
+            })}
+          </div>
+        </div>
       )}
+
+      {/* Demoted Repair Verification (Optional) Card at Bottom */}
+      <div className="surface-card rounded-lg p-3 flex flex-col gap-2.5 shrink-0">
+        <div className="flex items-center justify-between gap-2">
+          <span className="text-[13px] font-semibold text-[var(--text-primary)]">
+            Repair Verification (Optional)
+          </span>
+        </div>
+        <div className="flex items-center justify-between gap-2 text-xs">
+          <span className="text-[13px] font-sans text-[var(--text-secondary)] shrink-0">
+            Compare Against Pre-Repair Run
+          </span>
+          <select
+            data-testid="select-pre-repair-ref"
+            value={referenceRun?.run_id || ""}
+            onChange={(e) => {
+              if (!onSelectReferenceRun) return;
+              const found = meshRuns.find((r) => r.run_id === e.target.value) || null;
+              onSelectReferenceRun(found);
+            }}
+            className="flex-1 min-w-0 font-mono text-xs px-2 py-1.5 rounded border border-[var(--border-hairline)] bg-[var(--bg-subtle)]"
+          >
+            <option value="">None (current run only)</option>
+            {otherRuns.map((r) => (
+              <option key={r.run_id} value={r.run_id}>
+                {r.run_id} ({r.validity?.validity_state || "DEGRADED"})
+              </option>
+            ))}
+          </select>
+        </div>
+
+        {repairComparison && (
+          <RepairVerificationCard
+            compact
+            comparison={repairComparison}
+            onClearReference={
+              referenceRun && onSelectReferenceRun ? () => onSelectReferenceRun(null) : undefined
+            }
+          />
+        )}
+      </div>
     </div>
   );
 };
