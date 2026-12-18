@@ -192,7 +192,7 @@ def _build_scope_disclosure(tier: str | None, model_source: str, note: str | Non
     if tier == TIER_2X:
         base += (
             "TIER_2X (<=3.3X bandwidth) covers rotor unbalance and shaft misalignment only; "
-            "Exp 2B OOD audit showed 30.0% bearing-fault and 2.6% unseen-looseness rejection limits in 2X bandwidth. "
+            "Exp 2B OOD audit showed 30.3% bearing-fault and 3.3% unseen-looseness rejection limits in 2X bandwidth. "
         )
     elif tier in (TIER_3X, TIER_4X):
         base += (
@@ -540,6 +540,7 @@ def _compute_feature_sensitivity(
     base_prob_map: Mapping[str, float] | None,
     top_mech: str | None,
     use_svm_member: bool = False,
+    elevated_bands: Mapping[str, bool] | None = None,
 ) -> list[dict[str, Any]]:
     """Compute counterfactual zero-baseline perturbation sensitivity for observable delta features.
 
@@ -579,6 +580,17 @@ def _compute_feature_sensitivity(
                 pert["delta_3x_minus_1x_db"] = float(pert.get("delta_3x_db", 0.0)) - float(
                     pert.get("delta_1x_db", 0.0)
                 )
+            if "elevated_harmonic_count" in pert:
+                harm_map = {"delta_2x_db": "2x", "delta_3x_db": "3x", "delta_4x_db": "4x"}
+                if elevated_bands is not None:
+                    new_cnt = sum(
+                        1
+                        for fn, hk in harm_map.items()
+                        if fn in pert and float(pert.get(fn, 0.0)) >= 6.0 and bool(elevated_bands.get(hk, False))
+                    )
+                    pert["elevated_harmonic_count"] = float(new_cnt)
+                elif col in harm_map and obs_val >= 6.0:
+                    pert["elevated_harmonic_count"] = max(0.0, float(pert["elevated_harmonic_count"]) - 1.0)
             if use_artifact:
                 bundle = artifact["tiers"][target_tier]  # type: ignore[index]
                 feat_names = list(bundle["feature_names"])
@@ -1540,6 +1552,27 @@ def diagnose_spectrum_pair(
     ]
     top_mech = candidates[0]["mechanism"] if candidates else None
     use_svm_member = "svm_manifold_consensus" in str(gate_res.get("reason", ""))
+    e1x_p = float(curr_prim.band_energies.get("1x", 0.0))
+    e1x_s = (
+        float(curr_sec.band_energies.get("1x", 0.0))
+        if (use_dual_axes and curr_sec is not None)
+        else 0.0
+    )
+    elevated_bands = {
+        hk: bool(
+            float(features.get(f"delta_{hk}_db", 0.0)) >= 6.0
+            and (
+                float(curr_prim.band_energies.get(hk, 0.0)) >= 0.04 * e1x_p
+                or (
+                    use_dual_axes
+                    and curr_sec is not None
+                    and float(curr_sec.band_energies.get(hk, 0.0)) >= 0.04 * e1x_s
+                )
+            )
+        )
+        for hk in ("2x", "3x", "4x")
+        if f"delta_{hk}_db" in features
+    }
     delta_rows = _compute_feature_sensitivity(
         artifact,
         features,
@@ -1547,6 +1580,7 @@ def diagnose_spectrum_pair(
         prob_map,
         top_mech,
         use_svm_member=use_svm_member,
+        elevated_bands=elevated_bands,
     )
     reasoning = _build_evidence_reasoning(
         status=STATUS_CANDIDATE_MECHANISMS,

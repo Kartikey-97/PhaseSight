@@ -219,7 +219,7 @@ export function formatCompactPresetLabel(label: string): string {
     "Portable Rig — Healthy Baseline (60 FPS)": "Portable Rig · Healthy",
     "Portable Rig — Faulty/Changed": "Portable Rig · Fault",
     "Portable Rig — Mechanical Fault (60 FPS)": "Portable Rig · Fault",
-    "Portable Rig — Camera Shake (Rejected)": "Portable Rig · Shake (Rejected)",
+    "Portable Rig — Camera Shake (Rejected)": "Portable Rig · Camera Shake",
     "Portable Rig — Excessive Camera Shake (60 FPS)": "Portable Rig · Camera Shake",
   };
   if (exactMap[trimmed]) return exactMap[trimmed];

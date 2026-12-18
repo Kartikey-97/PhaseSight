@@ -6,6 +6,7 @@ import base64
 from collections import OrderedDict
 import gc
 from pathlib import Path
+import threading
 from typing import Any, Literal
 import uuid
 
@@ -52,22 +53,28 @@ from phasesight.virtual_sensors import (
 router = APIRouter(tags=["v3"])
 
 _TRANSIENT_CACHE_MAX = 2
+_TRANSIENT_CACHE_LOCK = threading.Lock()
 
 
 def _get_transient_cache(request: Request) -> OrderedDict[str, dict[str, Any]]:
-    cache = getattr(request.app.state, "v3_transient_cache", None)
-    if cache is None:
-        cache = OrderedDict()
-        request.app.state.v3_transient_cache = cache
-    return cache
+    with _TRANSIENT_CACHE_LOCK:
+        cache = getattr(request.app.state, "v3_transient_cache", None)
+        if cache is None:
+            cache = OrderedDict()
+            request.app.state.v3_transient_cache = cache
+        return cache
 
 
 def _cache_transient_entry(request: Request, entry_id: str, payload: dict[str, Any]) -> None:
-    cache = _get_transient_cache(request)
-    cache[entry_id] = payload
-    cache.move_to_end(entry_id)
-    while len(cache) > _TRANSIENT_CACHE_MAX:
-        cache.popitem(last=False)
+    with _TRANSIENT_CACHE_LOCK:
+        cache = getattr(request.app.state, "v3_transient_cache", None)
+        if cache is None:
+            cache = OrderedDict()
+            request.app.state.v3_transient_cache = cache
+        cache[entry_id] = payload
+        cache.move_to_end(entry_id)
+        while len(cache) > _TRANSIENT_CACHE_MAX:
+            cache.popitem(last=False)
 
 
 def _resolve_calibration(

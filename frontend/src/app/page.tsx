@@ -1,6 +1,13 @@
 "use client";
 
-import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import React, {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react";
 import type {
   Asset,
   AutoMeshProposalV3,
@@ -203,15 +210,41 @@ function buildDefaultSensorsForDims(
   ];
 }
 
-export default function PhaseSightWorkstationPage() {
-  const [theme, setTheme] = useState<"dark" | "light">(() => {
-    if (typeof window !== "undefined") {
-      return window.localStorage.getItem("phasesight-theme") === "light"
-        ? "light"
-        : "dark";
+function subscribeTheme(onStoreChange: () => void): () => void {
+  if (typeof window === "undefined") return () => {};
+  const onStorage = (e: StorageEvent) => {
+    if (e.key === null || e.key === "phasesight-theme") {
+      onStoreChange();
     }
-    return "dark";
-  });
+  };
+  const onCustom = () => onStoreChange();
+  window.addEventListener("storage", onStorage);
+  window.addEventListener("phasesight-theme-change", onCustom);
+  return () => {
+    window.removeEventListener("storage", onStorage);
+    window.removeEventListener("phasesight-theme-change", onCustom);
+  };
+}
+
+function getClientTheme(): "dark" | "light" {
+  if (typeof window === "undefined") return "dark";
+  return window.localStorage.getItem("phasesight-theme") === "light" ? "light" : "dark";
+}
+
+function getServerTheme(): "dark" | "light" {
+  return "dark";
+}
+
+export default function PhaseSightWorkstationPage() {
+  const theme = useSyncExternalStore(subscribeTheme, getClientTheme, getServerTheme);
+
+  useEffect(() => {
+    if (typeof document === "undefined") return;
+    document.documentElement.dataset.theme = theme;
+    document.documentElement.classList.toggle("dark", theme === "dark");
+    document.documentElement.classList.toggle("light", theme === "light");
+    document.documentElement.style.colorScheme = theme;
+  }, [theme]);
 
   const [tab, setTab] = useState<WorkspaceTab>("inspect");
   const [assets, setAssets] = useState<Asset[]>([]);
@@ -229,6 +262,7 @@ export default function PhaseSightWorkstationPage() {
   const uploadAutoMeshSeqRef = useRef<number>(0);
 
   const [previewImg, setPreviewImg] = useState<string | null>(null);
+  const [previewNonce, setPreviewNonce] = useState<number>(0);
   const [nativeDims, setNativeDims] = useState<{ w: number; h: number }>({ w: 640, h: 480 });
   const [previewFps, setPreviewFps] = useState<number>(60);
   const [previewFrameCount, setPreviewFrameCount] = useState<number | null>(null);
@@ -288,13 +322,13 @@ export default function PhaseSightWorkstationPage() {
 
   const toggleTheme = () => {
     const next = theme === "dark" ? "light" : "dark";
-    setTheme(next);
     if (typeof document !== "undefined") {
       document.documentElement.dataset.theme = next;
       document.documentElement.classList.toggle("dark", next === "dark");
       document.documentElement.classList.toggle("light", next === "light");
       document.documentElement.style.colorScheme = next;
       window.localStorage.setItem("phasesight-theme", next);
+      window.dispatchEvent(new Event("phasesight-theme-change"));
     }
   };
 
@@ -328,6 +362,7 @@ export default function PhaseSightWorkstationPage() {
         );
         return created;
       } catch {
+        ensuredAssetIdsRef.current.delete(payload.asset_id);
         return null;
       }
     },
@@ -442,6 +477,7 @@ export default function PhaseSightWorkstationPage() {
         setActiveVibeField(null);
         setActiveOdsQuery(null);
         setOverlayMode("playback");
+        setPreviewNonce((n) => n + 1);
       } catch {
         // Backend still starting up
       } finally {
@@ -453,7 +489,7 @@ export default function PhaseSightWorkstationPage() {
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [ensureAssetRegistered]);
 
   // Fetch Frame 0 preview whenever preset or uploadId changes
   useEffect(() => {
@@ -491,7 +527,7 @@ export default function PhaseSightWorkstationPage() {
     return () => {
       cancelled = true;
     };
-  }, [selectedPresetId, uploadId]);
+  }, [selectedPresetId, uploadId, previewNonce]);
 
   const activeSpatialBaselineId = useMemo(() => {
     if (uploadId) return null;
@@ -1013,7 +1049,7 @@ export default function PhaseSightWorkstationPage() {
         setCalibrationScope(null);
       }
     },
-    [presets, assets],
+    [presets, assets, ensureAssetRegistered],
   );
 
   const handleInspectUploadChange = useCallback(

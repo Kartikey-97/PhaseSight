@@ -48,37 +48,76 @@ function fmtSignedDb(val: number | null | undefined): string {
   return `${n >= 0 ? "+" : ""}${n.toFixed(1)} dB`;
 }
 
+interface RawTimingNode {
+  timebase_source?: string | null;
+  status?: string | null;
+  jitter_ratio?: number | null;
+  dropped_frames?: number | null;
+  dropped_frames_count?: number | null;
+}
+
+interface RawReportNode {
+  run_id?: string | null;
+  session_id?: string | null;
+  asset_id?: string | null;
+  source_type?: string | null;
+  mode?: string | null;
+  session_mode?: string | null;
+  timestamp?: string | null;
+  created_at?: string | null;
+  timestamp_utc?: string | null;
+  duration_s?: number | null;
+  frames_analysed?: number | null;
+  measured_fps?: number | null;
+  fps?: number | null;
+  fps_used?: number | null;
+  timebase_source?: string | null;
+  timestamp_source?: string | null;
+  temporal_stability?: RawTimingNode | null;
+  x_metrics?: SpectralMetrics | null;
+  y_metrics?: SpectralMetrics | null;
+  x_axis?: SpectralMetrics | null;
+  y_axis?: SpectralMetrics | null;
+  scale_calibration?: ScaleCalibration | null;
+  diagnostic_result?: DiagnosticResult | null;
+  diagnostic?: DiagnosticResult | null;
+  baseline_assessment?: BaselineAssessment | null;
+  report?: RawReportNode | null;
+  summary?: RawReportNode | null;
+}
+
 export function normalizePrintableInput(
-  raw: any,
+  raw: RawReportNode | Record<string, unknown> | null | undefined,
   diagnostic?: DiagnosticResult | null,
 ): PrintableReportInput {
-  const rep = raw?.report || raw || {};
-  const summ = rep.summary || raw?.summary || rep || {};
+  const rawNode = (raw ?? {}) as RawReportNode;
+  const rep = rawNode.report || rawNode;
+  const summ = rep.summary || rawNode.summary || rep;
   const timing = rep.temporal_stability ?? summ.temporal_stability ?? null;
   const xMetrics: SpectralMetrics | null =
-    rep.x_metrics ?? raw?.x_metrics ?? summ.x_axis ?? null;
+    rep.x_metrics ?? rawNode.x_metrics ?? summ.x_axis ?? null;
   const yMetrics: SpectralMetrics | null =
-    rep.y_metrics ?? raw?.y_metrics ?? summ.y_axis ?? null;
+    rep.y_metrics ?? rawNode.y_metrics ?? summ.y_axis ?? null;
   const scaleCalibration: ScaleCalibration | null =
     rep.scale_calibration ??
-    raw?.scale_calibration ??
+    rawNode.scale_calibration ??
     summ.scale_calibration ??
     null;
   const diagnosticResult: DiagnosticResult | null =
     diagnostic ??
     rep.diagnostic_result ??
-    raw?.diagnostic_result ??
-    raw?.diagnostic ??
+    rawNode.diagnostic_result ??
+    rawNode.diagnostic ??
     rep.diagnostic ??
     summ.diagnostic ??
     null;
 
   return {
-    runId: raw?.run_id ?? rep.run_id ?? null,
-    sessionId: raw?.session_id ?? rep.session_id ?? summ.session_id ?? null,
-    assetId: rep.asset_id ?? raw?.asset_id ?? null,
+    runId: rawNode.run_id ?? rep.run_id ?? null,
+    sessionId: rawNode.session_id ?? rep.session_id ?? summ.session_id ?? null,
+    assetId: rep.asset_id ?? rawNode.asset_id ?? null,
     sourceType: rep.source_type ?? summ.source_type ?? null,
-    mode: rep.mode ?? raw?.mode ?? (summ.session_mode === "continuous_monitoring" ? "LIVE" : "BATCH"),
+    mode: rep.mode ?? rawNode.mode ?? (summ.session_mode === "continuous_monitoring" ? "LIVE" : "BATCH"),
     timestamp: rep.timestamp ?? rep.created_at ?? summ.timestamp_utc ?? new Date().toISOString(),
     durationS: rep.duration_s ?? summ.duration_s ?? null,
     framesAnalysed: rep.frames_analysed ?? summ.frames_analysed ?? null,
@@ -95,7 +134,7 @@ export function normalizePrintableInput(
     xMetrics,
     yMetrics,
     baselineAssessment:
-      rep.baseline_assessment ?? raw?.baseline_assessment ?? summ.baseline_assessment ?? null,
+      rep.baseline_assessment ?? rawNode.baseline_assessment ?? summ.baseline_assessment ?? null,
     scaleCalibration,
     diagnosticResult,
   };
@@ -302,7 +341,7 @@ function buildDiagnosticSection(diagnostic: DiagnosticResult | null | undefined)
 }
 
 export function openPrintableInspectionReport(
-  rawReport: any,
+  rawReport: RawReportNode | Record<string, unknown> | null | undefined,
   diagnostic?: DiagnosticResult | null,
 ): boolean {
   if (typeof window === "undefined") return false;

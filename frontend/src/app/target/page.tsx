@@ -55,6 +55,15 @@ function scaledMatteColor(rgb: readonly [number, number, number], scale: number)
   return `rgb(${r}, ${g}, ${b})`;
 }
 
+interface VendorFullscreenElement extends HTMLElement {
+  webkitRequestFullscreen?: () => Promise<void> | void;
+}
+
+interface VendorFullscreenDocument extends Document {
+  webkitFullscreenElement?: Element | null;
+  webkitExitFullscreen?: () => Promise<void> | void;
+}
+
 export default function OpticalTargetPage() {
   const [frequency, setFrequency] = useState<number>(4.0);
   const [amplitude, setAmplitude] = useState<number>(12);
@@ -66,7 +75,7 @@ export default function OpticalTargetPage() {
   const anchorCanvasRef = useRef<HTMLCanvasElement>(null);
   const targetCanvasRef = useRef<HTMLCanvasElement>(null);
   const speckleCanvasRef = useRef<HTMLCanvasElement | null>(null);
-  const wakeLockRef = useRef<any>(null);
+  const wakeLockRef = useRef<WakeLockSentinel | null>(null);
 
   // Live mutable refs so the persistent requestAnimationFrame loop reads latest state without teardown/stale closures
   const paramsRef = useRef({
@@ -75,7 +84,10 @@ export default function OpticalTargetPage() {
     enableHarmonic: false,
     vibrationAxis: "horizontal" as "horizontal" | "vertical",
   });
-  paramsRef.current = { frequency, amplitude, enableHarmonic, vibrationAxis };
+
+  useEffect(() => {
+    paramsRef.current = { frequency, amplitude, enableHarmonic, vibrationAxis };
+  }, [frequency, amplitude, enableHarmonic, vibrationAxis]);
 
   const phaseRef = useRef<number>(0);
 
@@ -103,7 +115,7 @@ export default function OpticalTargetPage() {
   const enterFullscreen = async () => {
     setIsFullscreen(true);
     try {
-      const docEl = document.documentElement as any;
+      const docEl = document.documentElement as VendorFullscreenElement;
       if (docEl.requestFullscreen) {
         await Promise.resolve(docEl.requestFullscreen()).catch(() => {});
       } else if (docEl.webkitRequestFullscreen) {
@@ -113,9 +125,8 @@ export default function OpticalTargetPage() {
       // Pure React/CSS theater mode remains active on iOS Safari where requestFullscreen is unavailable
     }
     try {
-      const nav = navigator as any;
-      if (nav.wakeLock?.request) {
-        wakeLockRef.current = await nav.wakeLock.request("screen");
+      if (typeof navigator !== "undefined" && navigator.wakeLock?.request) {
+        wakeLockRef.current = await navigator.wakeLock.request("screen");
       }
     } catch {
       // Ignore Wake Lock unsupported or denied errors
@@ -125,7 +136,7 @@ export default function OpticalTargetPage() {
   const exitFullscreen = async () => {
     setIsFullscreen(false);
     try {
-      const doc = document as any;
+      const doc = document as VendorFullscreenDocument;
       if (doc.fullscreenElement && doc.exitFullscreen) {
         await Promise.resolve(doc.exitFullscreen()).catch(() => {});
       } else if (doc.webkitFullscreenElement && doc.webkitExitFullscreen) {

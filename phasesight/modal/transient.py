@@ -302,7 +302,7 @@ def compute_multipoint_stft(
             if 0 < k < n_f - 1 and freqs_out[k - 1] > 0.0:
                 y0, y1, y2 = float(mag_spec[k - 1, ti]), peak_amp, float(mag_spec[k + 1, ti])
                 denom = y0 - 2.0 * y1 + y2
-                delta = 0.5 * (y0 - y2) / denom if abs(denom) > 1e-18 else 0.0
+                delta = 0.5 * (y0 - y2) / denom if denom < -1e-18 else 0.0
                 delta = max(-0.5, min(0.5, delta))
                 ridge_freqs[ti] = float(freqs_out[k] + delta * df_hz)
             else:

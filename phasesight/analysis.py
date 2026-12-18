@@ -357,7 +357,7 @@ def analyse_displacement(
     if 0 < peak_index < len(psd) - 1:
         y0, y1, y2 = np.log(np.maximum(psd[peak_index - 1 : peak_index + 2], np.finfo(float).tiny))
         denominator = y0 - 2.0 * y1 + y2
-        if abs(denominator) > 1e-12:
+        if denominator < -1e-12:
             offset = float(np.clip(0.5 * (y0 - y2) / denominator, -1.0, 1.0))
             peak_frequency += offset * (frequencies[1] - frequencies[0])
 

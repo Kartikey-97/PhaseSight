@@ -503,18 +503,27 @@ def compute_vibefield(
         if len(shared_pts) >= 3 and _points_span_2d(np.asarray(shared_pts, dtype=np.float64)):
             try:
                 s_pts = np.asarray(shared_pts, dtype=np.float64)
+                cur_arr = np.asarray(shared_cur_z, dtype=np.complex128)
+                base_arr = np.asarray(shared_base_z, dtype=np.complex128)
+                # Align shared current and baseline ODS phases to the strongest common sensor
+                ref_idx = int(
+                    np.argmax([abs(zc) * abs(zb) for zc, zb in zip(cur_arr, base_arr)])
+                )
+                if abs(cur_arr[ref_idx]) > 1e-12 and abs(base_arr[ref_idx]) > 1e-12:
+                    cur_arr = cur_arr * (np.conj(cur_arr[ref_idx]) / abs(cur_arr[ref_idx]))
+                    base_arr = base_arr * (np.conj(base_arr[ref_idx]) / abs(base_arr[ref_idx]))
                 tri_b = Delaunay(s_pts)
                 inside_b = tri_b.find_simplex(grid_pts) >= 0
                 b_re, b_im = _interpolate_complex_surface(
                     tri_b,
-                    np.asarray(shared_base_z, dtype=np.complex128),
+                    base_arr,
                     grid_pts,
                     inside_b,
                     interpolation_method,
                 )
                 c_re, c_im = _interpolate_complex_surface(
                     tri_b,
-                    np.asarray(shared_cur_z, dtype=np.complex128),
+                    cur_arr,
                     grid_pts,
                     inside_b,
                     interpolation_method,

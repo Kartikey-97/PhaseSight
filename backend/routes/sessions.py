@@ -85,6 +85,7 @@ def get_mesh_session_info(
     """Fetch current V2 mesh session rolling telemetry or cached completed report."""
     session = manager.get_mesh_session(session_id)
     if session is not None:
+        session.touch_activity()
         return sanitize_json(session.get_rolling_telemetry(force=False))
 
     for cached_id, rep in manager.recent_mesh_reports:
@@ -242,6 +243,7 @@ def get_session_info(
     """Fetch current session telemetry or cached completed report."""
     session = manager.get_session(session_id)
     if session:
+        session.touch_activity()
         telem = session.get_rolling_telemetry(force=False)
         return sanitize_json(telem)
 

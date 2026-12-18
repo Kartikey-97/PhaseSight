@@ -2,10 +2,36 @@
 
 from __future__ import annotations
 
+import os
 from pathlib import Path
+import re
 from typing import Any
 
 from backend.schemas import PresetResponse
+from phasesight.env import is_hosted_environment
+
+_SAFE_UPLOAD_ID_RE = re.compile(r"^[A-Za-z0-9_-]+$")
+
+
+def validate_client_media_path(
+    raw_path: str,
+    uploads_dir: Path,
+    base_dir: Path | None = None,
+) -> Path:
+    """Resolve a client-supplied path safely, blocking '..' traversal and arbitrary FS access in hosted mode."""
+    cleaned = (raw_path or "").strip()
+    if not cleaned:
+        raise ValueError("Media path must be non-empty")
+    p = Path(cleaned)
+    if ".." in p.parts:
+        raise ValueError("Path traversal segments ('..') are not allowed")
+    resolved = p.resolve()
+    if is_hosted_environment():
+        root = (base_dir or Path(__file__).resolve().parent.parent).resolve()
+        allowed_roots = [uploads_dir.resolve(), (root / "data").resolve()]
+        if not any(resolved.is_relative_to(ar) for ar in allowed_roots):
+            raise ValueError("Access to paths outside uploads or bundled data is forbidden in hosted mode")
+    return resolved
 
 def _make_sensor(
     sensor_id: str,
@@ -393,10 +419,14 @@ def resolve_video_path(
 
     # Prioritize uploaded video if upload_id is provided
     if clean_upload_id:
-        matches = list(uploads_dir.glob(f"{clean_upload_id}.*"))
-        if not matches:
+        if not _SAFE_UPLOAD_ID_RE.match(clean_upload_id):
+            raise ValueError(f"Invalid upload_id '{clean_upload_id}'")
+        resolved_uploads = uploads_dir.resolve()
+        matches = sorted(resolved_uploads.glob(f"{clean_upload_id}.*"))
+        safe_matches = [m.resolve() for m in matches if m.resolve().is_relative_to(resolved_uploads)]
+        if not safe_matches:
             raise FileNotFoundError(f"Uploaded video '{clean_upload_id}' not found")
-        return matches[0].resolve()
+        return safe_matches[0]
 
     if clean_preset_id:
         raw = CURATED_PRESETS.get(clean_preset_id)

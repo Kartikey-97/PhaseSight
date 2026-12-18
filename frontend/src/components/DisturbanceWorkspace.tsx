@@ -1081,7 +1081,7 @@ export const DisturbanceWorkspace: React.FC<DisturbanceWorkspaceProps> = ({
                     body="Whenever severe camera shake, rotation, motion blur, or lighting instability compromises measurement SNR, AI fault prediction locks automatically to eliminate false positives."
                   />
                 </span>
-                <span className="px-2 py-0.5 rounded-full font-sans text-[11px] font-medium bg-[var(--accent-fault-dim)] border border-[var(--accent-fault)]/35 text-[var(--accent-fault)] shrink-0">
+                <span className="px-2 py-0.5 rounded-full font-sans text-[11px] font-medium border border-[var(--border-strong)] bg-[var(--bg-surface-solid)] text-[var(--text-secondary)] shrink-0">
                   Gate Locked
                 </span>
               </div>

@@ -12,7 +12,7 @@ import uuid
 
 from fastapi import HTTPException, status
 
-from backend.presets import resolve_video_path
+from backend.presets import resolve_video_path, validate_client_media_path
 from backend.schemas import MeshSessionStartRequest, SessionStartRequest
 from phasesight.baseline import BaselineRecord, SpatialBaseline
 from phasesight.monitoring.replay_adapter import PacedVideoReplayAdapter
@@ -465,13 +465,21 @@ class MonitoringManager:
             validated_stream_url: str | None = None
             if source_type == "replay":
                 if request.video_path:
-                    cand = Path(request.video_path)
+                    try:
+                        cand = validate_client_media_path(
+                            request.video_path, self.uploads_dir, base_dir=base_dir
+                        )
+                    except ValueError as exc:
+                        raise HTTPException(
+                            status_code=status.HTTP_400_BAD_REQUEST,
+                            detail=str(exc),
+                        )
                     if not cand.is_file():
                         raise HTTPException(
                             status_code=status.HTTP_400_BAD_REQUEST,
                             detail=f"Replay video not found: {request.video_path}",
                         )
-                    video_file_path = cand.resolve()
+                    video_file_path = cand
                 else:
                     try:
                         video_file_path = resolve_video_path(

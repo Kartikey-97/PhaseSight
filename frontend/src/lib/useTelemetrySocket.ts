@@ -1,13 +1,29 @@
 import { useEffect, useRef, useState, useCallback } from "react";
 import { WS_BASE } from "./config";
 import type {
+  BaselineAssessment,
   MeshLiveTraceSampleV2,
   MeshTelemetryPacketV2,
   RollingUpdate,
+  ScaleCalibration,
   SessionReport,
+  SpectralMetrics,
   TelemetrySnapshot,
   TraceSample,
 } from "./types";
+
+const TERMINAL_WS_CLOSE_CODES = new Set([1000, 4400, 4404]);
+const MAX_WS_RECONNECT_ATTEMPTS = 6;
+
+function wsBackoffDelayMs(attempt: number): number {
+  return 1000 * 2 ** Math.min(attempt, 3);
+}
+
+type JsonObj = Record<string, unknown>;
+
+function asObj(val: unknown): JsonObj | null {
+  return typeof val === "object" && val !== null ? (val as JsonObj) : null;
+}
 
 interface UseTelemetrySocketOptions {
   sessionId: string | null;
@@ -18,7 +34,8 @@ interface UseTelemetrySocketOptions {
   onError?: (err: Event | Error) => void;
 }
 
-export function normalizeTraceSample(s: any): TraceSample {
+export function normalizeTraceSample(raw: unknown): TraceSample {
+  const s = asObj(raw) ?? {};
   const t = s.t ?? s.timestamp_s ?? 0;
   const rel_dx_px = s.rel_dx_px ?? s.relative_dx_px ?? 0;
   const rel_dy_px = s.rel_dy_px ?? s.relative_dy_px ?? 0;
@@ -30,8 +47,8 @@ export function normalizeTraceSample(s: any): TraceSample {
   const raw_anchor_dy = s.raw_anchor_dy ?? s.anchor_dy_px ?? 0;
   return {
     t: Number(t),
-    rel_dx_px: isNaN(Number(rel_dx_px)) ? 0 : Number(rel_dx_px),
-    rel_dy_px: isNaN(Number(rel_dy_px)) ? 0 : Number(rel_dy_px),
+    rel_dx_px: Number.isNaN(Number(rel_dx_px)) ? 0 : Number(rel_dx_px),
+    rel_dy_px: Number.isNaN(Number(rel_dy_px)) ? 0 : Number(rel_dy_px),
     target_corr: Number(target_corr),
     anchor_corr: Number(anchor_corr),
     raw_target_dx: Number(raw_target_dx),
@@ -41,32 +58,51 @@ export function normalizeTraceSample(s: any): TraceSample {
   };
 }
 
-function normalizeRollingUpdate(data: any, sessionId: string): RollingUpdate {
-  const xMetrics = data.x_metrics || (data.x_axis ? {
-    ...data.x_axis,
-    frequencies: data.frequencies_hz,
-    psd: data.x_psd,
-    nyquist_hz: data.nyquist_hz,
-    usable_max_hz: data.usable_max_hz,
-  } : null);
+function normalizeRollingUpdate(raw: unknown, sessionId: string): RollingUpdate {
+  const data = asObj(raw) ?? {};
+  const xAxisObj = asObj(data.x_axis);
+  const yAxisObj = asObj(data.y_axis);
 
-  const yMetrics = data.y_metrics || (data.y_axis ? {
-    ...data.y_axis,
-    frequencies: data.frequencies_hz,
-    psd: data.y_psd,
-    nyquist_hz: data.nyquist_hz,
-    usable_max_hz: data.usable_max_hz,
-  } : null);
+  const xMetrics = (data.x_metrics as SpectralMetrics | null | undefined) || (
+    xAxisObj
+      ? ({
+          ...xAxisObj,
+          frequencies: data.frequencies_hz,
+          psd: data.x_psd,
+          nyquist_hz: data.nyquist_hz,
+          usable_max_hz: data.usable_max_hz,
+        } as unknown as SpectralMetrics)
+      : null
+  );
 
-  const req = data.required_warmup_samples ?? 512;
-  const filled = data.buffer_filled ?? (typeof data.warmup_progress === "object" ? data.warmup_progress?.filled_samples : 0) ?? 0;
-  const pct = typeof data.warmup_progress === "object" && data.warmup_progress?.percentage != null
-    ? data.warmup_progress.percentage
-    : typeof data.warmup_progress === "number"
-    ? Math.round(data.warmup_progress * 100)
-    : req > 0
-    ? Math.min(100, Math.round((filled / req) * 100))
-    : 100;
+  const yMetrics = (data.y_metrics as SpectralMetrics | null | undefined) || (
+    yAxisObj
+      ? ({
+          ...yAxisObj,
+          frequencies: data.frequencies_hz,
+          psd: data.y_psd,
+          nyquist_hz: data.nyquist_hz,
+          usable_max_hz: data.usable_max_hz,
+        } as unknown as SpectralMetrics)
+      : null
+  );
+
+  const req = typeof data.required_warmup_samples === "number" ? data.required_warmup_samples : 512;
+  const warmupObj = asObj(data.warmup_progress);
+  const filled =
+    typeof data.buffer_filled === "number"
+      ? data.buffer_filled
+      : typeof warmupObj?.filled_samples === "number"
+        ? warmupObj.filled_samples
+        : 0;
+  const pct =
+    typeof warmupObj?.percentage === "number"
+      ? warmupObj.percentage
+      : typeof data.warmup_progress === "number"
+        ? Math.round(data.warmup_progress * 100)
+        : req > 0
+          ? Math.min(100, Math.round((filled / req) * 100))
+          : 100;
 
   const warmupProgress = {
     filled_samples: filled,
@@ -74,22 +110,32 @@ function normalizeRollingUpdate(data: any, sessionId: string): RollingUpdate {
     percentage: pct,
   };
 
-  let baselineAssessment = null;
-  if (data.baseline_assessment) {
-    const rawBa = data.baseline_assessment;
-    const status = (rawBa.overall_status || rawBa.status || "NORMAL").toUpperCase();
-    const triggerFeatures = rawBa.triggered_features || rawBa.trigger_features || [];
-    let maxZ = rawBa.max_z_score;
-    if (maxZ === undefined && rawBa.deviations) {
+  let baselineAssessment: BaselineAssessment | null = null;
+  const rawBa = asObj(data.baseline_assessment);
+  if (rawBa) {
+    const rawOverall = typeof rawBa.overall_status === "string" ? rawBa.overall_status : undefined;
+    const rawStatus = typeof rawBa.status === "string" ? rawBa.status : undefined;
+    const status = (rawOverall || rawStatus || "NORMAL").toUpperCase();
+    const triggerFeatures = Array.isArray(rawBa.triggered_features)
+      ? (rawBa.triggered_features as string[])
+      : Array.isArray(rawBa.trigger_features)
+        ? (rawBa.trigger_features as string[])
+        : [];
+    let maxZ = typeof rawBa.max_z_score === "number" ? rawBa.max_z_score : undefined;
+    const deviations = asObj(rawBa.deviations);
+    if (maxZ === undefined && deviations) {
       maxZ = 0;
-      for (const dev of Object.values(rawBa.deviations) as any[]) {
-        const z = Math.abs(dev.z_robust ?? dev.z_score ?? 0);
+      for (const devRaw of Object.values(deviations)) {
+        const dev = asObj(devRaw);
+        if (!dev) continue;
+        const rawScore = Number(dev.z_robust ?? dev.z_score ?? 0);
+        const z = Number.isFinite(rawScore) ? Math.abs(rawScore) : 0;
         if (z > maxZ) maxZ = z;
       }
     }
     baselineAssessment = {
-      ...rawBa,
-      status: rawBa.status || status,
+      ...(rawBa as unknown as BaselineAssessment),
+      status: rawStatus || status,
       overall_status: status,
       max_z_score: maxZ ?? 0,
       triggered_features: triggerFeatures,
@@ -99,20 +145,20 @@ function normalizeRollingUpdate(data: any, sessionId: string): RollingUpdate {
 
   return {
     message_type: "rolling_update",
-    session_id: data.session_id || sessionId,
-    seq: data.seq || 0,
-    state: data.state || "BUFFERING",
+    session_id: typeof data.session_id === "string" ? data.session_id : sessionId,
+    seq: typeof data.seq === "number" ? data.seq : 0,
+    state: (typeof data.state === "string" ? data.state : "BUFFERING") as RollingUpdate["state"],
     warmup_progress: warmupProgress,
-    measured_fps: data.measured_fps,
-    timebase_source: data.timebase_source,
-    timing_status: data.timing_status,
-    jitter_ratio: data.jitter_ratio,
-    dropped_frames: data.dropped_frames,
+    measured_fps: typeof data.measured_fps === "number" ? data.measured_fps : undefined,
+    timebase_source: typeof data.timebase_source === "string" ? data.timebase_source : undefined,
+    timing_status: typeof data.timing_status === "string" ? data.timing_status : undefined,
+    jitter_ratio: typeof data.jitter_ratio === "number" ? data.jitter_ratio : undefined,
+    dropped_frames: typeof data.dropped_frames === "number" ? data.dropped_frames : undefined,
     x_metrics: xMetrics,
     y_metrics: yMetrics,
     baseline_assessment: baselineAssessment,
-    scale_calibration: data.scale_calibration ?? null,
-    warnings: data.warnings || [],
+    scale_calibration: (data.scale_calibration as ScaleCalibration | null | undefined) ?? null,
+    warnings: Array.isArray(data.warnings) ? (data.warnings as string[]) : [],
     timestamp: Date.now(),
   };
 }
@@ -125,9 +171,16 @@ export function useTelemetrySocket({
   onSessionEnded,
   onError,
 }: UseTelemetrySocketOptions) {
-  const [isConnected, setIsConnected] = useState(false);
-  const [latestUpdate, setLatestUpdate] = useState<RollingUpdate | null>(null);
-  const [latestSamples, setLatestSamples] = useState<TraceSample[]>([]);
+  const [connectedSid, setConnectedSid] = useState<string | null>(null);
+  const [telemetryState, setTelemetryState] = useState<{
+    sid: string | null;
+    update: RollingUpdate | null;
+    samples: TraceSample[];
+  }>({
+    sid: null,
+    update: null,
+    samples: [],
+  });
   const wsRef = useRef<WebSocket | null>(null);
   const reconnectTimeoutRef = useRef<NodeJS.Timeout | null>(null);
 
@@ -138,89 +191,125 @@ export function useTelemetrySocket({
     onSessionEnded,
     onError,
   });
-  callbacksRef.current = {
-    onSnapshot,
-    onTraceBatch,
-    onRollingUpdate,
-    onSessionEnded,
-    onError,
-  };
 
-  const cleanup = useCallback(() => {
+  useEffect(() => {
+    callbacksRef.current = {
+      onSnapshot,
+      onTraceBatch,
+      onRollingUpdate,
+      onSessionEnded,
+      onError,
+    };
+  });
+
+  const closeSocketOnly = useCallback(() => {
     if (reconnectTimeoutRef.current) {
       clearTimeout(reconnectTimeoutRef.current);
       reconnectTimeoutRef.current = null;
     }
     if (wsRef.current) {
+      wsRef.current.onopen = null;
       wsRef.current.onclose = null;
       wsRef.current.onerror = null;
       wsRef.current.onmessage = null;
-      wsRef.current.close();
+      try {
+        if (
+          wsRef.current.readyState === WebSocket.OPEN ||
+          wsRef.current.readyState === WebSocket.CONNECTING
+        ) {
+          wsRef.current.close();
+        }
+      } catch {
+        // Ignore close error
+      }
       wsRef.current = null;
     }
-    setIsConnected(false);
   }, []);
 
-  useEffect(() => {
-    // Immediately clean up previous socket and reset stale telemetry state
-    cleanup();
-    setLatestUpdate(null);
-    setLatestSamples([]);
+  const cleanup = useCallback(() => {
+    closeSocketOnly();
+    setConnectedSid(null);
+  }, [closeSocketOnly]);
 
-    if (!sessionId) {
+  useEffect(() => {
+    closeSocketOnly();
+    if (!sessionId || typeof window === "undefined") {
       return;
     }
 
     let isSubscribed = true;
+    let attempt = 0;
 
     function connect() {
       if (!sessionId || !isSubscribed) return;
-      const url = `${WS_BASE}/ws/v1/sessions/${sessionId}/telemetry`;
+      const activeSid = sessionId;
+      const url = `${WS_BASE}/ws/v1/sessions/${encodeURIComponent(activeSid)}/telemetry`;
       const ws = new WebSocket(url);
       wsRef.current = ws;
 
       ws.onopen = () => {
         if (!isSubscribed) return;
-        setIsConnected(true);
+        attempt = 0;
+        setConnectedSid(activeSid);
       };
 
       ws.onmessage = (event) => {
         if (!isSubscribed) return;
         try {
-          const data = JSON.parse(event.data);
+          const data = asObj(JSON.parse(String(event.data)));
+          if (!data) return;
           const msgType = data.type || data.message_type;
 
           if (msgType === "snapshot") {
-            const raw = (data.latest_update || data) as any;
-            const normalized = normalizeRollingUpdate(raw, sessionId);
-            setLatestUpdate(normalized);
-            const normalizedSamples = (data.recent_samples || []).map(normalizeTraceSample);
-            if (normalizedSamples.length) {
-              setLatestSamples(normalizedSamples);
-            }
+            const raw = data.latest_update ?? data;
+            const normalized = normalizeRollingUpdate(raw, activeSid);
+            const rawRecent = Array.isArray(data.recent_samples) ? data.recent_samples : [];
+            const normalizedSamples = rawRecent.map(normalizeTraceSample);
+            setTelemetryState((prev) => ({
+              sid: activeSid,
+              update: normalized,
+              samples: normalizedSamples.length
+                ? normalizedSamples
+                : prev.sid === activeSid
+                  ? prev.samples
+                  : [],
+            }));
             callbacksRef.current.onSnapshot?.({
               message_type: "snapshot",
               type: "snapshot",
-              session_id: sessionId,
-              state: data.state || "ACTIVE",
-              source_type: data.source_type || "unknown",
-              target_roi: data.target_roi,
-              anchor_roi: data.anchor_roi,
+              session_id: activeSid,
+              state: typeof data.state === "string" ? data.state : "ACTIVE",
+              source_type: typeof data.source_type === "string" ? data.source_type : "unknown",
+              target_roi: data.target_roi as TelemetrySnapshot["target_roi"],
+              anchor_roi: data.anchor_roi as TelemetrySnapshot["anchor_roi"],
               latest_update: normalized,
               recent_samples: normalizedSamples,
             });
           } else if (msgType === "trace_batch") {
-            const batch = ((data.samples || []) as any[]).map(normalizeTraceSample);
-            if (batch?.length) {
-              setLatestSamples(batch);
+            const rawBatch = Array.isArray(data.samples) ? data.samples : [];
+            const batch = rawBatch.map(normalizeTraceSample);
+            if (batch.length) {
+              setTelemetryState((prev) => ({
+                sid: activeSid,
+                update: prev.sid === activeSid ? prev.update : null,
+                samples: batch,
+              }));
               callbacksRef.current.onTraceBatch?.(batch);
             }
           } else if (msgType === "rolling_update") {
-            const normalizedUpdate = normalizeRollingUpdate(data, sessionId);
-            setLatestUpdate(normalizedUpdate);
+            const normalizedUpdate = normalizeRollingUpdate(data, activeSid);
+            setTelemetryState((prev) => ({
+              sid: activeSid,
+              update: normalizedUpdate,
+              samples: prev.sid === activeSid ? prev.samples : [],
+            }));
             callbacksRef.current.onRollingUpdate?.(normalizedUpdate);
           } else if (msgType === "session_ended") {
-            callbacksRef.current.onSessionEnded?.(data.report);
+            isSubscribed = false;
+            callbacksRef.current.onSessionEnded?.(
+              data.report as SessionReport | undefined,
+            );
+            cleanup();
           }
         } catch (err) {
           console.error("Telemetry message parse error:", err);
@@ -232,13 +321,20 @@ export function useTelemetrySocket({
         callbacksRef.current.onError?.(e);
       };
 
-      ws.onclose = () => {
+      ws.onclose = (event) => {
         if (!isSubscribed) return;
-        setIsConnected(false);
-        // Attempt reconnect if session still mounted
+        setConnectedSid((prev) => (prev === activeSid ? null : prev));
+        if (
+          TERMINAL_WS_CLOSE_CODES.has(event.code) ||
+          attempt >= MAX_WS_RECONNECT_ATTEMPTS
+        ) {
+          return;
+        }
+        const delayMs = wsBackoffDelayMs(attempt);
+        attempt += 1;
         reconnectTimeoutRef.current = setTimeout(() => {
           if (isSubscribed) connect();
-        }, 2000);
+        }, delayMs);
       };
     }
 
@@ -246,9 +342,15 @@ export function useTelemetrySocket({
 
     return () => {
       isSubscribed = false;
-      cleanup();
+      closeSocketOnly();
     };
-  }, [sessionId, cleanup]);
+  }, [sessionId, cleanup, closeSocketOnly]);
+
+  const isConnected = Boolean(sessionId && connectedSid === sessionId);
+  const latestUpdate =
+    sessionId && telemetryState.sid === sessionId ? telemetryState.update : null;
+  const latestSamples =
+    sessionId && telemetryState.sid === sessionId ? telemetryState.samples : [];
 
   return {
     isConnected,
@@ -277,9 +379,16 @@ export function useMeshTelemetrySocket({
   onIngestError,
   onError,
 }: UseMeshTelemetrySocketOptions) {
-  const [isConnected, setIsConnected] = useState(false);
-  const [latestTelemetry, setLatestTelemetry] = useState<MeshTelemetryPacketV2 | null>(null);
-  const [latestSamples, setLatestSamples] = useState<MeshLiveTraceSampleV2[]>([]);
+  const [connectedSid, setConnectedSid] = useState<string | null>(null);
+  const [meshState, setMeshState] = useState<{
+    sid: string | null;
+    telemetry: MeshTelemetryPacketV2 | null;
+    samples: MeshLiveTraceSampleV2[];
+  }>({
+    sid: null,
+    telemetry: null,
+    samples: [],
+  });
 
   const wsRef = useRef<WebSocket | null>(null);
   const reconnectTimerRef = useRef<NodeJS.Timeout | null>(null);
@@ -330,51 +439,71 @@ export function useMeshTelemetrySocket({
 
   const cleanup = useCallback(() => {
     closeSocketOnly();
-    setIsConnected(false);
+    setConnectedSid(null);
   }, [closeSocketOnly]);
 
   useEffect(() => {
+    closeSocketOnly();
     if (!sessionId || typeof window === "undefined") {
-      closeSocketOnly();
       return;
     }
 
     let isSubscribed = true;
+    let attempt = 0;
 
     function connect() {
       if (!isSubscribed || !sessionId) return;
-      const url = `${WS_BASE}/ws/v1/sessions/mesh/${encodeURIComponent(sessionId)}`;
+      const activeSid = sessionId;
+      const url = `${WS_BASE}/ws/v1/sessions/mesh/${encodeURIComponent(activeSid)}`;
       const ws = new WebSocket(url);
       ws.binaryType = "arraybuffer";
       wsRef.current = ws;
 
       ws.onopen = () => {
         if (!isSubscribed) return;
-        setIsConnected(true);
+        attempt = 0;
+        setConnectedSid(activeSid);
       };
 
       ws.onmessage = (event) => {
         if (!isSubscribed) return;
         try {
-          const msg = JSON.parse(String(event.data));
+          const msg = asObj(JSON.parse(String(event.data)));
+          if (!msg) return;
           if (msg.type === "snapshot") {
-            const pkt = msg as MeshTelemetryPacketV2;
-            setLatestTelemetry(pkt);
+            const pkt = msg as unknown as MeshTelemetryPacketV2;
+            setMeshState((prev) => ({
+              sid: activeSid,
+              telemetry: pkt,
+              samples: prev.sid === activeSid ? prev.samples : [],
+            }));
             callbacksRef.current.onSnapshot?.(pkt);
           } else if (msg.type === "trace_batch") {
-            const samples = (msg.samples || []) as MeshLiveTraceSampleV2[];
-            setLatestSamples(samples);
+            const samples = (Array.isArray(msg.samples) ? msg.samples : []) as MeshLiveTraceSampleV2[];
+            setMeshState((prev) => ({
+              sid: activeSid,
+              telemetry: prev.sid === activeSid ? prev.telemetry : null,
+              samples,
+            }));
             callbacksRef.current.onTraceBatch?.(samples);
           } else if (msg.type === "mesh_telemetry") {
-            const pkt = msg as MeshTelemetryPacketV2;
-            setLatestTelemetry(pkt);
+            const pkt = msg as unknown as MeshTelemetryPacketV2;
+            setMeshState((prev) => ({
+              sid: activeSid,
+              telemetry: pkt,
+              samples: prev.sid === activeSid ? prev.samples : [],
+            }));
             callbacksRef.current.onTelemetry?.(pkt);
           } else if (msg.type === "session_ended") {
             isSubscribed = false;
-            callbacksRef.current.onSessionEnded?.(msg);
+            callbacksRef.current.onSessionEnded?.(
+              msg as unknown as { session_id: string; state: string; error?: string | null },
+            );
             cleanup();
           } else if (msg.type === "ingest_error") {
-            callbacksRef.current.onIngestError?.(msg.detail || "Mesh ingestion error");
+            callbacksRef.current.onIngestError?.(
+              typeof msg.detail === "string" ? msg.detail : "Mesh ingestion error",
+            );
           }
         } catch (err) {
           console.error("Failed to parse mesh telemetry message:", err);
@@ -386,12 +515,20 @@ export function useMeshTelemetrySocket({
         callbacksRef.current.onError?.(e);
       };
 
-      ws.onclose = () => {
+      ws.onclose = (event) => {
         if (!isSubscribed) return;
-        setIsConnected(false);
+        setConnectedSid((prev) => (prev === activeSid ? null : prev));
+        if (
+          TERMINAL_WS_CLOSE_CODES.has(event.code) ||
+          attempt >= MAX_WS_RECONNECT_ATTEMPTS
+        ) {
+          return;
+        }
+        const delayMs = wsBackoffDelayMs(attempt);
+        attempt += 1;
         reconnectTimerRef.current = setTimeout(() => {
           if (isSubscribed) connect();
-        }, 2000);
+        }, delayMs);
       };
     }
 
@@ -403,7 +540,11 @@ export function useMeshTelemetrySocket({
     };
   }, [sessionId, cleanup, closeSocketOnly]);
 
-  const effectiveConnected = Boolean(sessionId) && isConnected;
+  const effectiveConnected = Boolean(sessionId && connectedSid === sessionId);
+  const latestTelemetry =
+    sessionId && meshState.sid === sessionId ? meshState.telemetry : null;
+  const latestSamples =
+    sessionId && meshState.sid === sessionId ? meshState.samples : [];
 
   const sendCommand = useCallback((cmd: Record<string, unknown>) => {
     const ws = wsRef.current;

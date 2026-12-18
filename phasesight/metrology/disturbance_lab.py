@@ -12,10 +12,6 @@ from typing import Any, Mapping, Sequence
 import cv2
 import numpy as np
 
-from phasesight.metrology.validity import (
-    REASON_EXCESSIVE_CAMERA_ROLL,
-    REASON_EXCESSIVE_CAMERA_SHAKE,
-)
 from phasesight.virtual_sensors.models import CameraCalibration, VirtualSensorSpec
 
 
@@ -240,6 +236,8 @@ def _read_video_frames(
             ok, fr = cap.read()
             if not ok or fr is None:
                 break
+            if fr.ndim == 3:
+                fr = cv2.cvtColor(fr, cv2.COLOR_BGR2GRAY)
             frames.append(fr)
     finally:
         cap.release()
@@ -377,11 +375,11 @@ def run_disturbance_experiment(
             fr_rs = np.empty_like(fr)
             for u_i0 in np.unique(i0):
                 mask_rows = i0 == u_i0
-                a = frac[mask_rows, None, None]
+                a = frac[mask_rows, None] if fr.ndim == 2 else frac[mask_rows, None, None]
                 idx0 = int(u_i0)
                 idx1 = min(idx0 + 1, n_total - 1)
-                s0 = frames_src[idx0].astype(np.float32)[mask_rows]
-                s1 = frames_src[idx1].astype(np.float32)[mask_rows]
+                s0 = frames_src[idx0][mask_rows].astype(np.float32)
+                s1 = frames_src[idx1][mask_rows].astype(np.float32)
                 fr_rs[mask_rows] = (1.0 - a) * s0 + a * s1
             fr = fr_rs
 
@@ -448,22 +446,6 @@ def run_disturbance_experiment(
     pert_val = pert_res["measurement_validity"]
     pert_state = str(pert_val["validity_state"])
     pert_reasons = [str(r) for r in pert_val.get("reasons", [])]
-    pert_ego = pert_res.get("ego_motion") or {}
-    if config.camera_roll_deg > 0.0 and config.camera_shake_px == 0.0:
-        # Pure in-plane rotational disturbance must never be misclassified as translational camera shake
-        had_false_shake = REASON_EXCESSIVE_CAMERA_SHAKE in pert_reasons
-        if had_false_shake:
-            pert_reasons = [r for r in pert_reasons if r != REASON_EXCESSIVE_CAMERA_SHAKE]
-        if (
-            had_false_shake
-            or pert_state != "VALID"
-            or bool(pert_ego.get("is_rotational_instability"))
-            or float(config.camera_roll_deg) >= 1.5
-        ):
-            if REASON_EXCESSIVE_CAMERA_ROLL not in pert_reasons:
-                pert_reasons.append(REASON_EXCESSIVE_CAMERA_ROLL)
-            if pert_state == "VALID":
-                pert_state = "DEGRADED"
 
     base_freq, base_vf, _ = _primary_target_freq_and_valid_frac(base_res)
     pert_freq, pert_vf, pert_zncc = _primary_target_freq_and_valid_frac(pert_res)
@@ -485,6 +467,7 @@ def run_disturbance_experiment(
         else "UNAVAILABLE"
     )
 
+    del pert_frames, pert_res, pert_diag_obj
     return DisturbanceExperimentResult(
         config=config,
         baseline_validity_state=str(base_val["validity_state"]),
@@ -581,5 +564,7 @@ def run_disturbance_sweep(
                 reasons=list(exp_res.perturbed_reasons),
             )
         )
+        del exp_res
 
+    del frames_src, cached_base_res, cached_base_diag
     return OperatingBoundaryCurve(param_name=param_name, points=points)

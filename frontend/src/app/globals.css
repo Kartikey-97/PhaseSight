@@ -325,17 +325,17 @@ html[data-theme="light"] .viewfinder-surface {
 }
 
 .hatch-lock-surface {
-  background-color: var(--accent-fault-dim);
+  background-color: var(--bg-subtle);
   box-shadow: var(--shadow-card);
 }
 
 html[data-theme="light"] .hatch-lock-surface {
-  background-color: var(--accent-fault-dim);
+  background-color: var(--bg-subtle);
   box-shadow: var(--shadow-card);
 }
 
 .hatch-rejected-surface {
-  background-color: var(--accent-fault-dim);
+  background-color: var(--bg-subtle);
 }
 
 /* Native browser surfaces themed to instrument palette */

@@ -2339,9 +2339,9 @@ export const InspectWorkspace: React.FC<InspectWorkspaceProps> = ({
                     {validity?.validity_state === "REJECTED" && (
                       <span
                         data-testid="hero-rejected-unreliable-tag"
-                        className="px-2 py-0.5 rounded border border-[var(--accent-fault)]/35 bg-[var(--accent-fault-dim)] text-[var(--accent-fault)] text-[11px] font-sans font-semibold"
+                        className="px-2 py-0.5 rounded border border-[var(--border-hairline)] bg-[var(--bg-subtle)] text-[var(--text-secondary)] text-[11px] font-sans font-medium"
                       >
-                        Unreliable · Gate Failed
+                        Withheld
                       </span>
                     )}
                     {validity?.validity_state !== "REJECTED" && heroStats.sensorId !== "--" && (
@@ -2379,12 +2379,12 @@ export const InspectWorkspace: React.FC<InspectWorkspaceProps> = ({
                 </div>
 
                 {validity?.validity_state === "REJECTED" ? (
-                  <div className="mt-1 flex flex-col gap-1.5">
-                    <div className="rounded-lg border border-[var(--accent-fault)]/30 bg-[var(--accent-fault-dim)] px-3 py-2 flex items-center justify-between gap-2.5">
+                  <div className="mt-1 flex flex-col gap-1">
+                    <div className="rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-subtle)] px-3 py-1.5 flex items-center justify-between gap-2.5">
                       <div className="flex items-center gap-2 min-w-0">
-                        <ShieldOff className="w-4 h-4 text-[var(--accent-fault)] shrink-0" />
+                        <ShieldOff className="w-4 h-4 text-[var(--text-secondary)] shrink-0" />
                         <div className="flex flex-col min-w-0">
-                          <span className="text-[14px] font-semibold text-[var(--text-primary)] leading-tight">
+                          <span className="text-[13.5px] font-semibold text-[var(--text-primary)] leading-tight">
                             Measurement Withheld
                           </span>
                           <span className="text-[11.5px] text-[var(--text-secondary)]">
@@ -2392,11 +2392,11 @@ export const InspectWorkspace: React.FC<InspectWorkspaceProps> = ({
                           </span>
                         </div>
                       </div>
-                      <span className="font-mono text-[15px] font-semibold text-[var(--text-muted)] shrink-0">
+                      <span className="font-mono text-[14px] font-semibold text-[var(--text-muted)] shrink-0">
                         — —
                       </span>
                     </div>
-                    <div className="text-[11.5px] font-mono tabular-nums text-[var(--text-muted)]">
+                    <div className="text-[11px] font-mono tabular-nums text-[var(--text-muted)]">
                       Raw tracker reading (unverified): {heroStats.ampStr}
                       {heroStats.u95Str ? ` ${heroStats.u95Str}` : ""} {heroStats.unit} @ {heroStats.freqStr} ·{" "}
                       {humanizeSensorName(heroStats.sensorId)}

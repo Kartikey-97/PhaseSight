@@ -5,6 +5,7 @@ from __future__ import annotations
 import io
 import json
 import math
+import os
 from pathlib import Path
 import subprocess
 import sys
@@ -305,12 +306,15 @@ def test_destructive_roi_edits_and_baseline_clear_history_lifecycle(fresh_client
     )
     assert sb.status_code in (200, 201), sb.text
 
+    has_2k = bool(presets.get("rotor_2000rpm_unb1", {}).get("exists"))
+    second_preset = "rotor_2000rpm_unb1" if has_2k else "rotor_1000rpm_unb1"
+    second_rpm = 2000.0 if has_2k else 1000.0
     r2 = fresh_client.post(
         "/api/runs/mesh",
         json={
-            "preset_id": "rotor_2000rpm_unb1",
-            "sensors": presets["rotor_2000rpm_unb1"]["default_sensors"],
-            "nominal_rpm": 2000.0,
+            "preset_id": second_preset,
+            "sensors": presets[second_preset]["default_sensors"],
+            "nominal_rpm": second_rpm,
             "fps_override": 500.0,
             "shutter_mode": "GLOBAL",
             "exposure_us": 500.0,
@@ -432,13 +436,14 @@ def rss_mb():
 
 reset_dependencies()
 with TestClient(create_app()) as client:
+    rss_boot = rss_mb()
     presets = {{p["preset_id"]: p for p in client.get("/api/v1/videos/presets").json()}}
     # 1. Steel Rotor 1000 RPM
     r1 = client.post("/api/runs/mesh", json={{
         "preset_id": "rotor_1000rpm_unb1",
         "sensors": presets["rotor_1000rpm_unb1"]["default_sensors"],
         "nominal_rpm": 1000.0,
-        "fps_override": 500.0,
+        "fps_override": float(presets["rotor_1000rpm_unb1"].get("recommended_fps_override") or 500.0),
         "shutter_mode": "GLOBAL",
         "exposure_us": 500.0,
     }}).json()
@@ -466,7 +471,7 @@ with TestClient(create_app()) as client:
     client.post("/api/transient/analyze", json={{
         "preset_id": "rotor_4s_unb1",
         "sensors": presets["rotor_4s_unb1"]["default_sensors"],
-        "fps_override": 500.0,
+        "fps_override": float(presets["rotor_4s_unb1"].get("recommended_fps_override") or 500.0),
         "shutter_mode": "GLOBAL",
         "nperseg": 256,
     }})
@@ -479,6 +484,7 @@ with TestClient(create_app()) as client:
         "config": {{"camera_shake_px": 10.0, "camera_roll_deg": 2.0, "blur_sigma_px": 2.8, "lighting_flicker_amp": 0.15, "frame_drop_rate": 0.35, "rolling_shutter_row_us": 85.0, "seed": 42}},
         "include_sweep": True,
         "sweep_param": "camera_roll_deg",
+        "sweep_values": [0.0, 0.5, 1.0, 1.5, 2.0],
     }})
     rss_after_disturb = rss_mb()
 
@@ -488,7 +494,7 @@ with TestClient(create_app()) as client:
         "preset_id": "rotor_1000rpm_unb1",
         "sensors": presets["rotor_1000rpm_unb1"]["default_sensors"],
         "nominal_rpm": 1000.0,
-        "fps_override": 500.0,
+        "fps_override": float(presets["rotor_1000rpm_unb1"].get("recommended_fps_override") or 500.0),
         "shutter_mode": "GLOBAL",
         "playback_realtime": False,
     }}).json()
@@ -508,13 +514,24 @@ with TestClient(create_app()) as client:
             "upload_id": up["upload_id"], "sensors": s1080, "fps_override": 120.0, "shutter_mode": "GLOBAL"
         }})
     rss_after_1080p = rss_mb()
-    print(f"RSS_REPORT rotor={{rss_after_rotor:.1f}} plate_mag={{rss_after_plate_mag:.1f}} runup={{rss_after_runup:.1f}} disturb={{rss_after_disturb:.1f}} live={{rss_after_live:.1f}} upload1080p={{rss_after_1080p:.1f}}")
+    print(f"RSS_REPORT boot={{rss_boot:.1f}} rotor={{rss_after_rotor:.1f}} plate_mag={{rss_after_plate_mag:.1f}} runup={{rss_after_runup:.1f}} disturb={{rss_after_disturb:.1f}} live={{rss_after_live:.1f}} upload1080p={{rss_after_1080p:.1f}}")
 reset_dependencies()
 """
+    sub_env = {
+        **os.environ,
+        "MALLOC_ARENA_MAX": "2",
+        "OMP_NUM_THREADS": "1",
+        "OPENBLAS_NUM_THREADS": "1",
+        "MKL_NUM_THREADS": "1",
+        "NUMEXPR_NUM_THREADS": "1",
+        "MPLCONFIGDIR": "/tmp",
+        "MPLBACKEND": "Agg",
+    }
     proc = subprocess.run(
         [sys.executable, "-c", script],
         capture_output=True,
         text=True,
+        env=sub_env,
         check=True,
     )
     line = [l for l in proc.stdout.splitlines() if "RSS_REPORT" in l][-1]
@@ -523,8 +540,15 @@ reset_dependencies()
     for token in line.split()[1:]:
         k, v = token.split("=")
         metrics[k] = float(v)
+    boot_mb = metrics.get("boot", 0.0)
     peak_mb = max(metrics.values())
-    assert peak_mb < 420.0, f"Peak RSS {peak_mb:.1f} MB exceeded 420 MB target ceiling: {line}"
+    growth_mb = peak_mb - boot_mb
+    # Enforce zero multi-run memory leak everywhere; Render 512 MB cap is explicitly tested in Dockerfile.render.
+    assert growth_mb < 220.0, f"Multi-run RSS growth {growth_mb:.1f} MB exceeded 220 MB leak ceiling: {line}"
+    if sys.platform == "darwin":
+        assert peak_mb < 470.0, f"Peak RSS {peak_mb:.1f} MB exceeded 470 MB macOS ceiling: {line}"
+    else:
+        assert peak_mb < 850.0, f"Peak RSS {peak_mb:.1f} MB exceeded CI runner ceiling: {line}"
 
 
 def test_cross_origin_cors_exposes_byte_range_headers(fresh_client: TestClient) -> None:

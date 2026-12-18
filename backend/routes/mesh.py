@@ -13,11 +13,12 @@ import cv2
 import numpy as np
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import StreamingResponse
+from pydantic import ValidationError
 from scipy import signal
 
 from backend.deps import get_manager, get_storage
 from backend.manager import MonitoringManager
-from backend.presets import resolve_video_path
+from backend.presets import resolve_video_path, validate_client_media_path
 from backend.schemas import (
     MeshRunRequest,
     MeshTexturePreviewRequest,
@@ -48,10 +49,13 @@ def _resolve_mesh_video_source(
     uploads_dir: Path,
 ) -> Path:
     if video_path:
-        p = Path(video_path)
+        try:
+            p = validate_client_media_path(video_path, uploads_dir)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc))
         if not p.is_file():
             raise HTTPException(status_code=400, detail=f"Video file not found: {video_path}")
-        return p.resolve()
+        return p
     try:
         return resolve_video_path(preset_id, upload_id, uploads_dir)
     except FileNotFoundError as exc:
@@ -95,29 +99,48 @@ async def preview_mesh_texture(
     """Evaluate 2x2 structure tensor (ICGN_2D / DIRECTIONAL_1D / REJECTED) on candidate sensor ROIs."""
     content_type = request.headers.get("content-type", "")
     uploaded_bytes: bytes | None = None
-    if "application/json" in content_type or not content_type:
-        body = await request.json()
-        parsed = MeshTexturePreviewRequest.model_validate(body)
-    else:
-        import json as _json
-
-        form = await request.form()
-        raw_sensors = form.get("sensors")
-        if isinstance(raw_sensors, str):
-            sensors_payload = _json.loads(raw_sensors)
+    try:
+        if "application/json" in content_type or not content_type:
+            body = await request.json()
+            parsed = MeshTexturePreviewRequest.model_validate(body)
         else:
-            sensors_payload = []
-        raw_file = form.get("file")
-        if raw_file is not None and hasattr(raw_file, "read"):
-            uploaded_bytes = await raw_file.read()
-        parsed = MeshTexturePreviewRequest(
-            preset_id=str(form["preset_id"]) if form.get("preset_id") else None,
-            upload_id=str(form["upload_id"]) if form.get("upload_id") else None,
-            video_path=str(form["video_path"]) if form.get("video_path") else None,
-            image_base64=str(form["image_base64"]) if form.get("image_base64") else None,
-            frame_index=int(form.get("frame_index") or 0),
-            sensors=sensors_payload,
-        )
+            import json as _json
+
+            form = await request.form()
+            raw_sensors = form.get("sensors")
+            if isinstance(raw_sensors, str):
+                sensors_payload = _json.loads(raw_sensors)
+            else:
+                sensors_payload = []
+            raw_file = form.get("file")
+            if raw_file is not None and hasattr(raw_file, "read"):
+                max_img_bytes = 25 * 1024 * 1024
+                chunks: list[bytes] = []
+                total_read = 0
+                while True:
+                    chunk = await raw_file.read(1024 * 1024)
+                    if not chunk:
+                        break
+                    total_read += len(chunk)
+                    if total_read > max_img_bytes:
+                        raise HTTPException(
+                            status_code=413,
+                            detail="Texture preview image exceeds 25 MB limit",
+                        )
+                    chunks.append(chunk)
+                uploaded_bytes = b"".join(chunks)
+            parsed = MeshTexturePreviewRequest(
+                preset_id=str(form["preset_id"]) if form.get("preset_id") else None,
+                upload_id=str(form["upload_id"]) if form.get("upload_id") else None,
+                video_path=str(form["video_path"]) if form.get("video_path") else None,
+                image_base64=str(form["image_base64"]) if form.get("image_base64") else None,
+                frame_index=int(form.get("frame_index") or 0),
+                sensors=sensors_payload,
+            )
+    except HTTPException:
+        raise
+    except (ValueError, TypeError, ValidationError) as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
 
     if uploaded_bytes is not None:
         arr = np.frombuffer(uploaded_bytes, dtype=np.uint8)
@@ -226,6 +249,27 @@ def run_mesh_analysis(
         publish_mesh_progress(run_id, "failed", 0, 0, None)
         raise HTTPException(status_code=400, detail=f"Mesh analysis failed: {exc}")
 
+    csd_cur = mesh_res.get("csd")
+    preferred_sid: str | None = None
+    valid_target_sids = [
+        str(s["spec"]["sensor_id"])
+        for s in (mesh_res.get("sensors") or [])
+        if s.get("spec", {}).get("role") == "TARGET" and s.get("spec", {}).get("dof_mode") != "REJECTED"
+    ]
+    if csd_cur is not None and hasattr(csd_cur, "psd_matrix") and hasattr(csd_cur, "sensor_ids"):
+        cand_ids = [sid for sid in valid_target_sids if sid in csd_cur.sensor_ids]
+        best_pow = -1.0
+        for sid in cand_ids:
+            idx = csd_cur.sensor_ids.index(sid)
+            if idx < len(csd_cur.channel_valid) and not csd_cur.channel_valid[idx]:
+                continue
+            p_tot = float(np.sum(csd_cur.psd_matrix[:, idx]))
+            if p_tot > best_pow:
+                best_pow = p_tot
+                preferred_sid = sid
+    if preferred_sid is None and valid_target_sids:
+        preferred_sid = valid_target_sids[0]
+
     baseline_freqs: np.ndarray | None = None
     baseline_psd: np.ndarray | None = None
     if spatial_baseline is not None:
@@ -248,11 +292,16 @@ def run_mesh_analysis(
             try:
                 arrs = storage.load_mesh_arrays(cand.npz_rel_path or cand.run_id)
                 if arrs.freqs_hz is not None and arrs.csd_real is not None and arrs.csd_sensor_ids:
-                    c_idx = 0
-                    for i, sid in enumerate(arrs.csd_sensor_ids):
-                        if sid in spatial_baseline.sensor_ids:
-                            c_idx = i
-                            break
+                    c_idx: int | None = None
+                    if preferred_sid and preferred_sid in arrs.csd_sensor_ids:
+                        c_idx = arrs.csd_sensor_ids.index(preferred_sid)
+                    else:
+                        for i, sid in enumerate(arrs.csd_sensor_ids):
+                            if sid in spatial_baseline.sensor_ids:
+                                c_idx = i
+                                break
+                    if c_idx is None:
+                        c_idx = 0
                     psd_col = np.real(arrs.csd_real[:, c_idx, c_idx]).astype(np.float64)
                     if len(arrs.freqs_hz) >= 4 and len(psd_col) == len(arrs.freqs_hz):
                         baseline_freqs = np.asarray(arrs.freqs_hz, dtype=np.float64)
@@ -286,6 +335,7 @@ def run_mesh_analysis(
         mesh_res,
         spatial_baseline=spatial_baseline,
         nominal_rpm=nominal_rpm,
+        primary_sensor_id=preferred_sid,
         baseline_freqs=baseline_freqs,
         baseline_psd=baseline_psd,
         sensor_groups=request.sensor_groups,
@@ -435,7 +485,7 @@ def get_mesh_run_ods(
     base_ods: OdsResult | None = None
     if rec.spatial_baseline_id:
         sb_rec = storage.get_spatial_baseline(rec.spatial_baseline_id)
-        if sb_rec is not None:
+        if sb_rec is not None and sb_rec.spatial_baseline.reference_ods_by_freq:
             cand = min(
                 sb_rec.spatial_baseline.reference_ods_by_freq.values(),
                 key=lambda o: abs(o.frequency_hz - target_freq),
@@ -479,14 +529,15 @@ def export_mesh_run_bundle(
     if rec is None:
         raise HTTPException(status_code=404, detail=f"Mesh run '{run_id}' not found")
 
-    bundle_path = storage.resolve_path(f"evidence/{run_id}_audit_bundle.zip")
+    safe_run_id = re.sub(r"[^A-Za-z0-9_.-]", "_", run_id)
+    bundle_path = storage.resolve_path(f"evidence/{safe_run_id}_audit_bundle.zip")
     storage.export_mesh_audit_bundle(run_id, bundle_path)
     zip_bytes = bundle_path.read_bytes()
     return StreamingResponse(
         iter([zip_bytes]),
         media_type="application/zip",
         headers={
-            "Content-Disposition": f'attachment; filename="{run_id}_audit_bundle.zip"',
+            "Content-Disposition": f'attachment; filename="{safe_run_id}_audit_bundle.zip"',
         },
     )
 

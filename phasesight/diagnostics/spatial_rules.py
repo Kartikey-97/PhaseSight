@@ -438,6 +438,35 @@ def evaluate_spatial_physics(
 
     indicators: list[PhysicalEvidenceItem] = []
     budgets = _coerce_budgets(mesh_result)
+    sensor_by_id = {
+        str(_sensor_spec_dict(entry).get("sensor_id")): entry
+        for entry in sensor_entries
+    }
+
+    def _u_tracking_in_ods_units(sid: str, target_units: str | None) -> float:
+        b = budgets.get(sid)
+        u_px = float(b.u_tracking_px) if b is not None else 0.005
+        if str(target_units or "px").lower() != "mm":
+            return u_px
+        s_entry = sensor_by_id.get(sid)
+        if isinstance(s_entry, Mapping):
+            for ax_key in ("y_axis", "x_axis"):
+                ax = s_entry.get(ax_key)
+                if isinstance(ax, Mapping):
+                    rm_mm = ax.get("rms_displacement_mm")
+                    rm_px = ax.get("rms_displacement_px")
+                    if rm_mm is not None and rm_px is not None:
+                        rm_mm_f = float(rm_mm)
+                        rm_px_f = float(rm_px)
+                        if math.isfinite(rm_mm_f) and math.isfinite(rm_px_f) and rm_px_f > 1e-9:
+                            return u_px * abs(rm_mm_f / rm_px_f)
+        if b is not None and b.u_combined_disp_mm is not None and math.isfinite(float(b.u_combined_disp_mm)):
+            u_tot_px = math.hypot(u_px, float(b.u_ego_residual_px), float(b.u_parallax_px))
+            if u_tot_px > 1e-9:
+                return u_px * (float(b.u_combined_disp_mm) / u_tot_px)
+        return u_px
+
+    ods_units = str(mesh_result.get("ods_units") or "px")
     fps_used = float(mesh_result.get("fps_used") or 0.0)
     f_usable_hz = (
         float(validity.frequency_envelope.f_max_hz)
@@ -765,9 +794,12 @@ def evaluate_spatial_physics(
                 # Propagate independent tracking noise into baseline ratio (shared scale cancels)
                 u_ind_cur = 0.0
                 if budgets and cmp_1x.valid_sensor_ids:
-                    u_ind_cur = float(
-                        np.mean([budgets[s].u_tracking_px for s in cmp_1x.valid_sensor_ids if s in budgets])
-                    ) if any(s in budgets for s in cmp_1x.valid_sensor_ids) else 0.0
+                    vals_u = [
+                        _u_tracking_in_ods_units(s, ods_units)
+                        for s in cmp_1x.valid_sensor_ids
+                        if s in budgets
+                    ]
+                    u_ind_cur = float(np.mean(vals_u)) if vals_u else 0.0
                 v_amps = [
                     primary_ods.amplitudes[primary_ods.sensor_ids.index(s)]
                     for s in cmp_1x.valid_sensor_ids
@@ -895,8 +927,8 @@ def evaluate_spatial_physics(
 
             if best_ratio_pair is not None:
                 h_sid, f_sid, amp_h, amp_f, joint_amp_ratio = best_ratio_pair
-                u_h = budgets[h_sid].u_tracking_px if h_sid in budgets else 0.005
-                u_f = budgets[f_sid].u_tracking_px if f_sid in budgets else 0.005
+                u_h = _u_tracking_in_ods_units(h_sid, ods_units)
+                u_f = _u_tracking_in_ods_units(f_sid, ods_units)
                 u_shared = budgets[h_sid].u_calibration_rel if h_sid in budgets else 0.0
                 r_unc = propagate_amplitude_ratio_uncertainty(amp_h, amp_f, u_h, u_f, u_shared)
                 indicators.append(

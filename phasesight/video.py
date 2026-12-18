@@ -23,7 +23,11 @@ from .analysis import (
     max_false_run as _max_false_run,
     summarise_axis_trace as _summarise_axis_trace,
 )
-from .calibration.jacobian import transform_displacement_px_to_mm, try_compute_local_jacobian
+from .calibration.jacobian import (
+    resolve_1d_projection_unit_vector,
+    transform_displacement_px_to_mm,
+    try_compute_local_jacobian,
+)
 from .calibration.planar import project_px_to_mm
 from .ego_motion.compensator import compensate_ego_motion
 from .metrology.uncertainty import evaluate_mesh_metrology
@@ -32,6 +36,19 @@ from .modal.ods import extract_ods
 from .tracker import PhaseCorrelationTracker, ROI
 from .virtual_sensors.mesh import VirtualSensorMeshTracker
 from .virtual_sensors.models import CameraCalibration, OdsResult, VirtualSensorSpec
+
+
+def _sanitize_json_obj(val: Any) -> Any:
+    if isinstance(val, dict):
+        return {k: _sanitize_json_obj(v) for k, v in val.items()}
+    if isinstance(val, (list, tuple)):
+        return [_sanitize_json_obj(v) for v in val]
+    if isinstance(val, (float, np.floating)):
+        f = float(val)
+        return None if not math.isfinite(f) else f
+    if isinstance(val, np.integer):
+        return int(val)
+    return val
 
 
 def parse_roi(value: str) -> ROI:
@@ -246,6 +263,7 @@ def analyse_video(
                 sample.valid, sample.rejection_reason or "",
             ])
 
+    plot_path: Path | None = None
     try:
         import matplotlib
         matplotlib.use("Agg")
@@ -342,10 +360,10 @@ def analyse_video(
             "CONTAMINATED": "A strong peak at the same frequency appears in the anchor ROI; inspect the anchor for shared motion, lighting/compression artefacts or a poor reference region.",
             "LOW_SIGNAL": "No sufficiently prominent, reliable vibration peak was found in this axis.",
         },
-        "outputs": {"csv": str(csv_path), "plot": str(plot_path)},
+        "outputs": {"csv": str(csv_path), "plot": str(plot_path) if plot_path is not None else None},
     }
     summary_path = output_dir / f"{video_path.stem}_summary.json"
-    summary_path.write_text(json.dumps(summary, indent=2), encoding="utf-8")
+    summary_path.write_text(json.dumps(_sanitize_json_obj(summary), indent=2, allow_nan=False), encoding="utf-8")
     summary["outputs"]["summary"] = str(summary_path)
     return summary
 
@@ -653,7 +671,7 @@ def analyse_video_mesh(
 
         x_axis_summary: dict[str, Any] | None = None
         y_axis_summary: dict[str, Any] | None = None
-        gap_ratio = 2.5 if is_override else 1.5
+        gap_ratio = 2.5
         if spec.dof_mode == "REJECTED":
             spectrum_status = mesh.texture_scores[m].classification
         elif n_frames < 32:
@@ -667,96 +685,100 @@ def analyse_video_mesh(
         else:
             spectrum_status = "VALID" if active_valid_fraction == 1.0 else "INTERPOLATED_SHORT_GAPS"
             has_mm = t_idx is not None and disp_mm_targets is not None
-            if spec.dof_mode == "1D_DIRECTIONAL":
-                if spec.valid_axis_unit is not None:
-                    ux, uy = float(spec.valid_axis_unit[0]), float(spec.valid_axis_unit[1])
-                    norm_e = math.hypot(ux, uy)
-                    ux, uy = (ux / norm_e, uy / norm_e) if norm_e > 1e-9 else (1.0, 0.0)
-                else:
-                    ux, uy = 1.0, 0.0
-                trace_1d_px = active_trace_px[:, 0] * ux + active_trace_px[:, 1] * uy
-                trace_1d_mm: np.ndarray | None = None
-                if has_mm:
-                    assert disp_mm_targets is not None and t_idx is not None
-                    if j_geom is not None:
-                        v_mm = j_geom @ np.array([ux, uy], dtype=np.float64)
-                        v_norm = float(np.linalg.norm(v_mm))
-                        if v_norm > 1e-12:
-                            u_mm = v_mm / v_norm
-                            trace_1d_mm = (
-                                disp_mm_targets[t_idx, :, 0] * float(u_mm[0])
-                                + disp_mm_targets[t_idx, :, 1] * float(u_mm[1])
-                            )
+            try:
+                if spec.dof_mode == "1D_DIRECTIONAL":
+                    if spec.valid_axis_unit is not None:
+                        ux, uy = float(spec.valid_axis_unit[0]), float(spec.valid_axis_unit[1])
+                        norm_e = math.hypot(ux, uy)
+                        ux, uy = (ux / norm_e, uy / norm_e) if norm_e > 1e-9 else (1.0, 0.0)
+                    else:
+                        ux, uy = 1.0, 0.0
+                    trace_1d_px = active_trace_px[:, 0] * ux + active_trace_px[:, 1] * uy
+                    trace_1d_mm: np.ndarray | None = None
+                    if has_mm:
+                        assert disp_mm_targets is not None and t_idx is not None
+                        if j_geom is not None:
+                            v_mm = j_geom @ np.array([ux, uy], dtype=np.float64)
+                            v_norm = float(np.linalg.norm(v_mm))
+                            if v_norm > 1e-12:
+                                u_mm = v_mm / v_norm
+                                trace_1d_mm = (
+                                    disp_mm_targets[t_idx, :, 0] * float(u_mm[0])
+                                    + disp_mm_targets[t_idx, :, 1] * float(u_mm[1])
+                                )
+                            else:
+                                trace_1d_mm = (
+                                    disp_mm_targets[t_idx, :, 0]
+                                    if abs(ux) >= abs(uy)
+                                    else disp_mm_targets[t_idx, :, 1]
+                                )
                         else:
                             trace_1d_mm = (
-                                disp_mm_targets[t_idx, :, 0]
-                                if abs(ux) >= abs(uy)
-                                else disp_mm_targets[t_idx, :, 1]
+                                disp_mm_targets[t_idx, :, 0] * ux + disp_mm_targets[t_idx, :, 1] * uy
                             )
-                    else:
-                        trace_1d_mm = (
-                            disp_mm_targets[t_idx, :, 0] * ux + disp_mm_targets[t_idx, :, 1] * uy
+                    ego_1d_px: np.ndarray | None = None
+                    if t_idx is not None and ego_res.used_anchor_ids:
+                        ego_1d_px = (
+                            ego_res.ego_predicted_px[t_idx, :, 0] * ux
+                            + ego_res.ego_predicted_px[t_idx, :, 1] * uy
                         )
-                ego_1d_px: np.ndarray | None = None
-                if t_idx is not None and ego_res.used_anchor_ids:
-                    ego_1d_px = (
-                        ego_res.ego_predicted_px[t_idx, :, 0] * ux
-                        + ego_res.ego_predicted_px[t_idx, :, 1] * uy
+                    summary_1d = _summarise_axis_trace(
+                        timestamps,
+                        trace_1d_px,
+                        active_mask,
+                        mean_zncc,
+                        min_frequency_hz=min_frequency_hz,
+                        max_frequency_hz=max_frequency_hz,
+                        nperseg=nperseg,
+                        max_tolerated_gap_ratio=gap_ratio,
+                        trace_mm=trace_1d_mm,
+                        anchor_trace_px=ego_1d_px,
+                        nominal_rpm=nominal_rpm,
                     )
-                summary_1d = _summarise_axis_trace(
-                    timestamps,
-                    trace_1d_px,
-                    active_mask,
-                    mean_zncc,
-                    min_frequency_hz=min_frequency_hz,
-                    max_frequency_hz=max_frequency_hz,
-                    nperseg=nperseg,
-                    max_tolerated_gap_ratio=gap_ratio,
-                    trace_mm=trace_1d_mm,
-                    anchor_trace_px=ego_1d_px,
-                    nominal_rpm=nominal_rpm,
-                )
-                if abs(ux) >= abs(uy):
-                    x_axis_summary = summary_1d
+                    if abs(ux) >= abs(uy):
+                        x_axis_summary = summary_1d
+                    else:
+                        y_axis_summary = summary_1d
                 else:
-                    y_axis_summary = summary_1d
-            else:
-                ego_x_px = (
-                    ego_res.ego_predicted_px[t_idx, :, 0]
-                    if t_idx is not None and ego_res.used_anchor_ids
-                    else None
-                )
-                ego_y_px = (
-                    ego_res.ego_predicted_px[t_idx, :, 1]
-                    if t_idx is not None and ego_res.used_anchor_ids
-                    else None
-                )
-                x_axis_summary = _summarise_axis_trace(
-                    timestamps,
-                    active_trace_px[:, 0],
-                    active_mask,
-                    mean_zncc,
-                    min_frequency_hz=min_frequency_hz,
-                    max_frequency_hz=max_frequency_hz,
-                    nperseg=nperseg,
-                    max_tolerated_gap_ratio=gap_ratio,
-                    trace_mm=disp_mm_targets[t_idx, :, 0] if has_mm else None,  # type: ignore[index]
-                    anchor_trace_px=ego_x_px,
-                    nominal_rpm=nominal_rpm,
-                )
-                y_axis_summary = _summarise_axis_trace(
-                    timestamps,
-                    active_trace_px[:, 1],
-                    active_mask,
-                    mean_zncc,
-                    min_frequency_hz=min_frequency_hz,
-                    max_frequency_hz=max_frequency_hz,
-                    nperseg=nperseg,
-                    max_tolerated_gap_ratio=gap_ratio,
-                    trace_mm=disp_mm_targets[t_idx, :, 1] if has_mm else None,  # type: ignore[index]
-                    anchor_trace_px=ego_y_px,
-                    nominal_rpm=nominal_rpm,
-                )
+                    ego_x_px = (
+                        ego_res.ego_predicted_px[t_idx, :, 0]
+                        if t_idx is not None and ego_res.used_anchor_ids
+                        else None
+                    )
+                    ego_y_px = (
+                        ego_res.ego_predicted_px[t_idx, :, 1]
+                        if t_idx is not None and ego_res.used_anchor_ids
+                        else None
+                    )
+                    x_axis_summary = _summarise_axis_trace(
+                        timestamps,
+                        active_trace_px[:, 0],
+                        active_mask,
+                        mean_zncc,
+                        min_frequency_hz=min_frequency_hz,
+                        max_frequency_hz=max_frequency_hz,
+                        nperseg=nperseg,
+                        max_tolerated_gap_ratio=gap_ratio,
+                        trace_mm=disp_mm_targets[t_idx, :, 0] if has_mm else None,  # type: ignore[index]
+                        anchor_trace_px=ego_x_px,
+                        nominal_rpm=nominal_rpm,
+                    )
+                    y_axis_summary = _summarise_axis_trace(
+                        timestamps,
+                        active_trace_px[:, 1],
+                        active_mask,
+                        mean_zncc,
+                        min_frequency_hz=min_frequency_hz,
+                        max_frequency_hz=max_frequency_hz,
+                        nperseg=nperseg,
+                        max_tolerated_gap_ratio=gap_ratio,
+                        trace_mm=disp_mm_targets[t_idx, :, 1] if has_mm else None,  # type: ignore[index]
+                        anchor_trace_px=ego_y_px,
+                        nominal_rpm=nominal_rpm,
+                    )
+            except ValueError as exc:
+                spectrum_status = "SPECTRAL_DEGRADED"
+                warnings.append(f"{spec.sensor_id}: {exc}")
 
         sensor_summaries.append(
             {
@@ -803,6 +825,11 @@ def analyse_video_mesh(
                 detected_freqs.append(float(fq))
 
     # Build target multichannel scalar signals for CSD / ODS when >= 2 targets exist
+    eff_fs_hz = (
+        float(acq_meta.measured_fps)
+        if math.isfinite(acq_meta.measured_fps) and acq_meta.measured_fps > 0.0
+        else fps
+    )
     csd_res: CrossSpectralResult | None = None
     ods_units: Literal["mm", "px"] | None = None
     if len(target_sensor_ids) >= 2 and n_frames >= 32 and stability.status != "REJECTED_UNSTABLE":
@@ -843,8 +870,14 @@ def analyse_video_mesh(
             trace_2d = source_arr[ti]
             valid_t = ts.valid_mask[m_idx] & np.all(np.isfinite(trace_2d), axis=1)
             if sp.dof_mode == "1D_DIRECTIONAL" and sp.valid_axis_unit is not None:
-                ux, uy = sp.valid_axis_unit
-                scalar = trace_2d[:, 0] * float(ux) + trace_2d[:, 1] * float(uy)
+                u_vec = resolve_1d_projection_unit_vector(
+                    sp.valid_axis_unit,
+                    sp.ref_center_px,
+                    calibration,
+                    use_mm=use_mm,
+                    axis_col=axis_col,
+                )
+                scalar = trace_2d[:, 0] * float(u_vec[0]) + trace_2d[:, 1] * float(u_vec[1])
             else:
                 scalar = trace_2d[:, axis_col]
             signal_mat[ti] = scalar
@@ -868,7 +901,7 @@ def analyse_video_mesh(
                     csd_nperseg = max(32, csd_nperseg - 16)
             csd_res = compute_csd_matrix(
                 signal_mat,
-                fs_hz=fps,
+                fs_hz=eff_fs_hz,
                 sensor_ids=target_sensor_ids,
                 nperseg=csd_nperseg,
                 axis_valid_mask=mask_mat,
@@ -901,7 +934,7 @@ def analyse_video_mesh(
             query_freqs = [
                 float(f)
                 for f in ods_frequencies_hz
-                if f is not None and np.isfinite(f) and 0.0 < float(f) < 0.5 * fps
+                if f is not None and np.isfinite(f) and 0.0 < float(f) < 0.5 * eff_fs_hz
             ]
         elif detected_freqs:
             if nominal_rpm is not None and float(nominal_rpm) > 0.0:
@@ -979,10 +1012,11 @@ def analyse_video_mesh(
     if output_dir is not None:
         out_path = Path(output_dir)
         out_path.mkdir(parents=True, exist_ok=True)
-        summary_file = out_path / f"{video_path.stem}_mesh_summary.json"
+        stem = video_path.stem if video_path is not None else "frames_mesh"
+        summary_file = out_path / f"{stem}_mesh_summary.json"
         non_json_keys = {"timeseries", "ego_compensated_px", "disp_mm", "csd"}
-        serializable = {k: v for k, v in result.items() if k not in non_json_keys}
-        summary_file.write_text(json.dumps(serializable, indent=2), encoding="utf-8")
+        serializable = _sanitize_json_obj({k: v for k, v in result.items() if k not in non_json_keys})
+        summary_file.write_text(json.dumps(serializable, indent=2, allow_nan=False), encoding="utf-8")
         result["summary_json_path"] = str(summary_file)
 
     return result

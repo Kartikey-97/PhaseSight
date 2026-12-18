@@ -38,6 +38,10 @@ const COMPROMISED_REASONS = new Set<string>([
   "DEGRADED_PARALLAX_UNVERIFIED",
   "NO_VALID_SENSORS",
   "INSUFFICIENT_BANDWIDTH",
+  "TRACKING_CORRELATION_LOW",
+  "TIMESTAMP_JITTER_EXCESSIVE",
+  "DROPPED_FRAMES_EXCESSIVE",
+  "ROLLING_SHUTTER_UNQUANTIFIED",
 ]);
 
 function extractTargetSensors(run: StoredMeshRunV2 | null): MeshSensorSummaryEntryV2[] {
@@ -184,8 +188,12 @@ export function computeRepairComparison(
         return mc > mb ? cand : best;
       }, undefined);
 
-    const curM = getSensorMetric(curHotspot, curBudgets, bothCalibrated);
-    const refM = getSensorMetric(matchedRef, refBudgets, bothCalibrated);
+    let curM = getSensorMetric(curHotspot, curBudgets, bothCalibrated);
+    let refM = getSensorMetric(matchedRef, refBudgets, bothCalibrated);
+    if (curM.unit !== refM.unit) {
+      curM = getSensorMetric(curHotspot, curBudgets, false);
+      refM = getSensorMetric(matchedRef, refBudgets, false);
+    }
 
     const pctChange =
       curM.amp != null && refM.amp != null && refM.amp > 1e-12
@@ -203,11 +211,11 @@ export function computeRepairComparison(
     ) {
       const denom = Math.hypot(curM.u95, refM.u95);
       enStat = denom > 1e-12 ? Math.abs(curM.amp - refM.amp) / denom : null;
-      u95Overlap = Math.abs(curM.amp - refM.amp) <= curM.u95 + refM.u95 || (enStat != null && enStat <= 1.0);
+      u95Overlap = enStat != null ? enStat <= 1.0 : Math.abs(curM.amp - refM.amp) <= curM.u95 + refM.u95;
     }
 
     const refOdsCandidates = referenceRun.ods_results || [];
-    const matchedRefOds =
+    const closestRefOds =
       activeOds && refOdsCandidates.length > 0
         ? refOdsCandidates.reduce((best, cand) =>
             Math.abs(cand.frequency_hz - activeOds.frequency_hz) <
@@ -216,6 +224,14 @@ export function computeRepairComparison(
               : best,
           )
         : (refOdsCandidates[0] ?? null);
+    const matchedRefOds =
+      activeOds &&
+      closestRefOds &&
+      Math.abs(closestRefOds.frequency_hz - activeOds.frequency_hz) <= 2.0
+        ? closestRefOds
+        : !activeOds
+          ? closestRefOds
+          : null;
     const macScore = computeComplexMac(activeOds, matchedRefOds);
 
     const p1Cur = extractIndicatorVal(activeRun.diagnostics_v2, "order_1x_prominence_db");
@@ -276,14 +292,32 @@ export function computeRepairComparison(
     const curTargets = extractTargetSensors(activeRun);
     const curBudgets = extractBudgets(activeRun);
     const preferMm = activeRun.validity?.calibration_state !== "PIXEL_ONLY";
-    const curM = getSensorMetric(curTargets[0], curBudgets, preferMm);
+    let curHotspot = curTargets[0];
+    let bestAmp = -1;
+    for (const t of curTargets) {
+      const m = getSensorMetric(t, curBudgets, preferMm);
+      if ((m.amp ?? -1) > bestAmp) {
+        bestAmp = m.amp ?? -1;
+        curHotspot = t;
+      }
+    }
+    const curM = getSensorMetric(curHotspot, curBudgets, preferMm);
+    const estRefAmp = curM.amp != null && ratio > 1e-6 ? curM.amp / ratio : null;
+    const withinCurU95 =
+      curM.u95 != null &&
+      curM.amp != null &&
+      estRefAmp != null &&
+      Math.abs(curM.amp - estRefAmp) <= curM.u95;
 
     const badCur = hasCompromisedReasons(activeRun);
     let outcome: RepairOutcomeTag = "INCONCLUSIVE_MEASUREMENT";
-    let outcomeReason = "Consistent with persisted SpatialBaseline within threshold.";
+    let outcomeReason = "Consistent with SpatialBaseline within repeatability bounds.";
     if (badCur) {
       outcome = "INCONCLUSIVE_MEASUREMENT";
       outcomeReason = badCur;
+    } else if (withinCurU95) {
+      outcome = "INCONCLUSIVE_MEASUREMENT";
+      outcomeReason = "Amplitude shift lies within the current measurement's 95% U95 confidence interval.";
     } else if (pctChange != null && pctChange <= -15.0) {
       outcome = "REPAIR_VERIFIED";
       outcomeReason = `Structural ODS response decreased ${Math.abs(pctChange).toFixed(1)}% vs SpatialBaseline.`;
@@ -295,13 +329,13 @@ export function computeRepairComparison(
     return {
       refLabel: linkedBaseline.spatial_baseline.baseline_id,
       curLabel: activeRun.run_id,
-      refAmp: curM.amp != null && ratio > 1e-6 ? curM.amp / ratio : null,
+      refAmp: estRefAmp,
       refU95: null,
       curAmp: curM.amp,
       curU95: curM.u95,
       unit: curM.unit,
       pctChange,
-      u95Overlap: null,
+      u95Overlap: curM.u95 != null ? withinCurU95 : null,
       enStat: null,
       macScore,
       delta1xDb,

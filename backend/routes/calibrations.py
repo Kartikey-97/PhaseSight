@@ -11,7 +11,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 
 from backend.deps import get_manager, get_storage
 from backend.manager import MonitoringManager
-from backend.presets import resolve_video_path
+from backend.presets import resolve_video_path, validate_client_media_path
 from backend.schemas import (
     IntrinsicsCalibrationRequest,
     PlanarCalibrationRequest,
@@ -34,7 +34,10 @@ def _load_calibration_frames(
     if req.frame_paths:
         frames: list[np.ndarray] = []
         for raw_p in req.frame_paths:
-            p = Path(raw_p)
+            try:
+                p = validate_client_media_path(raw_p, uploads_dir)
+            except ValueError as exc:
+                raise HTTPException(status_code=400, detail=str(exc))
             if not p.is_file():
                 raise HTTPException(status_code=400, detail=f"Calibration image not found: {raw_p}")
             img = cv2.imread(str(p), cv2.IMREAD_GRAYSCALE)
@@ -44,7 +47,10 @@ def _load_calibration_frames(
         return frames
 
     if req.video_path:
-        v_path = Path(req.video_path)
+        try:
+            v_path = validate_client_media_path(req.video_path, uploads_dir)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc))
         if not v_path.is_file():
             raise HTTPException(status_code=400, detail=f"Video file not found: {req.video_path}")
     else:

@@ -105,11 +105,13 @@ class VirtualSensorMeshTracker:
             if score.dof_mode != "REJECTED":
                 algo = spec.tracker_algo
                 if algo == "AUTO":
-                    algo = (
-                        "DIRECTIONAL_1D"
-                        if score.classification == TEXTURE_DIRECTIONAL_1D
-                        else "ICGN_2D"
-                    )
+                    if (
+                        score.classification == TEXTURE_DIRECTIONAL_1D
+                        or (spec.dof_mode == "1D_DIRECTIONAL" and spec.valid_axis_unit is not None)
+                    ):
+                        algo = "DIRECTIONAL_1D"
+                    else:
+                        algo = "ICGN_2D"
 
                 if algo == "DIRECTIONAL_1D":
                     axis = spec.valid_axis_unit or score.e1

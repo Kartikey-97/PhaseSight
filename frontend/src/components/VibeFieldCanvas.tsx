@@ -1487,6 +1487,12 @@ export const VibeFieldCanvas: React.FC<VibeFieldCanvasProps> = ({
     ],
   );
 
+  const drawViewfinderFrameRef = useRef(drawViewfinderFrame);
+  useEffect(() => {
+    drawViewfinderFrameRef.current = drawViewfinderFrame;
+  }, [drawViewfinderFrame]);
+  const lastAppliedSeekRef = useRef<{ seq: number; fraction: number } | null>(null);
+
   // Sync <video> play/pause/speed when in Video Playback mode
   useEffect(() => {
     const vid = videoRef.current;
@@ -1503,7 +1509,8 @@ export const VibeFieldCanvas: React.FC<VibeFieldCanvasProps> = ({
 
   // Handle external seek requests (e.g., clicking on the synced waveform chart)
   useEffect(() => {
-    if (!seekRequest) return;
+    if (!seekRequest || lastAppliedSeekRef.current === seekRequest) return;
+    lastAppliedSeekRef.current = seekRequest;
     const frac = Math.max(0, Math.min(1, seekRequest.fraction));
     playbackProgressRef.current = frac;
     const fIdx = Math.max(0, Math.min(totalTrackedFrames - 1, Math.round(frac * (totalTrackedFrames - 1))));
@@ -1522,8 +1529,8 @@ export const VibeFieldCanvas: React.FC<VibeFieldCanvasProps> = ({
       timeTextRef.current.textContent = `${(fIdx / effectiveFps).toFixed(2)}s / ${totalDurationS.toFixed(2)}s`;
     }
     onPlaybackFrameChangeRef.current?.(fIdx, frac);
-    drawViewfinderFrame(animPhaseRef.current);
-  }, [seekRequest, totalTrackedFrames, effectiveFps, totalDurationS, drawViewfinderFrame]);
+    drawViewfinderFrameRef.current(animPhaseRef.current);
+  }, [seekRequest, totalTrackedFrames, effectiveFps, totalDurationS]);
 
   const totalDurationSRef = useRef<number>(totalDurationS);
   useEffect(() => {
@@ -2216,8 +2223,12 @@ export const VibeFieldCanvas: React.FC<VibeFieldCanvasProps> = ({
       {showTransport && (
         <div
           data-testid="vibefield-transport-pill"
-          className={`shrink-0 border-t border-[var(--border-hairline)] bg-[var(--bg-surface-solid)] px-2.5 flex items-center justify-between gap-1.5 text-xs ${
-            viewportSize.w < 640 ? "py-1 flex-wrap" : "h-10 flex-nowrap"
+          className={`shrink-0 border-t border-[var(--border-hairline)] bg-[var(--bg-surface-solid)] flex items-center justify-between text-xs ${
+            viewportSize.w < 460
+              ? "px-2 py-1 flex-wrap gap-1.5"
+              : viewportSize.w < 640
+                ? "h-10 px-1.5 flex-nowrap gap-1"
+                : "h-10 px-2.5 flex-nowrap gap-1.5"
           }`}
         >
           {/* Group 1: Animated Sliding View Mode + ODS Sub-Modes */}
@@ -2255,17 +2266,29 @@ export const VibeFieldCanvas: React.FC<VibeFieldCanvasProps> = ({
             </div>
 
             {isOdsMode && (() => {
-              const subModes = [
-                ["amplitude", "Peak Map"],
-                ["phase", "Signed Cycle"],
-                ["delta", "Δ Base"],
-              ] as const;
+              const hideDisabledDelta = viewportSize.w < 640 && !hasDeltaBaseline;
+              const subModes = hideDisabledDelta
+                ? ([
+                    ["amplitude", "Peak Map"],
+                    ["phase", "Signed Cycle"],
+                  ] as const)
+                : ([
+                    ["amplitude", "Peak Map"],
+                    ["phase", "Signed Cycle"],
+                    ["delta", "Δ Base"],
+                  ] as const);
               const subIdx = Math.max(0, subModes.findIndex(([id]) => id === overlayMode));
               return (
-                <div className="relative grid grid-cols-3 rounded-md border border-[var(--border-hairline)] bg-[var(--bg-subtle)] p-0.5">
+                <div
+                  className={`relative grid rounded-md border border-[var(--border-hairline)] bg-[var(--bg-subtle)] p-0.5 ${
+                    hideDisabledDelta ? "grid-cols-2" : "grid-cols-3"
+                  }`}
+                >
                   <span
                     aria-hidden="true"
-                    className="pointer-events-none absolute top-0.5 bottom-0.5 left-0.5 w-[calc((100%-4px)/3)] rounded-[4px] bg-[var(--bg-surface-solid)] border border-[var(--border-hairline)] shadow-2xs transition-transform duration-200 ease-out"
+                    className={`pointer-events-none absolute top-0.5 bottom-0.5 left-0.5 rounded-[4px] bg-[var(--bg-surface-solid)] border border-[var(--border-hairline)] shadow-2xs transition-transform duration-200 ease-out ${
+                      hideDisabledDelta ? "w-[calc((100%-4px)/2)]" : "w-[calc((100%-4px)/3)]"
+                    }`}
                     style={{ transform: `translateX(${subIdx * 100}%)` }}
                   />
                   {subModes.map(([modeId, modeLabel]) => {
@@ -2393,7 +2416,7 @@ export const VibeFieldCanvas: React.FC<VibeFieldCanvasProps> = ({
                 </span>
               </div>
             ) : overlayMode === "phase" ? (
-              <div className="flex items-center gap-1 shrink-0">
+              <div className="flex items-center gap-1 min-w-0 shrink-0">
                 <input
                   ref={phaseRangeRef}
                   type="range"
@@ -2409,9 +2432,21 @@ export const VibeFieldCanvas: React.FC<VibeFieldCanvasProps> = ({
                     onPhaseFrameRef.current?.(v);
                     onPhaseDegChange(v);
                   }}
-                  className={viewportSize.w < 740 ? "w-9 cursor-pointer" : "w-20 cursor-pointer"}
+                  className={
+                    viewportSize.w < 640
+                      ? "w-11 min-w-0 cursor-pointer"
+                      : viewportSize.w < 740
+                        ? "w-14 min-w-0 cursor-pointer"
+                        : "w-20 min-w-0 cursor-pointer"
+                  }
+                  style={viewportSize.w < 640 ? { width: 44, minWidth: 0 } : undefined}
                 />
-                <span ref={phaseTextRef} className="font-mono text-[11px] w-7 text-right tabular-nums shrink-0 text-[var(--text-secondary)]">
+                <span
+                  ref={phaseTextRef}
+                  className={`font-mono text-[11px] text-right tabular-nums shrink-0 text-[var(--text-secondary)] ${
+                    viewportSize.w < 640 ? "w-6" : "w-7"
+                  }`}
+                >
                   {Math.round(phaseDeg)}°
                 </span>
               </div>
@@ -2431,7 +2466,9 @@ export const VibeFieldCanvas: React.FC<VibeFieldCanvasProps> = ({
                   aria-label="Decrease visual motion scale"
                   disabled={currentScaleIdx <= 0}
                   onClick={() => onMagGainChange(SCALE_STEPS[Math.max(0, currentScaleIdx - 1)])}
-                  className="h-7 px-1.5 text-xs font-mono font-semibold text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-subtle-hover)] disabled:opacity-35 cursor-pointer transition-colors"
+                  className={`h-7 text-xs font-mono font-semibold text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-subtle-hover)] disabled:opacity-35 cursor-pointer transition-colors ${
+                    viewportSize.w < 640 ? "px-1" : "px-1.5"
+                  }`}
                 >
                   −
                 </button>
@@ -2439,7 +2476,9 @@ export const VibeFieldCanvas: React.FC<VibeFieldCanvasProps> = ({
                   aria-label="Motion Scale exaggeration"
                   value={magGain}
                   onChange={(e) => onMagGainChange(Number(e.target.value))}
-                  className="select-compact h-7 pl-1.5 bg-transparent hover:bg-[var(--bg-subtle-hover)] font-mono text-[11.5px] font-semibold text-[var(--text-primary)] cursor-pointer transition-colors"
+                  className={`select-compact h-7 bg-transparent hover:bg-[var(--bg-subtle-hover)] font-mono text-[11.5px] font-semibold text-[var(--text-primary)] cursor-pointer transition-colors ${
+                    viewportSize.w < 640 ? "pl-1" : "pl-1.5"
+                  }`}
                 >
                   {SCALE_STEPS.map((g) => (
                     <option key={g} value={g} className="bg-[var(--bg-surface-solid)] text-[var(--text-primary)]">
@@ -2455,7 +2494,9 @@ export const VibeFieldCanvas: React.FC<VibeFieldCanvasProps> = ({
                   onClick={() =>
                     onMagGainChange(SCALE_STEPS[Math.min(SCALE_STEPS.length - 1, currentScaleIdx + 1)])
                   }
-                  className="h-7 px-1.5 text-xs font-mono font-semibold text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-subtle-hover)] disabled:opacity-35 cursor-pointer transition-colors"
+                  className={`h-7 text-xs font-mono font-semibold text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-subtle-hover)] disabled:opacity-35 cursor-pointer transition-colors ${
+                    viewportSize.w < 640 ? "px-1" : "px-1.5"
+                  }`}
                 >
                   +
                 </button>

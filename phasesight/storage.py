@@ -8,6 +8,7 @@ spectral arrays.
 
 from __future__ import annotations
 
+import contextlib
 import csv
 import datetime
 from dataclasses import asdict, dataclass, field
@@ -587,8 +588,9 @@ def create_connection(db_path: str | Path) -> sqlite3.Connection:
     conn = sqlite3.connect(path_str, check_same_thread=False)
     conn.row_factory = sqlite3.Row
 
-    # Always enforce foreign keys
+    # Always enforce foreign keys & busy timeout
     conn.execute("PRAGMA foreign_keys = ON;")
+    conn.execute("PRAGMA busy_timeout = 10000;")
 
     # If file-backed, enable WAL and normal synchronous mode
     if path_str != ":memory:":
@@ -791,6 +793,20 @@ class StorageManager:
 
     def __exit__(self, exc_type: Any, exc_val: Any, exc_tb: Any) -> None:
         self.close()
+
+    @contextlib.contextmanager
+    def _tx(self):
+        with self._lock:
+            cur = self._conn.cursor()
+            try:
+                yield cur
+                self._conn.commit()
+            except Exception:
+                try:
+                    self._conn.rollback()
+                except Exception:
+                    pass
+                raise
 
     def get_db_info(self) -> dict[str, Any]:
         """Return diagnostic information about the database and storage."""
@@ -1159,8 +1175,8 @@ class StorageManager:
             new_scale = existing.scale_calibration
         now = _utc_now_iso()
 
-        with self._lock:
-            self._conn.execute(
+        with self._tx() as cur:
+            cur.execute(
                 """
                 UPDATE assets
                 SET name = ?, description = ?, nominal_speed_rpm = ?,
@@ -1180,7 +1196,6 @@ class StorageManager:
                     asset_id,
                 ),
             )
-            self._conn.commit()
 
         return AssetRecord(
             asset_id=asset_id,
@@ -1199,8 +1214,7 @@ class StorageManager:
         """Delete asset and optionally all associated files on disk."""
         files_to_delete: list[str] = []
 
-        with self._lock:
-            cur = self._conn.cursor()
+        with self._tx() as cur:
             cur.execute("SELECT 1 FROM assets WHERE asset_id = ?;", (asset_id,))
             if not cur.fetchone():
                 return False
@@ -1239,7 +1253,6 @@ class StorageManager:
 
             # Delete asset; cascading foreign keys will delete baselines, runs, review events
             cur.execute("DELETE FROM assets WHERE asset_id = ?;", (asset_id,))
-            self._conn.commit()
 
         if delete_files:
             for rel_path in files_to_delete:
@@ -1280,8 +1293,7 @@ class StorageManager:
 
         record_json = serialize_baseline(baseline_record)
 
-        with self._lock:
-            cur = self._conn.cursor()
+        with self._tx() as cur:
             cur.execute(
                 """
                 INSERT INTO baselines (
@@ -1302,7 +1314,6 @@ class StorageManager:
                     str(baseline_record.version),
                 ),
             )
-            self._conn.commit()
 
         return StoredBaseline(
             baseline_id=assigned_id,
@@ -1474,8 +1485,7 @@ class StorageManager:
         if arrays is not None:
             npz_rel_path = self.save_run_arrays(assigned_id, arrays)
 
-        with self._lock:
-            cur = self._conn.cursor()
+        with self._tx() as cur:
             cur.execute(
                 """
                 INSERT INTO inspection_runs (
@@ -1499,7 +1509,6 @@ class StorageManager:
                     status,
                 ),
             )
-            self._conn.commit()
 
         return InspectionRunRecord(
             run_id=assigned_id,
@@ -1695,8 +1704,7 @@ class StorageManager:
 
         eval_json = json.dumps(evaluation.to_dict()) if evaluation else None
 
-        with self._lock:
-            cur = self._conn.cursor()
+        with self._tx() as cur:
             cur.execute(
                 """
                 INSERT INTO review_events (
@@ -1722,7 +1730,6 @@ class StorageManager:
                 "UPDATE inspection_runs SET status = ? WHERE run_id = ?;",
                 (status, run_id),
             )
-            self._conn.commit()
 
         return ReviewEventRecord(
             event_id=assigned_id,
@@ -2109,8 +2116,8 @@ class StorageManager:
         if arrays is not None:
             npz_rel_path = self.save_mesh_arrays(assigned_id, arrays)
 
-        with self._lock:
-            self._conn.execute(
+        with self._tx() as cur:
+            cur.execute(
                 """
                 INSERT INTO mesh_runs (
                     run_id, asset_id, calibration_id, spatial_baseline_id, schema_version,
@@ -2145,7 +2152,6 @@ class StorageManager:
                     npz_rel_path,
                 ),
             )
-            self._conn.commit()
 
         return StoredMeshRun(
             run_id=assigned_id,
@@ -2280,8 +2286,7 @@ class StorageManager:
         import re
 
         files_to_delete: list[str] = []
-        with self._lock:
-            cur = self._conn.cursor()
+        with self._tx() as cur:
             protected_ids: set[str] = set()
             if preserve_pinned_baselines:
                 cur.execute("SELECT payload_json FROM spatial_baselines;")
@@ -2310,7 +2315,6 @@ class StorageManager:
                     if r["npz_rel_path"]:
                         files_to_delete.append(str(r["npz_rel_path"]))
                     files_to_delete.append(f"evidence/{rid}_audit_bundle.zip")
-            self._conn.commit()
 
         if delete_files:
             for rel_path in files_to_delete:

@@ -41,6 +41,11 @@ jobs:
         env:
           MPLCONFIGDIR: /tmp
           MPLBACKEND: Agg
+          MALLOC_ARENA_MAX: "2"
+          OMP_NUM_THREADS: "1"
+          OPENBLAS_NUM_THREADS: "1"
+          MKL_NUM_THREADS: "1"
+          NUMEXPR_NUM_THREADS: "1"
         run: python -m pytest tests/ -q
 
   frontend-build:
@@ -60,6 +65,10 @@ jobs:
       - name: Install frontend dependencies
         working-directory: frontend
         run: npm ci
+
+      - name: Lint frontend
+        working-directory: frontend
+        run: npm run lint
 
       - name: Build Next.js frontend
         working-directory: frontend

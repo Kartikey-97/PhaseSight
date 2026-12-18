@@ -27,34 +27,92 @@ class ApiError extends Error {
   }
 }
 
+function sleepMs(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
 async function request<T>(path: string, options?: RequestInit): Promise<T> {
   const url = `${API_BASE}${path}`;
-  const response = await fetch(url, {
-    ...options,
-    headers: {
-      ...options?.headers,
-    },
-  });
+  const method = (options?.method || "GET").toUpperCase();
+  const isFormData =
+    typeof FormData !== "undefined" && options?.body instanceof FormData;
+  const isRetryable =
+    method === "GET" ||
+    method === "HEAD" ||
+    (method === "POST" && path === "/api/v1/videos/preview" && !isFormData);
+  const timeoutMs = method === "GET" || method === "HEAD" ? 30_000 : 180_000;
+  const maxRetries = isRetryable ? 2 : 0;
 
-  if (!response.ok) {
-    let errBody: unknown;
-    try {
-      errBody = await response.json();
-    } catch {
-      errBody = await response.text();
+  let lastErr: unknown;
+  for (let attempt = 0; attempt <= maxRetries; attempt++) {
+    if (options?.signal?.aborted) {
+      throw new DOMException("Aborted", "AbortError");
     }
-    const errObj =
-      typeof errBody === "object" && errBody !== null
-        ? (errBody as Record<string, unknown>)
-        : null;
-    const msg =
-      (typeof errObj?.detail === "string" && errObj.detail) ||
-      (typeof errObj?.message === "string" && errObj.message) ||
-      `Request failed with status ${response.status}`;
-    throw new ApiError(msg, response.status, errBody);
-  }
 
-  return response.json();
+    let signal: AbortSignal | undefined = options?.signal ?? undefined;
+    if (
+      !signal &&
+      typeof AbortSignal !== "undefined" &&
+      typeof AbortSignal.timeout === "function"
+    ) {
+      signal = AbortSignal.timeout(timeoutMs);
+    }
+
+    try {
+      const response = await fetch(url, {
+        ...options,
+        signal,
+        headers: {
+          ...options?.headers,
+        },
+      });
+
+      if (!response.ok) {
+        if (
+          isRetryable &&
+          attempt < maxRetries &&
+          (response.status === 502 || response.status === 503 || response.status === 504)
+        ) {
+          await sleepMs(attempt === 0 ? 600 : 1500);
+          continue;
+        }
+        let errBody: unknown;
+        try {
+          errBody = await response.json();
+        } catch {
+          errBody = await response.text();
+        }
+        const errObj =
+          typeof errBody === "object" && errBody !== null
+            ? (errBody as Record<string, unknown>)
+            : null;
+        const msg =
+          (typeof errObj?.detail === "string" && errObj.detail) ||
+          (typeof errObj?.message === "string" && errObj.message) ||
+          `Request failed with status ${response.status}`;
+        throw new ApiError(msg, response.status, errBody);
+      }
+
+      return response.json();
+    } catch (err: unknown) {
+      lastErr = err;
+      if (err instanceof ApiError || options?.signal?.aborted) {
+        throw err;
+      }
+      if (
+        err instanceof DOMException &&
+        (err.name === "AbortError" || err.name === "TimeoutError")
+      ) {
+        throw err;
+      }
+      if (isRetryable && attempt < maxRetries && err instanceof TypeError) {
+        await sleepMs(attempt === 0 ? 600 : 1500);
+        continue;
+      }
+      throw err;
+    }
+  }
+  throw lastErr;
 }
 
 export const api = {
@@ -63,7 +121,8 @@ export const api = {
 
   // Assets
   getAssets: () => request<Asset[]>("/api/v1/assets"),
-  getAsset: (assetId: string) => request<Asset>(`/api/v1/assets/${assetId}`),
+  getAsset: (assetId: string) =>
+    request<Asset>(`/api/v1/assets/${encodeURIComponent(assetId)}`),
   createAsset: (data: {
     asset_id?: string | null;
     name: string;
@@ -89,15 +148,18 @@ export const api = {
       scale_calibration?: ScaleCalibration | null;
     },
   ) =>
-    request<Asset>(`/api/v1/assets/${assetId}`, {
+    request<Asset>(`/api/v1/assets/${encodeURIComponent(assetId)}`, {
       method: "PATCH",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(data),
     }),
   deleteAsset: (assetId: string) =>
-    request<{ status: string; deleted: string }>(`/api/v1/assets/${assetId}`, {
-      method: "DELETE",
-    }),
+    request<{ status: string; asset_id: string }>(
+      `/api/v1/assets/${encodeURIComponent(assetId)}`,
+      {
+        method: "DELETE",
+      },
+    ),
 
   // Presets & Video Previews
   getPresets: () => request<Preset[]>("/api/v1/videos/presets"),
@@ -151,7 +213,9 @@ export const api = {
     }
   },
   getSession: (sessionId: string) =>
-    request<Record<string, unknown>>(`/api/v1/sessions/${sessionId}`),
+    request<Record<string, unknown>>(
+      `/api/v1/sessions/${encodeURIComponent(sessionId)}`,
+    ),
   startSession: (data: {
     source_type: "browser_webcam" | "video_replay" | "rtsp_stream";
     target_roi: ROI;
@@ -174,13 +238,19 @@ export const api = {
       body: JSON.stringify(data),
     }),
   recalibrateSession: (sessionId: string) =>
-    request<Record<string, unknown>>(`/api/v1/sessions/${sessionId}/recalibrate`, {
-      method: "POST",
-    }),
+    request<Record<string, unknown>>(
+      `/api/v1/sessions/${encodeURIComponent(sessionId)}/recalibrate`,
+      {
+        method: "POST",
+      },
+    ),
   stopSession: (sessionId: string) =>
-    request<SessionReport>(`/api/v1/sessions/${sessionId}/stop`, {
-      method: "POST",
-    }),
+    request<SessionReport>(
+      `/api/v1/sessions/${encodeURIComponent(sessionId)}/stop`,
+      {
+        method: "POST",
+      },
+    ),
 
   // Runs
   getRuns: (params?: { asset_id?: string; status?: string }) => {
@@ -190,7 +260,8 @@ export const api = {
     const qs = q.toString();
     return request<RunItem[]>(`/api/v1/runs${qs ? `?${qs}` : ""}`);
   },
-  getRun: (runId: string) => request<Record<string, unknown>>(`/api/v1/runs/${runId}`),
+  getRun: (runId: string) =>
+    request<Record<string, unknown>>(`/api/v1/runs/${encodeURIComponent(runId)}`),
   analyzeRun: (data: {
     file?: File;
     preset_id?: string;

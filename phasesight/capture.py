@@ -275,6 +275,13 @@ def acquisition_metadata_from_stability(
     else:
         jitter_ratio = 0.0
 
+    if report.status == "REJECTED_UNSTABLE" and any(
+        "Severe timestamp jitter" in r or "Severe acquisition stalls" in r
+        for r in report.status_reasons
+    ):
+        raw_jit = float(report.jitter_ratio) if math.isfinite(report.jitter_ratio) else 0.15
+        jitter_ratio = max(jitter_ratio, raw_jit, 0.15)
+
     dropped = max(0, int(report.dropped_frames_count or 0))
     denom = max(1, int(report.total_frames) + dropped)
     dropped_fraction = min(1.0, float(dropped) / float(denom))

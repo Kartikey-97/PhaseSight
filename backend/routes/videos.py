@@ -9,6 +9,7 @@ import os
 from pathlib import Path
 import shutil
 import subprocess
+import threading
 from typing import Any
 import uuid
 
@@ -31,6 +32,56 @@ from phasesight.monitoring.rtsp_adapter import grab_single_stream_frame
 from phasesight.tracker import ROI, check_roi_texture, validate_rois
 
 router = APIRouter(prefix="/videos", tags=["videos"])
+
+_STREAM_TRANSCODE_LOCKS_GUARD = threading.Lock()
+_STREAM_TRANSCODE_LOCKS: dict[str, threading.Lock] = {}
+
+
+def _get_transcode_lock(key: str) -> threading.Lock:
+    with _STREAM_TRANSCODE_LOCKS_GUARD:
+        lock = _STREAM_TRANSCODE_LOCKS.get(key)
+        if lock is None:
+            if len(_STREAM_TRANSCODE_LOCKS) >= 256:
+                idle_keys = [k for k, lk in _STREAM_TRANSCODE_LOCKS.items() if not lk.locked()]
+                for k in idle_keys[: max(1, len(idle_keys) // 2)]:
+                    _STREAM_TRANSCODE_LOCKS.pop(k, None)
+            lock = threading.Lock()
+            _STREAM_TRANSCODE_LOCKS[key] = lock
+        return lock
+
+
+async def stream_upload_to_path(
+    upload: Any,
+    dest_path: Path,
+    max_upload_mb: int | None = None,
+    chunk_size: int = 1024 * 1024,
+) -> Path:
+    """Stream a FastAPI/Starlette UploadFile to disk in chunks while enforcing PHASESIGHT_MAX_UPLOAD_MB."""
+    limit_mb = (
+        max(1, int(max_upload_mb))
+        if max_upload_mb is not None
+        else max(1, int(os.environ.get("PHASESIGHT_MAX_UPLOAD_MB", "150")))
+    )
+    limit_bytes = limit_mb * 1024 * 1024
+    dest_path.parent.mkdir(parents=True, exist_ok=True)
+    bytes_written = 0
+    try:
+        with dest_path.open("wb") as fh:
+            while True:
+                chunk = await upload.read(chunk_size)
+                if not chunk:
+                    break
+                bytes_written += len(chunk)
+                if bytes_written > limit_bytes:
+                    raise HTTPException(
+                        status_code=status.HTTP_413_CONTENT_TOO_LARGE,
+                        detail=f"Uploaded video exceeds {limit_mb} MB limit — trim clip to 3-10 seconds and retry.",
+                    )
+                fh.write(chunk)
+    except Exception:
+        dest_path.unlink(missing_ok=True)
+        raise
+    return dest_path
 
 
 def _extract_video_preview(video_path: Path) -> dict[str, Any]:
@@ -117,8 +168,12 @@ def _normalize_uploaded_video(video_path: Path) -> Path:
             "ultrafast",
             str(norm_mp4),
         ]
-        proc = subprocess.run(cmd, capture_output=True, text=True, check=False)
-        if proc.returncode == 0 and norm_mp4.exists() and norm_mp4.stat().st_size > 0:
+        try:
+            proc = subprocess.run(cmd, capture_output=True, text=True, check=False, timeout=90)
+        except subprocess.TimeoutExpired:
+            norm_mp4.unlink(missing_ok=True)
+            proc = None
+        if proc is not None and proc.returncode == 0 and norm_mp4.exists() and norm_mp4.stat().st_size > 0:
             video_path.unlink(missing_ok=True)
             final_mp4 = video_path.with_suffix(".mp4")
             os.replace(norm_mp4, final_mp4)
@@ -223,17 +278,10 @@ async def preview_video(
 
     saved_upload_id = upload_id
     if file is not None and file.filename:
-        max_upload_mb = max(1, int(os.environ.get("PHASESIGHT_MAX_UPLOAD_MB", "150")))
-        content = await file.read()
-        if len(content) > max_upload_mb * 1024 * 1024:
-            raise HTTPException(
-                status_code=status.HTTP_413_CONTENT_TOO_LARGE,
-                detail=f"Uploaded video exceeds {max_upload_mb} MB limit — trim clip to 3-10 seconds and retry.",
-            )
         saved_upload_id = f"upl_{uuid.uuid4().hex[:10]}"
         ext = Path(file.filename).suffix or ".mp4"
         dest_path = manager.uploads_dir / f"{saved_upload_id}{ext}"
-        dest_path.write_bytes(content)
+        await stream_upload_to_path(file, dest_path)
         resolved_path = await asyncio.to_thread(_normalize_uploaded_video, dest_path)
         preset_id = None
     else:
@@ -394,13 +442,33 @@ def _ensure_browser_stream(video_path: Path, cache_dir: Path) -> tuple[Path, str
     ).hexdigest()[:16]
 
     target_mp4 = cache_dir / f"{key}.mp4"
+    target_webm = cache_dir / f"{key}.webm"
     if target_mp4.exists() and target_mp4.stat().st_size > 0:
         return target_mp4, "video/mp4"
-
-    target_webm = cache_dir / f"{key}.webm"
     if target_webm.exists() and target_webm.stat().st_size > 0:
         return target_webm, "video/webm"
 
+    with _get_transcode_lock(key):
+        if target_mp4.exists() and target_mp4.stat().st_size > 0:
+            return target_mp4, "video/mp4"
+        if target_webm.exists() and target_webm.stat().st_size > 0:
+            return target_webm, "video/webm"
+        return _transcode_browser_stream_locked(
+            video_path, cache_dir, key, src_fps, total_frames, width, height, target_mp4, target_webm
+        )
+
+
+def _transcode_browser_stream_locked(
+    video_path: Path,
+    cache_dir: Path,
+    key: str,
+    src_fps: float,
+    total_frames: int,
+    width: int,
+    height: int,
+    target_mp4: Path,
+    target_webm: Path,
+) -> tuple[Path, str]:
     max_stream_frames = 300
     stride = max(1, total_frames // max_stream_frames) if total_frames > max_stream_frames else 1
     out_w = min(640, width) if width > 640 else width
@@ -411,9 +479,10 @@ def _ensure_browser_stream(video_path: Path, cache_dir: Path) -> tuple[Path, str
     else:
         out_w, out_h = 640, 360
 
+    uniq = f"{os.getpid()}.{uuid.uuid4().hex[:8]}"
     ffmpeg_bin = shutil.which("ffmpeg")
     if ffmpeg_bin:
-        tmp_mp4 = cache_dir / f"{key}.{os.getpid()}.part.mp4"
+        tmp_mp4 = cache_dir / f"{key}.{uniq}.part.mp4"
         pts_factor = src_fps / (30.0 * float(stride))
         vf_parts = []
         if stride > 1:
@@ -445,8 +514,12 @@ def _ensure_browser_stream(video_path: Path, cache_dir: Path) -> tuple[Path, str
             "ultrafast",
             str(tmp_mp4),
         ]
-        proc = subprocess.run(cmd, capture_output=True, text=True, check=False)
-        if proc.returncode == 0 and tmp_mp4.exists() and tmp_mp4.stat().st_size > 0:
+        try:
+            proc = subprocess.run(cmd, capture_output=True, text=True, check=False, timeout=90)
+        except subprocess.TimeoutExpired:
+            tmp_mp4.unlink(missing_ok=True)
+            proc = None
+        if proc is not None and proc.returncode == 0 and tmp_mp4.exists() and tmp_mp4.stat().st_size > 0:
             os.replace(tmp_mp4, target_mp4)
             return target_mp4, "video/mp4"
         if tmp_mp4.exists():
@@ -455,8 +528,8 @@ def _ensure_browser_stream(video_path: Path, cache_dir: Path) -> tuple[Path, str
     # macOS VideoToolbox H.264 (.mp4) + faststart when ffmpeg is unavailable locally.
     avconvert_bin = shutil.which("avconvert")
     if avconvert_bin:
-        tmp_avc_raw = cache_dir / f"{key}.{os.getpid()}.raw.mp4"
-        tmp_fast_mp4 = cache_dir / f"{key}.{os.getpid()}.fast.mp4"
+        tmp_avc_raw = cache_dir / f"{key}.{uniq}.raw.mp4"
+        tmp_fast_mp4 = cache_dir / f"{key}.{uniq}.fast.mp4"
         cap_avc = cv2.VideoCapture(str(video_path))
         writer_avc = (
             cv2.VideoWriter(
@@ -486,22 +559,27 @@ def _ensure_browser_stream(video_path: Path, cache_dir: Path) -> tuple[Path, str
                 cap_avc.release()
                 writer_avc.release()
             if written_avc > 0 and tmp_avc_raw.exists() and tmp_avc_raw.stat().st_size > 0:
-                proc_pass = subprocess.run(
-                    [
-                        avconvert_bin,
-                        "--source",
-                        str(tmp_avc_raw),
-                        "--preset",
-                        "PresetPassthrough",
-                        "--output",
-                        str(tmp_fast_mp4),
-                        "--replace",
-                    ],
-                    capture_output=True,
-                    text=True,
-                    check=False,
-                )
-                if proc_pass.returncode == 0 and tmp_fast_mp4.exists() and tmp_fast_mp4.stat().st_size > 0:
+                try:
+                    proc_pass = subprocess.run(
+                        [
+                            avconvert_bin,
+                            "--source",
+                            str(tmp_avc_raw),
+                            "--preset",
+                            "PresetPassthrough",
+                            "--output",
+                            str(tmp_fast_mp4),
+                            "--replace",
+                        ],
+                        capture_output=True,
+                        text=True,
+                        check=False,
+                        timeout=90,
+                    )
+                except subprocess.TimeoutExpired:
+                    tmp_fast_mp4.unlink(missing_ok=True)
+                    proc_pass = None
+                if proc_pass is not None and proc_pass.returncode == 0 and tmp_fast_mp4.exists() and tmp_fast_mp4.stat().st_size > 0:
                     tmp_avc_raw.unlink(missing_ok=True)
                     os.replace(tmp_fast_mp4, target_mp4)
                     return target_mp4, "video/mp4"
@@ -517,7 +595,7 @@ def _ensure_browser_stream(video_path: Path, cache_dir: Path) -> tuple[Path, str
         tmp_fast_mp4.unlink(missing_ok=True)
 
     # OpenCV software VP80 fallback (.webm) when ffmpeg/libx264 and avc1 are unavailable.
-    tmp_webm = cache_dir / f"{key}.{os.getpid()}.part.webm"
+    tmp_webm = cache_dir / f"{key}.{uniq}.part.webm"
     cap = cv2.VideoCapture(str(video_path))
     if not cap.isOpened():
         raise FileNotFoundError(f"Could not reopen video file: {video_path}")
@@ -673,7 +751,13 @@ async def stream_video_by_id(
     request: Request,
     manager: MonitoringManager = Depends(get_manager),
 ) -> Response:
-    is_upload = video_id.startswith("upl_") or (manager.uploads_dir / f"{video_id}.mp4").exists() or (
+    from backend.presets import CURATED_PRESETS, _SAFE_UPLOAD_ID_RE
+
+    if video_id in CURATED_PRESETS:
+        return await stream_video(request=request, preset_id=video_id, upload_id=None, manager=manager)
+    if not _SAFE_UPLOAD_ID_RE.match(video_id):
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=f"Invalid video_id '{video_id}'")
+    is_upload = video_id.startswith("upl_") or (manager.uploads_dir / f"{video_id}.mp4").exists() or bool(
         list(manager.uploads_dir.glob(f"{video_id}.*"))
     )
     preset_id = None if is_upload else video_id

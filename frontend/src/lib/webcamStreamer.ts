@@ -12,7 +12,6 @@ export interface WebcamInfo {
 export class WebcamStreamer {
   private stream: MediaStream | null = null;
   private videoEl: HTMLVideoElement | null = null;
-  private ws: WebSocket | null = null;
   private offscreenCanvas: HTMLCanvasElement;
   private offscreenCtx: CanvasRenderingContext2D;
   private isStreaming = false;
@@ -30,7 +29,8 @@ export class WebcamStreamer {
   private lastSentMediaTime = -1;
   private lastSentTimestamp = -1;
   private lastRvfTime = 0;
-  private watchdogIntervalId: any = null;
+  private ws: WebSocket | null = null;
+  private watchdogIntervalId: ReturnType<typeof setInterval> | null = null;
 
   public onStatsUpdate?: (stats: {
     fps: number;
@@ -66,13 +66,17 @@ export class WebcamStreamer {
     try {
       this.stream = await navigator.mediaDevices.getUserMedia(constraints);
       return this.stream;
-    } catch (err: any) {
-      let friendly = err.message || "Could not access camera";
-      if (err.name === "NotAllowedError" || err.name === "PermissionDeniedError") {
+    } catch (err: unknown) {
+      const errObj =
+        typeof err === "object" && err !== null
+          ? (err as { message?: string; name?: string })
+          : {};
+      let friendly = errObj.message || "Could not access camera";
+      if (errObj.name === "NotAllowedError" || errObj.name === "PermissionDeniedError") {
         friendly = "Camera access denied. Please grant permission in browser settings.";
-      } else if (err.name === "NotFoundError" || err.name === "DevicesNotFoundError") {
+      } else if (errObj.name === "NotFoundError" || errObj.name === "DevicesNotFoundError") {
         friendly = "No camera found on this device.";
-      } else if (err.name === "NotReadableError" || err.name === "TrackStartError") {
+      } else if (errObj.name === "NotReadableError" || errObj.name === "TrackStartError") {
         friendly = "Camera is currently locked by another application.";
       }
       const wrapped = new Error(friendly);
@@ -130,7 +134,7 @@ export class WebcamStreamer {
       this.scheduleNextFrame();
     };
 
-    this.ws.onerror = (e) => {
+    this.ws.onerror = () => {
       this.onError?.(new Error("Webcam WebSocket error"));
     };
 
@@ -159,9 +163,9 @@ export class WebcamStreamer {
   private scheduleNextFrame() {
     if (!this.isStreaming || !this.videoEl) return;
 
-    if ("requestVideoFrameCallback" in this.videoEl) {
-      this.videoCallbackId = (this.videoEl as any).requestVideoFrameCallback(
-        (now: number, metadata: any) => {
+    if (typeof this.videoEl.requestVideoFrameCallback === "function") {
+      this.videoCallbackId = this.videoEl.requestVideoFrameCallback(
+        (now: DOMHighResTimeStamp, metadata: VideoFrameCallbackMetadata) => {
           this.videoCallbackId = null;
           this.lastRvfTime = performance.now();
           this.handleFrameDelivery(now, metadata);
@@ -194,7 +198,7 @@ export class WebcamStreamer {
     }
   }
 
-  private handleFrameDelivery(now: number, metadata?: any) {
+  private handleFrameDelivery(now: number, metadata?: VideoFrameCallbackMetadata | null) {
     if (!this.isStreaming || !this.ws || this.ws.readyState !== WebSocket.OPEN) return;
 
     let timestamp: number;
@@ -345,7 +349,7 @@ export class WebcamStreamer {
     try {
       this.ws.send(buffer);
       this.frameCount++;
-    } catch (e) {
+    } catch {
       this.droppedFrames++;
     }
 
@@ -365,9 +369,13 @@ export class WebcamStreamer {
   stopStreaming() {
     this.isStreaming = false;
     this.clearWatchdog();
-    if (this.videoCallbackId !== null && this.videoEl && "cancelVideoFrameCallback" in this.videoEl) {
+    if (
+      this.videoCallbackId !== null &&
+      this.videoEl &&
+      typeof this.videoEl.cancelVideoFrameCallback === "function"
+    ) {
       try {
-        (this.videoEl as any).cancelVideoFrameCallback(this.videoCallbackId);
+        this.videoEl.cancelVideoFrameCallback(this.videoCallbackId);
       } catch {}
       this.videoCallbackId = null;
     }

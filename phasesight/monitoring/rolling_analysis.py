@@ -16,7 +16,11 @@ from phasesight.analysis import (
     summarise_axis_trace,
 )
 from phasesight.baseline import BaselineRecord, SpatialBaseline, evaluate_run_against_baseline
-from phasesight.calibration.jacobian import transform_displacement_px_to_mm, try_compute_local_jacobian
+from phasesight.calibration.jacobian import (
+    resolve_1d_projection_unit_vector,
+    transform_displacement_px_to_mm,
+    try_compute_local_jacobian,
+)
 from phasesight.calibration.planar import project_px_to_mm
 from phasesight.capture import (
     CaptureStabilityReport,
@@ -481,33 +485,6 @@ def analyze_rolling_window(
             should_reset_buffer=False,
             mean_target_response=mean_target_resp,
             mean_anchor_response=mean_anchor_resp,
-        )
-    except ValueError as exc:
-        warnings.append(f"Spectral analysis failed: {exc}")
-        return RollingAnalysisResult(
-            state="DEGRADED",
-            buffer_filled=buffer_filled,
-            buffer_capacity=buffer_capacity,
-            required_warmup_samples=required_warmup_samples,
-            window_duration_s=active_duration_s,
-            valid_ratio=active_valid_ratio,
-            measured_fps=measured_fps,
-            nyquist_hz=nyquist_hz,
-            usable_max_hz=usable_max_hz,
-            timebase_source=timebase_source,
-            timing_status=timing_status,
-            jitter_ratio=jitter_ratio,
-            dropped_frames=dropped_frames,
-            nperseg_used=nperseg,
-            x_axis=_unavailable_axis_metrics("DEGRADED"),
-            y_axis=_unavailable_axis_metrics("DEGRADED"),
-            frequencies_hz=[],
-            x_psd=[],
-            y_psd=[],
-            mean_min_phase_response=mean_min_phase_resp,
-            baseline_assessment=None,
-            warnings=warnings,
-            should_reset_buffer=False,
         )
 
     x_contam = is_anchor_contaminated(rel_x_res, anc_x_res)
@@ -1259,8 +1236,14 @@ class RollingMeshAnalyzer:
                 trace_2d = source_arr[ti]
                 valid_t = ts.valid_mask[m_idx] & np.all(np.isfinite(trace_2d), axis=1)
                 if sp.dof_mode == "1D_DIRECTIONAL" and sp.valid_axis_unit is not None:
-                    ux, uy = sp.valid_axis_unit
-                    scalar = trace_2d[:, 0] * float(ux) + trace_2d[:, 1] * float(uy)
+                    u_vec = resolve_1d_projection_unit_vector(
+                        sp.valid_axis_unit,
+                        sp.ref_center_px,
+                        self.calibration,
+                        use_mm=use_mm,
+                        axis_col=axis_col,
+                    )
+                    scalar = trace_2d[:, 0] * float(u_vec[0]) + trace_2d[:, 1] * float(u_vec[1])
                 else:
                     scalar = trace_2d[:, axis_col]
                 signal_mat[ti] = scalar
@@ -1292,6 +1275,7 @@ class RollingMeshAnalyzer:
             n_segments_eff=csd_res.n_segments_eff if csd_res is not None else None,
             contaminated_target_ids=contaminated_target_ids,
             has_uncontaminated_target_signal=has_uncontaminated_target_signal,
+            nominal_rpm=self.nominal_rpm,
         )
 
         # Select primary live ODS query frequency
@@ -1328,9 +1312,18 @@ class RollingMeshAnalyzer:
             for fq in query_freqs:
                 base_ods = None
                 if baseline_ods_by_freq:
-                    best_k = min(baseline_ods_by_freq.keys(), key=lambda k: abs(float(k) - fq))
-                    if csd_res.df_hz > 0 and abs(float(best_k) - fq) <= max(csd_res.df_hz * 2.0, 1.0):
-                        base_ods = baseline_ods_by_freq[best_k]
+                    numeric_keys: list[tuple[float, str]] = []
+                    for raw_k in baseline_ods_by_freq.keys():
+                        try:
+                            f_val = float(raw_k)
+                        except (TypeError, ValueError):
+                            continue
+                        if math.isfinite(f_val):
+                            numeric_keys.append((f_val, str(raw_k)))
+                    if numeric_keys:
+                        best_f, best_k = min(numeric_keys, key=lambda item: abs(item[0] - fq))
+                        if csd_res.df_hz > 0 and abs(best_f - fq) <= max(csd_res.df_hz * 2.0, 1.0):
+                            base_ods = baseline_ods_by_freq[best_k]
                 ods_results.append(
                     extract_ods(
                         csd_res,

@@ -118,3 +118,32 @@ def estimate_homography_scale_uncertainty(
 
     u_geom_rel = (math.sqrt(2.0) * sigma_reproj / span_px) * leverage
     return float(math.hypot(u_phys, u_geom_rel))
+
+
+def resolve_1d_projection_unit_vector(
+    valid_axis_unit: tuple[float, float] | Sequence[float],
+    ref_center_px: tuple[float, float] | Sequence[float],
+    calibration: CameraCalibration | None,
+    *,
+    use_mm: bool,
+    axis_col: int,
+) -> np.ndarray:
+    """Push a 1D pixel unit axis into calibrated mm (when active) and align sign with axis_col."""
+    u_vec = np.array(
+        [float(valid_axis_unit[0]), float(valid_axis_unit[1])],
+        dtype=np.float64,
+    )
+    if use_mm and calibration is not None:
+        j_local = try_compute_local_jacobian(ref_center_px, calibration)
+        if j_local is not None:
+            u_mm = j_local @ u_vec
+            u_mm_norm = float(np.linalg.norm(u_mm))
+            if u_mm_norm > 1e-12:
+                u_vec = u_mm / u_mm_norm
+    u_norm = float(np.linalg.norm(u_vec))
+    if u_norm > 1e-12:
+        u_vec = u_vec / u_norm
+    if abs(float(u_vec[axis_col])) > 1e-6 and float(u_vec[axis_col]) < 0.0:
+        u_vec = -u_vec
+    return u_vec
+

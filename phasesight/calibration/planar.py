@@ -47,16 +47,41 @@ def _validate_non_collinear_quad(points: np.ndarray, name: str, min_height: floa
         twice_area = abs(float((b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0])))
         return twice_area / max_edge
 
-    # Check up to first 70 combinations (exact for N <= 8) to confirm 4 points in general position
+    # Check extreme points first so regular grids (e.g. 9x6 checkerboards) validate in O(N),
+    # then fall back to first 70 combinations (exact for N <= 8).
     found_valid_quad = False
-    for idx_checked, quad_idx in enumerate(combinations(range(n), 4)):
-        if idx_checked >= 70 and n > 8:
-            break
+    centroid = np.mean(points, axis=0)
+    rad_dist = np.linalg.norm(points - centroid, axis=1)
+    extreme_idx: list[int] = []
+    for cand_idx in (
+        int(np.argmin(points[:, 0] + points[:, 1])),
+        int(np.argmax(points[:, 0] + points[:, 1])),
+        int(np.argmin(points[:, 0] - points[:, 1])),
+        int(np.argmax(points[:, 0] - points[:, 1])),
+        int(np.argmin(points[:, 0])),
+        int(np.argmax(points[:, 0])),
+        int(np.argmin(points[:, 1])),
+        int(np.argmax(points[:, 1])),
+        int(np.argmax(rad_dist)),
+    ):
+        if cand_idx not in extreme_idx:
+            extreme_idx.append(cand_idx)
+    for quad_idx in combinations(extreme_idx, 4):
         q = points[list(quad_idx)]
         min_tri_h = min(_triangle_height(q[i], q[j], q[k]) for i, j, k in combinations(range(4), 3))
         if min_tri_h >= min_height:
             found_valid_quad = True
             break
+
+    if not found_valid_quad:
+        for idx_checked, quad_idx in enumerate(combinations(range(n), 4)):
+            if idx_checked >= 70 and n > 8:
+                break
+            q = points[list(quad_idx)]
+            min_tri_h = min(_triangle_height(q[i], q[j], q[k]) for i, j, k in combinations(range(4), 3))
+            if min_tri_h >= min_height:
+                found_valid_quad = True
+                break
 
     if not found_valid_quad:
         raise CalibrationGeometryError(

@@ -66,7 +66,7 @@ class MonitoringSession:
         self.archive_buffer: collections.deque[MotionSample] = collections.deque(
             maxlen=config.archive_capacity
         )
-        self.pending_traces: list[dict[str, Any]] = []
+        self.pending_traces: collections.deque[dict[str, Any]] = collections.deque(maxlen=2000)
         self._recalibrate_requested = False
         self._last_timestamp_s: float | None = None
         self._last_analysis_time_s: float = 0.0
@@ -105,7 +105,7 @@ class MonitoringSession:
     ) -> MotionSample | None:
         """Process isolated target and anchor patch frames."""
         with self._lock:
-            if self.state in ("STOPPING", "PERSISTED", "ERROR"):
+            if self.state in ("STOPPING", "STOPPED", "PERSISTED", "ERROR"):
                 return None
 
             # First call locks reference patches
@@ -150,7 +150,8 @@ class MonitoringSession:
                     self.state = "BUFFERING"
 
             self._last_timestamp_s = timestamp_s
-            self._last_activity_monotonic = time.monotonic()
+            if self.config.source_type not in ("replay", "video_replay") or self._active_ws_clients > 0:
+                self._last_activity_monotonic = time.monotonic()
 
             sample = self.tracker.process_patches(
                 target_patch, anchor_patch, timestamp_s
@@ -199,7 +200,7 @@ class MonitoringSession:
     def mark_error(self, message: str) -> None:
         """Transition the session into ERROR state cleanly from an adapter."""
         with self._lock:
-            if self.state not in ("STOPPING", "PERSISTED"):
+            if self.state not in ("STOPPING", "STOPPED", "PERSISTED"):
                 self.state = "ERROR"
             self.error_message = str(message)
 
@@ -235,7 +236,7 @@ class MonitoringSession:
             if analysis.should_reset_buffer:
                 self.rolling_buffer.clear()
 
-            if self.state not in ("ERROR", "STOPPING", "PERSISTED"):
+            if self.state not in ("ERROR", "STOPPING", "STOPPED", "PERSISTED"):
                 self.state = analysis.state
 
             telemetry = {
@@ -551,6 +552,8 @@ class MeshMonitoringSession:
 
     def idle_seconds(self) -> float:
         with self._lock:
+            if self._active_ws_clients > 0:
+                return 0.0
             return max(0.0, time.monotonic() - self._last_activity_monotonic)
 
     def _init_tracker_and_analyzer(self, frame: np.ndarray) -> None:
@@ -597,7 +600,7 @@ class MeshMonitoringSession:
     ) -> list[tuple[float, float, float, bool]] | None:
         """Process one video/camera frame synchronously across M <= 8 sensors without retaining frame history."""
         with self._lock:
-            if self.state in ("STOPPING", "PERSISTED", "ERROR"):
+            if self.state in ("STOPPING", "STOPPED", "PERSISTED", "ERROR"):
                 return None
 
             t_val = float(timestamp_s)
@@ -636,7 +639,8 @@ class MeshMonitoringSession:
                         self.state = "BUFFERING"
 
             self._last_timestamp_s = t_val
-            self._last_activity_monotonic = time.monotonic()
+            if self.config.source_type not in ("replay", "video_replay") or self._active_ws_clients > 0:
+                self._last_activity_monotonic = time.monotonic()
             assert self.tracker is not None
             results = self.tracker.process_frame(frame, t_val)
 
@@ -694,7 +698,7 @@ class MeshMonitoringSession:
     def mark_error(self, message: str) -> None:
         """Record terminal stream/adapter error."""
         with self._lock:
-            if self.state not in ("STOPPING", "PERSISTED"):
+            if self.state not in ("STOPPING", "STOPPED", "PERSISTED"):
                 self.state = "ERROR"
             self.error_message = str(message)
 
@@ -805,9 +809,10 @@ class MeshMonitoringSession:
                 error_message=self.error_message,
                 force=force,
             )
-            if self.state not in ("ERROR", "STOPPING", "PERSISTED"):
+            if self.state not in ("ERROR", "STOPPING", "STOPPED", "PERSISTED"):
                 self.state = packet.state
             telemetry = packet.to_dict()
+            telemetry["state"] = self.state
             self._last_telemetry = telemetry
             return telemetry
 

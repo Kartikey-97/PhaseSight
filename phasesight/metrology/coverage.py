@@ -122,7 +122,7 @@ def compute_coverage_report(
         ss_tot = float(np.sum((opt - np.mean(opt)) ** 2))
         r2 = float(1.0 - ss_res / max(ss_tot, 1e-30)) if ss_tot > 1e-30 else 1.0
     else:
-        slope = 1.0 if float(np.mean(opt - ref)) <= float(np.mean(u_opt)) else 0.0
+        slope = 1.0 if abs(float(np.mean(opt - ref))) <= float(np.mean(u_opt)) else 0.0
         intercept = float(np.mean(opt - ref))
         r2 = 0.0
 

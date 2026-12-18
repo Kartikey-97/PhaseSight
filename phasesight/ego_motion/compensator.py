@@ -85,7 +85,29 @@ def _is_non_collinear_points(pts: np.ndarray, *, min_tri_height: float = 2.0) ->
         twice_area = abs(float((b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0])))
         return twice_area / max_edge
 
-    # Require at least one 4-point subset where no 3 points are collinear (prevents DLT blow-up on diagonals)
+    # Check extreme convex/bounding points first so regular grids (e.g. 9x6) validate in O(N),
+    # then fall back to first 70 combinations (exact for N <= 8)
+    centroid = np.mean(pts, axis=0)
+    rad_dist = np.linalg.norm(pts - centroid, axis=1)
+    extreme_idx: list[int] = []
+    for cand_idx in (
+        int(np.argmin(pts[:, 0] + pts[:, 1])),
+        int(np.argmax(pts[:, 0] + pts[:, 1])),
+        int(np.argmin(pts[:, 0] - pts[:, 1])),
+        int(np.argmax(pts[:, 0] - pts[:, 1])),
+        int(np.argmin(pts[:, 0])),
+        int(np.argmax(pts[:, 0])),
+        int(np.argmin(pts[:, 1])),
+        int(np.argmax(pts[:, 1])),
+        int(np.argmax(rad_dist)),
+    ):
+        if cand_idx not in extreme_idx:
+            extreme_idx.append(cand_idx)
+    for quad_idx in combinations(extreme_idx, 4):
+        q = pts[list(quad_idx)]
+        if min(_tri_h(q[i], q[j], q[k]) for i, j, k in combinations(range(4), 3)) >= min_tri_height:
+            return True
+
     for idx_checked, quad_idx in enumerate(combinations(range(n), 4)):
         if idx_checked >= 70 and n > 8:
             break
@@ -673,7 +695,7 @@ def _estimate_rotational_vs_translational(
         t_center = mean_disp + rot_dc
         thetas_rad.append(theta)
         t_centers.append(t_center)
-        edge_disps.append(abs(s_t) * max(half_span, 60.0))
+        edge_disps.append(s_t * max(half_span, 60.0))
 
     if len(thetas_rad) < min_req_frames:
         return 0.0, 0.0, 0.0, False

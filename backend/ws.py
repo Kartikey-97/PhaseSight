@@ -43,6 +43,9 @@ def publish_mesh_progress(
         }
     )
     with _MESH_PROGRESS_LOCK:
+        if run_id not in _MESH_PROGRESS_EVENTS and len(_MESH_PROGRESS_EVENTS) >= 128:
+            oldest_key = next(iter(_MESH_PROGRESS_EVENTS))
+            _MESH_PROGRESS_EVENTS.pop(oldest_key, None)
         buf = _MESH_PROGRESS_EVENTS.setdefault(run_id, deque(maxlen=64))
         buf.append(event)
 
@@ -62,12 +65,14 @@ def drain_mesh_progress(run_id: str) -> list[dict[str, Any]]:
 async def websocket_mesh_progress(websocket: WebSocket, run_id: str) -> None:
     """Stream progress events for background/active V2 mesh batch runs."""
     await websocket.accept()
+    completed = False
     try:
         while True:
             items = drain_mesh_progress(run_id)
             for item in items:
                 await websocket.send_json(item)
                 if item.get("stage") in ("completed", "failed"):
+                    completed = True
                     return
             await asyncio.sleep(0.05)
     except WebSocketDisconnect:
@@ -75,7 +80,9 @@ async def websocket_mesh_progress(websocket: WebSocket, run_id: str) -> None:
     except Exception:
         pass
     finally:
-        session.decrement_ws_clients()
+        if completed:
+            with _MESH_PROGRESS_LOCK:
+                _MESH_PROGRESS_EVENTS.pop(run_id, None)
         try:
             await websocket.close()
         except Exception:
@@ -248,7 +255,7 @@ async def websocket_telemetry(
                 )
 
             # 3. Check termination
-            if session.state in ("PERSISTED", "ERROR"):
+            if session.state in ("STOPPED", "PERSISTED", "ERROR"):
                 await websocket.send_json(
                     sanitize_json(
                         {
@@ -415,7 +422,7 @@ async def websocket_mesh_session(
                     last_sent_key = cur_key
                     await safe_send_json({"type": "mesh_telemetry", **telem})
 
-                if session.state in ("PERSISTED", "ERROR"):
+                if session.state in ("STOPPED", "PERSISTED", "ERROR"):
                     await safe_send_json(
                         {
                             "type": "session_ended",
@@ -436,6 +443,8 @@ async def websocket_mesh_session(
         )
         for task in pending:
             task.cancel()
+        if pending:
+            await asyncio.gather(*pending, return_exceptions=True)
         for task in done:
             try:
                 task.result()

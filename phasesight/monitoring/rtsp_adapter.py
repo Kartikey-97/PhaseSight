@@ -1,7 +1,10 @@
 from __future__ import annotations
 
 from collections.abc import Callable
+import ipaddress
+import os
 from pathlib import Path
+import socket
 import threading
 import time
 from typing import Any
@@ -10,11 +13,66 @@ from urllib.parse import unquote, urlparse
 import cv2
 import numpy as np
 
+from phasesight.env import is_hosted_environment
 from phasesight.monitoring.session import MonitoringSession
 
 SUPPORTED_STREAM_SCHEMES = {"rtsp", "rtsps", "http", "https"}
 SUPPORTED_LOCAL_SUFFIXES = {".mp4", ".avi", ".mov", ".mkv", ".webm", ".m4v", ".mpg", ".mpeg"}
 DEFAULT_BACKOFF_SCHEDULE_S: tuple[float, ...] = (0.25, 0.5, 1.0, 2.0, 4.0)
+_BLOCKED_METADATA_HOSTS = {"169.254.169.254", "169.254.170.2", "metadata.google.internal", "metadata"}
+
+
+def _redact_url(url: str) -> str:
+    """Mask embedded credentials in RTSP/HTTP URLs before emitting errors or telemetry."""
+    try:
+        parsed = urlparse(url)
+    except Exception:
+        return url
+    if parsed.username is None and parsed.password is None:
+        return url
+    host_part = parsed.hostname or ""
+    if ":" in host_part and not host_part.startswith("["):
+        host_part = f"[{host_part}]"
+    port_part = f":{parsed.port}" if parsed.port is not None else ""
+    return parsed._replace(netloc=f"***@{host_part}{port_part}").geturl()
+
+
+def _check_ssrf_host(host: str | None, *, block_private: bool) -> None:
+    if not host:
+        return
+    clean_host = host.strip().lower().strip("[]").rstrip(".")
+    if clean_host in _BLOCKED_METADATA_HOSTS:
+        raise ValueError(f"Blocked metadata/link-local host in stream URL: '{host}'")
+    try:
+        ip = ipaddress.ip_address(clean_host)
+        if ip.is_link_local or str(ip) in _BLOCKED_METADATA_HOSTS:
+            raise ValueError(f"Blocked link-local IP in stream URL: '{host}'")
+        if block_private and not ip.is_global:
+            raise ValueError(f"Non-public IP stream URLs are blocked in hosted mode: '{host}'")
+        return
+    except ValueError as exc:
+        if "Blocked" in str(exc) or "blocked" in str(exc):
+            raise
+    if block_private and (
+        clean_host == "localhost" or clean_host.endswith(".local") or clean_host.endswith(".internal")
+    ):
+        raise ValueError(f"Local/internal hostnames are blocked in hosted mode: '{host}'")
+    try:
+        infos = socket.getaddrinfo(clean_host, None)
+    except socket.gaierror as exc:
+        if block_private:
+            raise ValueError(f"Could not resolve stream host '{host}' in hosted mode.") from exc
+        return
+    for info in infos:
+        addr = info[4][0]
+        try:
+            ip = ipaddress.ip_address(addr)
+        except ValueError:
+            continue
+        if ip.is_link_local or str(ip) in _BLOCKED_METADATA_HOSTS:
+            raise ValueError(f"Resolved stream host '{host}' -> blocked link-local IP '{addr}'")
+        if block_private and not ip.is_global:
+            raise ValueError(f"Resolved stream host '{host}' -> non-public IP '{addr}' is blocked")
 
 
 def validate_stream_url(stream_url: str) -> str:
@@ -28,19 +86,25 @@ def validate_stream_url(stream_url: str) -> str:
 
     parsed = urlparse(cleaned)
     scheme = parsed.scheme.lower()
+    hosted = is_hosted_environment()
 
     if scheme in SUPPORTED_STREAM_SCHEMES:
-        if not parsed.netloc:
+        if not parsed.netloc or not parsed.hostname:
             raise ValueError(f"Stream URL '{cleaned}' is missing a host/netloc.")
+        _check_ssrf_host(parsed.hostname, block_private=hosted)
         return cleaned
 
     if scheme == "file":
+        if hosted:
+            raise ValueError("file:// stream URLs are disabled in hosted mode.")
         candidate = Path(unquote(parsed.path))
         if candidate.is_file():
             return str(candidate)
         raise ValueError(f"Local file stream URL does not exist: {candidate}")
 
     if scheme == "":
+        if hosted:
+            raise ValueError("Local filesystem video paths are disabled in hosted mode.")
         candidate = Path(cleaned)
         if candidate.is_file() and candidate.suffix.lower() in SUPPORTED_LOCAL_SUFFIXES:
             return str(candidate)
@@ -118,7 +182,7 @@ def grab_single_stream_frame(
             capture_factory=capture_factory,
         )
         if cap is None or not cap.isOpened():
-            raise RuntimeError(f"Unable to open camera stream '{validated}'.")
+            raise RuntimeError(f"Unable to open camera stream '{_redact_url(validated)}'.")
 
         frame: np.ndarray | None = None
         while time.perf_counter() < deadline:
@@ -130,7 +194,7 @@ def grab_single_stream_frame(
 
         if frame is None:
             raise RuntimeError(
-                f"Timed out waiting for a video frame from '{validated}' after {timeout_s:.1f}s."
+                f"Timed out waiting for a video frame from '{_redact_url(validated)}' after {timeout_s:.1f}s."
             )
 
         ok, buf = cv2.imencode(
@@ -266,7 +330,7 @@ class RtspStreamAdapter:
                             except Exception:
                                 pass
                             cap = None
-                        err = f"Failed to connect to stream '{self.stream_url}'."
+                        err = f"Failed to connect to stream '{_redact_url(self.stream_url)}'."
                         self._record_error(err)
                         if retries_in_streak >= self.max_retries:
                             self._terminated_due_to_error = True
@@ -313,7 +377,7 @@ class RtspStreamAdapter:
                     except Exception:
                         pass
                     cap = None
-                    err = f"Stream frame read interrupted on '{self.stream_url}'."
+                    err = f"Stream frame read interrupted on '{_redact_url(self.stream_url)}'."
                     self._record_error(err)
                     if retries_in_streak >= self.max_retries:
                         self._terminated_due_to_error = True

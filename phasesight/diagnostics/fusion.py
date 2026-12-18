@@ -19,7 +19,11 @@ from phasesight.diagnostics.spatial_rules import (
     evaluate_spatial_physics,
 )
 from phasesight.metrology.validity import MeasurementValidity
-from phasesight.ml.features import OrderBandSummary
+from phasesight.ml.features import (
+    OrderBandSummary,
+    displacement_psd_to_velocity_psd,
+    extract_order_band_summary,
+)
 from phasesight.ml.inference import diagnose_spectrum_pair
 
 
@@ -73,14 +77,22 @@ def _signal_quality_for_sensor(mesh_result: Mapping[str, Any], sensor_id: str) -
             return "CONTAMINATED"
         x_ax = entry.get("x_axis") or {}
         y_ax = entry.get("y_axis") or {}
-        if x_ax.get("signal_quality") == "VALID" or y_ax.get("signal_quality") == "VALID":
-            return "VALID"
-        if (
-            x_ax.get("signal_quality") == "CONTAMINATED"
-            or y_ax.get("signal_quality") == "CONTAMINATED"
-        ):
+        xq = str(x_ax.get("signal_quality") or "")
+        yq = str(y_ax.get("signal_quality") or "")
+        x_rms = float(x_ax.get("rms_displacement_px") or 0.0)
+        y_rms = float(y_ax.get("rms_displacement_px") or 0.0)
+        dom_q = yq if y_rms > x_rms else (xq or yq)
+        if dom_q == "CONTAMINATED":
             return "CONTAMINATED"
-        return str(x_ax.get("signal_quality") or y_ax.get("signal_quality") or "LOW_SIGNAL")
+        if dom_q == "VALID":
+            return "VALID"
+        if xq == "VALID" and yq != "CONTAMINATED":
+            return "VALID"
+        if yq == "VALID" and xq != "CONTAMINATED":
+            return "VALID"
+        if xq == "CONTAMINATED" or yq == "CONTAMINATED":
+            return "CONTAMINATED"
+        return dom_q or "LOW_SIGNAL"
     return "INVALID"
 
 
@@ -100,16 +112,6 @@ def run_two_layer_diagnostics(
     model_card_path: Path | str | None = None,
 ) -> TwoLayerDiagnosticResult:
     """Execute Layer 1 Spatial Physics Rules and Layer 2 Metrology-Gated Order ML."""
-    layer1 = evaluate_spatial_physics(
-        mesh_result,
-        spatial_baseline=spatial_baseline,
-        nominal_rpm=nominal_rpm,
-        sensor_groups=sensor_groups,
-        baseline_summary=baseline_summary,
-        primary_sensor_id=primary_sensor_id,
-        machine_type=machine_type,
-    )
-
     validity: MeasurementValidity | None = _coerce_validity(mesh_result)
     valid_target_ids = [
         str(_sensor_spec_dict(entry)["sensor_id"])
@@ -135,6 +137,44 @@ def run_two_layer_diagnostics(
     )
     if f_usable is not None and not math.isfinite(f_usable):
         f_usable = None
+
+    eff_machine_hint = machine_type or str(mesh_result.get("machine_type") or "").upper()
+    l1_baseline_summary = baseline_summary
+    if (
+        l1_baseline_summary is None
+        and baseline_freqs is not None
+        and baseline_psd is not None
+        and len(baseline_freqs) >= 4
+        and nominal_rpm is not None
+        and math.isfinite(float(nominal_rpm))
+        and float(nominal_rpm) > 0.0
+        and f_usable is not None
+        and f_usable > 0.0
+        and eff_machine_hint != "STRUCTURAL"
+    ):
+        f1_hz = float(nominal_rpm) / 60.0
+        eff_fmin = min(2.0, 0.5 * f1_hz) if f1_hz < 4.0 else 2.0
+        if f_usable > max(eff_fmin, 1.2 * f1_hz):
+            try:
+                l1_baseline_summary = extract_order_band_summary(
+                    np.asarray(baseline_freqs, dtype=np.float64),
+                    np.asarray(baseline_psd, dtype=np.float64),
+                    nominal_rpm=float(nominal_rpm),
+                    f_usable_hz=min(float(f_usable), float(baseline_freqs[-1])),
+                    f_min_hz=eff_fmin,
+                )
+            except ValueError:
+                l1_baseline_summary = None
+
+    layer1 = evaluate_spatial_physics(
+        mesh_result,
+        spatial_baseline=spatial_baseline,
+        nominal_rpm=nominal_rpm,
+        sensor_groups=sensor_groups,
+        baseline_summary=l1_baseline_summary,
+        primary_sensor_id=chosen_sid or primary_sensor_id,
+        machine_type=machine_type,
+    )
 
     if layer1.machine_type == "STRUCTURAL":
         if validity is not None and validity.validity_state == "REJECTED":
@@ -198,16 +238,78 @@ def run_two_layer_diagnostics(
             "primary_sensor_id": chosen_sid or None,
         }
     else:
+        ml_psd = (
+            displacement_psd_to_velocity_psd(freqs, psd)
+            if (freqs is not None and psd is not None)
+            else None
+        )
+        ml_base_psd = (
+            displacement_psd_to_velocity_psd(baseline_freqs, baseline_psd)
+            if (baseline_freqs is not None and baseline_psd is not None)
+            else None
+        )
+        ml_base_summary = None if ml_base_psd is not None else baseline_summary
+        within_spectral_envelope = True
+        if (
+            ml_psd is not None
+            and ml_base_psd is not None
+            and freqs is not None
+            and baseline_freqs is not None
+        ):
+            f_cur = np.asarray(freqs, dtype=np.float64)
+            p_cur = np.asarray(ml_psd, dtype=np.float64)
+            f_bas = np.asarray(baseline_freqs, dtype=np.float64)
+            p_bas = np.asarray(ml_base_psd, dtype=np.float64)
+            f_lo = 0.5
+            f_hi = float(f_usable) if (f_usable is not None and f_usable > f_lo) else float(np.max(f_cur))
+            band = (
+                (f_cur >= f_lo)
+                & (f_cur <= f_hi)
+                & np.isfinite(p_cur)
+                & (p_cur >= 0.0)
+            )
+            if (
+                np.any(band)
+                and f_bas.size >= 2
+                and np.all(np.isfinite(f_bas))
+                and np.all(np.isfinite(p_bas))
+            ):
+                p_bas_interp = np.interp(f_cur[band], f_bas, np.maximum(p_bas, 0.0))
+                p_cur_band = np.maximum(p_cur[band], 0.0)
+                e_cur = float(np.sum(p_cur_band))
+                e_bas = float(np.sum(p_bas_interp))
+                if e_bas > 1e-24 and e_cur > 0.0:
+                    total_shift_db = 10.0 * math.log10(e_cur / e_bas)
+                    if total_shift_db >= 3.5:
+                        within_spectral_envelope = False
+                f_mid = 0.5 * (f_lo + f_hi)
+                hi_mask = f_cur[band] >= f_mid
+                if np.any(hi_mask):
+                    hi_cur = float(np.sum(p_cur_band[hi_mask]))
+                    hi_bas = float(np.sum(p_bas_interp[hi_mask]))
+                    if hi_bas > 1e-24 and hi_cur > 0.0 and (10.0 * math.log10(hi_cur / hi_bas)) >= 3.5:
+                        within_spectral_envelope = False
+        ml_base_status = (
+            "normal"
+            if (
+                spatial_baseline is not None
+                and layer1.status == "HEALTHY_CONSISTENT"
+                and within_spectral_envelope
+                and not force_evaluate
+            )
+            else None
+        )
         ml_res = diagnose_spectrum_pair(
             freqs=freqs,
-            psd=psd,
+            psd=ml_psd,
             signal_quality=sig_qual,
             anchor_contaminated=(sig_qual == "CONTAMINATED"),
             nominal_rpm=nominal_rpm,
             f_usable_hz=f_usable,
-            baseline_summary=baseline_summary,
+            baseline_summary=ml_base_summary,
             baseline_freqs=baseline_freqs,
-            baseline_psd=baseline_psd,
+            baseline_psd=ml_base_psd,
+            baseline_status=ml_base_status,
             force_evaluate=force_evaluate,
             model_path=model_path,
             model_card_path=model_card_path,

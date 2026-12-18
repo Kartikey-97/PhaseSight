@@ -54,9 +54,11 @@ def create_app() -> FastAPI:
     cors_env = os.environ.get("PHASESIGHT_ALLOWED_ORIGINS") or os.environ.get(
         "PHASESIGHT_CORS_ORIGINS"
     )
+    allow_credentials = True
     if cors_env and cors_env.strip() == "*":
-        origins: list[str] = []
-        origin_regex = r".*"
+        origins: list[str] = ["*"]
+        origin_regex: str | None = None
+        allow_credentials = False
     elif cors_env:
         import re as _re
 
@@ -80,7 +82,7 @@ def create_app() -> FastAPI:
         CORSMiddleware,
         allow_origins=origins,
         allow_origin_regex=origin_regex,
-        allow_credentials=True,
+        allow_credentials=allow_credentials,
         allow_methods=["*"],
         allow_headers=["*"],
         expose_headers=[

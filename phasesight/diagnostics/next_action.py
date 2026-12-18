@@ -108,7 +108,7 @@ def build_next_inspection_plan(
             )
         )
 
-    if "LOW_TEXTURE_SNR" in reasons or "NO_VALID_SENSORS" in reasons:
+    if "REJECTED_LOW_TEXTURE" in reasons or "LOW_TEXTURE_SNR" in reasons or "NO_VALID_SENSORS" in reasons:
         _add(
             NextInspectionAction(
                 priority="BLOCKER",
@@ -119,6 +119,65 @@ def build_next_inspection_plan(
                     "Move target ROIs onto bolts, flanges, or markings and raise illumination."
                 ),
                 unlocks="Restores sub-pixel tracking lock",
+                ui_action="open_settings",
+            )
+        )
+
+    if "REJECTED_SATURATED" in reasons:
+        _add(
+            NextInspectionAction(
+                priority="BLOCKER",
+                code="REDUCE_EXPOSURE_GLARE",
+                title="Reduce Camera Exposure or Avoid Specular Glare",
+                detail=(
+                    "Sensor pixels clipped near pure black (<=2) or pure white (>=253), corrupting sub-pixel gradients. "
+                    "Lower lens exposure/gain or move ROIs away from mirror reflections."
+                ),
+                unlocks="Restores linear grayscale texture for IC-GN tracking",
+                ui_action="open_settings",
+            )
+        )
+
+    if "TRACKING_CORRELATION_LOW" in reasons:
+        _add(
+            NextInspectionAction(
+                priority="BLOCKER",
+                code="RESTORE_TRACKING_CORRELATION",
+                title="Improve Target Pattern or Tracking Lock",
+                detail=(
+                    "Mean ZNCC correlation fell below the sub-pixel lock threshold across frames. "
+                    "Re-center target ROIs on rigid matte features or increase texture size."
+                ),
+                unlocks="Restores >=90% frame-to-frame ZNCC correlation",
+                ui_action="open_settings",
+            )
+        )
+
+    if "TIMESTAMP_JITTER_EXCESSIVE" in reasons or "DROPPED_FRAMES_EXCESSIVE" in reasons:
+        _add(
+            NextInspectionAction(
+                priority="BLOCKER",
+                code="STABILIZE_FRAME_TIMING",
+                title="Eliminate Dropped Frames or Set True Camera FPS",
+                detail=(
+                    "Capture timing exhibited excessive dropped frames or interval jitter, aliasing spectral bins. "
+                    "Close background capture load or lock hardware trigger / verified FPS."
+                ),
+                unlocks="Restores uniform spectral timebase",
+                ui_action="open_settings",
+            )
+        )
+
+    if "INSUFFICIENT_ANCHORS" in reasons:
+        _add(
+            NextInspectionAction(
+                priority="BLOCKER",
+                code="ADD_STATIONARY_ANCHORS",
+                title="Place Stationary Background Anchors",
+                detail=(
+                    "At least one uncontaminated stationary anchor ROI is required to separate machine motion from camera tripod shake."
+                ),
+                unlocks="Unlocks ego-motion separation & physical validity",
                 ui_action="open_settings",
             )
         )
@@ -250,6 +309,19 @@ def build_next_inspection_plan(
                 detail="Compare natural frequencies (f1, f2) and ODS mode shape against a healthy reference to track structural stiffening or damage.",
                 unlocks="Enables modal shift & MAC tracking",
                 ui_action="save_baseline",
+            )
+        )
+    elif validity_state == "REJECTED" or layer2_status == "MEASUREMENT_REJECTED":
+        _add(
+            NextInspectionAction(
+                priority="BLOCKER",
+                code="REACQUIRE_VALID_CLIP",
+                title="Resolve Physical Gate Lock Before Interpreting",
+                detail=(
+                    "Physical metrology gates rejected this capture; resolve sensor tracking, frame timing, anchor, or mount stability issues and re-acquire."
+                ),
+                unlocks="Clears Hard AI Interlock",
+                ui_action="open_settings",
             )
         )
     elif layer2_status == "WITHIN_BASELINE" or not actions:

@@ -589,18 +589,14 @@ export const LiveWorkspace: React.FC<LiveWorkspaceProps> = ({
       const url = `${API_BASE}/api/v1/sessions/mesh/${encodeURIComponent(activeId)}/stop`;
       const body = JSON.stringify({ persist_run: false });
       try {
-        if (typeof navigator !== "undefined" && navigator.sendBeacon) {
-          navigator.sendBeacon(url, new Blob([body], { type: "application/json" }));
-        } else {
-          fetch(url, {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body,
-            keepalive: true,
-          }).catch(() => {});
-        }
+        fetch(url, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body,
+          keepalive: true,
+        }).catch(() => {});
       } catch {
-        // Ignore unload beacon failure
+        // Ignore unload keepalive failure
       }
     };
     window.addEventListener("beforeunload", beaconStop);
@@ -811,14 +807,6 @@ export const LiveWorkspace: React.FC<LiveWorkspaceProps> = ({
       streamer.stopCamera();
     };
   }, []);
-
-  const isMm = Boolean(
-    scopedCalibration &&
-      (scopedCalibration.level === "PLANAR_CALIBRATED" ||
-        (scopedCalibration.level === "SCALAR_LEGACY" &&
-          scopedCalibration.scalar_mm_per_px != null)),
-  );
-  const unitLabel = isMm ? "mm" : "px";
 
   useEffect(() => {
     const slotEl = leftSlotRef.current;
@@ -1533,7 +1521,7 @@ export const LiveWorkspace: React.FC<LiveWorkspaceProps> = ({
   };
 
   const handleStart = async () => {
-    if (cappedSensors.length === 0) {
+    if (safeLiveSensors.length === 0) {
       setErrMsg("Place at least 1 sensor or run AutoMesh before starting live monitoring.");
       return;
     }
@@ -2502,18 +2490,29 @@ export const LiveWorkspace: React.FC<LiveWorkspaceProps> = ({
             <div className="flex items-center justify-between gap-2 text-[13px]">
               <span className="font-semibold flex items-center gap-1.5">
                 <Activity className="w-4 h-4 text-[var(--accent-telemetry)]" />
-                Live Envelope (|Δr| {unitLabel})
+                Live Envelope (|Δr| px)
               </span>
               <div className="flex flex-wrap items-center gap-2 font-mono text-xs">
-                {safeLiveSensors.slice(0, 6).map((s, idx) => (
-                  <span key={s.sensor_id} className="inline-flex items-center gap-1">
-                    <span
-                      className="w-2 h-2 rounded-full"
-                      style={{ backgroundColor: OKABE_ITO_PALETTE[idx % OKABE_ITO_PALETTE.length] }}
-                    />
-                    {shortSensorCode(s.sensor_id)}
-                  </span>
-                ))}
+                {(() => {
+                  const targets = safeLiveSensors.filter((s) => s.role === "TARGET");
+                  const legendSensors = targets.length > 0 ? targets : safeLiveSensors;
+                  return legendSensors.slice(0, 6).map((s, idx) => (
+                    <span key={s.sensor_id} className="inline-flex items-center gap-1">
+                      <span
+                        className="w-2 h-2 rounded-full"
+                        style={{
+                          backgroundColor:
+                            idx === 0
+                              ? theme === "light"
+                                ? "#0F766E"
+                                : "#2DD4BF"
+                              : OKABE_ITO_PALETTE[idx % OKABE_ITO_PALETTE.length],
+                        }}
+                      />
+                      {shortSensorCode(s.sensor_id)}
+                    </span>
+                  ));
+                })()}
               </div>
             </div>
             <div className="recessed-well flex-1 min-h-0 rounded-md overflow-hidden">

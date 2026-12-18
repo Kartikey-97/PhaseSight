@@ -945,9 +945,10 @@ async def main() -> None:
             await page.click("[data-testid='btn-stop-mesh-session']")
             await page.wait_for_timeout(500)
 
-            # Screen 06: Disturbance Lab (Clean 0.0 -> VALID on Steel Rotor, then Trigger Rejection -> REJECTED + Hard AI Interlock)
+            # Screen 06: Disturbance Lab (Clean 0.0 -> VALID & 3.5 deg Roll -> EXCESSIVE_CAMERA_ROLL on 2-anchor Steel Rotor, then Trigger Rejection -> REJECTED + Hard AI Interlock)
             await page.click("[data-testid='nav-tab-disturbance']")
             await page.locator("[data-testid='disturbance-workspace']").wait_for(state="visible", timeout=5000)
+            await page.locator("[data-testid='disturbance-live-preview-canvas']").wait_for(state="visible", timeout=5000)
             if has_rotor_boot:
                 await page.select_option("[data-testid='select-disturbance-preset']", "rotor_1000rpm_unb1")
                 await page.wait_for_timeout(400)
@@ -956,22 +957,22 @@ async def main() -> None:
                     "() => (document.querySelector(\"[data-testid='disturbance-workspace']\")?.textContent || '').includes('Gate State: VALID')",
                     timeout=35000,
                 )
+                # Verify Camera Roll quick-preset flags camera rotation/roll and NOT translational camera shake
+                await page.click("[data-testid='btn-preset-roll']")
+                await page.wait_for_function(
+                    """() => {
+                        const txt = document.querySelector("[data-testid='disturbance-workspace']")?.textContent || '';
+                        return txt.includes('Excessive camera rotation / roll') || txt.includes('EXCESSIVE_CAMERA_ROLL');
+                    }""",
+                    timeout=25000,
+                )
+                roll_txt = (await page.locator("[data-testid='disturbance-workspace']").text_content()) or ""
+                assert "EXCESSIVE_CAMERA_SHAKE" not in roll_txt and "Excessive translational camera shake" not in roll_txt, (
+                    f"Pure roll falsely emitted translational camera shake: {roll_txt!r}"
+                )
             await page.select_option("[data-testid='select-disturbance-preset']", "portable_baseline")
             await page.wait_for_timeout(400)
             await page.locator("[data-testid='disturbance-live-preview-canvas']").wait_for(state="visible", timeout=5000)
-            # Verify Camera Roll quick-preset flags camera rotation/roll and NOT translational camera shake
-            await page.click("[data-testid='btn-preset-roll']")
-            await page.wait_for_function(
-                """() => {
-                    const txt = document.querySelector("[data-testid='disturbance-workspace']")?.textContent || '';
-                    return txt.includes('Excessive camera rotation / roll') || txt.includes('EXCESSIVE_CAMERA_ROLL');
-                }""",
-                timeout=25000,
-            )
-            roll_txt = (await page.locator("[data-testid='disturbance-workspace']").text_content()) or ""
-            assert "EXCESSIVE_CAMERA_SHAKE" not in roll_txt and "Excessive translational camera shake" not in roll_txt, (
-                f"Pure roll falsely emitted translational camera shake: {roll_txt!r}"
-            )
             await page.click("[data-testid='btn-trigger-rejection']")
             await page.locator("[data-testid='disturbance-ai-locked-banner']").wait_for(state="visible", timeout=25000)
             await page.click("[data-testid='btn-run-disturbance-sweep']")

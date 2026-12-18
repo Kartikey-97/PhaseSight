@@ -414,10 +414,7 @@ export const HarmonicFingerprint: React.FC<HarmonicFingerprintProps> = ({
         {
           label: "1.5X",
           orderMultiple: 1.5,
-          dbVal:
-            evidence?.delta_half_orders_db != null
-              ? evidence.delta_half_orders_db * 0.65
-              : null,
+          dbVal: null,
         },
         {
           label: "2X",
@@ -437,12 +434,7 @@ export const HarmonicFingerprint: React.FC<HarmonicFingerprintProps> = ({
         {
           label: "4X",
           orderMultiple: 4.0,
-          dbVal:
-            evidence?.delta_4x_db != null
-              ? evidence.delta_4x_db
-              : evidence?.delta_3x_db != null
-                ? evidence.delta_3x_db * 0.45
-                : null,
+          dbVal: evidence?.delta_4x_db ?? null,
         },
         {
           label: "Floor",
@@ -530,11 +522,11 @@ export const HarmonicFingerprint: React.FC<HarmonicFingerprintProps> = ({
         </div>
         <div
           className={`text-[11.5px] font-sans shrink-0 whitespace-nowrap ${
-            isRejected ? "text-[var(--accent-fault)] font-medium" : "text-[var(--text-secondary)]"
+            isRejected ? "text-[var(--text-muted)]" : "text-[var(--text-secondary)]"
           }`}
         >
           {isRejected
-            ? "Measurement Rejected — Do Not Interpret"
+            ? "Withheld (gate failed)"
             : fMaxHz
               ? `1X / 2X highlighted · > ${fMaxHz.toFixed(0)} Hz masked`
               : "1X / 2X highlighted"}
@@ -821,7 +813,7 @@ export const HarmonicFingerprint: React.FC<HarmonicFingerprintProps> = ({
         </svg>
         {isRejected && (
           <div className="pointer-events-none absolute inset-0 flex items-center justify-center">
-            <span className="px-2.5 py-1 rounded-md border border-[var(--accent-fault)]/35 bg-[var(--bg-surface-solid)]/90 text-[11.5px] font-sans font-medium text-[var(--accent-fault)] shadow-xs">
+            <span className="px-2.5 py-1 rounded-md border border-[var(--border-strong)] bg-[var(--bg-surface-solid)]/95 text-[11.5px] font-sans font-medium text-[var(--text-secondary)] shadow-xs">
               Harmonics withheld — measurement rejected
             </span>
           </div>

@@ -17,6 +17,7 @@ from backend.deps import get_manager, get_storage
 from backend.manager import MonitoringManager
 from backend.presets import resolve_video_path
 from backend.routes.diagnostics import evaluate_saved_run
+from backend.routes.videos import stream_upload_to_path
 from backend.schemas import (
     AnalyzeDemoPresetRequest,
     DiagnosticsEvaluateRequest,
@@ -324,8 +325,7 @@ async def analyze_video_run(
         upload_id = f"upl_{uuid.uuid4().hex[:10]}"
         ext = Path(file_obj.filename).suffix or ".mp4"
         dest_path = manager.uploads_dir / f"{upload_id}{ext}"
-        content = await file_obj.read()
-        dest_path.write_bytes(content)
+        await stream_upload_to_path(file_obj, dest_path)
         resolved_path = dest_path
         preset_id = None
     else:

@@ -14,7 +14,6 @@ import {
   Activity,
   AlertTriangle,
   BookmarkCheck,
-  CheckCircle2,
   ChevronDown,
   ChevronRight,
   Crosshair,
@@ -170,12 +169,12 @@ export const EngineerVerdictCard: React.FC<EngineerVerdictCardProps> = ({
   const cardSurfaceStyle =
     embedded || flush
       ? tone === "rejected"
-        ? "border-b border-b-[var(--border-hairline)] bg-[var(--accent-fault-dim)]"
+        ? "border-b border-b-[var(--border-hairline)] bg-[var(--bg-subtle)]"
         : tone === "degraded"
           ? "border-b border-b-[var(--border-hairline)] bg-[var(--advisory-bg)]"
           : "border-b border-b-[var(--border-hairline)] bg-[var(--accent-valid-dim)]"
       : tone === "rejected"
-        ? "rounded-lg border border-[var(--accent-fault)]/35 bg-[var(--accent-fault-dim)]"
+        ? "rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-subtle)]"
         : tone === "degraded"
           ? "rounded-lg border border-[var(--advisory-border)] bg-[var(--advisory-bg)]"
           : "rounded-lg border border-[var(--accent-valid)]/30 bg-[var(--accent-valid-dim)]";
@@ -199,16 +198,20 @@ export const EngineerVerdictCard: React.FC<EngineerVerdictCardProps> = ({
   return (
     <div
       data-testid="engineer-verdict-card"
-      className={`relative overflow-hidden ${cardSurfaceStyle} ${flush ? "px-4 py-3" : "px-4 py-2.5"} flex flex-col gap-1 shrink-0`}
+      className={`relative overflow-hidden ${cardSurfaceStyle} ${flush ? "px-4 py-2.5" : "px-4 py-2.5"} flex flex-col gap-1 shrink-0`}
     >
-      {!flush && <span aria-hidden="true" className={`absolute inset-y-0 left-0 w-[3px] ${accentBarCls}`} />}
+      {(!flush || tone === "rejected") && (
+        <span aria-hidden="true" className={`absolute inset-y-0 left-0 w-[3px] ${accentBarCls}`} />
+      )}
       <div className="flex items-center justify-between gap-2">
         <span
           className={`inline-flex items-center gap-2 text-[15px] font-semibold tracking-[-0.015em] leading-snug ${
             tone === "degraded" ? "text-[var(--advisory-text)]" : "text-[var(--text-primary)]"
           }`}
         >
-          {flush && <span aria-hidden="true" className={`w-2 h-2 rounded-full shrink-0 ${statusDotCls}`} />}
+          {flush && tone !== "rejected" && (
+            <span aria-hidden="true" className={`w-2 h-2 rounded-full shrink-0 ${statusDotCls}`} />
+          )}
           <span>{title}</span>
         </span>
         <span className={`px-2.5 py-0.5 rounded-full border text-[12px] font-sans font-semibold shrink-0 ${pillCls}`}>
@@ -518,38 +521,56 @@ export const StructuredDiagnosticLedger: React.FC<StructuredDiagnosticLedgerProp
               const pPass = !isLayer2Locked && g?.physics_gate !== "LOCKED";
               const oodState = g?.envelope_ood_gate || (isLayer2Locked ? "LOCKED" : l2?.status === "CANDIDATE_MECHANISMS" ? "PASS" : l2?.status === "OUTSIDE_ENVELOPE" ? "PENDING" : "ABSTAINED");
               const ensState = g?.ensemble_gate || (l2?.status === "CANDIDATE_MECHANISMS" ? "ACTIVE" : "LOCKED");
-              const gateChip = (ok: boolean, warn: boolean) =>
-                ok
-                  ? "border-[var(--accent-valid)]/35 bg-[var(--accent-valid-dim)] text-[var(--accent-valid)]"
-                  : warn
-                    ? "border-amber-500/35 bg-amber-500/10 text-[var(--accent-degraded)]"
-                    : "border-[var(--accent-fault)]/35 bg-[var(--accent-fault-dim)] text-[var(--accent-fault)]";
+              const stepDot = (state: "pass" | "fail" | "warn" | "skipped") =>
+                state === "pass"
+                  ? "bg-[var(--accent-valid)]"
+                  : state === "fail"
+                    ? "bg-[var(--accent-fault)]"
+                    : state === "warn"
+                      ? "bg-[var(--accent-degraded)]"
+                      : "bg-[var(--text-muted)]/40";
+              const stepText = (state: "pass" | "fail" | "warn" | "skipped") =>
+                state === "pass"
+                  ? "text-[var(--text-primary)] font-medium"
+                  : state === "fail"
+                    ? "text-[var(--accent-fault)] font-semibold"
+                    : state === "warn"
+                      ? "text-[var(--accent-degraded)] font-medium"
+                      : "text-[var(--text-muted)]";
+              const pState: "pass" | "fail" = pPass ? "pass" : "fail";
+              const oodStepState: "pass" | "fail" | "warn" | "skipped" = !pPass
+                ? "skipped"
+                : oodState === "PASS"
+                  ? "pass"
+                  : oodState === "LOCKED"
+                    ? "fail"
+                    : "warn";
+              const ensStepState: "pass" | "fail" | "warn" | "skipped" =
+                !pPass || oodState === "LOCKED"
+                  ? "skipped"
+                  : ensState === "ACTIVE" || ensState === "WITHIN_BASELINE"
+                    ? "pass"
+                    : ensState === "ABSTAINED"
+                      ? "warn"
+                      : "fail";
               return (
                 <div
                   data-testid="ai-responsible-gate-strip"
                   className="rounded-md border border-[var(--border-hairline)] bg-[var(--bg-subtle)] px-2.5 py-1.5 flex flex-wrap items-center justify-between gap-1.5 text-[11px] font-mono"
                 >
-                  <div className="flex items-center gap-1 flex-wrap">
-                    <span className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded border font-semibold ${gateChip(pPass, false)}`}>
-                      {pPass ? <CheckCircle2 className="w-3 h-3" /> : <Lock className="w-3 h-3" />}
+                  <div className="flex items-center gap-1.5 flex-wrap">
+                    <span className={`inline-flex items-center gap-1.5 ${stepText(pState)}`}>
+                      <span aria-hidden="true" className={`w-1.5 h-1.5 rounded-full shrink-0 ${stepDot(pState)}`} />
                       1. Physics
                     </span>
                     <ChevronRight className="w-3 h-3 text-[var(--text-muted)] shrink-0" />
-                    <span
-                      className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded border font-semibold ${gateChip(
-                        oodState === "PASS",
-                        oodState === "PENDING" || oodState === "ABSTAINED" || oodState === "BYPASSED",
-                      )}`}
-                    >
+                    <span className={`inline-flex items-center gap-1.5 ${stepText(oodStepState)}`}>
+                      <span aria-hidden="true" className={`w-1.5 h-1.5 rounded-full shrink-0 ${stepDot(oodStepState)}`} />
                       2. {oodState === "PENDING" ? "Baseline" : oodState === "BYPASSED" ? "Structural" : "OOD & Band"}
                     </span>
                     <ChevronRight className="w-3 h-3 text-[var(--text-muted)] shrink-0" />
-                    <span
-                      className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded border font-semibold ${gateChip(
-                        ensState === "ACTIVE" || ensState === "WITHIN_BASELINE",
-                        ensState === "ABSTAINED",
-                      )}`}
-                    >
+                    <span className={`inline-flex items-center gap-1.5 ${stepText(ensStepState)}`}>
+                      <span aria-hidden="true" className={`w-1.5 h-1.5 rounded-full shrink-0 ${stepDot(ensStepState)}`} />
                       3. {ensState === "ACTIVE" ? "Ensemble" : ensState === "WITHIN_BASELINE" ? "Nominal" : "Gated"}
                     </span>
                   </div>
@@ -565,16 +586,16 @@ export const StructuredDiagnosticLedger: React.FC<StructuredDiagnosticLedgerProp
             {isLayer2Locked || !l2 ? (
               <div
                 data-testid="layer2-ml-locked-banner"
-                className="relative overflow-hidden hatch-lock-surface rounded-lg border border-[var(--border-hairline)] pl-4 pr-3.5 py-3.5 flex flex-col gap-2.5 text-[13.5px]"
+                className="relative overflow-hidden hatch-lock-surface rounded-lg border border-[var(--border-hairline)] pl-3.5 pr-3 py-2.5 flex flex-col gap-1.5 text-[13px]"
               >
                 <span aria-hidden="true" className="absolute inset-y-0 left-0 w-[3px] bg-[var(--accent-fault)]" />
                 <div className="flex items-center justify-between gap-2">
                   <div className="flex items-center gap-2 font-semibold text-[var(--text-primary)]">
-                    <Lock className="w-4 h-4 text-[var(--accent-fault)] shrink-0" />
+                    <Lock className="w-3.5 h-3.5 text-[var(--accent-fault)] shrink-0" />
                     <span data-testid="layer2-ml-title">Hard AI Interlock — Classifier Locked</span>
                   </div>
                   <div className="flex items-center gap-1.5 shrink-0">
-                    <span className="px-2 py-0.5 rounded-full text-[11px] font-medium border border-[var(--accent-fault)]/35 bg-[var(--accent-fault-dim)] text-[var(--accent-fault)]">
+                    <span className="px-2 py-0.5 rounded-full text-[11px] font-medium border border-[var(--border-strong)] bg-[var(--bg-surface-solid)] text-[var(--text-secondary)]">
                       Gate Locked
                     </span>
                     <InfoTip
@@ -584,13 +605,13 @@ export const StructuredDiagnosticLedger: React.FC<StructuredDiagnosticLedgerProp
                     />
                   </div>
                 </div>
-                <p className="text-[13.5px] text-[var(--text-secondary)] leading-relaxed">
+                <p className="text-[13px] text-[var(--text-secondary)] leading-snug">
                   Measurement quality gates withheld AI fault ranking so low-quality video never produces hallucinated faults.
                 </p>
                 {interlockReasons.length > 0 && (
-                  <ul className="rounded-md border border-[var(--border-hairline)] bg-[var(--bg-surface-solid)]/80 divide-y divide-[var(--border-hairline)] text-[12.5px] text-[var(--text-primary)]">
+                  <ul className="rounded-md border border-[var(--border-hairline)] bg-[var(--bg-surface-solid)]/80 divide-y divide-[var(--border-hairline)] text-[12px] text-[var(--text-primary)]">
                     {interlockReasons.map((r) => (
-                      <li key={r} title={r} className="px-2.5 py-1.5 flex items-center gap-2">
+                      <li key={r} title={r} className="px-2.5 py-1 flex items-center gap-2">
                         <span className="w-1.5 h-1.5 rounded-full bg-[var(--accent-fault)] shrink-0" />
                         <span>{humanizeGateNotice(r)}</span>
                       </li>
@@ -598,7 +619,7 @@ export const StructuredDiagnosticLedger: React.FC<StructuredDiagnosticLedgerProp
                   </ul>
                 )}
                 {hasPixelOnlyInterlockNote && (
-                  <p className="text-[11.5px] text-[var(--text-muted)]">
+                  <p className="text-[11px] text-[var(--text-muted)]">
                     Note: Measurements are uncalibrated (px) — run Calibrate for millimeter units.
                   </p>
                 )}
@@ -625,8 +646,8 @@ export const StructuredDiagnosticLedger: React.FC<StructuredDiagnosticLedgerProp
               </div>
             ) : l2.status === "CANDIDATE_MECHANISMS" &&
               l2.model_evidence?.candidate_mechanisms?.length ? (
-              <div className="rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-subtle)] p-3.5 flex flex-col gap-2.5 text-[14px]">
-                <div className="flex items-center justify-between gap-2 border-b border-[var(--border-hairline)] pb-1.5">
+              <div className="rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-subtle)] p-3 flex flex-col gap-2 text-[13.5px]">
+                <div className="flex items-center justify-between gap-2 border-b border-[var(--border-hairline)] pb-1">
                   <span data-testid="layer2-ml-title" className="font-semibold text-[var(--text-primary)]">
                     Signature Similarity ({l2.model_evidence.candidate_mechanisms.length} trained fault classes)
                   </span>
@@ -643,7 +664,7 @@ export const StructuredDiagnosticLedger: React.FC<StructuredDiagnosticLedgerProp
                 </div>
 
                 {(l2.reference_id || baselineLabel || l2.baseline_status === "WITHIN_BASELINE") && (
-                  <div className="text-[12.5px] text-[var(--text-secondary)]">
+                  <div className="text-[12px] text-[var(--text-secondary)]">
                     Deltas computed vs. saved baseline{" "}
                     <span className="font-mono text-[var(--text-primary)]">
                       {l2.reference_id || baselineLabel || "pinned"}
@@ -651,7 +672,7 @@ export const StructuredDiagnosticLedger: React.FC<StructuredDiagnosticLedgerProp
                   </div>
                 )}
 
-                <div className="flex flex-col gap-2">
+                <div className="flex flex-col gap-1.5">
                   {l2.model_evidence.candidate_mechanisms.map((cand, i) => {
                     const topBarCls =
                       cand.probability >= 0.7
@@ -659,7 +680,7 @@ export const StructuredDiagnosticLedger: React.FC<StructuredDiagnosticLedgerProp
                         : "bg-[var(--accent-degraded)]";
                     return (
                       <div key={cand.mechanism} className="flex flex-col gap-1">
-                        <div className="flex items-center justify-between text-[13.5px]">
+                        <div className="flex items-center justify-between text-[13px]">
                           <span className={i === 0 ? "font-semibold text-[var(--text-primary)]" : "text-[var(--text-secondary)]"}>
                             {i + 1}. {cand.label}
                           </span>
@@ -667,7 +688,7 @@ export const StructuredDiagnosticLedger: React.FC<StructuredDiagnosticLedgerProp
                             {(cand.probability * 100).toFixed(1)}%
                           </span>
                         </div>
-                        <div className="h-2 rounded-full bg-[var(--bg-surface-solid)] overflow-hidden">
+                        <div className="h-1.5 rounded-full bg-[var(--bg-surface-solid)] overflow-hidden">
                           <div
                             className={`h-full rounded-full ${
                               i === 0 ? topBarCls : "bg-slate-500/60"
@@ -683,11 +704,11 @@ export const StructuredDiagnosticLedger: React.FC<StructuredDiagnosticLedgerProp
                 {l2.model_evidence.evidence_reasoning && (
                   <div
                     data-testid="ai-evidence-reasoning-box"
-                    className="rounded-md border border-[var(--border-hairline)] bg-[var(--bg-surface-solid)]/80 p-2.5 flex flex-col gap-2 text-[12.5px]"
+                    className="rounded-md border border-[var(--border-hairline)] bg-[var(--bg-surface-solid)]/80 p-2 flex flex-col gap-1.5 text-[12px]"
                   >
                     {l2.model_evidence.evidence_reasoning.delta_rows?.length > 0 && (
                       <div className="flex flex-col gap-1">
-                        <div className="flex items-center justify-between gap-2 text-[11px] uppercase tracking-wide font-semibold text-[var(--text-muted)]">
+                        <div className="flex items-center justify-between gap-2 text-[10.5px] uppercase tracking-wide font-semibold text-[var(--text-muted)]">
                           <span>Baseline Shifts &amp; Model Sensitivity</span>
                           <InfoTip
                             align="right"
@@ -695,12 +716,12 @@ export const StructuredDiagnosticLedger: React.FC<StructuredDiagnosticLedgerProp
                             body="Measures how much the top fault score shifts when each measured ΔOrder band is perturbed back to baseline (0 dB). Indicates model sensitivity, not causal proof."
                           />
                         </div>
-                        <table className="w-full text-left border-collapse font-mono text-[11.5px] tabular-nums">
+                        <table className="w-full text-left border-collapse font-mono text-[11px] tabular-nums">
                           <thead>
-                            <tr className="text-[10.5px] text-[var(--text-muted)] border-b border-[var(--border-hairline)]">
-                              <th className="py-1 font-medium">Band</th>
-                              <th className="py-1 text-right font-medium">Δ vs Base</th>
-                              <th className="py-1 text-right font-medium">Sensitivity</th>
+                            <tr className="text-[10px] text-[var(--text-muted)] border-b border-[var(--border-hairline)]">
+                              <th className="py-0.5 font-medium">Band</th>
+                              <th className="py-0.5 text-right font-medium">Δ vs Base</th>
+                              <th className="py-0.5 text-right font-medium">Sensitivity</th>
                             </tr>
                           </thead>
                           <tbody className="divide-y divide-[var(--border-hairline)]">
@@ -711,9 +732,9 @@ export const StructuredDiagnosticLedger: React.FC<StructuredDiagnosticLedgerProp
                                   : null;
                               return (
                                 <tr key={row.feature}>
-                                  <td className="py-1 font-sans text-[var(--text-primary)]">{row.label}</td>
+                                  <td className="py-0.5 font-sans text-[var(--text-primary)]">{row.label}</td>
                                   <td
-                                    className={`py-1 text-right font-semibold ${
+                                    className={`py-0.5 text-right font-semibold ${
                                       row.delta_db >= 4
                                         ? "text-[var(--accent-telemetry)]"
                                         : "text-[var(--text-secondary)]"
@@ -722,7 +743,7 @@ export const StructuredDiagnosticLedger: React.FC<StructuredDiagnosticLedgerProp
                                     {row.delta_db >= 0 ? "+" : ""}
                                     {row.delta_db.toFixed(1)} dB
                                   </td>
-                                  <td className="py-1 text-right text-[var(--text-secondary)]">
+                                  <td className="py-0.5 text-right text-[var(--text-secondary)]">
                                     {sensPts != null
                                       ? `${sensPts >= 0 ? "+" : ""}${sensPts.toFixed(1)} pts`
                                       : "--"}
@@ -734,7 +755,7 @@ export const StructuredDiagnosticLedger: React.FC<StructuredDiagnosticLedgerProp
                         </table>
                       </div>
                     )}
-                    <div className="pt-1 border-t border-[var(--border-hairline)] flex flex-col gap-1 text-[12.5px] leading-snug">
+                    <div className="pt-1 border-t border-[var(--border-hairline)] flex flex-col gap-0.5 text-[12px] leading-snug">
                       <p className="text-[var(--text-secondary)]">
                         <strong className="text-[var(--text-primary)]">Why ranked:</strong>{" "}
                         {cleanTechnicalProse(l2.model_evidence.evidence_reasoning.why_ranked)}
@@ -747,7 +768,7 @@ export const StructuredDiagnosticLedger: React.FC<StructuredDiagnosticLedgerProp
                   </div>
                 )}
 
-                <div className="pt-1.5 border-t border-[var(--border-hairline)] text-[14px] text-[var(--text-secondary)]">
+                <div className="pt-1 border-t border-[var(--border-hairline)] text-[13px] text-[var(--text-secondary)]">
                   <strong className="text-[var(--text-primary)]">Verify:</strong> {cleanTechnicalProse(l2.recommended_inspection)}
                 </div>
               </div>
@@ -860,7 +881,7 @@ export const StructuredDiagnosticLedger: React.FC<StructuredDiagnosticLedgerProp
               if (!actionToShow) return null;
               const prioCls =
                 actionToShow.priority === "BLOCKER"
-                  ? "border-[var(--accent-fault)]/35 bg-[var(--accent-fault-dim)] text-[var(--accent-fault)]"
+                  ? "border-[var(--border-strong)] bg-[var(--bg-surface-solid)] text-[var(--accent-fault)]"
                   : actionToShow.priority === "RECOMMENDED"
                     ? "border-[var(--accent-telemetry)]/35 bg-[var(--accent-telemetry-dim)] text-[var(--accent-telemetry)]"
                     : "border-[var(--border-hairline)] bg-[var(--bg-surface-solid)] text-[var(--text-secondary)]";
@@ -875,10 +896,10 @@ export const StructuredDiagnosticLedger: React.FC<StructuredDiagnosticLedgerProp
               return (
                 <div
                   data-testid="next-inspection-action-card"
-                  className="rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-subtle)] px-3 py-2.5 flex flex-col gap-1.5 text-[12.5px]"
+                  className="rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-subtle)] px-3 py-2 flex flex-col gap-1 text-[12px]"
                 >
                   <div className="flex items-center justify-between gap-2">
-                    <span className="font-semibold text-[13px] text-[var(--text-primary)]">
+                    <span className="font-semibold text-[12.5px] text-[var(--text-primary)]">
                       Next Action · {actionToShow.title}
                     </span>
                     <span className={`px-1.5 py-0.5 rounded border text-[10.5px] font-semibold shrink-0 ${prioCls}`}>
@@ -889,11 +910,11 @@ export const StructuredDiagnosticLedger: React.FC<StructuredDiagnosticLedgerProp
                           : "Next Step"}
                     </span>
                   </div>
-                  <p className="text-[12.5px] text-[var(--text-secondary)] leading-snug">
+                  <p className="text-[12px] text-[var(--text-secondary)] leading-snug">
                     {actionToShow.detail}
                   </p>
                   <div className="flex items-center justify-between gap-2 pt-0.5">
-                    <span className="text-[11.5px] font-medium text-[var(--accent-telemetry)]">
+                    <span className="text-[11px] font-medium text-[var(--accent-telemetry)]">
                       Unlocks: {actionToShow.unlocks}
                     </span>
                     {hookLabel && (
@@ -1372,10 +1393,16 @@ export const OperatorSummaryPanel: React.FC<OperatorSummaryPanelProps> = ({
         odsIdx >= 0 && activeOds && Number.isFinite(activeOds.amplitudes[odsIdx])
           ? activeOds.amplitudes[odsIdx]
           : null;
-      const rms = Math.max(
-        s.x_axis?.rms_displacement_px ?? 0,
-        s.y_axis?.rms_displacement_px ?? 0,
-      );
+      const rms =
+        unit === "mm"
+          ? Math.max(
+              s.x_axis?.rms_displacement_mm ?? 0,
+              s.y_axis?.rms_displacement_mm ?? 0,
+            )
+          : Math.max(
+              s.x_axis?.rms_displacement_px ?? 0,
+              s.y_axis?.rms_displacement_px ?? 0,
+            );
       return {
         id: s.spec.sensor_id,
         code: shortSensorCode(s.spec.sensor_id),
