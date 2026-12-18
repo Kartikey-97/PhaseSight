@@ -14,11 +14,15 @@ import {
   Activity,
   AlertTriangle,
   BookmarkCheck,
+  CheckCircle2,
   ChevronDown,
+  ChevronRight,
   Crosshair,
   Info,
   Lock,
+  Ruler,
   ShieldAlert,
+  SlidersHorizontal,
   Wrench,
 } from "lucide-react";
 import { InfoTip } from "./InfoTip";
@@ -291,6 +295,8 @@ interface StructuredDiagnosticLedgerProps {
   baselineLabel?: string | null;
   onSaveBaseline?: () => void;
   canSaveBaseline?: boolean;
+  onOpenCalibrate?: () => void;
+  onOpenSettings?: () => void;
   preferredLayer?: "layer1" | "layer2";
   preferredLayerSeq?: number;
 }
@@ -303,6 +309,8 @@ export const StructuredDiagnosticLedger: React.FC<StructuredDiagnosticLedgerProp
   baselineLabel = null,
   onSaveBaseline,
   canSaveBaseline = false,
+  onOpenCalibrate,
+  onOpenSettings,
   preferredLayer = "layer1",
   preferredLayerSeq = 0,
 }) => {
@@ -504,6 +512,56 @@ export const StructuredDiagnosticLedger: React.FC<StructuredDiagnosticLedgerProp
           </div>
         ) : (
           <div data-testid="panel-layer2-ml" className="flex flex-col gap-2.5">
+            {(() => {
+              const er = l2?.model_evidence?.evidence_reasoning;
+              const g = er?.gates;
+              const pPass = !isLayer2Locked && g?.physics_gate !== "LOCKED";
+              const oodState = g?.envelope_ood_gate || (isLayer2Locked ? "LOCKED" : l2?.status === "CANDIDATE_MECHANISMS" ? "PASS" : l2?.status === "OUTSIDE_ENVELOPE" ? "PENDING" : "ABSTAINED");
+              const ensState = g?.ensemble_gate || (l2?.status === "CANDIDATE_MECHANISMS" ? "ACTIVE" : "LOCKED");
+              const gateChip = (ok: boolean, warn: boolean) =>
+                ok
+                  ? "border-[var(--accent-valid)]/35 bg-[var(--accent-valid-dim)] text-[var(--accent-valid)]"
+                  : warn
+                    ? "border-amber-500/35 bg-amber-500/10 text-[var(--accent-degraded)]"
+                    : "border-[var(--accent-fault)]/35 bg-[var(--accent-fault-dim)] text-[var(--accent-fault)]";
+              return (
+                <div
+                  data-testid="ai-responsible-gate-strip"
+                  className="rounded-md border border-[var(--border-hairline)] bg-[var(--bg-subtle)] px-2.5 py-1.5 flex flex-wrap items-center justify-between gap-1.5 text-[11px] font-mono"
+                >
+                  <div className="flex items-center gap-1 flex-wrap">
+                    <span className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded border font-semibold ${gateChip(pPass, false)}`}>
+                      {pPass ? <CheckCircle2 className="w-3 h-3" /> : <Lock className="w-3 h-3" />}
+                      1. Physics
+                    </span>
+                    <ChevronRight className="w-3 h-3 text-[var(--text-muted)] shrink-0" />
+                    <span
+                      className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded border font-semibold ${gateChip(
+                        oodState === "PASS",
+                        oodState === "PENDING" || oodState === "ABSTAINED" || oodState === "BYPASSED",
+                      )}`}
+                    >
+                      2. {oodState === "PENDING" ? "Baseline" : oodState === "BYPASSED" ? "Structural" : "OOD & Band"}
+                    </span>
+                    <ChevronRight className="w-3 h-3 text-[var(--text-muted)] shrink-0" />
+                    <span
+                      className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded border font-semibold ${gateChip(
+                        ensState === "ACTIVE" || ensState === "WITHIN_BASELINE",
+                        ensState === "ABSTAINED",
+                      )}`}
+                    >
+                      3. {ensState === "ACTIVE" ? "Ensemble" : ensState === "WITHIN_BASELINE" ? "Nominal" : "Gated"}
+                    </span>
+                  </div>
+                  <div className="flex items-center gap-1.5 text-[var(--text-secondary)] tabular-nums">
+                    {g?.tier && <span>{g.tier.replace("_", " ")}</span>}
+                    {g?.knn_distance != null && g?.knn_threshold != null && (
+                      <span>· Dist {g.knn_distance.toFixed(2)}/{g.knn_threshold.toFixed(2)}</span>
+                    )}
+                  </div>
+                </div>
+              );
+            })()}
             {isLayer2Locked || !l2 ? (
               <div
                 data-testid="layer2-ml-locked-banner"
@@ -622,6 +680,73 @@ export const StructuredDiagnosticLedger: React.FC<StructuredDiagnosticLedgerProp
                   })}
                 </div>
 
+                {l2.model_evidence.evidence_reasoning && (
+                  <div
+                    data-testid="ai-evidence-reasoning-box"
+                    className="rounded-md border border-[var(--border-hairline)] bg-[var(--bg-surface-solid)]/80 p-2.5 flex flex-col gap-2 text-[12.5px]"
+                  >
+                    {l2.model_evidence.evidence_reasoning.delta_rows?.length > 0 && (
+                      <div className="flex flex-col gap-1">
+                        <div className="flex items-center justify-between gap-2 text-[11px] uppercase tracking-wide font-semibold text-[var(--text-muted)]">
+                          <span>Baseline Shifts &amp; Model Sensitivity</span>
+                          <InfoTip
+                            align="right"
+                            title="Local Perturbation Sensitivity"
+                            body="Measures how much the top fault score shifts when each measured ΔOrder band is perturbed back to baseline (0 dB). Indicates model sensitivity, not causal proof."
+                          />
+                        </div>
+                        <table className="w-full text-left border-collapse font-mono text-[11.5px] tabular-nums">
+                          <thead>
+                            <tr className="text-[10.5px] text-[var(--text-muted)] border-b border-[var(--border-hairline)]">
+                              <th className="py-1 font-medium">Band</th>
+                              <th className="py-1 text-right font-medium">Δ vs Base</th>
+                              <th className="py-1 text-right font-medium">Sensitivity</th>
+                            </tr>
+                          </thead>
+                          <tbody className="divide-y divide-[var(--border-hairline)]">
+                            {l2.model_evidence.evidence_reasoning.delta_rows.slice(0, 5).map((row) => {
+                              const sensPts =
+                                row.sensitivity_delta_prob != null
+                                  ? row.sensitivity_delta_prob * 100
+                                  : null;
+                              return (
+                                <tr key={row.feature}>
+                                  <td className="py-1 font-sans text-[var(--text-primary)]">{row.label}</td>
+                                  <td
+                                    className={`py-1 text-right font-semibold ${
+                                      row.delta_db >= 4
+                                        ? "text-[var(--accent-telemetry)]"
+                                        : "text-[var(--text-secondary)]"
+                                    }`}
+                                  >
+                                    {row.delta_db >= 0 ? "+" : ""}
+                                    {row.delta_db.toFixed(1)} dB
+                                  </td>
+                                  <td className="py-1 text-right text-[var(--text-secondary)]">
+                                    {sensPts != null
+                                      ? `${sensPts >= 0 ? "+" : ""}${sensPts.toFixed(1)} pts`
+                                      : "--"}
+                                  </td>
+                                </tr>
+                              );
+                            })}
+                          </tbody>
+                        </table>
+                      </div>
+                    )}
+                    <div className="pt-1 border-t border-[var(--border-hairline)] flex flex-col gap-1 text-[12.5px] leading-snug">
+                      <p className="text-[var(--text-secondary)]">
+                        <strong className="text-[var(--text-primary)]">Why ranked:</strong>{" "}
+                        {cleanTechnicalProse(l2.model_evidence.evidence_reasoning.why_ranked)}
+                      </p>
+                      <p className="text-[var(--text-muted)]">
+                        <strong className="text-[var(--text-secondary)]">Boundary:</strong>{" "}
+                        {cleanTechnicalProse(l2.model_evidence.evidence_reasoning.what_challenges)}
+                      </p>
+                    </div>
+                  </div>
+                )}
+
                 <div className="pt-1.5 border-t border-[var(--border-hairline)] text-[14px] text-[var(--text-secondary)]">
                   <strong className="text-[var(--text-primary)]">Verify:</strong> {cleanTechnicalProse(l2.recommended_inspection)}
                 </div>
@@ -687,16 +812,105 @@ export const StructuredDiagnosticLedger: React.FC<StructuredDiagnosticLedgerProp
                   </span>
                 </div>
                 <p className="text-[14px] text-[var(--text-secondary)] leading-relaxed">
-                  {l2.status === "MECHANISM_UNCERTAIN"
-                    ? "Harmonic shifts sit between multiple fault patterns without a decisive leader. Check physical order bars above or inspect under steady speed."
-                    : cleanTechnicalProse(l2.model_evidence?.abstention_reason) ||
-                      "Order signature lies outside the calibrated fault ranking envelope."}
+                  {cleanTechnicalProse(l2.model_evidence?.evidence_reasoning?.why_ranked) ||
+                    (l2.status === "MECHANISM_UNCERTAIN"
+                      ? "Harmonic shifts sit between multiple fault patterns without a decisive leader. Check physical order bars above or inspect under steady speed."
+                      : cleanTechnicalProse(l2.model_evidence?.abstention_reason) ||
+                        "Order signature lies outside the calibrated fault ranking envelope.")}
                 </p>
+                {l2.model_evidence?.evidence_reasoning?.gates && (
+                  <div className="flex flex-wrap items-center gap-1.5 text-[11.5px] font-mono text-[var(--text-secondary)] tabular-nums">
+                    {l2.model_evidence.evidence_reasoning.gates.top_prob != null && (
+                      <span className="px-2 py-0.5 rounded border border-[var(--border-hairline)] bg-[var(--bg-surface-solid)]">
+                        Top Prob {(l2.model_evidence.evidence_reasoning.gates.top_prob * 100).toFixed(0)}% (min{" "}
+                        {((l2.model_evidence.evidence_reasoning.gates.min_prob ?? 0.6) * 100).toFixed(0)}%)
+                      </span>
+                    )}
+                    {l2.model_evidence.evidence_reasoning.gates.margin != null && (
+                      <span className="px-2 py-0.5 rounded border border-[var(--border-hairline)] bg-[var(--bg-surface-solid)]">
+                        Margin {(l2.model_evidence.evidence_reasoning.gates.margin * 100).toFixed(0)} pts (min{" "}
+                        {((l2.model_evidence.evidence_reasoning.gates.min_margin ?? 0.18) * 100).toFixed(0)})
+                      </span>
+                    )}
+                    {l2.model_evidence.evidence_reasoning.gates.knn_distance != null &&
+                      l2.model_evidence.evidence_reasoning.gates.knn_threshold != null && (
+                        <span className="px-2 py-0.5 rounded border border-[var(--border-hairline)] bg-[var(--bg-surface-solid)]">
+                          kNN {l2.model_evidence.evidence_reasoning.gates.knn_distance.toFixed(2)} /{" "}
+                          {l2.model_evidence.evidence_reasoning.gates.knn_threshold.toFixed(2)}
+                        </span>
+                      )}
+                  </div>
+                )}
                 <div className="pt-1.5 border-t border-[var(--border-hairline)] text-[14px] text-[var(--text-secondary)]">
                   <strong className="text-[var(--text-primary)]">Verify:</strong> {cleanTechnicalProse(l2.recommended_inspection)}
                 </div>
               </div>
             )}
+
+            {(() => {
+              const plan = diagnosticsV2.next_inspection_plan || [];
+              const topAction = plan[0];
+              if (!topAction) return null;
+              const isDupSaveBase =
+                topAction.code === "ESTABLISH_BASELINE" &&
+                (l2?.status === "BASELINE_REQUIRED" ||
+                  (l2?.status === "OUTSIDE_ENVELOPE" &&
+                    /no reference healthy baseline/i.test(l2?.model_evidence?.abstention_reason || "")));
+              const actionToShow = isDupSaveBase ? plan[1] : topAction;
+              if (!actionToShow) return null;
+              const prioCls =
+                actionToShow.priority === "BLOCKER"
+                  ? "border-[var(--accent-fault)]/35 bg-[var(--accent-fault-dim)] text-[var(--accent-fault)]"
+                  : actionToShow.priority === "RECOMMENDED"
+                    ? "border-[var(--accent-telemetry)]/35 bg-[var(--accent-telemetry-dim)] text-[var(--accent-telemetry)]"
+                    : "border-[var(--border-hairline)] bg-[var(--bg-surface-solid)] text-[var(--text-secondary)]";
+              const hookLabel =
+                actionToShow.ui_action === "save_baseline" && onSaveBaseline && canSaveBaseline
+                  ? { label: "Save Baseline", handler: onSaveBaseline, Icon: BookmarkCheck }
+                  : actionToShow.ui_action === "open_calibrate" && onOpenCalibrate
+                    ? { label: "Open Calibrate", handler: onOpenCalibrate, Icon: Ruler }
+                    : actionToShow.ui_action === "open_settings" && onOpenSettings
+                      ? { label: "Open Settings", handler: onOpenSettings, Icon: SlidersHorizontal }
+                      : null;
+              return (
+                <div
+                  data-testid="next-inspection-action-card"
+                  className="rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-subtle)] px-3 py-2.5 flex flex-col gap-1.5 text-[12.5px]"
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-semibold text-[13px] text-[var(--text-primary)]">
+                      Next Action · {actionToShow.title}
+                    </span>
+                    <span className={`px-1.5 py-0.5 rounded border text-[10.5px] font-semibold shrink-0 ${prioCls}`}>
+                      {actionToShow.priority === "BLOCKER"
+                        ? "Fix Gate"
+                        : actionToShow.priority === "RECOMMENDED"
+                          ? "Recommended"
+                          : "Next Step"}
+                    </span>
+                  </div>
+                  <p className="text-[12.5px] text-[var(--text-secondary)] leading-snug">
+                    {actionToShow.detail}
+                  </p>
+                  <div className="flex items-center justify-between gap-2 pt-0.5">
+                    <span className="text-[11.5px] font-medium text-[var(--accent-telemetry)]">
+                      Unlocks: {actionToShow.unlocks}
+                    </span>
+                    {hookLabel && (
+                      <button
+                        type="button"
+                        data-testid={`btn-next-action-${actionToShow.ui_action}`}
+                        onClick={hookLabel.handler}
+                        className="inline-flex items-center gap-1 px-2 py-0.5 rounded border border-[var(--border-strong)] bg-[var(--bg-surface-solid)] hover:bg-[var(--bg-subtle-hover)] text-[11.5px] font-semibold text-[var(--text-primary)] cursor-pointer shrink-0 transition-colors"
+                      >
+                        <hookLabel.Icon className="w-3 h-3 text-[var(--accent-telemetry)]" />
+                        <span>{hookLabel.label}</span>
+                      </button>
+                    )}
+                  </div>
+                </div>
+              );
+            })()}
           </div>
         )}
       </div>
@@ -1130,9 +1344,13 @@ export const OperatorSummaryPanel: React.FC<OperatorSummaryPanelProps> = ({
   const hotspotDisplay =
     !isRedundantAutoLabel ? `Sensor ${hotspotCode} (${cleanHotspotLabel})` : `Sensor ${hotspotCode}`;
 
+  const topBlockerAction = diagnosticsV2?.next_inspection_plan?.find(
+    (a) => a.priority === "BLOCKER",
+  );
   const recommendedCheck =
     valState === "REJECTED"
-      ? "Improve surface lighting or stabilize the camera tripod, then recapture video."
+      ? topBlockerAction?.detail ||
+        "Improve surface lighting or stabilize the camera tripod, then recapture video."
       : topAiCand &&
           (topAiCand.mechanism === "misalignment" || topAiCand.mechanism === "shaft_misalignment")
         ? "Check coupling alignment first, then inspect rotor balance and bearing clearance."

@@ -5,11 +5,12 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 import math
 from pathlib import Path
-from typing import Any, Mapping
+from typing import Any, Literal, Mapping
 
 import numpy as np
 
 from phasesight.baseline import SpatialBaseline
+from phasesight.diagnostics.next_action import NextInspectionAction, build_next_inspection_plan
 from phasesight.diagnostics.spatial_rules import (
     SpatialPhysicsReport,
     _coerce_validity,
@@ -35,6 +36,7 @@ class TwoLayerDiagnosticResult:
     layer2_ml: dict[str, Any] | None
     validity_summary: dict[str, Any] = field(default_factory=dict)
     machine_type: Literal["ROTATING", "STRUCTURAL"] = "ROTATING"
+    next_inspection_plan: list[dict[str, Any]] = field(default_factory=list)
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -42,6 +44,7 @@ class TwoLayerDiagnosticResult:
             "layer2_ml": dict(self.layer2_ml) if self.layer2_ml is not None else None,
             "validity_summary": dict(self.validity_summary),
             "machine_type": self.machine_type,
+            "next_inspection_plan": [dict(item) for item in self.next_inspection_plan],
         }
 
     @classmethod
@@ -49,11 +52,13 @@ class TwoLayerDiagnosticResult:
         raw_l2 = data.get("layer2_ml")
         l1 = SpatialPhysicsReport.from_dict(data["layer1_physics"])
         m_type = data.get("machine_type", l1.machine_type)
+        raw_plan = data.get("next_inspection_plan") or ()
         return cls(
             layer1_physics=l1,
             layer2_ml=dict(raw_l2) if isinstance(raw_l2, Mapping) else None,
             validity_summary=dict(data.get("validity_summary", {})),
             machine_type=m_type if m_type in ("ROTATING", "STRUCTURAL") else "ROTATING",
+            next_inspection_plan=[dict(item) for item in raw_plan if isinstance(item, Mapping)],
         )
 
 
@@ -159,6 +164,24 @@ def run_two_layer_diagnostics(
                 "inference_ms": 0.0,
                 "knn_distance": None,
                 "scope_disclosure": "Order-band ML applies strictly to rotating shafts with nominal RPM; non-rotating structures rely on Layer 1 structural modal physics.",
+                "evidence_reasoning": {
+                    "gates": {
+                        "physics_gate": "LOCKED" if ml_status == "MEASUREMENT_REJECTED" else "PASS",
+                        "envelope_ood_gate": "LOCKED" if ml_status == "MEASUREMENT_REJECTED" else "BYPASSED",
+                        "ensemble_gate": "LOCKED",
+                        "tier": None,
+                        "knn_distance": None,
+                        "knn_threshold": None,
+                        "top_prob": None,
+                        "margin": None,
+                        "min_prob": 0.6,
+                        "min_margin": 0.18,
+                    },
+                    "sensitivity_method": "baseline_zero_perturbation",
+                    "delta_rows": [],
+                    "why_ranked": ml_reason,
+                    "what_challenges": "Non-rotating structural plates are evaluated via Layer 1 natural modes and nodal ODS.",
+                },
             },
             "recommended_inspection": (
                 layer1.hypotheses[0].required_verification
@@ -206,9 +229,41 @@ def run_two_layer_diagnostics(
         }
     )
 
+    ego = mesh_result.get("ego_motion") if isinstance(mesh_result.get("ego_motion"), Mapping) else {}
+    anchor_rms = ego.get("anchor_rms_px") if isinstance(ego, Mapping) else None
+    top_anchor_rms_px = float(anchor_rms) if isinstance(anchor_rms, (int, float)) and math.isfinite(float(anchor_rms)) else None
+    cal_level = (
+        str(validity.calibration_state)
+        if validity is not None
+        else str(validity_summary.get("calibration_state") or "PIXEL_ONLY")
+    )
+    ml_phys = (ml_dict or {}).get("physical_evidence") or {}
+    ml_mod = (ml_dict or {}).get("model_evidence") or {}
+    cands = ml_mod.get("candidate_mechanisms") or []
+    has_ref = bool(
+        spatial_baseline is not None
+        or baseline_summary is not None
+        or (baseline_freqs is not None and baseline_psd is not None)
+    )
+    next_plan = build_next_inspection_plan(
+        validity_state=str(validity_summary.get("validity_state") or "DEGRADED"),
+        validity_reasons=[str(r) for r in (validity_summary.get("reasons") or ())],
+        calibration_level=cal_level,
+        machine_type=layer1.machine_type,
+        nominal_rpm=nominal_rpm,
+        f_usable_hz=f_usable,
+        layer2_status=str((ml_dict or {}).get("status") or ""),
+        layer2_reason=str(ml_mod.get("abstention_reason") or ""),
+        observability_tier=ml_phys.get("observability_tier"),
+        has_baseline=has_ref,
+        top_candidate=str(cands[0]["mechanism"]) if cands else None,
+        top_anchor_rms_px=top_anchor_rms_px,
+    )
+
     return TwoLayerDiagnosticResult(
         layer1_physics=layer1,
         layer2_ml=ml_dict,
         validity_summary=validity_summary,
         machine_type=layer1.machine_type,
+        next_inspection_plan=next_plan,
     )

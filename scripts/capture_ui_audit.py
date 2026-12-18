@@ -1074,6 +1074,16 @@ async def main() -> None:
             await assert_layout_clean("09_guided_demo_1280")
             await page.screenshot(path=str(out_dir / "09_guided_demo_ribbon_1280.png"), animations="disabled", timeout=60000)
 
+            # Screen 12: Guided Demo Step 3 (Evidence Diagnosis -> 3-Gate AI Strip + Sensitivity + Next Action) at 1440x900
+            await page.set_viewport_size({"width": 1440, "height": 900})
+            await page.locator("[data-testid='guided-demo-ribbon'] button:has-text('Evidence Diagnosis')").click()
+            await page.locator("text=Loading live metrology demonstration...").wait_for(state="hidden", timeout=45000)
+            await page.locator("[data-testid='ai-responsible-gate-strip']").wait_for(state="visible", timeout=20000)
+            await page.locator("[data-testid='ai-evidence-reasoning-box']").wait_for(state="visible", timeout=15000)
+            await page.locator("[data-testid='next-inspection-action-card']").wait_for(state="visible", timeout=10000)
+            await assert_layout_clean("12_ai_evidence_reasoning")
+            await page.screenshot(path=str(out_dir / "12_ai_evidence_reasoning.png"), animations="disabled", timeout=60000)
+
             # Verify Clear History in Assets deletes non-pinned runs cleanly without error
             await page.click("[data-testid='nav-tab-assets']")
             await page.locator("[data-testid='btn-clear-mesh-history']").wait_for(state="visible", timeout=5000)

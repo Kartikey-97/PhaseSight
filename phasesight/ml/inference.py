@@ -318,8 +318,11 @@ def _evaluate_abstention_single(
             "label": STATUS_UNKNOWN_FAULT_PATTERN,
             "reason": f"UNKNOWN_FAULT_PATTERN: {'; '.join(unknown_reasons)}",
             "knn_distance": knn_d,
+            "knn_threshold": round(float(knn_thresh), 3),
             "max_prob": max_prob,
             "margin": margin,
+            "min_prob": round(min_prob, 3),
+            "min_margin": round(min_margin, 3),
         }
     if uncertain_reasons:
         return {
@@ -327,16 +330,22 @@ def _evaluate_abstention_single(
             "label": STATUS_MECHANISM_UNCERTAIN,
             "reason": f"MECHANISM_UNCERTAIN: {'; '.join(uncertain_reasons)}",
             "knn_distance": knn_d,
+            "knn_threshold": round(float(knn_thresh), 3),
             "max_prob": max_prob,
             "margin": margin,
+            "min_prob": round(min_prob, 3),
+            "min_margin": round(min_margin, 3),
         }
     return {
         "abstained": False,
         "label": "ACCEPTED",
         "reason": "confident_in_distribution",
         "knn_distance": knn_d,
+        "knn_threshold": round(float(knn_thresh), 3),
         "max_prob": max_prob,
         "margin": margin,
+        "min_prob": round(min_prob, 3),
+        "min_margin": round(min_margin, 3),
     }
 
 
@@ -481,8 +490,11 @@ def _predict_with_fallback(
             "label": STATUS_UNKNOWN_FAULT_PATTERN,
             "reason": f"UNKNOWN_FAULT_PATTERN: non_order_broadband_rise(sync={max_sync:.2f},bb={bb:.2f})",
             "knn_distance": None,
+            "knn_threshold": None,
             "max_prob": max_prob,
             "margin": margin,
+            "min_prob": 0.60,
+            "min_margin": 0.18,
         }
     elif max_prob < 0.60 or margin < 0.18:
         gate = {
@@ -490,8 +502,11 @@ def _predict_with_fallback(
             "label": STATUS_MECHANISM_UNCERTAIN,
             "reason": f"MECHANISM_UNCERTAIN: prob={max_prob:.2f}, margin={margin:.2f}",
             "knn_distance": None,
+            "knn_threshold": None,
             "max_prob": max_prob,
             "margin": margin,
+            "min_prob": 0.60,
+            "min_margin": 0.18,
         }
     else:
         gate = {
@@ -499,10 +514,229 @@ def _predict_with_fallback(
             "label": "ACCEPTED",
             "reason": "confident_physics_fallback",
             "knn_distance": None,
+            "knn_threshold": None,
             "max_prob": max_prob,
             "margin": margin,
+            "min_prob": 0.60,
+            "min_margin": 0.18,
         }
     return prob_map, gate
+
+
+_BAND_DISPLAY_ORDER = (
+    ("delta_1x_db", "1X Vibration"),
+    ("delta_2x_db", "2X Vibration"),
+    ("delta_3x_db", "3X Vibration"),
+    ("delta_4x_db", "4X Vibration"),
+    ("delta_half_orders_db", "Half-Orders"),
+    ("delta_broadband_db", "Broadband Energy"),
+)
+
+
+def _compute_feature_sensitivity(
+    artifact: dict[str, Any] | None,
+    features: Mapping[str, float] | None,
+    tier: str | None,
+    base_prob_map: Mapping[str, float] | None,
+    top_mech: str | None,
+    use_svm_member: bool = False,
+) -> list[dict[str, Any]]:
+    """Compute counterfactual zero-baseline perturbation sensitivity for observable delta features.
+
+    Perturbs each observable feature individually to 0.0 dB (baseline level) and records
+    ``delta_prob = P(top | observed) - P(top | feature=0)``. Strictly labeled as local
+    model perturbation sensitivity, never causal attribution.
+    """
+    if not features or not tier:
+        return []
+
+    rows: list[dict[str, Any]] = []
+    target_tier = tier
+    use_artifact = artifact is not None and tier in artifact.get("tiers", {})
+    if use_artifact:
+        native_bundle = artifact["tiers"].get(tier, {})  # type: ignore[index]
+        is_joint = bool(
+            isinstance(native_bundle.get("training_composition"), Mapping)
+            and native_bundle["training_composition"].get("mafaulda_counts")
+        )
+        if not is_joint and _should_route_quiescent_3x_to_2x(features, tier) and TIER_2X in artifact["tiers"]:  # type: ignore[index]
+            target_tier = TIER_2X
+
+    base_p = float(base_prob_map.get(top_mech, 0.0)) if (base_prob_map and top_mech) else None
+
+    for col, label in _BAND_DISPLAY_ORDER:
+        if col not in features:
+            continue
+        obs_val = float(features[col])
+        sens_val: float | None = None
+        if base_p is not None and top_mech is not None:
+            pert = dict(features)
+            pert[col] = 0.0
+            pert["delta_2x_minus_1x_db"] = float(pert.get("delta_2x_db", 0.0)) - float(
+                pert.get("delta_1x_db", 0.0)
+            )
+            if "delta_3x_db" in pert:
+                pert["delta_3x_minus_1x_db"] = float(pert.get("delta_3x_db", 0.0)) - float(
+                    pert.get("delta_1x_db", 0.0)
+                )
+            if use_artifact:
+                bundle = artifact["tiers"][target_tier]  # type: ignore[index]
+                feat_names = list(bundle["feature_names"])
+                x_arr = np.ascontiguousarray(
+                    [[float(pert.get(fn, 0.0)) for fn in feat_names]],
+                    dtype=np.float64,
+                )
+                est = bundle["estimator"]
+                if use_svm_member and hasattr(est, "named_estimators_") and "svm" in est.named_estimators_:
+                    est = est.named_estimators_["svm"]
+                p_vec = np.asarray(est.predict_proba(x_arr)[0], dtype=np.float64)
+                p_vec = np.clip(p_vec, 1e-12, 1.0)
+                p_vec = p_vec / float(np.sum(p_vec))
+                classes = [str(c) for c in bundle["label_encoder"].inverse_transform(np.arange(len(p_vec)))]
+                p_map = {c: float(v) for c, v in zip(classes, p_vec)}
+            else:
+                p_map = physics_rule_ranker(pert, tier)
+            sens_val = round(base_p - float(p_map.get(top_mech, 0.0)), 4)
+
+        rows.append(
+            {
+                "feature": col,
+                "label": label,
+                "delta_db": round(obs_val, 2),
+                "sensitivity_delta_prob": sens_val,
+            }
+        )
+    return rows
+
+
+def _build_evidence_reasoning(
+    *,
+    status: str,
+    tier: str | None,
+    phys_evidence: Mapping[str, Any],
+    features: Mapping[str, float] | None = None,
+    gate_res: Mapping[str, Any] | None = None,
+    candidates: list[dict[str, Any]] | None = None,
+    delta_rows: list[dict[str, Any]] | None = None,
+    rejection_reason: str = "",
+) -> dict[str, Any]:
+    """Assemble transparent evidence-grounded reasoning and 3-gate Responsible AI summary."""
+    is_rej = status == STATUS_MEASUREMENT_REJECTED
+    is_out = status == STATUS_OUTSIDE_ENVELOPE
+    is_within = status == STATUS_WITHIN_BASELINE
+    is_ranked = status == STATUS_CANDIDATE_MECHANISMS
+
+    physics_gate = "LOCKED" if is_rej else "PASS"
+    if is_rej:
+        ood_gate = "LOCKED"
+        ens_gate = "LOCKED"
+    elif is_out:
+        ood_gate = "PENDING"
+        ens_gate = "LOCKED"
+    elif is_within:
+        ood_gate = "PASS"
+        ens_gate = "WITHIN_BASELINE"
+    elif is_ranked:
+        ood_gate = "PASS"
+        ens_gate = "ACTIVE"
+    else:
+        ood_gate = "ABSTAINED"
+        ens_gate = "ABSTAINED"
+
+    knn_d = round(float(gate_res["knn_distance"]), 3) if (gate_res and gate_res.get("knn_distance") is not None) else None
+    knn_t = round(float(gate_res["knn_threshold"]), 3) if (gate_res and gate_res.get("knn_threshold") is not None) else None
+    top_p = round(float(gate_res["max_prob"]), 4) if (gate_res and gate_res.get("max_prob") is not None) else None
+    margin = round(float(gate_res["margin"]), 4) if (gate_res and gate_res.get("margin") is not None) else None
+    min_p = float(gate_res["min_prob"]) if (gate_res and gate_res.get("min_prob") is not None) else 0.60
+    min_m = float(gate_res["min_margin"]) if (gate_res and gate_res.get("min_margin") is not None) else 0.18
+
+    if delta_rows is None and features is not None:
+        delta_rows = _compute_feature_sensitivity(None, features, tier, None, None)
+
+    d1 = phys_evidence.get("delta_1x_db")
+    d2 = phys_evidence.get("delta_2x_db")
+    dbb = phys_evidence.get("delta_broadband_db")
+
+    if is_ranked and candidates:
+        top = candidates[0]
+        top_label = top["label"]
+        top_pct = top["probability"] * 100.0
+        sec_pct = (candidates[1]["probability"] * 100.0) if len(candidates) > 1 else 0.0
+        sens_sorted = sorted(
+            [r for r in (delta_rows or []) if r.get("sensitivity_delta_prob") is not None],
+            key=lambda r: abs(float(r["sensitivity_delta_prob"])),
+            reverse=True,
+        )
+        top_sens = sens_sorted[0]["label"] if sens_sorted else "1X/2X order pattern"
+        if top["mechanism"] == "unbalance":
+            why = (
+                f"{top_label} leads ({top_pct:.1f}%) on Δ1X={d1:+.1f} dB vs Δ2X={d2:+.1f} dB; "
+                f"model probability is most sensitive to {top_sens}."
+            )
+        elif top["mechanism"] == "misalignment":
+            why = (
+                f"{top_label} leads ({top_pct:.1f}%) on Δ2X={d2:+.1f} dB vs Δ1X={d1:+.1f} dB; "
+                f"model probability is most sensitive to {top_sens}."
+            )
+        else:
+            d3 = phys_evidence.get("delta_3x_db")
+            why = (
+                f"{top_label} leads ({top_pct:.1f}%) on multi-harmonic elevation (Δ3X={d3 if d3 is not None else 0.0:+.1f} dB, ΔBB={dbb:+.1f} dB); "
+                f"model probability is most sensitive to {top_sens}."
+            )
+
+        margin_pct = top_pct - sec_pct
+        knn_note = f"kNN distance {knn_d:.2f} (limit {knn_t:.2f}). " if (knn_d is not None and knn_t is not None) else ""
+        tier_note = "TIER_2X excludes 3X+ looseness signatures. " if tier == TIER_2X else ""
+        challenges = (
+            f"Candidate margin vs runner-up is {margin_pct:.1f} pts; {knn_note}{tier_note}"
+            "Trained on contact accelerometers — confirm physically before maintenance."
+        )
+    elif status == STATUS_UNKNOWN_FAULT_PATTERN:
+        why = (
+            f"Classifier abstained cleanly: non-order broadband energy (ΔBB={dbb:+.1f} dB) or kNN distance "
+            f"({f'{knn_d:.2f} > {knn_t:.2f}' if knn_d and knn_t else 'OOD'}) lies outside 1X–4X shaft fault training support."
+        )
+        challenges = "Non-synchronous patterns (bearing spalling, rub, cavitation) require higher-bandwidth or contact confirmation."
+    elif status == STATUS_MECHANISM_UNCERTAIN:
+        if d1 is not None and max(float(d1), float(d2 or 0.0), float(dbb or 0.0)) < 1.5:
+            why = "Abstained because all observable order and broadband shifts sit within ±1.5 dB of the reference baseline."
+        else:
+            why = (
+                f"Abstained on confidence/margin gate (top prob {top_p*100:.0f}% vs {min_p*100:.0f}% min, "
+                f"margin {margin*100:.0f}% vs {min_m*100:.0f}% min)."
+                if top_p is not None and margin is not None
+                else f"Abstained on insufficient separation ({rejection_reason})."
+            )
+        challenges = "Single-camera line-of-sight or missing orthogonal axes can blur unbalance vs. alignment deltas."
+    elif is_within:
+        why = "Observed spectrum sits within the machine's healthy statistical baseline envelope."
+        challenges = "Routine screening only; verify against post-load changes or higher-frequency bearing checks if noise rises."
+    elif is_out:
+        why = rejection_reason or "Pre-screening gate withheld ensemble inference (missing baseline or insufficient bandwidth)."
+        challenges = "Attach a healthy baseline from this same camera angle or capture higher FPS to enable delta-order ranking."
+    else:
+        why = rejection_reason or "Physical metrology gate locked AI inference to prevent hallucinated fault labels on invalid footage."
+        challenges = "Stabilize camera mount / stationary anchor and re-acquire before interpreting machinery condition."
+
+    return {
+        "gates": {
+            "physics_gate": physics_gate,
+            "envelope_ood_gate": ood_gate,
+            "ensemble_gate": ens_gate,
+            "tier": tier,
+            "knn_distance": knn_d,
+            "knn_threshold": knn_t,
+            "top_prob": top_p,
+            "margin": margin,
+            "min_prob": round(min_p, 3),
+            "min_margin": round(min_m, 3),
+        },
+        "sensitivity_method": "baseline_zero_perturbation",
+        "delta_rows": delta_rows or [],
+        "why_ranked": why,
+        "what_challenges": challenges,
+    }
 
 
 def _build_recommended_inspection(
@@ -710,15 +944,21 @@ def diagnose_spectrum_pair(
                     "abstention_label": STATUS_MEASUREMENT_REJECTED,
                     "abstention_reason": rej_reason,
                     "validity_reasons": rej_reasons,
-                    "inference_ms": elapsed_ms,
-                    "knn_distance": None,
-                    "scope_disclosure": _build_scope_disclosure(None, "metrology_pre_gate"),
-                },
-                recommended_inspection=_build_recommended_inspection(
+                "inference_ms": elapsed_ms,
+                "knn_distance": None,
+                "scope_disclosure": _build_scope_disclosure(None, "metrology_pre_gate"),
+                "evidence_reasoning": _build_evidence_reasoning(
                     status=STATUS_MEASUREMENT_REJECTED,
-                    physical_evidence=phys,
+                    tier=None,
+                    phys_evidence=phys,
                     rejection_reason=rej_reason,
                 ),
+            },
+            recommended_inspection=_build_recommended_inspection(
+                status=STATUS_MEASUREMENT_REJECTED,
+                physical_evidence=phys,
+                rejection_reason=rej_reason,
+            ),
                 run_id=run_id,
                 reference_source=reference_source,
                 reference_id=reference_id,
@@ -784,17 +1024,23 @@ def diagnose_spectrum_pair(
                 "model_architecture": model_arch,
                 "model_source": model_source,
                 "candidate_mechanisms": [],
-                "abstention_label": STATUS_MEASUREMENT_REJECTED,
-                "abstention_reason": rej_reason,
-                "inference_ms": elapsed_ms,
-                "knn_distance": None,
-                "scope_disclosure": _build_scope_disclosure(None, model_source),
-            },
-            recommended_inspection=_build_recommended_inspection(
+            "abstention_label": STATUS_MEASUREMENT_REJECTED,
+            "abstention_reason": rej_reason,
+            "inference_ms": elapsed_ms,
+            "knn_distance": None,
+            "scope_disclosure": _build_scope_disclosure(None, model_source),
+            "evidence_reasoning": _build_evidence_reasoning(
                 status=STATUS_MEASUREMENT_REJECTED,
-                physical_evidence=phys,
+                tier=None,
+                phys_evidence=phys,
                 rejection_reason=rej_reason,
             ),
+        },
+        recommended_inspection=_build_recommended_inspection(
+            status=STATUS_MEASUREMENT_REJECTED,
+            physical_evidence=phys,
+            rejection_reason=rej_reason,
+        ),
             run_id=run_id,
             reference_source=reference_source,
             reference_id=reference_id,
@@ -863,6 +1109,12 @@ def diagnose_spectrum_pair(
                 "inference_ms": elapsed_ms,
                 "knn_distance": None,
                 "scope_disclosure": _build_scope_disclosure(pre_obs.tier, model_source),
+                "evidence_reasoning": _build_evidence_reasoning(
+                    status=STATUS_OUTSIDE_ENVELOPE,
+                    tier=pre_obs.tier,
+                    phys_evidence=phys,
+                    rejection_reason=pre_obs.reason,
+                ),
             },
             recommended_inspection=_build_recommended_inspection(
                 status=STATUS_OUTSIDE_ENVELOPE,
@@ -911,6 +1163,12 @@ def diagnose_spectrum_pair(
                 "inference_ms": elapsed_ms,
                 "knn_distance": None,
                 "scope_disclosure": _build_scope_disclosure(tier, model_source),
+                "evidence_reasoning": _build_evidence_reasoning(
+                    status=STATUS_OUTSIDE_ENVELOPE,
+                    tier=tier,
+                    phys_evidence=phys,
+                    rejection_reason=reason,
+                ),
             },
             recommended_inspection=_build_recommended_inspection(
                 status=STATUS_OUTSIDE_ENVELOPE,
@@ -972,6 +1230,12 @@ def diagnose_spectrum_pair(
                 "inference_ms": elapsed_ms,
                 "knn_distance": None,
                 "scope_disclosure": _build_scope_disclosure(tier, model_source),
+                "evidence_reasoning": _build_evidence_reasoning(
+                    status=STATUS_OUTSIDE_ENVELOPE,
+                    tier=tier,
+                    phys_evidence=phys,
+                    rejection_reason=prom_obs.reason,
+                ),
             },
             recommended_inspection=_build_recommended_inspection(
                 status=STATUS_OUTSIDE_ENVELOPE,
@@ -1029,6 +1293,12 @@ def diagnose_spectrum_pair(
                 "inference_ms": elapsed_ms,
                 "knn_distance": None,
                 "scope_disclosure": _build_scope_disclosure(tier, model_source),
+                "evidence_reasoning": _build_evidence_reasoning(
+                    status=STATUS_OUTSIDE_ENVELOPE,
+                    tier=tier,
+                    phys_evidence=phys,
+                    rejection_reason=missing_ref_reason,
+                ),
             },
             recommended_inspection=_build_recommended_inspection(
                 status=STATUS_OUTSIDE_ENVELOPE,
@@ -1114,6 +1384,12 @@ def diagnose_spectrum_pair(
                 "inference_ms": elapsed_ms,
                 "knn_distance": None,
                 "scope_disclosure": _build_scope_disclosure(tier, model_source),
+                "evidence_reasoning": _build_evidence_reasoning(
+                    status=STATUS_WITHIN_BASELINE,
+                    tier=tier,
+                    phys_evidence=phys_evidence,
+                    features=features,
+                ),
             },
             recommended_inspection=_build_recommended_inspection(
                 status=STATUS_WITHIN_BASELINE,
@@ -1178,6 +1454,13 @@ def diagnose_spectrum_pair(
                 "inference_ms": elapsed_ms,
                 "knn_distance": None,
                 "scope_disclosure": _build_scope_disclosure(tier, model_source),
+                "evidence_reasoning": _build_evidence_reasoning(
+                    status=STATUS_MECHANISM_UNCERTAIN,
+                    tier=tier,
+                    phys_evidence=phys_evidence,
+                    features=features,
+                    rejection_reason=no_elev_reason,
+                ),
             },
             recommended_inspection=_build_recommended_inspection(
                 status=STATUS_MECHANISM_UNCERTAIN,
@@ -1225,6 +1508,14 @@ def diagnose_spectrum_pair(
                 "inference_ms": elapsed_ms,
                 "knn_distance": knn_val,
                 "scope_disclosure": _build_scope_disclosure(tier, model_source, routing_note),
+                "evidence_reasoning": _build_evidence_reasoning(
+                    status=final_status,
+                    tier=tier,
+                    phys_evidence=phys_evidence,
+                    features=features,
+                    gate_res=gate_res,
+                    rejection_reason=str(gate_res["reason"]),
+                ),
             },
             recommended_inspection=_build_recommended_inspection(
                 status=final_status,
@@ -1248,6 +1539,24 @@ def diagnose_spectrum_pair(
         for mech, prob in ranked
     ]
     top_mech = candidates[0]["mechanism"] if candidates else None
+    use_svm_member = "svm_manifold_consensus" in str(gate_res.get("reason", ""))
+    delta_rows = _compute_feature_sensitivity(
+        artifact,
+        features,
+        tier,
+        prob_map,
+        top_mech,
+        use_svm_member=use_svm_member,
+    )
+    reasoning = _build_evidence_reasoning(
+        status=STATUS_CANDIDATE_MECHANISMS,
+        tier=tier,
+        phys_evidence=phys_evidence,
+        features=features,
+        gate_res=gate_res,
+        candidates=candidates,
+        delta_rows=delta_rows,
+    )
 
     return DiagnosticResult(
         status=STATUS_CANDIDATE_MECHANISMS,
@@ -1263,6 +1572,7 @@ def diagnose_spectrum_pair(
             "inference_ms": elapsed_ms,
             "knn_distance": knn_val,
             "scope_disclosure": _build_scope_disclosure(tier, model_source, routing_note),
+            "evidence_reasoning": reasoning,
         },
         recommended_inspection=_build_recommended_inspection(
             status=STATUS_CANDIDATE_MECHANISMS,

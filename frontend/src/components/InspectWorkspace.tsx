@@ -2501,6 +2501,8 @@ export const InspectWorkspace: React.FC<InspectWorkspaceProps> = ({
                   baselineLabel={linkedSpatialBaseline?.spatial_baseline.baseline_id ?? activeSpatialBaselineId}
                   onSaveBaseline={onSaveBaseline}
                   canSaveBaseline={canSaveBaseline}
+                  onOpenCalibrate={onOpenCalibrate}
+                  onOpenSettings={() => setSettingsOpen(true)}
                   preferredLayer={preferredDiagnosticLayer}
                   preferredLayerSeq={preferredDiagnosticLayerSeq}
                 />

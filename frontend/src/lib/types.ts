@@ -230,7 +230,7 @@ export interface RunItem {
   y_signal_quality?: string | null;
   source_type?: string;
   status: "NORMAL" | "REVIEW" | "LOW_CONFIDENCE" | "UNASSESSED" | string;
-  summary?: any;
+  summary?: Record<string, unknown>;
 }
 
 export interface BaselineAxisStats {
@@ -288,6 +288,43 @@ export interface DiagnosticCandidateMechanism {
   probability: number;
 }
 
+export interface EvidenceDeltaRow {
+  feature: string;
+  label: string;
+  delta_db: number;
+  sensitivity_delta_prob?: number | null;
+}
+
+export interface EvidenceGatesSummary {
+  physics_gate: "PASS" | "LOCKED" | string;
+  envelope_ood_gate: "PASS" | "LOCKED" | "PENDING" | "ABSTAINED" | "BYPASSED" | string;
+  ensemble_gate: "ACTIVE" | "LOCKED" | "ABSTAINED" | "WITHIN_BASELINE" | string;
+  tier?: string | null;
+  knn_distance?: number | null;
+  knn_threshold?: number | null;
+  top_prob?: number | null;
+  margin?: number | null;
+  min_prob?: number | null;
+  min_margin?: number | null;
+}
+
+export interface EvidenceReasoning {
+  gates: EvidenceGatesSummary;
+  sensitivity_method?: string;
+  delta_rows: EvidenceDeltaRow[];
+  why_ranked: string;
+  what_challenges: string;
+}
+
+export interface NextInspectionAction {
+  priority: "BLOCKER" | "RECOMMENDED" | "VERIFY" | string;
+  code: string;
+  title: string;
+  detail: string;
+  unlocks: string;
+  ui_action?: "save_baseline" | "open_calibrate" | "open_settings" | null;
+}
+
 export interface DiagnosticModelEvidence {
   model_architecture: string;
   model_source: string;
@@ -297,6 +334,7 @@ export interface DiagnosticModelEvidence {
   inference_ms: number;
   knn_distance?: number | null;
   scope_disclosure: string;
+  evidence_reasoning?: EvidenceReasoning | null;
 }
 
 export interface DiagnosticResult {
@@ -320,9 +358,9 @@ export interface ModelCardInfo {
   artifact_size_kb?: number | null;
   supported_tiers?: string[];
   cpu_latency_ms_per_sample?: Record<string, number>;
-  experiment_1_shootout?: any;
-  experiment_2_transfer_and_ood?: any;
-  experiment2c_qasim_cold?: any;
+  experiment_1_shootout?: Record<string, unknown>;
+  experiment_2_transfer_and_ood?: Record<string, unknown>;
+  experiment2c_qasim_cold?: Record<string, unknown>;
   limitations?: string[];
 }
 
@@ -583,6 +621,7 @@ export interface TwoLayerDiagnosticResultV2 {
     primary_sensor_id?: string | null;
   }) | null;
   validity_summary: MeasurementValidityV2 | Record<string, unknown>;
+  next_inspection_plan?: NextInspectionAction[];
 }
 
 export interface SensorAxisSummaryV2 {
