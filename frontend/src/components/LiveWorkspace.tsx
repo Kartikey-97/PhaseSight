@@ -39,6 +39,7 @@ import {
   Video,
 } from "lucide-react";
 import {
+  formatCompactPresetLabel,
   humanizeDofMode,
   humanizeLiveState,
   humanizePhysicsStatus,
@@ -56,6 +57,7 @@ interface LiveWorkspaceProps {
   inspectPresetId?: string;
   inspectUploadId?: string | null;
   activeSpatialBaselineId: string | null;
+  trustSlot?: React.ReactNode;
   theme?: "dark" | "light";
   onValidityChange?: (val: MeasurementValidityV2 | null) => void;
   onSnapshotSaved?: (runId: string) => void;
@@ -419,6 +421,7 @@ export const LiveWorkspace: React.FC<LiveWorkspaceProps> = ({
   inspectPresetId,
   inspectUploadId = null,
   activeSpatialBaselineId,
+  trustSlot,
   theme = "dark",
   onValidityChange,
   onSnapshotSaved,
@@ -1118,8 +1121,8 @@ export const LiveWorkspace: React.FC<LiveWorkspaceProps> = ({
     const nSeg = Math.min(nperseg, buf.length >= 128 ? 128 : buf.length >= 64 ? 64 : 32);
 
     const seriesOut: Array<{ id: string; freqs: number[]; db: number[]; color: string }> = [];
-    let bestPeakFreq = telemetry?.active_ods_freq_hz ?? telemetry?.ods_live?.frequency_hz ?? null;
-    let bestPeakDb = -Infinity;
+    const compositeFreqs: number[] = [];
+    const compositeLinear: number[] = [];
 
     activeList.forEach((s, idx) => {
       const dxVals: number[] = [];
@@ -1138,16 +1141,20 @@ export const LiveWorkspace: React.FC<LiveWorkspaceProps> = ({
       const wy = computeWelchSpectralMetrics(dyVals, fsEff, nSeg);
       const refW = wx || wy;
       if (!refW?.frequencies || !refW.psd || refW.frequencies.length < 3) return;
-      const dbArr = refW.frequencies.map((f, k) => {
+      if (compositeFreqs.length === 0) {
+        for (let k = 0; k < refW.frequencies.length; k++) {
+          compositeFreqs.push(refW.frequencies[k]);
+          compositeLinear.push(0);
+        }
+      }
+      const dbArr = refW.frequencies.map((_f, k) => {
         const px = wx?.psd?.[k] ?? 0;
         const py = wy?.psd?.[k] ?? 0;
         const tot = Math.max(1e-12, px + py);
-        const dbVal = 10 * Math.log10(tot);
-        if (idx === 0 && f > 0.4 && dbVal > bestPeakDb) {
-          bestPeakDb = dbVal;
-          bestPeakFreq = f;
+        if (k < compositeLinear.length) {
+          compositeLinear[k] += tot;
         }
-        return dbVal;
+        return 10 * Math.log10(tot);
       });
       seriesOut.push({
         id: s.sensor_id,
@@ -1158,6 +1165,36 @@ export const LiveWorkspace: React.FC<LiveWorkspaceProps> = ({
     });
 
     if (seriesOut.length === 0) return null;
+
+    let bestPeakFreq = telemetry?.active_ods_freq_hz ?? telemetry?.ods_live?.frequency_hz ?? null;
+    let bestPeakDb = -Infinity;
+    let bestK = -1;
+    for (let k = 0; k < compositeFreqs.length; k++) {
+      const f = compositeFreqs[k];
+      if (f > 0.4) {
+        const avgLin = compositeLinear[k] / seriesOut.length;
+        if (avgLin > 0) {
+          const dbVal = 10 * Math.log10(avgLin);
+          if (dbVal > bestPeakDb) {
+            bestPeakDb = dbVal;
+            bestPeakFreq = f;
+            bestK = k;
+          }
+        }
+      }
+    }
+    // 3-point parabolic interpolation on dB bins to avoid coarse FFT grid bias (e.g. 15.63 -> ~16.7 Hz)
+    if (bestK > 0 && bestK < compositeFreqs.length - 1) {
+      const y0 = 10 * Math.log10(Math.max(1e-12, compositeLinear[bestK - 1] / seriesOut.length));
+      const y1 = bestPeakDb;
+      const y2 = 10 * Math.log10(Math.max(1e-12, compositeLinear[bestK + 1] / seriesOut.length));
+      const denom = y0 - 2 * y1 + y2;
+      if (denom < -1e-9) {
+        const delta = Math.max(-0.5, Math.min(0.5, (0.5 * (y0 - y2)) / denom));
+        const dfBin = compositeFreqs[bestK] - compositeFreqs[bestK - 1];
+        bestPeakFreq = Math.max(0.4, compositeFreqs[bestK] + delta * dfBin);
+      }
+    }
     return {
       fsEff,
       fMaxHud: telemetry?.validity?.frequency_envelope?.f_max_hz ?? fsEff * 0.42,
@@ -1184,7 +1221,7 @@ export const LiveWorkspace: React.FC<LiveWorkspaceProps> = ({
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
 
     const isLight = theme === "light";
-    ctx.fillStyle = isLight ? "#FFFFFF" : "#0D0F14";
+    ctx.fillStyle = isLight ? "#FFFFFF" : "#0B0B0E";
     ctx.fillRect(0, 0, w, h);
 
     const buf = traceBufRef.current;
@@ -1192,7 +1229,7 @@ export const LiveWorkspace: React.FC<LiveWorkspaceProps> = ({
     const pw = Math.max(40, w - pad.l - pad.r);
     const ph = Math.max(40, h - pad.t - pad.b);
 
-    ctx.strokeStyle = isLight ? "rgba(15, 23, 42, 0.08)" : "rgba(255,255,255,0.08)";
+    ctx.strokeStyle = isLight ? "rgba(12, 12, 14, 0.08)" : "rgba(255,255,255,0.075)";
     for (let k = 0; k <= 4; k++) {
       const y = pad.t + (ph * k) / 4;
       ctx.beginPath();
@@ -1225,12 +1262,16 @@ export const LiveWorkspace: React.FC<LiveWorkspaceProps> = ({
       activeIds.forEach((sid, idx) => {
         ctx.save();
         ctx.strokeStyle =
-          idx === 0 && isLight
-            ? "#0284C7"
+          idx === 0
+            ? isLight
+              ? "#0F766E"
+              : "#2DD4BF"
             : OKABE_ITO_PALETTE[idx % OKABE_ITO_PALETTE.length];
-        ctx.lineWidth = 1.7;
+        ctx.lineWidth = idx === 0 ? 1.9 : 1.45;
         ctx.beginPath();
         let started = false;
+        let firstX = pad.l;
+        let lastX = pad.l;
         buf.forEach((sample, j) => {
           const ch = sample.channels?.[sid];
           if (!ch || !ch[3]) {
@@ -1241,13 +1282,28 @@ export const LiveWorkspace: React.FC<LiveWorkspaceProps> = ({
           const x = pad.l + (j / Math.max(1, buf.length - 1)) * pw;
           const y = pad.t + (1 - Math.min(1, mag / maxMag)) * ph;
           if (!started) {
+            firstX = x;
             ctx.moveTo(x, y);
             started = true;
           } else {
             ctx.lineTo(x, y);
           }
+          lastX = x;
         });
         ctx.stroke();
+        if (idx === 0 && started) {
+          ctx.lineTo(lastX, pad.t + ph);
+          ctx.lineTo(firstX, pad.t + ph);
+          ctx.closePath();
+          const oscGrad = ctx.createLinearGradient(0, pad.t, 0, pad.t + ph);
+          oscGrad.addColorStop(
+            0,
+            isLight ? "rgba(15, 118, 110, 0.18)" : "rgba(45, 212, 191, 0.22)",
+          );
+          oscGrad.addColorStop(1, "rgba(45, 212, 191, 0.0)");
+          ctx.fillStyle = oscGrad;
+          ctx.fill();
+        }
         ctx.restore();
       });
     } else {
@@ -1273,14 +1329,14 @@ export const LiveWorkspace: React.FC<LiveWorkspaceProps> = ({
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
 
     const isLight = theme === "light";
-    ctx.fillStyle = isLight ? "#FFFFFF" : "#0D0F14";
+    ctx.fillStyle = isLight ? "#FFFFFF" : "#0B0B0E";
     ctx.fillRect(0, 0, w, h);
 
     const pad = { l: 42, r: 12, t: 12, b: 22 };
     const pw = Math.max(40, w - pad.l - pad.r);
     const ph = Math.max(40, h - pad.t - pad.b);
 
-    ctx.strokeStyle = isLight ? "rgba(15, 23, 42, 0.08)" : "rgba(255,255,255,0.07)";
+    ctx.strokeStyle = isLight ? "rgba(12, 12, 14, 0.08)" : "rgba(255,255,255,0.075)";
     ctx.lineWidth = 1;
     for (let k = 0; k <= 3; k++) {
       const y = pad.t + (ph * k) / 3;
@@ -1327,13 +1383,17 @@ export const LiveWorkspace: React.FC<LiveWorkspaceProps> = ({
       ctx.fillText(`${f.toFixed(0)}`, Math.max(pad.l, Math.min(w - 28, x - 8)), h - 6);
     });
 
-    // Draw sensor PSD traces (primary filled)
+    // Draw sensor PSD traces (primary optical teal with phosphor bloom + area gradient)
     liveFftData.series.forEach((s, idx) => {
       if (s.freqs.length < 2) return;
       ctx.save();
-      ctx.strokeStyle = idx === 0 && isLight ? "#0284C7" : s.color;
+      ctx.strokeStyle = idx === 0 ? (isLight ? "#0F766E" : "#2DD4BF") : s.color;
       ctx.lineWidth = idx === 0 ? 2.1 : 1.15;
       ctx.globalAlpha = idx === 0 ? 1.0 : 0.65;
+      if (idx === 0 && !isLight) {
+        ctx.shadowColor = "rgba(45, 212, 191, 0.36)";
+        ctx.shadowBlur = 6;
+      }
       ctx.beginPath();
       let fx0 = pad.l;
       let fxLast = pad.l;
@@ -1349,25 +1409,47 @@ export const LiveWorkspace: React.FC<LiveWorkspaceProps> = ({
         fxLast = x;
       });
       ctx.stroke();
+      ctx.shadowBlur = 0;
       ctx.globalAlpha = 1.0;
       if (idx === 0) {
         ctx.lineTo(fxLast, pad.t + ph);
         ctx.lineTo(fx0, pad.t + ph);
         ctx.closePath();
         const grad = ctx.createLinearGradient(0, pad.t, 0, pad.t + ph);
-        grad.addColorStop(0, isLight ? "rgba(2, 132, 199, 0.22)" : "rgba(56, 189, 248, 0.28)");
-        grad.addColorStop(1, "rgba(56, 189, 248, 0.0)");
+        grad.addColorStop(0, isLight ? "rgba(15, 118, 110, 0.18)" : "rgba(45, 212, 191, 0.24)");
+        grad.addColorStop(1, "rgba(45, 212, 191, 0.0)");
         ctx.fillStyle = grad;
         ctx.fill();
       }
       ctx.restore();
     });
 
+    // Optional 1X harmonic reference line when nominal RPM is configured
+    const rpmNum = Number(nominalRpm);
+    if (Number.isFinite(rpmNum) && rpmNum > 0) {
+      const f1 = rpmNum / 60;
+      if (f1 > 0.5 && f1 < maxF * 0.98) {
+        const x1 = pad.l + (f1 / maxF) * pw;
+        ctx.save();
+        ctx.strokeStyle = isLight ? "rgba(217, 119, 6, 0.65)" : "rgba(251, 191, 36, 0.55)";
+        ctx.lineWidth = 1.25;
+        ctx.setLineDash([4, 3]);
+        ctx.beginPath();
+        ctx.moveTo(x1, pad.t);
+        ctx.lineTo(x1, pad.t + ph);
+        ctx.stroke();
+        ctx.font = "600 10.5px monospace";
+        ctx.fillStyle = isLight ? "#B45309" : "#FCD34D";
+        ctx.fillText("1X", Math.min(w - 22, x1 + 4), pad.t + 11);
+        ctx.restore();
+      }
+    }
+
     // Peak highlight marker
     if (liveFftData.peakFreqHz != null && liveFftData.peakFreqHz <= maxF) {
       const px = pad.l + (liveFftData.peakFreqHz / maxF) * pw;
       ctx.save();
-      ctx.strokeStyle = isLight ? "#0284C7" : "#38BDF8";
+      ctx.strokeStyle = isLight ? "#0F766E" : "#2DD4BF";
       ctx.setLineDash([3, 3]);
       ctx.beginPath();
       ctx.moveTo(px, pad.t);
@@ -1375,7 +1457,7 @@ export const LiveWorkspace: React.FC<LiveWorkspaceProps> = ({
       ctx.stroke();
       ctx.restore();
     }
-  }, [liveFftData, theme]);
+  }, [liveFftData, nominalRpm, theme]);
 
   const runDeterministicWebcamPlacement = useCallback(
     (regionOverride?: WebcamRegionBox) => {
@@ -1685,10 +1767,10 @@ export const LiveWorkspace: React.FC<LiveWorkspaceProps> = ({
       data-testid="live-mesh-panel"
       className="flex-1 min-h-0 flex flex-col overflow-hidden"
     >
-      {/* Flat Unboxed Source & Stream Controls Bar */}
-      <div className="px-3 py-1.5 border-b border-[var(--border-hairline)] bg-[var(--bg-surface-solid)] flex flex-wrap items-center justify-between gap-2 shrink-0 text-xs">
-        <div className="flex flex-wrap items-center gap-2">
-          <div className="relative grid grid-cols-3 p-0.5 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-subtle)]">
+      {/* Single-Row Hairline Source & Stream Controls Bar */}
+      <div className="h-[46px] px-3 border-b border-[var(--border-hairline)] bg-[var(--bg-surface-solid)] flex items-center justify-between gap-2 shrink-0 text-xs relative z-20">
+        <div className="flex items-center gap-1.5 min-w-0 flex-nowrap">
+          <div className="relative grid grid-cols-3 p-0.5 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-subtle)] shrink-0">
             <span
               aria-hidden="true"
               style={{
@@ -1758,11 +1840,11 @@ export const LiveWorkspace: React.FC<LiveWorkspaceProps> = ({
                   }
                 }}
                 disabled={Boolean(sessionId)}
-                className="h-8 font-sans text-[12.5px] font-medium px-2.5 rounded-md border border-[var(--border-hairline)] bg-[var(--bg-subtle)] hover:border-[var(--border-strong)] max-w-[215px] cursor-pointer transition-colors"
+                className="h-8 font-sans text-[12.5px] font-medium pl-2.5 pr-7 rounded-md border border-[var(--border-hairline)] bg-[var(--bg-subtle)] hover:border-[var(--border-strong)] max-w-[215px] truncate cursor-pointer transition-colors"
               >
                 {presets.map((p) => (
-                  <option key={p.preset_id} value={p.preset_id} disabled={!p.exists}>
-                    {p.label}
+                  <option key={p.preset_id} value={p.preset_id} disabled={!p.exists} title={p.label}>
+                    {formatCompactPresetLabel(p.label)}
                   </option>
                 ))}
                 {uploadId && <option value="__upload__">Upload ({uploadId})</option>}
@@ -1772,10 +1854,11 @@ export const LiveWorkspace: React.FC<LiveWorkspaceProps> = ({
                 type="button"
                 onClick={() => fileInputRef.current?.click()}
                 disabled={Boolean(sessionId)}
-                className="h-8 flex items-center gap-1.5 px-2.5 rounded-md border border-[var(--border-hairline)] bg-[var(--bg-subtle)] hover:border-[var(--border-strong)] hover:bg-[var(--bg-subtle-hover)] text-[12.5px] font-medium cursor-pointer transition-colors"
+                title="Upload custom video"
+                className="h-8 flex items-center gap-1.5 px-2 rounded-md border border-[var(--border-hairline)] bg-[var(--bg-subtle)] hover:border-[var(--border-strong)] hover:bg-[var(--bg-subtle-hover)] text-[12.5px] font-medium cursor-pointer transition-colors shrink-0"
               >
-                <Upload className="w-3.5 h-3.5" />
-                Upload
+                <Upload className="w-3.5 h-3.5 shrink-0" />
+                <span className="hidden min-[1360px]:inline">Upload</span>
               </button>
             </>
           )}
@@ -1879,8 +1962,8 @@ export const LiveWorkspace: React.FC<LiveWorkspaceProps> = ({
               }`}
             >
               <SlidersHorizontal className="w-3.5 h-3.5" />
-              <span>Stream Settings</span>
-              <span className="font-mono text-xs text-[var(--text-muted)]">
+              <span>Settings</span>
+              <span className="hidden min-[1360px]:inline font-mono text-xs text-[var(--text-muted)]">
                 M={cappedSensors.length}/8
               </span>
               <ChevronDown className={`w-3.5 h-3.5 opacity-70 transition-transform duration-150 ${streamSettingsOpen ? "rotate-180" : ""}`} />
@@ -1965,39 +2048,19 @@ export const LiveWorkspace: React.FC<LiveWorkspaceProps> = ({
           )}
         </div>
 
-        <div className="flex items-center gap-2 shrink-0">
+        <div className="flex items-center gap-1.5 shrink-0">
           {sessionId && (
-            <>
-              <div className="flex items-center gap-1.5">
-                <input
-                  type="number"
-                  placeholder="Pin Hz"
-                  value={pinFreqInput}
-                  onChange={(e) => setPinFreqInput(e.target.value)}
-                  className="h-8 w-20 font-mono text-[12.5px] px-2 rounded-md border border-[var(--border-hairline)] bg-[var(--bg-subtle)]"
-                />
-                <button
-                  type="button"
-                  data-testid="btn-pin-ods-freq"
-                  onClick={handlePinFreq}
-                  className="h-8 px-2.5 rounded-md border border-[var(--border-hairline)] bg-[var(--bg-subtle)] hover:border-[var(--border-strong)] hover:bg-[var(--bg-subtle-hover)] text-[12.5px] font-medium flex items-center gap-1 cursor-pointer transition-colors"
-                >
-                  <Pin className="w-3.5 h-3.5" />
-                  Pin
-                </button>
-              </div>
-
-              <button
-                type="button"
-                data-testid="btn-capture-mesh-snapshot"
-                onClick={handleSnapshot}
-                disabled={snapBusy}
-                className="h-8 flex items-center gap-1.5 px-2.5 rounded-md border border-emerald-500/40 bg-emerald-500/10 hover:bg-emerald-500/18 text-emerald-400 font-medium text-[12.5px] cursor-pointer transition-colors"
-              >
-                <BookmarkCheck className="w-3.5 h-3.5" />
-                {snapBusy ? "Saving..." : "Save Snapshot"}
-              </button>
-            </>
+            <button
+              type="button"
+              data-testid="btn-capture-mesh-snapshot"
+              onClick={handleSnapshot}
+              disabled={snapBusy}
+              title="Save Snapshot"
+              className="h-8 flex items-center gap-1.5 px-2.5 rounded-md border border-emerald-500/40 bg-emerald-500/10 hover:bg-emerald-500/18 text-emerald-400 font-medium text-[12.5px] whitespace-nowrap cursor-pointer transition-colors"
+            >
+              <BookmarkCheck className="w-3.5 h-3.5 shrink-0" />
+              <span>{snapBusy ? "Saving..." : "Snapshot"}</span>
+            </button>
           )}
 
           {sourceType === "browser_webcam" && !webcamReady && !sessionId && (
@@ -2023,9 +2086,7 @@ export const LiveWorkspace: React.FC<LiveWorkspaceProps> = ({
                 data-testid="btn-start-mesh-session"
                 onClick={handleStart}
                 disabled={starting}
-                className={`h-8 flex items-center gap-1.5 px-3 rounded-md bg-[var(--accent-telemetry)] font-semibold text-[12.5px] cursor-pointer hover:brightness-105 disabled:opacity-50 shadow-sm transition-all ${
-                  theme === "light" ? "text-white" : "text-slate-950"
-                }`}
+                className="btn-primary-cta h-8 flex items-center gap-1.5 px-3 rounded-md font-semibold text-[12.5px] cursor-pointer disabled:opacity-50 whitespace-nowrap"
               >
                 {starting ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Play className="w-3.5 h-3.5" />}
                 <span>{starting ? "Starting..." : "Start Stream"}</span>
@@ -2037,7 +2098,7 @@ export const LiveWorkspace: React.FC<LiveWorkspaceProps> = ({
                   onClick={handleStop}
                   disabled={stopping}
                   title={`Stop active backend session ${serverActiveSessionId}`}
-                  className="h-8 flex items-center gap-1.5 px-2.5 rounded-md border border-rose-500/45 bg-rose-500/15 text-rose-300 font-semibold text-[12.5px] cursor-pointer hover:bg-rose-500/25 transition-colors"
+                  className="h-8 flex items-center gap-1.5 px-2.5 rounded-md border border-red-500/45 bg-red-500/15 text-red-300 font-semibold text-[12.5px] cursor-pointer hover:bg-red-500/25 transition-colors"
                 >
                   <Square className="w-3.5 h-3.5" />
                   <span>{stopping ? "Stopping..." : "Stop Active Session"}</span>
@@ -2050,7 +2111,7 @@ export const LiveWorkspace: React.FC<LiveWorkspaceProps> = ({
               data-testid="btn-stop-mesh-session"
               onClick={handleStop}
               disabled={stopping}
-              className="h-8 flex items-center gap-1.5 px-3 rounded-md bg-rose-600 hover:bg-rose-500 text-white font-semibold text-[12.5px] cursor-pointer shadow-sm transition-colors"
+              className="h-8 flex items-center gap-1.5 px-3 rounded-md bg-red-600 hover:bg-red-500 text-white font-semibold text-[12.5px] cursor-pointer shadow-sm transition-colors"
             >
               <Square className="w-3.5 h-3.5" />
               <span>{stopping ? "Stopping..." : "Stop & Save"}</span>
@@ -2061,7 +2122,7 @@ export const LiveWorkspace: React.FC<LiveWorkspaceProps> = ({
 
       <div className="flex-1 min-h-0 flex flex-col p-3 gap-2.5 overflow-hidden">
       {errMsg && (
-        <div className="px-3 py-1.5 rounded border border-rose-500/40 bg-rose-500/10 text-rose-400 text-xs shrink-0">
+        <div className="px-3 py-1.5 rounded border border-red-500/40 bg-red-500/10 text-red-400 text-xs shrink-0">
           {errMsg}
         </div>
       )}
@@ -2090,7 +2151,7 @@ export const LiveWorkspace: React.FC<LiveWorkspaceProps> = ({
             <button
               type="button"
               onClick={() => onOpenRunInInspect(persistedReportRun)}
-              className="px-2.5 py-1 rounded bg-[var(--accent-telemetry)] text-slate-950 font-semibold text-xs cursor-pointer"
+              className="btn-primary-cta px-2.5 py-1 rounded font-semibold text-xs cursor-pointer"
             >
               Open in Inspect
             </button>
@@ -2339,7 +2400,7 @@ export const LiveWorkspace: React.FC<LiveWorkspaceProps> = ({
                     {humanizeValidityState(telemetry.validity.validity_state)} ·{" "}
                     {telemetry.validity.uncertainty_state ===
                     "MODEL_ESTIMATED_UNVALIDATED"
-                      ? "U95 Model-Est."
+                      ? "Est. Bounds"
                       : telemetry.validity.uncertainty_state}
                   </div>
                 )}
@@ -2349,11 +2410,11 @@ export const LiveWorkspace: React.FC<LiveWorkspaceProps> = ({
 
           <div className="surface-card rounded-lg px-3 py-2 grid grid-cols-2 sm:grid-cols-4 gap-3 shrink-0 text-xs">
             <div className="flex flex-col gap-0.5 min-w-0">
-              <span className="text-[var(--text-muted)] uppercase text-[11px] font-semibold">Ego-Motion Tier</span>
+              <span className="text-[var(--text-muted)] uppercase text-[11px] font-semibold">Camera Motion</span>
               <span className="font-semibold truncate text-[var(--text-primary)]">
                 {(() => {
                   const tier = telemetry?.ego_motion_summary?.tier_used;
-                  if (tier === "TIER2_SIMILARITY") return "Similarity Transform";
+                  if (tier === "TIER2_SIMILARITY") return "Auto-Stabilized";
                   if (tier === "TIER1_TRANSLATION") return "Translation Anchor";
                   if (tier === "TIER3_HOMOGRAPHY") return "Homography Lock";
                   if (tier === "NO_EGO_CORRECTION" || tier === "UNANCHORED") return "No Anchor Lock";
@@ -2368,7 +2429,7 @@ export const LiveWorkspace: React.FC<LiveWorkspaceProps> = ({
             </div>
 
             <div className="flex flex-col gap-0.5 min-w-0">
-              <span className="text-[var(--text-muted)] uppercase text-[11px] font-semibold">Usable Envelope</span>
+              <span className="text-[var(--text-muted)] uppercase text-[11px] font-semibold">Frequency Limit</span>
               <span className="font-semibold truncate text-[var(--text-primary)] font-mono">
                 {telemetry?.validity?.frequency_envelope
                   ? `fmax ${telemetry.validity.frequency_envelope.f_max_hz.toFixed(1)} Hz`
@@ -2405,18 +2466,39 @@ export const LiveWorkspace: React.FC<LiveWorkspaceProps> = ({
               <span className="font-semibold truncate text-[var(--text-primary)]">
                 {humanizePhysicsStatus(telemetry?.layer1_status)}
               </span>
-              <span className="text-[var(--text-secondary)] truncate">
-                {telemetry?.layer1_summary?.top_hypothesis?.label ||
+              <span
+                className="text-[var(--text-secondary)] truncate"
+                title={
+                  telemetry?.layer1_summary?.top_hypothesis?.label ||
                   telemetry?.layer1_summary?.caveats?.[0] ||
-                  "Awaiting warmup"}
+                  "Awaiting warmup"
+                }
+              >
+                {(() => {
+                  const raw =
+                    telemetry?.layer1_summary?.top_hypothesis?.label ||
+                    telemetry?.layer1_summary?.caveats?.[0] ||
+                    "Awaiting warmup";
+                  return raw
+                    .replace(/Synchronous 1X Unbalance \/ Rotor Bow/i, "1X Unbalance / Bow")
+                    .replace(/Synchronous 1X Unbalance \/ Runout(?: Signature)?/i, "1X Unbalance / Runout");
+                })()}
               </span>
             </div>
           </div>
         </div>
 
-        {/* Right: Oscilloscope + Live Channels Table + Real-Time Frequency Spectrum (Live FFT) */}
-        <div className="lg:col-span-5 flex flex-col gap-2.5 min-h-0 overflow-hidden">
-          <div className="surface-card rounded-lg p-2.5 flex flex-col gap-1.5 h-[185px] xl:h-[200px] shrink-0">
+        {/* Right: Trust Strip + Oscilloscope + Live Channels Table + Real-Time Frequency Spectrum (Live FFT) */}
+        <div className="lg:col-span-5 flex flex-col gap-2 min-h-0 overflow-hidden">
+          {trustSlot && (
+            <div className="flex items-center justify-between gap-2 px-0.5 shrink-0">
+              <span className="text-[11.5px] font-sans font-semibold uppercase tracking-wider text-[var(--text-muted)]">
+                Live Telemetry
+              </span>
+              {trustSlot}
+            </div>
+          )}
+          <div className="surface-card rounded-lg p-2.5 flex flex-col gap-1.5 h-[175px] xl:h-[190px] shrink-0">
             <div className="flex items-center justify-between gap-2 text-[13px]">
               <span className="font-semibold flex items-center gap-1.5">
                 <Activity className="w-4 h-4 text-[var(--accent-telemetry)]" />
@@ -2439,7 +2521,7 @@ export const LiveWorkspace: React.FC<LiveWorkspaceProps> = ({
             </div>
           </div>
 
-          <div className="surface-card rounded-lg p-2.5 flex-1 min-h-[125px] flex flex-col overflow-hidden">
+          <div className="surface-card rounded-lg p-2.5 shrink-0 max-h-[225px] min-h-[125px] flex flex-col overflow-hidden">
             <div className="flex items-center justify-between text-[13px] font-semibold pb-1.5 border-b border-[var(--border-hairline)] shrink-0">
               <span>Live Virtual Sensor Channels ({liveChannelRows.length})</span>
               {telemetry?.ods_live?.frequency_hz != null && (
@@ -2449,59 +2531,93 @@ export const LiveWorkspace: React.FC<LiveWorkspaceProps> = ({
               )}
             </div>
 
-            <div className="flex-1 min-h-0 overflow-auto">
-              <table className="w-full text-left border-collapse font-mono text-[13px]">
-                <thead>
-                  <tr className="text-xs uppercase text-[var(--text-muted)] border-b border-[var(--border-hairline)] sticky top-0 bg-[var(--bg-surface-solid)]">
-                    <th className="py-1 px-1.5">Sensor</th>
-                    <th className="py-1 px-1.5">DOF</th>
-                    <th className="py-1 px-1.5">Valid</th>
-                    <th className="py-1 px-1.5">Freq</th>
-                    <th className="py-1 px-1.5">RMS</th>
-                    <th className="py-1 px-1.5 text-right">U95</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-[var(--border-hairline)]">
-                  {liveChannelRows.map(({ row, budget }) => (
-                    <tr key={row.spec.sensor_id}>
-                      <td className="py-1 px-1.5 font-semibold">{shortSensorCode(row.spec.sensor_id)}</td>
-                      <td className="py-1 px-1.5 font-sans text-[12px]">{humanizeDofMode(row.spec.dof_mode)}</td>
-                      <td className="py-1 px-1.5 tabular-nums">
-                        {(row.valid_frame_fraction * 100).toFixed(0)}%
-                      </td>
-                      <td className="py-1 px-1.5 tabular-nums">
-                        {row.x_axis?.dominant_frequency_hz != null
-                          ? `${row.x_axis.dominant_frequency_hz.toFixed(1)} Hz`
-                          : "--"}
-                      </td>
-                      <td className="py-1 px-1.5 tabular-nums">
-                        {row.x_axis?.rms_displacement_mm != null
-                          ? `${row.x_axis.rms_displacement_mm.toFixed(4)} mm`
-                          : `${(row.x_axis?.rms_displacement_px ?? 0).toFixed(3)} px`}
-                      </td>
-                      <td className="py-1 px-1.5 text-right tabular-nums text-[var(--text-secondary)]">
-                        {budget?.u_expanded_95_disp_mm != null
-                          ? `±${budget.u_expanded_95_disp_mm.toFixed(4)} mm`
-                          : "--"}
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
+            {(() => {
+              const showLiveU95 = liveChannelRows.some(
+                ({ budget }) => budget?.u_expanded_95_disp_mm != null,
+              );
+              return (
+                <div className="flex-1 min-h-0 overflow-auto">
+                  <table className="w-full text-left border-collapse font-mono text-[13px]">
+                    <thead>
+                      <tr className="text-xs uppercase text-[var(--text-muted)] border-b border-[var(--border-hairline)] sticky top-0 bg-[var(--bg-surface-solid)]">
+                        <th className="py-1 px-1.5">Sensor</th>
+                        <th className="py-1 px-1.5">DOF</th>
+                        <th className="py-1 px-1.5">Valid</th>
+                        <th className="py-1 px-1.5">Freq</th>
+                        <th className="py-1 px-1.5 text-right">RMS</th>
+                        {showLiveU95 && <th className="py-1 px-1.5 text-right">U95</th>}
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-[var(--border-hairline)]">
+                      {liveChannelRows.map(({ row, budget }) => (
+                        <tr key={row.spec.sensor_id}>
+                          <td className="py-1 px-1.5 font-semibold">{shortSensorCode(row.spec.sensor_id)}</td>
+                          <td className="py-1 px-1.5 font-sans text-[12px]">{humanizeDofMode(row.spec.dof_mode)}</td>
+                          <td className="py-1 px-1.5 tabular-nums">
+                            {(row.valid_frame_fraction * 100).toFixed(0)}%
+                          </td>
+                          <td className="py-1 px-1.5 tabular-nums">
+                            {row.x_axis?.dominant_frequency_hz != null
+                              ? `${row.x_axis.dominant_frequency_hz.toFixed(1)} Hz`
+                              : "--"}
+                          </td>
+                          <td className="py-1 px-1.5 text-right tabular-nums">
+                            {row.x_axis?.rms_displacement_mm != null
+                              ? `${row.x_axis.rms_displacement_mm.toFixed(4)} mm`
+                              : `${(row.x_axis?.rms_displacement_px ?? 0).toFixed(3)} px`}
+                          </td>
+                          {showLiveU95 && (
+                            <td className="py-1 px-1.5 text-right tabular-nums text-[var(--text-secondary)]">
+                              {budget?.u_expanded_95_disp_mm != null
+                                ? `±${budget.u_expanded_95_disp_mm.toFixed(4)} mm`
+                                : "--"}
+                            </td>
+                          )}
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              );
+            })()}
           </div>
 
-          <div className="surface-card rounded-lg p-2.5 flex flex-col gap-1.5 h-[190px] xl:h-[205px] shrink-0">
+          <div className="surface-card rounded-lg p-2.5 flex flex-col gap-1.5 flex-1 min-h-[195px]">
             <div className="flex items-center justify-between gap-2 text-[13px]">
-              <span className="font-semibold flex items-center gap-1.5">
-                <Activity className="w-4 h-4 text-[var(--accent-telemetry)]" />
-                Real-Time Frequency Spectrum (Live FFT)
+              <span className="font-semibold flex items-center gap-1.5 whitespace-nowrap">
+                <Activity className="w-4 h-4 text-[var(--accent-telemetry)] shrink-0" />
+                Live Frequency Spectrum (FFT)
               </span>
-              <span className="font-mono text-xs text-[var(--accent-telemetry)] tabular-nums">
-                {liveFftData?.peakFreqHz != null
-                  ? `Peak ${liveFftData.peakFreqHz.toFixed(2)} Hz`
-                  : "Buffering..."}
-              </span>
+              <div className="flex items-center gap-2 shrink-0">
+                {sessionId && (
+                  <div className="inline-flex items-center rounded-md border border-[var(--border-hairline)] bg-[var(--bg-surface-solid)] overflow-hidden">
+                    <input
+                      type="number"
+                      step="0.1"
+                      placeholder="Hz"
+                      aria-label="Pin ODS frequency (Hz)"
+                      value={pinFreqInput}
+                      onChange={(e) => setPinFreqInput(e.target.value)}
+                      className="w-16 px-2 py-0.5 text-xs font-mono text-[var(--text-primary)] bg-transparent focus:outline-none tabular-nums"
+                    />
+                    <button
+                      type="button"
+                      data-testid="btn-pin-ods-freq"
+                      onClick={handlePinFreq}
+                      title="Pin ODS frequency in Hz"
+                      className="border-l border-[var(--border-hairline)] bg-[var(--bg-subtle)] hover:bg-[var(--bg-subtle-hover)] px-2 py-0.5 text-[11.5px] font-medium text-[var(--text-primary)] inline-flex items-center gap-1 cursor-pointer transition-colors"
+                    >
+                      <Pin className="w-3 h-3 text-[var(--accent-telemetry)]" />
+                      Pin
+                    </button>
+                  </div>
+                )}
+                <span className="font-mono text-xs text-[var(--accent-telemetry)] tabular-nums whitespace-nowrap">
+                  {liveFftData?.peakFreqHz != null
+                    ? `Peak ${liveFftData.peakFreqHz.toFixed(2)} Hz`
+                    : "Buffering..."}
+                </span>
+              </div>
             </div>
             <div className="recessed-well flex-1 min-h-0 rounded-md overflow-hidden">
               <canvas ref={fftCanvasRef} data-testid="mesh-live-fft" className="w-full h-full block" />

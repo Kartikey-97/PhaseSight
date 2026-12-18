@@ -13,7 +13,7 @@ import type {
 import { api } from "@/lib/api";
 import { AlertTriangle, FlaskConical, Loader2, Lock, Play, ShieldCheck } from "lucide-react";
 import { InfoTip } from "./InfoTip";
-import { humanizeGateNotice } from "@/lib/labels";
+import { formatCompactPresetLabel, humanizeGateNotice } from "@/lib/labels";
 
 interface DisturbanceWorkspaceProps {
   presets: Preset[];
@@ -29,6 +29,7 @@ interface DisturbanceWorkspaceProps {
   onConfigChange?: (cfg: DisturbanceConfigV3) => void;
   sweepParam?: DisturbanceSweepParamV3;
   onSweepParamChange?: (param: DisturbanceSweepParamV3) => void;
+  trustSlot?: React.ReactNode;
   theme?: "dark" | "light";
 }
 
@@ -58,10 +59,19 @@ const DISTURBANCE_REF_CALIBRATION: CameraCalibrationV2 = {
   plane_label: "disturbance_reference_plane",
 };
 
+const SWEEP_META: Record<DisturbanceSweepParamV3, { label: string; unit: string }> = {
+  camera_shake_px: { label: "Camera Shake", unit: "px" },
+  camera_roll_deg: { label: "Camera Roll", unit: "°" },
+  blur_sigma_px: { label: "Motion Blur (σ)", unit: "px" },
+  lighting_flicker_amp: { label: "Light Flicker", unit: "" },
+  frame_drop_rate: { label: "Frame Drop Rate", unit: "" },
+  rolling_shutter_row_us: { label: "Rolling Shutter", unit: "µs" },
+};
+
 const SWEEP_GRIDS: Record<DisturbanceSweepParamV3, number[]> = {
   camera_shake_px: [0, 2, 4, 6, 9, 12],
-  camera_roll_deg: [0, 0.5, 1.0, 2.0, 3.0, 4.0],
-  blur_sigma_px: [0, 1.0, 2.0, 3.0, 4.0],
+  camera_roll_deg: [0, 0.4, 0.8, 1.2, 1.6, 2.0],
+  blur_sigma_px: [0, 0.6, 1.2, 1.6, 2.2, 3.0],
   lighting_flicker_amp: [0, 0.08, 0.16, 0.25, 0.35],
   frame_drop_rate: [0, 0.1, 0.25, 0.45, 0.65],
   rolling_shutter_row_us: [10, 25, 50, 80, 110],
@@ -81,6 +91,7 @@ export const DisturbanceWorkspace: React.FC<DisturbanceWorkspaceProps> = ({
   onConfigChange,
   sweepParam: controlledSweepParam,
   onSweepParamChange,
+  trustSlot,
   theme = "dark",
 }) => {
   const curveWrapRef = useRef<HTMLDivElement | null>(null);
@@ -98,7 +109,20 @@ export const DisturbanceWorkspace: React.FC<DisturbanceWorkspaceProps> = ({
     if (onConfigChange) onConfigChange(next);
     else setInternalConfig(next);
   };
-  const [lastVerifiedCfgKey, setLastVerifiedCfgKey] = useState<string | null>(null);
+  const [lastVerifiedRunMeta, setLastVerifiedRunMeta] = useState<{
+    cfgKey: string;
+    presetId: string;
+  } | null>(null);
+  const prevPresetRef = useRef<string>(selectedPresetId);
+
+  useEffect(() => {
+    if (prevPresetRef.current !== selectedPresetId) {
+      prevPresetRef.current = selectedPresetId;
+      setLastVerifiedRunMeta(null);
+      onExperimentResultChange(null);
+      onBoundaryCurveChange(null);
+    }
+  }, [selectedPresetId, onExperimentResultChange, onBoundaryCurveChange]);
   const [internalSweepParam, setInternalSweepParam] =
     useState<DisturbanceSweepParamV3>("camera_roll_deg");
   const sweepParam = controlledSweepParam ?? internalSweepParam;
@@ -110,6 +134,7 @@ export const DisturbanceWorkspace: React.FC<DisturbanceWorkspaceProps> = ({
   const [busySweep, setBusySweep] = useState<boolean>(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [curveSize, setCurveSize] = useState<{ w: number; h: number }>({ w: 460, h: 240 });
+  const [hoveredSweepIdx, setHoveredSweepIdx] = useState<number | null>(null);
   const [previewSize, setPreviewSize] = useState<{ w: number; h: number }>({ w: 560, h: 300 });
   const [presetDims, setPresetDims] = useState<{ w: number; h: number }>({ w: 640, h: 480 });
   const [cleanPreviewImg, setCleanPreviewImg] = useState<HTMLImageElement | null>(null);
@@ -263,7 +288,9 @@ export const DisturbanceWorkspace: React.FC<DisturbanceWorkspaceProps> = ({
   );
   const showBackendResultImage = Boolean(
     experimentResult?.preview_corrupted_jpeg_b64 &&
-      (lastVerifiedCfgKey === currentCfgKey || resultCfgKey === currentCfgKey),
+      lastVerifiedRunMeta &&
+      lastVerifiedRunMeta.presetId === selectedPresetId &&
+      (lastVerifiedRunMeta.cfgKey === currentCfgKey || resultCfgKey === currentCfgKey),
   );
 
   // Instant 0 ms interactive client-side disturbance canvas renderer
@@ -407,7 +434,7 @@ export const DisturbanceWorkspace: React.FC<DisturbanceWorkspaceProps> = ({
         config: cfg,
       });
       if (resp.result) {
-        setLastVerifiedCfgKey(cfgKey);
+        setLastVerifiedRunMeta({ cfgKey, presetId: selectedPresetId });
         onExperimentResultChange(resp.result);
       }
     } catch (err) {
@@ -447,6 +474,25 @@ export const DisturbanceWorkspace: React.FC<DisturbanceWorkspaceProps> = ({
     }
   };
 
+  const activeSweepParam: DisturbanceSweepParamV3 = boundaryCurve?.param_name ?? sweepParam;
+  const activeSweepMeta = SWEEP_META[activeSweepParam];
+  const currentSliderForSweep: number = useMemo(() => {
+    switch (activeSweepParam) {
+      case "camera_shake_px":
+        return config.camera_shake_px;
+      case "camera_roll_deg":
+        return config.camera_roll_deg;
+      case "blur_sigma_px":
+        return config.blur_sigma_px;
+      case "lighting_flicker_amp":
+        return config.lighting_flicker_amp;
+      case "frame_drop_rate":
+        return config.frame_drop_rate;
+      case "rolling_shutter_row_us":
+        return config.rolling_shutter_row_us ?? 0;
+    }
+  }, [activeSweepParam, config]);
+
   // Draw Operating Boundary Curve (Canvas 2D)
   useEffect(() => {
     const canvas = curveCanvasRef.current;
@@ -460,10 +506,10 @@ export const DisturbanceWorkspace: React.FC<DisturbanceWorkspaceProps> = ({
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
 
     const isLight = theme === "light";
-    ctx.fillStyle = isLight ? "#FFFFFF" : "#0D0F14";
+    ctx.fillStyle = isLight ? "#FAFAFB" : "#0B0B0E";
     ctx.fillRect(0, 0, w, h);
 
-    const pad = { l: 44, r: 16, t: 18, b: 28 };
+    const pad = { l: 48, r: 16, t: 22, b: 36 };
     const pw = Math.max(40, w - pad.l - pad.r);
     const ph = Math.max(40, h - pad.t - pad.b);
 
@@ -472,14 +518,15 @@ export const DisturbanceWorkspace: React.FC<DisturbanceWorkspaceProps> = ({
     const minX = pts.length > 0 ? Math.min(...pts.map((p) => p.param_value), 0) : 0;
     const maxY =
       pts.length > 0
-        ? Math.max(...pts.map((p) => p.rms_error_px ?? 0), 0.2) * 1.2
+        ? Math.max(...pts.map((p) => p.rms_error_px ?? 0), 0.2) * 1.18
         : 1.0;
 
     const xOf = (v: number) => pad.l + ((v - minX) / Math.max(1e-6, maxX - minX)) * pw;
     const yOf = (e: number) => pad.t + (1 - Math.min(1, e / Math.max(1e-6, maxY))) * ph;
 
-    // Background regime bands by swept validity state
+    // Background regime bands by swept validity state + contiguous inline regime labels
     if (pts.length > 1) {
+      const bands: Array<{ st: string; x0: number; x1: number }> = [];
       for (let i = 0; i < pts.length; i++) {
         const x0 =
           i === 0 ? pad.l : 0.5 * (xOf(pts[i - 1].param_value) + xOf(pts[i].param_value));
@@ -488,33 +535,112 @@ export const DisturbanceWorkspace: React.FC<DisturbanceWorkspaceProps> = ({
             ? pad.l + pw
             : 0.5 * (xOf(pts[i].param_value) + xOf(pts[i + 1].param_value));
         const st = pts[i].perturbed_validity_state;
-        ctx.fillStyle =
-          st === "VALID"
-            ? isLight
-              ? "rgba(16, 185, 129, 0.14)"
-              : "rgba(16, 185, 129, 0.12)"
-            : st === "DEGRADED"
-              ? isLight
-                ? "rgba(245, 158, 11, 0.16)"
-                : "rgba(245, 158, 11, 0.14)"
-              : isLight
-                ? "rgba(239, 68, 68, 0.16)"
-                : "rgba(239, 68, 68, 0.16)";
-        ctx.fillRect(x0, pad.t, Math.max(1, x1 - x0), ph);
+        const prev = bands[bands.length - 1];
+        if (prev && prev.st === st) {
+          prev.x1 = x1;
+        } else {
+          bands.push({ st, x0, x1 });
+        }
       }
+      bands.forEach((b) => {
+        ctx.fillStyle =
+          b.st === "VALID"
+            ? isLight
+              ? "rgba(5, 150, 105, 0.10)"
+              : "rgba(16, 185, 129, 0.11)"
+            : b.st === "DEGRADED"
+              ? isLight
+                ? "rgba(217, 119, 6, 0.11)"
+                : "rgba(245, 158, 11, 0.12)"
+              : isLight
+                ? "rgba(220, 38, 38, 0.11)"
+                : "rgba(239, 68, 68, 0.14)";
+        ctx.fillRect(b.x0, pad.t, Math.max(1, b.x1 - b.x0), ph);
+
+        const bw = b.x1 - b.x0;
+        const label =
+          b.st === "VALID" ? "Valid" : b.st === "DEGRADED" ? "Degraded" : "Gate Locked";
+        if (bw >= 44) {
+          ctx.save();
+          ctx.font = "600 10px sans-serif";
+          ctx.fillStyle =
+            b.st === "VALID"
+              ? isLight
+                ? "#047857"
+                : "#34D399"
+              : b.st === "DEGRADED"
+                ? isLight
+                  ? "#B45309"
+                  : "#FBBF24"
+                : isLight
+                  ? "#B91C1C"
+                  : "#F87171";
+          ctx.textAlign = "center";
+          ctx.fillText(label, b.x0 + bw * 0.5, pad.t + 13);
+          ctx.restore();
+        }
+      });
     }
 
-    ctx.strokeStyle = isLight ? "rgba(15, 23, 42, 0.14)" : "rgba(255,255,255,0.12)";
-    ctx.strokeRect(pad.l, pad.t, pw, ph);
+    // Horizontal dashed reference gridlines (0.00, mid, max)
+    ctx.save();
     ctx.font = "10px monospace";
-    ctx.fillStyle = isLight ? "#475569" : "#94A3B8";
-    ctx.fillText(`${maxY.toFixed(2)}`, 4, pad.t + 8);
-    ctx.fillText("0.00", 8, pad.t + ph);
+    [0, 0.5, 1].forEach((frac) => {
+      const y = pad.t + (1 - frac) * ph;
+      const val = frac * maxY;
+      ctx.strokeStyle = isLight ? "rgba(15, 23, 42, 0.11)" : "rgba(255, 255, 255, 0.09)";
+      ctx.lineWidth = 1;
+      ctx.setLineDash(frac === 0 ? [] : [3, 3]);
+      ctx.beginPath();
+      ctx.moveTo(pad.l, y);
+      ctx.lineTo(pad.l + pw, y);
+      ctx.stroke();
+      ctx.fillStyle = isLight ? "#435268" : "#94A3B8";
+      ctx.textAlign = "right";
+      ctx.fillText(val.toFixed(2), pad.l - 6, y + 3.5);
+    });
+    ctx.restore();
+
+    // Axis frame & unit labels
+    ctx.strokeStyle = isLight ? "rgba(15, 23, 42, 0.16)" : "rgba(255,255,255,0.14)";
+    ctx.lineWidth = 1;
+    ctx.strokeRect(pad.l, pad.t, pw, ph);
+
+    ctx.save();
+    ctx.font = "600 9.5px sans-serif";
+    ctx.fillStyle = isLight ? "#64748B" : "#8494AB";
+    ctx.textAlign = "left";
+    ctx.fillText("RMSE (px)", 4, 13);
+    ctx.textAlign = "center";
+    const xAxisTitle = activeSweepMeta.unit
+      ? `${activeSweepMeta.label} (${activeSweepMeta.unit})`
+      : activeSweepMeta.label;
+    ctx.fillText(xAxisTitle, pad.l + pw * 0.5, h - 4);
+    ctx.restore();
 
     if (pts.length > 0) {
+      // Translucent area gradient under RMSE polyline
+      ctx.save();
+      ctx.beginPath();
+      pts.forEach((p, idx) => {
+        const x = xOf(p.param_value);
+        const y = yOf(p.rms_error_px ?? 0);
+        if (idx === 0) ctx.moveTo(x, y);
+        else ctx.lineTo(x, y);
+      });
+      ctx.lineTo(xOf(pts[pts.length - 1].param_value), pad.t + ph);
+      ctx.lineTo(xOf(pts[0].param_value), pad.t + ph);
+      ctx.closePath();
+      const grad = ctx.createLinearGradient(0, pad.t, 0, pad.t + ph);
+      grad.addColorStop(0, isLight ? "rgba(15, 118, 110, 0.20)" : "rgba(45, 212, 191, 0.22)");
+      grad.addColorStop(1, "rgba(45, 212, 191, 0.0)");
+      ctx.fillStyle = grad;
+      ctx.fill();
+      ctx.restore();
+
       // RMSE polyline
-      ctx.strokeStyle = isLight ? "#0284C7" : "#38BDF8";
-      ctx.lineWidth = 2;
+      ctx.strokeStyle = isLight ? "#0F766E" : "#2DD4BF";
+      ctx.lineWidth = 2.1;
       ctx.beginPath();
       pts.forEach((p, idx) => {
         const x = xOf(p.param_value);
@@ -524,27 +650,69 @@ export const DisturbanceWorkspace: React.FC<DisturbanceWorkspaceProps> = ({
       });
       ctx.stroke();
 
-      // Valid / Degraded / Rejected colored nodes
-      pts.forEach((p) => {
+      // Live indicator showing where current slider setting sits on the swept axis
+      if (
+        Number.isFinite(currentSliderForSweep) &&
+        currentSliderForSweep >= minX &&
+        currentSliderForSweep <= maxX
+      ) {
+        const cx = xOf(currentSliderForSweep);
+        ctx.save();
+        ctx.strokeStyle = isLight ? "rgba(15, 118, 110, 0.78)" : "rgba(45, 212, 191, 0.85)";
+        ctx.lineWidth = 1.4;
+        ctx.setLineDash([4, 3]);
+        ctx.beginPath();
+        ctx.moveTo(cx, pad.t);
+        ctx.lineTo(cx, pad.t + ph);
+        ctx.stroke();
+        ctx.setLineDash([]);
+        // Diamond marker along bottom axis
+        ctx.fillStyle = isLight ? "#0F766E" : "#2DD4BF";
+        ctx.beginPath();
+        ctx.moveTo(cx, pad.t + ph - 5);
+        ctx.lineTo(cx + 4.5, pad.t + ph);
+        ctx.lineTo(cx, pad.t + ph + 5);
+        ctx.lineTo(cx - 4.5, pad.t + ph);
+        ctx.closePath();
+        ctx.fill();
+        ctx.restore();
+      }
+
+      // Valid / Degraded / Rejected colored nodes + X tick labels
+      pts.forEach((p, idx) => {
         const x = xOf(p.param_value);
         const y = yOf(p.rms_error_px ?? 0);
         const st = p.perturbed_validity_state;
+        const isHov = hoveredSweepIdx === idx;
         ctx.fillStyle =
-          st === "VALID" ? "#10B981" : st === "DEGRADED" ? "#F59E0B" : "#EF4444";
-        ctx.strokeStyle = isLight ? "#FFFFFF" : "#0A0B0E";
-        ctx.lineWidth = 1.5;
+          st === "VALID" ? "#22C55E" : st === "DEGRADED" ? "#F59E0B" : "#EF4444";
+        ctx.strokeStyle = isLight ? "#FFFFFF" : "#09090B";
+        ctx.lineWidth = isHov ? 2.4 : 1.5;
         ctx.beginPath();
-        ctx.arc(x, y, 4.5, 0, Math.PI * 2);
+        ctx.arc(x, y, isHov ? 6 : 4.5, 0, Math.PI * 2);
         ctx.fill();
         ctx.stroke();
+
+        ctx.save();
+        ctx.font = isHov ? "700 10px monospace" : "10px monospace";
         ctx.fillStyle = isLight ? "#334155" : "#CBD5E1";
-        ctx.fillText(String(p.param_value), Math.max(pad.l, Math.min(w - 28, x - 8)), h - 10);
+        ctx.textAlign = "center";
+        ctx.fillText(String(p.param_value), Math.max(pad.l + 6, Math.min(w - 16, x)), pad.t + ph + 13);
+        ctx.restore();
       });
     } else {
-      ctx.fillStyle = "#64748B";
-      ctx.fillText("Run Boundary Sweep to chart VALID → DEGRADED → REJECTED threshold", pad.l + 12, pad.t + ph * 0.5);
+      ctx.save();
+      ctx.font = "11.5px sans-serif";
+      ctx.fillStyle = isLight ? "#64748B" : "#8494AB";
+      ctx.textAlign = "center";
+      ctx.fillText(
+        "Click Sweep Curve to chart Valid → Degraded → Gate Locked boundary",
+        pad.l + pw * 0.5,
+        pad.t + ph * 0.5,
+      );
+      ctx.restore();
     }
-  }, [boundaryCurve, curveSize, theme]);
+  }, [boundaryCurve, curveSize, theme, hoveredSweepIdx, currentSliderForSweep, activeSweepMeta]);
 
   const isLocked =
     experimentResult != null &&
@@ -563,79 +731,30 @@ export const DisturbanceWorkspace: React.FC<DisturbanceWorkspaceProps> = ({
     >
       {/* LEFT PANE: Corrupted Frame Preview + 6 Physical Sliders */}
       <section className="lg:w-[54%] flex flex-col min-h-0 min-w-0 border-r border-[var(--border-hairline)] overflow-hidden">
-        {/* Flat Unboxed Hairline Toolbar matching Inspect */}
-        <div className="border-b border-[var(--border-hairline)] bg-[var(--bg-surface-solid)] px-3 py-1.5 flex flex-wrap items-center justify-between gap-2 shrink-0 text-xs">
-          <div className="flex items-center gap-2">
-            <FlaskConical className="w-4 h-4 text-[var(--accent-telemetry)]" />
+        {/* Single-Row Hairline Toolbar matching Inspect */}
+        <div className="h-[46px] border-b border-[var(--border-hairline)] bg-[var(--bg-canvas)] [html[data-theme=light]_&]:bg-[var(--bg-elevated)] px-3 flex items-center justify-between gap-2 shrink-0 text-xs">
+          <div className="flex items-center gap-2 min-w-0">
+            <FlaskConical className="w-4 h-4 text-[var(--accent-telemetry)] shrink-0" />
             <select
               data-testid="select-disturbance-preset"
               value={selectedPresetId}
               onChange={(e) => {
                 onSelectPresetId(e.target.value);
-                setLastVerifiedCfgKey(null);
+                setLastVerifiedRunMeta(null);
                 onExperimentResultChange(null);
                 onBoundaryCurveChange(null);
               }}
-              className="h-8 font-sans text-[12.5px] font-medium px-2.5 rounded-md border border-[var(--border-hairline)] bg-[var(--bg-subtle)] hover:border-[var(--border-strong)] text-[var(--text-primary)] max-w-[210px] truncate cursor-pointer transition-colors"
+              className="h-8 font-sans text-[12.5px] font-medium pl-2.5 pr-7 rounded-md border border-[var(--border-hairline)] bg-[var(--bg-subtle)] hover:border-[var(--border-strong)] text-[var(--text-primary)] min-w-[200px] max-w-[280px] truncate cursor-pointer transition-colors"
             >
               {presets.map((p) => (
-                <option key={p.preset_id} value={p.preset_id} disabled={!p.exists}>
-                  {p.label}
+                <option key={p.preset_id} value={p.preset_id} disabled={!p.exists} title={p.label}>
+                  {formatCompactPresetLabel(p.label)}
                 </option>
               ))}
             </select>
           </div>
 
-          <div className="flex flex-wrap items-center gap-1.5">
-            {(() => {
-              const quickPresets = [
-                { tid: "btn-reset-disturbance", label: "Healthy", cfg: DEFAULT_CONFIG },
-                { tid: "btn-preset-shake", label: "Shake", cfg: { ...DEFAULT_CONFIG, camera_shake_px: 3.5 } },
-                { tid: "btn-preset-roll", label: "Roll", cfg: { ...DEFAULT_CONFIG, camera_roll_deg: 3.5 } },
-                { tid: "btn-preset-blur", label: "Blur", cfg: { ...DEFAULT_CONFIG, blur_sigma_px: 4.0 } },
-                { tid: "btn-preset-lowlight", label: "Low Light", cfg: { ...DEFAULT_CONFIG, lighting_flicker_amp: 0.45 } },
-              ] as const;
-              const activeIdx = quickPresets.findIndex(
-                (q) =>
-                  Math.abs(q.cfg.camera_shake_px - config.camera_shake_px) < 0.05 &&
-                  Math.abs(q.cfg.camera_roll_deg - config.camera_roll_deg) < 0.05 &&
-                  Math.abs(q.cfg.blur_sigma_px - config.blur_sigma_px) < 0.05 &&
-                  Math.abs(q.cfg.lighting_flicker_amp - config.lighting_flicker_amp) < 0.01 &&
-                  config.frame_drop_rate === 0 &&
-                  config.rolling_shutter_row_us == null,
-              );
-              return (
-                <div className="relative grid grid-cols-5 p-0.5 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-subtle)]">
-                  {activeIdx >= 0 && (
-                    <div
-                      aria-hidden="true"
-                      className="pointer-events-none absolute top-0.5 bottom-0.5 left-0.5 w-[calc(20%-1px)] rounded-md bg-[var(--bg-surface-solid)] border border-[var(--border-hairline)] transition-transform duration-200 ease-out"
-                      style={{ transform: `translateX(${activeIdx * 100}%)` }}
-                    />
-                  )}
-                  {quickPresets.map((qp, idx) => (
-                    <button
-                      key={qp.tid}
-                      type="button"
-                      data-testid={qp.tid}
-                      disabled={busySingle}
-                      onClick={() => {
-                        setConfig(qp.cfg);
-                        runSingle(qp.cfg);
-                      }}
-                      className={`relative z-10 px-2 py-1 rounded text-[11.5px] font-sans font-medium whitespace-nowrap cursor-pointer disabled:opacity-50 transition-colors ${
-                        activeIdx === idx
-                          ? "text-[var(--accent-telemetry)] font-semibold"
-                          : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
-                      }`}
-                    >
-                      {qp.label}
-                    </button>
-                  ))}
-                </div>
-              );
-            })()}
-
+          <div className="flex items-center gap-1.5 shrink-0">
             <button
               type="button"
               data-testid="btn-trigger-rejection"
@@ -653,7 +772,7 @@ export const DisturbanceWorkspace: React.FC<DisturbanceWorkspaceProps> = ({
                 setConfig(heavy);
                 runSingle(heavy);
               }}
-              className="h-8 px-2.5 rounded-md border border-rose-500/40 bg-rose-500/10 text-rose-400 text-[12px] font-medium cursor-pointer hover:bg-rose-500/20 disabled:opacity-50"
+              className="h-8 px-2.5 rounded-md border border-red-500/40 bg-red-500/10 text-red-400 text-[12px] font-medium whitespace-nowrap cursor-pointer hover:bg-red-500/20 disabled:opacity-50 transition-colors"
             >
               Trigger Rejection
             </button>
@@ -663,9 +782,7 @@ export const DisturbanceWorkspace: React.FC<DisturbanceWorkspaceProps> = ({
               data-testid="btn-run-disturbance-single"
               onClick={() => runSingle()}
               disabled={busySingle}
-              className={`h-8 flex items-center gap-1.5 px-3 rounded-md bg-[var(--accent-telemetry)] font-semibold text-[13px] cursor-pointer hover:opacity-90 disabled:opacity-50 ${
-                theme === "light" ? "text-white" : "text-slate-950"
-              }`}
+              className="btn-primary-cta h-8 flex items-center gap-1.5 px-3 rounded-md font-semibold text-[12.5px] whitespace-nowrap cursor-pointer disabled:opacity-50"
             >
               {busySingle ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Play className="w-3.5 h-3.5" />}
               <span>Inject &amp; Test</span>
@@ -676,7 +793,7 @@ export const DisturbanceWorkspace: React.FC<DisturbanceWorkspaceProps> = ({
         <div className="flex-1 min-h-0 flex flex-col p-3 gap-2.5 overflow-hidden">
 
         {errorMsg && (
-          <div className="px-3 py-1.5 rounded border border-rose-500/40 bg-rose-500/10 text-rose-400 text-[11px] shrink-0">
+          <div className="px-3 py-1.5 rounded border border-red-500/40 bg-red-500/10 text-red-400 text-[11px] shrink-0">
             {errorMsg}
           </div>
         )}
@@ -716,7 +833,7 @@ export const DisturbanceWorkspace: React.FC<DisturbanceWorkspaceProps> = ({
             <div className="pointer-events-none absolute bottom-2.5 right-2.5">
               <div
                 data-testid="disturbance-progress-badge"
-                className={`${theme === "light" ? "glass-pill-light text-sky-700" : "glass-pill text-sky-300"} px-3 py-1 rounded-full font-mono text-xs flex items-center gap-1.5`}
+                className={`${theme === "light" ? "glass-pill-light" : "glass-pill"} text-[var(--accent-telemetry)] px-3 py-1 rounded-full font-mono text-xs flex items-center gap-1.5`}
               >
                 <Loader2 className="w-3.5 h-3.5 animate-spin" />
                 <span>Running optical metrology gates...</span>
@@ -741,8 +858,8 @@ export const DisturbanceWorkspace: React.FC<DisturbanceWorkspaceProps> = ({
                           ? "text-amber-700"
                           : "text-amber-400"
                         : theme === "light"
-                          ? "text-rose-700"
-                          : "text-rose-400"
+                          ? "text-red-700"
+                          : "text-red-400"
                   }
                 >
                   {experimentResult.perturbed_validity_state}
@@ -759,8 +876,62 @@ export const DisturbanceWorkspace: React.FC<DisturbanceWorkspaceProps> = ({
           )}
         </div>
 
-        {/* 6 Physical Disturbance Sliders */}
-        <div className="surface-card rounded-lg p-3 grid grid-cols-2 sm:grid-cols-3 gap-x-4 gap-y-2.5 shrink-0 text-xs">
+        {/* Quick Scenarios + 6 Physical Disturbance Sliders */}
+        <div className="surface-card rounded-lg overflow-hidden shrink-0 text-xs">
+          <div className="px-3 py-1.5 border-b border-[var(--border-hairline)] flex flex-wrap items-center justify-between gap-2">
+            <span className="font-sans font-semibold text-[12px] text-[var(--text-primary)]">
+              Disturbance Regime
+            </span>
+            {(() => {
+              const quickPresets = [
+                { tid: "btn-reset-disturbance", label: "Healthy", cfg: DEFAULT_CONFIG },
+                { tid: "btn-preset-shake", label: "Shake", cfg: { ...DEFAULT_CONFIG, camera_shake_px: 3.5 } },
+                { tid: "btn-preset-roll", label: "Roll", cfg: { ...DEFAULT_CONFIG, camera_roll_deg: 3.5 } },
+                { tid: "btn-preset-blur", label: "Blur", cfg: { ...DEFAULT_CONFIG, blur_sigma_px: 4.0 } },
+                { tid: "btn-preset-lowlight", label: "Low Light", cfg: { ...DEFAULT_CONFIG, lighting_flicker_amp: 0.45 } },
+              ] as const;
+              const activeIdx = quickPresets.findIndex(
+                (q) =>
+                  Math.abs(q.cfg.camera_shake_px - config.camera_shake_px) < 0.05 &&
+                  Math.abs(q.cfg.camera_roll_deg - config.camera_roll_deg) < 0.05 &&
+                  Math.abs(q.cfg.blur_sigma_px - config.blur_sigma_px) < 0.05 &&
+                  Math.abs(q.cfg.lighting_flicker_amp - config.lighting_flicker_amp) < 0.01 &&
+                  config.frame_drop_rate === 0 &&
+                  config.rolling_shutter_row_us == null,
+              );
+              return (
+                <div className="relative grid grid-cols-5 p-0.5 rounded-md border border-[var(--border-hairline)] bg-[var(--bg-subtle)]">
+                  {activeIdx >= 0 && (
+                    <div
+                      aria-hidden="true"
+                      className="pointer-events-none absolute top-0.5 bottom-0.5 left-0.5 w-[calc(20%-1px)] rounded-[4px] bg-[var(--bg-surface-solid)] border border-[var(--border-hairline)] shadow-2xs transition-transform duration-200 ease-out"
+                      style={{ transform: `translateX(${activeIdx * 100}%)` }}
+                    />
+                  )}
+                  {quickPresets.map((qp, idx) => (
+                    <button
+                      key={qp.tid}
+                      type="button"
+                      data-testid={qp.tid}
+                      disabled={busySingle}
+                      onClick={() => {
+                        setConfig(qp.cfg);
+                        runSingle(qp.cfg);
+                      }}
+                      className={`relative z-10 px-2 py-0.5 rounded-[4px] text-[11.5px] font-sans font-medium whitespace-nowrap cursor-pointer disabled:opacity-50 transition-colors ${
+                        activeIdx === idx
+                          ? "text-[var(--accent-telemetry)] font-semibold"
+                          : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                      }`}
+                    >
+                      {qp.label}
+                    </button>
+                  ))}
+                </div>
+              );
+            })()}
+          </div>
+          <div className="p-3 grid grid-cols-2 sm:grid-cols-3 gap-x-4 gap-y-2.5">
           <label className="flex flex-col gap-1">
             <div className="flex justify-between font-mono">
               <span>Camera Shake</span>
@@ -867,110 +1038,147 @@ export const DisturbanceWorkspace: React.FC<DisturbanceWorkspaceProps> = ({
               }}
             />
           </label>
+          </div>
         </div>
         </div>
       </section>
 
       {/* RIGHT PANE: Hard AI Interlock Card + Operating Boundary Curve */}
-      <aside className="lg:w-[46%] flex flex-col min-h-0 min-w-0 p-3 gap-3 overflow-hidden">
+      <aside className="lg:w-[46%] flex flex-col min-h-0 min-w-0 overflow-hidden">
+        <div className="h-[46px] px-3 border-b border-[var(--border-hairline)] bg-[var(--bg-surface-solid)] flex items-center justify-between gap-2 shrink-0">
+          <span className="text-[12.5px] font-semibold text-[var(--text-primary)] whitespace-nowrap">
+            Gate Interlock &amp; Boundary
+          </span>
+          {trustSlot}
+        </div>
+        <div className="flex-1 min-h-0 flex flex-col p-3 gap-3 overflow-hidden">
         {/* Live Gate & AI Lock Verdict */}
-        {isLocked ? (
-          <div
-            data-testid="disturbance-ai-locked-banner"
-            className="hatch-lock-surface rounded-lg border border-rose-500/45 p-3.5 flex flex-col gap-2 shrink-0 text-xs"
-          >
-            <div className="flex items-center justify-between gap-2">
-              <span className="flex items-center gap-2 font-semibold text-[var(--accent-fault)] text-sm">
-                <Lock className="w-4 h-4 shrink-0" />
-                Hard AI Interlock Engaged — Diagnostics Locked
-                <InfoTip
-                  align="right"
-                  title="Hard AI Interlock"
-                  body="Whenever severe camera shake, rotation, motion blur, or lighting instability compromises measurement SNR, AI fault prediction locks automatically to eliminate false positives."
-                />
-              </span>
-              <span className="px-2 py-0.5 rounded font-sans text-xs font-medium bg-[var(--accent-fault-dim)] border border-[var(--accent-fault)]/40 text-[var(--accent-fault)]">
-                Gate Locked
-              </span>
-            </div>
-            <p className="text-[13.5px] text-[var(--text-secondary)] leading-relaxed">
-              Disturbance crossed physical validity gates. Rather than emitting corrupted fault labels, AI diagnostics automatically abstained.
-            </p>
-            {experimentResult?.perturbed_reasons?.length ? (
-              <div className="flex flex-wrap gap-1.5 font-sans text-xs">
-                {experimentResult.perturbed_reasons.map((r) => (
-                  <span
-                    key={r}
-                    title={r}
-                    className="px-2 py-0.5 rounded bg-[var(--accent-fault-dim)] border border-[var(--accent-fault)]/30 text-[var(--accent-fault)]"
-                  >
-                    {humanizeGateNotice(r)}
-                  </span>
-                ))}
-              </div>
-            ) : null}
-          </div>
-        ) : experimentResult ? (
-          <div
-            data-testid={
-              experimentResult.perturbed_validity_state === "VALID"
-                ? "disturbance-gates-passed-banner"
-                : "disturbance-gates-degraded-banner"
-            }
-            className={`rounded-lg border p-3.5 flex flex-col gap-2 shrink-0 text-xs ${
-              experimentResult.perturbed_validity_state === "VALID"
-                ? "border-[var(--accent-valid)]/35 bg-[var(--accent-valid-dim)]"
-                : "border-[var(--advisory-border)]/45 bg-[var(--advisory-bg)]"
-            }`}
-          >
-            <div className="flex items-center justify-between gap-2">
-              <div className="flex items-center gap-2">
-                {experimentResult.perturbed_validity_state === "VALID" ? (
-                  <ShieldCheck className="w-4 h-4 text-[var(--accent-valid)] shrink-0" />
-                ) : (
-                  <AlertTriangle className="w-4 h-4 text-[var(--accent-degraded)] shrink-0" />
-                )}
-                <span className="font-semibold text-[14px] text-[var(--text-primary)]">
-                  {experimentResult.perturbed_validity_state === "VALID"
-                    ? "Gates Passed — Measurement Valid"
-                    : "Gates Degraded — Advisory Caution"}
+        {isLocked ? (() => {
+          const rawReasons = experimentResult?.perturbed_reasons ?? [];
+          const blockingReasons = rawReasons.filter(
+            (r) =>
+              r !== "PIXEL_ONLY_UNCALIBRATED" &&
+              r !== "PIXEL_ONLY" &&
+              r !== "CALIBRATION_UNVERIFIED",
+          );
+          const reasonsToShow = blockingReasons.length > 0 ? blockingReasons : rawReasons;
+          const hasPixelInfo =
+            blockingReasons.length > 0 &&
+            rawReasons.some((r) => r === "PIXEL_ONLY_UNCALIBRATED" || r === "PIXEL_ONLY");
+          return (
+            <div
+              data-testid="disturbance-ai-locked-banner"
+              className="relative overflow-hidden hatch-lock-surface rounded-lg border border-[var(--border-hairline)] pl-4 pr-3.5 py-3.5 flex flex-col gap-2.5 shrink-0 text-xs"
+            >
+              <span aria-hidden="true" className="absolute inset-y-0 left-0 w-[3px] bg-[var(--accent-fault)]" />
+              <div className="flex items-center justify-between gap-2">
+                <span className="flex items-center gap-2 font-semibold text-[var(--text-primary)] text-[14px]">
+                  <Lock className="w-4 h-4 text-[var(--accent-fault)] shrink-0" />
+                  Hard AI Interlock Engaged — Diagnostics Locked
+                  <InfoTip
+                    align="right"
+                    title="Hard AI Interlock"
+                    body="Whenever severe camera shake, rotation, motion blur, or lighting instability compromises measurement SNR, AI fault prediction locks automatically to eliminate false positives."
+                  />
+                </span>
+                <span className="px-2 py-0.5 rounded-full font-sans text-[11px] font-medium bg-[var(--accent-fault-dim)] border border-[var(--accent-fault)]/35 text-[var(--accent-fault)] shrink-0">
+                  Gate Locked
                 </span>
               </div>
-              <span
-                className={`px-2 py-0.5 rounded-full font-sans text-[11.5px] font-semibold border ${
-                  experimentResult.perturbed_validity_state === "VALID"
-                    ? "bg-[var(--bg-surface-solid)] border-[var(--accent-valid)]/40 text-[var(--accent-valid)]"
-                    : "bg-[var(--advisory-badge-bg)] border-[var(--advisory-border)]/45 text-[var(--advisory-badge-text)]"
-                }`}
-              >
-                Gate State: {experimentResult.perturbed_validity_state}
-              </span>
-            </div>
-            <p className="text-[13px] text-[var(--text-secondary)] leading-relaxed">
-              {experimentResult.perturbed_validity_state === "VALID"
-                ? "Optical acquisition, tracking correlation, and stability gates passed. Baseline-relative AI fault ranking activates when a saved healthy baseline is linked."
-                : "Mild disturbance reduced signal margin without triggering hard rejection. Verify acquisition stability before trending."}
-            </p>
-            <div className="text-[11.5px] font-mono text-[var(--text-secondary)] tabular-nums">
-              RMSE {experimentResult.rms_error_px?.toFixed(4) ?? "--"} px · Δf{" "}
-              {experimentResult.freq_error_hz?.toFixed(2) ?? "--"} Hz
-            </div>
-            {experimentResult.perturbed_reasons?.length > 0 &&
-              experimentResult.perturbed_validity_state !== "VALID" && (
-                <div className="flex flex-wrap gap-1.5 font-sans text-xs">
-                  {experimentResult.perturbed_reasons.map((r) => (
-                    <span
-                      key={r}
-                      title={r}
-                      className="px-2 py-0.5 rounded bg-[var(--advisory-badge-bg)] border border-[var(--advisory-border)]/35 text-[var(--advisory-badge-text)]"
-                    >
-                      {humanizeGateNotice(r)}
-                    </span>
+              <p className="text-[13px] text-[var(--text-secondary)] leading-relaxed">
+                Disturbance crossed physical validity gates. Rather than emitting corrupted fault labels, AI diagnostics automatically abstained.
+              </p>
+              {reasonsToShow.length > 0 && (
+                <ul className="rounded-md border border-[var(--border-hairline)] bg-[var(--bg-surface-solid)]/80 divide-y divide-[var(--border-hairline)] font-sans text-[12.5px] text-[var(--text-primary)]">
+                  {reasonsToShow.map((r) => (
+                    <li key={r} title={r} className="px-2.5 py-1.5 flex items-center gap-2">
+                      <span className="w-1.5 h-1.5 rounded-full bg-[var(--accent-fault)] shrink-0" />
+                      <span>{humanizeGateNotice(r)}</span>
+                    </li>
                   ))}
-                </div>
+                </ul>
               )}
-          </div>
-        ) : (
+              {hasPixelInfo && (
+                <p className="text-[11.5px] text-[var(--text-muted)]">
+                  Note: Uncalibrated clip reported in pixels; planar calibration is informational only.
+                </p>
+              )}
+            </div>
+          );
+        })() : experimentResult ? (() => {
+          const isValid = experimentResult.perturbed_validity_state === "VALID";
+          const rawReasons = experimentResult.perturbed_reasons ?? [];
+          const blockingReasons = rawReasons.filter(
+            (r) =>
+              r !== "PIXEL_ONLY_UNCALIBRATED" &&
+              r !== "PIXEL_ONLY" &&
+              r !== "CALIBRATION_UNVERIFIED",
+          );
+          const reasonsToShow = blockingReasons.length > 0 ? blockingReasons : rawReasons;
+          return (
+            <div
+              data-testid={
+                isValid
+                  ? "disturbance-gates-passed-banner"
+                  : "disturbance-gates-degraded-banner"
+              }
+              className={`relative overflow-hidden rounded-lg border pl-4 pr-3.5 py-3.5 flex flex-col gap-2 shrink-0 text-xs ${
+                isValid
+                  ? "border-[var(--accent-valid)]/35 bg-[var(--accent-valid-dim)]"
+                  : "border-[var(--advisory-border)]/45 bg-[var(--advisory-bg)]"
+              }`}
+            >
+              <span
+                aria-hidden="true"
+                className={`absolute inset-y-0 left-0 w-[3px] ${
+                  isValid ? "bg-[var(--accent-valid)]" : "bg-[var(--advisory-border)]"
+                }`}
+              />
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  {isValid ? (
+                    <ShieldCheck className="w-4 h-4 text-[var(--accent-valid)] shrink-0" />
+                  ) : (
+                    <AlertTriangle className="w-4 h-4 text-[var(--accent-degraded)] shrink-0" />
+                  )}
+                  <span className="font-semibold text-[14px] text-[var(--text-primary)]">
+                    {isValid
+                      ? "Gates Passed — Measurement Valid"
+                      : "Gates Degraded — Advisory Caution"}
+                  </span>
+                </div>
+                <span
+                  className={`px-2 py-0.5 rounded-full font-sans text-[11.5px] font-semibold border ${
+                    isValid
+                      ? "bg-[var(--bg-surface-solid)] border-[var(--accent-valid)]/40 text-[var(--accent-valid)]"
+                      : "bg-[var(--advisory-badge-bg)] border-[var(--advisory-border)]/45 text-[var(--advisory-badge-text)]"
+                  }`}
+                >
+                  Gate State: {experimentResult.perturbed_validity_state}
+                </span>
+              </div>
+              <p className="text-[13px] text-[var(--text-secondary)] leading-relaxed">
+                {isValid
+                  ? "Optical acquisition, tracking correlation, and stability gates passed. Baseline-relative AI fault ranking activates when a saved healthy baseline is linked."
+                  : "Mild disturbance reduced signal margin without triggering hard rejection. Verify acquisition stability before trending."}
+              </p>
+              <div className="text-[11.5px] font-mono text-[var(--text-secondary)] tabular-nums">
+                RMSE {experimentResult.rms_error_px?.toFixed(4) ?? "--"} px · Δf{" "}
+                {experimentResult.freq_error_hz?.toFixed(2) ?? "--"} Hz
+              </div>
+              {reasonsToShow.length > 0 && !isValid && (
+                <ul className="rounded-md border border-[var(--advisory-border)]/35 bg-[var(--bg-surface-solid)]/80 divide-y divide-[var(--border-hairline)] font-sans text-[12.5px] text-[var(--text-primary)]">
+                  {reasonsToShow.map((r) => (
+                    <li key={r} title={r} className="px-2.5 py-1.5 flex items-center gap-2">
+                      <span className="w-1.5 h-1.5 rounded-full bg-[var(--advisory-border)] shrink-0" />
+                      <span>{humanizeGateNotice(r)}</span>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </div>
+          );
+        })() : (
           <div className="surface-card rounded-lg p-3.5 text-xs text-[var(--text-secondary)] shrink-0">
             Inject physical noise to test whether camera shake, roll, motion blur, or rolling shutter cross the refusal threshold.
           </div>
@@ -1015,22 +1223,88 @@ export const DisturbanceWorkspace: React.FC<DisturbanceWorkspaceProps> = ({
 
           <div
             ref={curveWrapRef}
-            className="recessed-well flex-1 min-h-[170px] rounded-lg overflow-hidden"
+            className="recessed-well relative flex-1 min-h-[170px] rounded-lg overflow-hidden"
           >
-            <canvas ref={curveCanvasRef} className="w-full h-full block" />
+            <canvas
+              ref={curveCanvasRef}
+              className="w-full h-full block cursor-crosshair"
+              onMouseMove={(e) => {
+                const pts = boundaryCurve?.points || [];
+                if (pts.length === 0) return;
+                const rect = e.currentTarget.getBoundingClientRect();
+                const mx = e.clientX - rect.left;
+                const padL = 48;
+                const pw = Math.max(40, curveSize.w - padL - 16);
+                const maxX = Math.max(...pts.map((p) => p.param_value), 1);
+                const minX = Math.min(...pts.map((p) => p.param_value), 0);
+                let bestIdx = 0;
+                let bestDist = Infinity;
+                pts.forEach((p, idx) => {
+                  const px = padL + ((p.param_value - minX) / Math.max(1e-6, maxX - minX)) * pw;
+                  const d = Math.abs(mx - px);
+                  if (d < bestDist) {
+                    bestDist = d;
+                    bestIdx = idx;
+                  }
+                });
+                setHoveredSweepIdx(bestDist < 42 ? bestIdx : null);
+              }}
+              onMouseLeave={() => setHoveredSweepIdx(null)}
+            />
+            {hoveredSweepIdx != null && boundaryCurve?.points?.[hoveredSweepIdx] && (() => {
+              const pt = boundaryCurve.points[hoveredSweepIdx];
+              const stateLabel =
+                pt.perturbed_validity_state === "VALID"
+                  ? "Valid"
+                  : pt.perturbed_validity_state === "DEGRADED"
+                    ? "Degraded"
+                    : "Gate Locked";
+              const toneCls =
+                pt.perturbed_validity_state === "VALID"
+                  ? "text-[var(--accent-valid)]"
+                  : pt.perturbed_validity_state === "DEGRADED"
+                    ? "text-[var(--accent-degraded)]"
+                    : "text-[var(--accent-fault)]";
+              return (
+                <div
+                  data-testid="disturbance-sweep-tooltip"
+                  className="pointer-events-none absolute top-2 right-2 solid-popover rounded-lg px-2.5 py-1.5 text-[11px] font-mono tabular-nums flex flex-col gap-0.5 z-10"
+                >
+                  <div className="flex items-center justify-between gap-3">
+                    <span className="font-sans font-semibold text-[var(--text-primary)]">
+                      {activeSweepMeta.label}: {pt.param_value}
+                      {activeSweepMeta.unit}
+                    </span>
+                    <span className={`font-sans font-semibold ${toneCls}`}>{stateLabel}</span>
+                  </div>
+                  <div className="text-[var(--text-secondary)]">
+                    RMSE {pt.rms_error_px != null ? `${pt.rms_error_px.toFixed(3)} px` : "--"} · ZNCC{" "}
+                    {pt.mean_valid_zncc != null ? pt.mean_valid_zncc.toFixed(3) : "--"}
+                  </div>
+                </div>
+              );
+            })()}
           </div>
 
-          <div className="flex items-center gap-4 text-xs font-sans text-[var(--text-muted)] shrink-0">
-            <span className="flex items-center gap-1.5">
-              <span className="w-2 h-2 rounded-full bg-emerald-500" /> Valid
-            </span>
-            <span className="flex items-center gap-1.5">
-              <span className="w-2 h-2 rounded-full bg-amber-500" /> Degraded
-            </span>
-            <span className="flex items-center gap-1.5">
-              <span className="w-2 h-2 rounded-full bg-rose-500" /> Rejected (Gate Locked)
+          <div className="flex items-center justify-between gap-3 text-xs font-sans text-[var(--text-muted)] shrink-0">
+            <div className="flex items-center gap-3.5">
+              <span className="flex items-center gap-1.5">
+                <span className="w-2 h-2 rounded-full bg-emerald-500" /> Valid
+              </span>
+              <span className="flex items-center gap-1.5">
+                <span className="w-2 h-2 rounded-full bg-amber-500" /> Degraded
+              </span>
+              <span className="flex items-center gap-1.5">
+                <span className="w-2 h-2 rounded-full bg-red-500" /> Rejected (Gate Locked)
+              </span>
+            </div>
+            <span className="hidden sm:inline-flex items-center gap-1 font-mono text-[11px] text-[var(--accent-telemetry)]">
+              <span className="w-2 h-2 rotate-45 bg-[var(--accent-telemetry)] inline-block" />
+              Current ({currentSliderForSweep}
+              {activeSweepMeta.unit})
             </span>
           </div>
+        </div>
         </div>
       </aside>
     </div>

@@ -41,6 +41,7 @@ interface AssetsWorkspaceProps {
   onRefresh: () => void;
   onOpenRunInInspect: (run: StoredMeshRunV2) => void;
   onCompareAsReference?: (run: StoredMeshRunV2) => void;
+  trustSlot?: React.ReactNode;
 }
 
 const VIDEO_FILENAME_LABELS: Array<[RegExp, string]> = [
@@ -193,6 +194,7 @@ export const AssetsWorkspace: React.FC<AssetsWorkspaceProps> = ({
   onRefresh,
   onOpenRunInInspect,
   onCompareAsReference,
+  trustSlot,
 }) => {
   const [filterState, setFilterState] = useState<"ALL" | ValidityStateV2>("ALL");
   const [filterAssetId, setFilterAssetId] = useState<string>("");
@@ -275,7 +277,7 @@ export const AssetsWorkspace: React.FC<AssetsWorkspaceProps> = ({
       {/* Left Main Ledger */}
       <div className="flex-1 min-w-0 flex flex-col overflow-hidden">
         {/* Flat Unboxed Hairline Filter & Asset Bar */}
-        <div className="border-b border-[var(--border-hairline)] bg-[var(--bg-surface-solid)] px-3 py-1.5 flex flex-wrap items-center justify-between gap-2 shrink-0 text-xs">
+        <div className="min-h-[46px] border-b border-[var(--border-hairline)] bg-[var(--bg-surface-solid)] px-3 py-1.5 flex flex-wrap items-center justify-between gap-2 shrink-0 text-xs">
           <div className="flex flex-wrap items-center gap-2">
             <div className="flex items-center gap-1.5 font-semibold pr-2 border-r border-[var(--border-hairline)]">
               <Database className="w-4 h-4 text-[var(--accent-telemetry)]" />
@@ -317,7 +319,7 @@ export const AssetsWorkspace: React.FC<AssetsWorkspaceProps> = ({
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
                 placeholder="Filter runs or machines..."
-                className="pl-7 pr-2 py-1 rounded border border-[var(--border-hairline)] bg-[var(--bg-subtle)] font-sans text-[12px] w-52"
+                className="pl-7 pr-2 py-1 rounded border border-[var(--border-hairline)] bg-[var(--bg-subtle)] font-sans text-[12px] w-40 xl:w-48"
               />
             </div>
 
@@ -403,11 +405,12 @@ export const AssetsWorkspace: React.FC<AssetsWorkspaceProps> = ({
               onClick={handleClearHistory}
               disabled={clearing || meshRuns.length === 0}
               title="Delete non-pinned inspection runs from local history"
-              className="h-8 inline-flex items-center gap-1 px-2.5 rounded-md border border-rose-500/35 bg-rose-500/10 text-rose-400 hover:bg-rose-500/20 text-[12px] font-medium cursor-pointer disabled:opacity-45 transition-colors"
+              className="h-8 inline-flex items-center gap-1 px-2.5 rounded-md border border-red-500/35 bg-red-500/10 text-red-400 hover:bg-red-500/20 text-[12px] font-medium cursor-pointer disabled:opacity-45 transition-colors"
             >
               <Trash2 className="w-3 h-3" />
               <span>{clearing ? "Clearing..." : "Clear History"}</span>
             </button>
+            {trustSlot}
           </div>
         </div>
 
@@ -493,18 +496,18 @@ export const AssetsWorkspace: React.FC<AssetsWorkspaceProps> = ({
                                   {run.calibration_id || "Uncalibrated (px)"}
                                 </div>
                               </td>
-                              <td className="py-2 px-3 tabular-nums">{pluralize(targetCnt, "target")}</td>
-                              <td className="py-2 px-3 tabular-nums">
+                              <td className="py-2 px-3 tabular-nums whitespace-nowrap">{pluralize(targetCnt, "target")}</td>
+                              <td className="py-2 px-3 tabular-nums whitespace-nowrap">
                                 {peakFreq != null ? `${peakFreq.toFixed(2)} Hz` : "--"}
                               </td>
-                              <td className="py-2 px-3">
+                              <td className="py-2 px-3 whitespace-nowrap">
                                 <span
                                   className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-semibold border ${
                                     val === "VALID"
                                       ? "border-emerald-500/35 bg-emerald-500/10 text-emerald-400"
                                       : val === "DEGRADED"
                                         ? "border-amber-500/35 bg-amber-500/10 text-amber-400"
-                                        : "border-rose-500/35 bg-rose-500/10 text-rose-400"
+                                        : "border-red-500/35 bg-red-500/10 text-red-400"
                                   }`}
                                 >
                                   {val === "VALID" ? (
@@ -525,13 +528,14 @@ export const AssetsWorkspace: React.FC<AssetsWorkspaceProps> = ({
                                         e.stopPropagation();
                                         onCompareAsReference(run);
                                       }}
-                                      className={`inline-flex items-center gap-1 px-2 py-1 rounded border text-[11px] cursor-pointer ${
+                                      title="Compare as Pre-Repair Reference"
+                                      className={`inline-flex items-center gap-1 px-2 py-1 rounded border text-[11px] whitespace-nowrap cursor-pointer ${
                                         referenceRunId === run.run_id
                                           ? "border-[var(--accent-valid)] bg-[var(--accent-valid-dim)] text-[var(--accent-valid)] font-semibold"
                                           : "border-[var(--border-hairline)] hover:bg-[var(--bg-subtle-hover)]"
                                       }`}
                                     >
-                                      {referenceRunId === run.run_id ? "Ref Pinned" : "Pre-Repair Ref"}
+                                      {referenceRunId === run.run_id ? "Ref Pinned" : "Compare"}
                                     </button>
                                   )}
                                   <button
@@ -541,7 +545,7 @@ export const AssetsWorkspace: React.FC<AssetsWorkspaceProps> = ({
                                       e.stopPropagation();
                                       handleDownloadZip(run.run_id);
                                     }}
-                                    className="inline-flex items-center gap-1 px-2 py-1 rounded border border-[var(--border-hairline)] hover:bg-[var(--bg-subtle-hover)] text-[11px] cursor-pointer"
+                                    className="inline-flex items-center gap-1 px-2 py-1 rounded border border-[var(--border-hairline)] hover:bg-[var(--bg-subtle-hover)] text-[11px] whitespace-nowrap cursor-pointer"
                                   >
                                     <Download className="w-3 h-3" />
                                     {downloadingId === run.run_id ? "..." : ".zip"}
@@ -603,7 +607,7 @@ export const AssetsWorkspace: React.FC<AssetsWorkspaceProps> = ({
       {drawerRun && (
         <aside
           data-testid="v2-mesh-history-drawer"
-          className="w-[380px] shrink-0 border-l border-[var(--border-hairline)] surface-card p-3 flex flex-col gap-3 overflow-y-auto text-xs"
+          className="w-[380px] shrink-0 border-l border-[var(--border-hairline)] bg-[var(--bg-surface-solid)] p-4 flex flex-col gap-3 overflow-y-auto text-xs"
         >
           <div className="flex items-center justify-between border-b border-[var(--border-hairline)] pb-2.5">
             <div className="min-w-0">
@@ -693,7 +697,7 @@ export const AssetsWorkspace: React.FC<AssetsWorkspaceProps> = ({
               type="button"
               data-testid="btn-open-drawer-in-inspect"
               onClick={() => onOpenRunInInspect(drawerRun)}
-              className="h-9 w-full px-3 rounded-md bg-[var(--accent-telemetry)] text-slate-950 [html[data-theme=light]_&]:text-white font-semibold text-[12.5px] flex items-center justify-center gap-1.5 cursor-pointer hover:brightness-105 shadow-sm transition-all"
+              className="btn-primary-cta h-9 w-full px-3 rounded-md font-semibold text-[12.5px] flex items-center justify-center gap-1.5 cursor-pointer"
             >
               <ExternalLink className="w-3.5 h-3.5" />
               Open Run in Inspect

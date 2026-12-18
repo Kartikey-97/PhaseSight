@@ -20,8 +20,11 @@ interface HarmonicFingerprintProps {
   fMaxHz?: number | null;
   nominalRpm?: number | null;
   isSpeedRampClip?: boolean;
+  isRejected?: boolean;
   onOpenRunup?: () => void;
   onSelectFreqHz?: (freqHz: number) => void;
+  onHoverFreqHz?: (freqHz: number | null) => void;
+  flush?: boolean;
   theme?: "dark" | "light";
 }
 
@@ -42,13 +45,17 @@ export const HarmonicFingerprint: React.FC<HarmonicFingerprintProps> = ({
   fMaxHz,
   nominalRpm,
   isSpeedRampClip = false,
+  isRejected = false,
   onOpenRunup,
   onSelectFreqHz,
+  onHoverFreqHz,
+  flush = false,
   theme = "dark",
 }) => {
   const isLight = theme === "light";
   const svgWrapRef = useRef<HTMLDivElement | null>(null);
   const [cardWidth, setCardWidth] = useState<number>(560);
+  const [hoveredKey, setHoveredKey] = useState<string | null>(null);
 
   useEffect(() => {
     const el = svgWrapRef.current;
@@ -209,11 +216,11 @@ export const HarmonicFingerprint: React.FC<HarmonicFingerprintProps> = ({
     return (
       <div
         data-testid="modal-resonance-profile"
-        className="surface-card rounded-lg p-3 flex flex-col gap-1.5"
+        className={`${flush ? "px-4 py-3" : "surface-card rounded-lg p-3"} flex flex-col gap-1.5`}
       >
         <div className="flex items-center justify-between gap-2">
           <div className="flex items-center gap-1.5 min-w-0">
-            <span className="text-[13px] font-semibold text-[var(--text-primary)] truncate">
+            <span className="inspector-section-label truncate">
               Modal Resonance Profile
             </span>
             <InfoTip
@@ -221,20 +228,32 @@ export const HarmonicFingerprint: React.FC<HarmonicFingerprintProps> = ({
               body="Natural vibration frequencies (f₁, f₂, ...) standing out above the background noise floor. Click any bar to view how the surface bends at that frequency."
             />
           </div>
-          <span className="font-mono text-[11px] tabular-nums text-[var(--text-muted)] shrink-0">
-            {resolvedStructuralModes[0]
-              ? `f₁ = ${resolvedStructuralModes[0].freq_hz.toFixed(1)} Hz`
-              : "Natural Modes (Hz)"}
+          <span className="font-mono text-[11px] tabular-nums text-[var(--text-secondary)] shrink-0">
+            {resolvedStructuralModes.length > 1
+              ? "Click mode to inspect shape"
+              : resolvedStructuralModes[0]
+                ? `f₁ = ${resolvedStructuralModes[0].freq_hz.toFixed(1)} Hz`
+                : "Natural Modes (Hz)"}
           </span>
         </div>
 
-        <div ref={svgWrapRef} className="w-full">
+        <div ref={svgWrapRef} className="relative w-full rounded-md bg-[var(--bg-well)]/65 px-1.5 pt-1.5 pb-1">
           <svg
             viewBox={`0 0 ${width} ${height}`}
-            className="w-full h-[138px] overflow-visible select-none"
+            className="w-full h-[134px] overflow-visible select-none"
             role="img"
             aria-label="Structural modal resonance profile in hertz"
           >
+            <defs>
+              <linearGradient id="stem-teal-struct" x1="0" y1="0" x2="0" y2="1">
+                <stop offset="0%" stopColor={isLight ? "#0F766E" : "#2DD4BF"} stopOpacity="0.96" />
+                <stop offset="100%" stopColor={isLight ? "#0F766E" : "#2DD4BF"} stopOpacity="0.28" />
+              </linearGradient>
+              <linearGradient id="stem-muted-struct" x1="0" y1="0" x2="0" y2="1">
+                <stop offset="0%" stopColor={isLight ? "#71717A" : "#52525B"} stopOpacity="0.85" />
+                <stop offset="100%" stopColor={isLight ? "#71717A" : "#52525B"} stopOpacity="0.25" />
+              </linearGradient>
+            </defs>
             {[0, 1 / 3, 2 / 3, 1].map((frac) => {
               const y = baseY - maxH * frac;
               const dbTick = Math.round(maxDb * frac);
@@ -284,34 +303,62 @@ export const HarmonicFingerprint: React.FC<HarmonicFingerprintProps> = ({
               const isActive = isSelected || (!selectedHz && idx === 0);
               const fill = isActive
                 ? isLight
-                  ? "#0284C7"
-                  : "#38BDF8"
+                  ? "#0F766E"
+                  : "#2DD4BF"
                 : isLight
-                  ? "#94A3B8"
-                  : "#475569";
+                  ? "#71717A"
+                  : "#52525B";
 
+              const isHoveredBar = hoveredKey === `mode-${m.rank}`;
               return (
                 <g
                   key={`mode-${m.rank}-${m.freq_hz}`}
                   onClick={() => onSelectFreqHz?.(m.freq_hz)}
+                  onMouseEnter={() => {
+                    setHoveredKey(`mode-${m.rank}`);
+                    onHoverFreqHz?.(m.freq_hz);
+                  }}
+                  onMouseLeave={() => {
+                    setHoveredKey(null);
+                    onHoverFreqHz?.(null);
+                  }}
                   className={onSelectFreqHz ? "cursor-pointer" : undefined}
                 >
                   <rect
-                    x={cx - 9}
-                    y={tipY}
-                    width={18}
-                    height={barH}
-                    rx={4}
-                    fill={fill}
-                    opacity={isActive ? 1 : 0.65}
+                    x={cx - Math.min(26, step * 0.42)}
+                    y={baseY - maxH - 8}
+                    width={Math.min(52, step * 0.84)}
+                    height={height - (baseY - maxH - 8)}
+                    fill="transparent"
                   />
-                  {isActive && (
+                  <rect
+                    x={cx - 7}
+                    y={tipY}
+                    width={14}
+                    height={barH}
+                    rx={2.5}
+                    fill={isRejected ? "url(#stem-muted-struct)" : isActive ? "url(#stem-teal-struct)" : "url(#stem-muted-struct)"}
+                    opacity={isRejected ? 0.35 : isActive || isHoveredBar ? 1 : 0.72}
+                  />
+                  {!isRejected && (isActive || isHoveredBar) && (
+                    <line
+                      x1={cx - 8}
+                      y1={tipY + 0.5}
+                      x2={cx + 8}
+                      y2={tipY + 0.5}
+                      stroke={isLight ? "#0F766E" : "#99F6E4"}
+                      strokeWidth="2"
+                      strokeLinecap="round"
+                    />
+                  )}
+                  {(isActive || isHoveredBar || m.prominence_db >= 3.0) && (
                     <text
                       x={cx}
                       y={Math.max(12, tipY - 5)}
                       textAnchor="middle"
                       fontSize="11"
                       fontWeight="600"
+                      opacity={isRejected ? 0.4 : 1}
                       fill={isLight ? "#0F172A" : "#F1F5F9"}
                       className="font-mono tabular-nums"
                     >
@@ -324,10 +371,10 @@ export const HarmonicFingerprint: React.FC<HarmonicFingerprintProps> = ({
                     textAnchor="middle"
                     fontSize="11"
                     fontWeight={isActive ? "700" : "500"}
-                    fill={isActive ? fill : "var(--text-secondary)"}
+                    fill={isRejected ? "var(--text-muted)" : isActive ? fill : "var(--text-secondary)"}
                     className="font-mono tabular-nums"
                   >
-                    {m.freq_hz.toFixed(1)}
+                    f{idx + 1} · {m.freq_hz.toFixed(1)}
                   </text>
                 </g>
               );
@@ -469,22 +516,28 @@ export const HarmonicFingerprint: React.FC<HarmonicFingerprintProps> = ({
   return (
     <div
       data-testid="harmonic-fingerprint"
-      className="surface-card rounded-lg p-3 flex flex-col gap-1.5"
+      className={`${flush ? "px-4 py-3" : "surface-card rounded-lg p-3"} flex flex-col gap-1.5`}
     >
       <div className="flex items-center justify-between gap-2">
         <div className="flex items-center gap-1.5 min-w-0">
-          <span className="text-[13px] font-semibold text-[var(--text-primary)] truncate">
+          <span className="inspector-section-label truncate">
             Harmonic Fingerprint
           </span>
           <InfoTip
             title="Harmonic Fingerprint"
-            body="Compares vibration energy at 1× shaft speed and its harmonics (2×, 3×, 4×). Active orders are highlighted in cobalt; dots indicate phase angle across the span."
+            body="Compares vibration energy at 1× shaft speed and its harmonics (2×, 3×, 4×). Active orders are highlighted in calibrated teal; elevated ratios flag misalignment/looseness."
           />
         </div>
-        <div className="text-[12px] font-sans text-[var(--text-secondary)] shrink-0 whitespace-nowrap">
-          {fMaxHz
-            ? `1X / 2X highlighted · > ${fMaxHz.toFixed(0)} Hz masked`
-            : "1X / 2X highlighted"}
+        <div
+          className={`text-[11.5px] font-sans shrink-0 whitespace-nowrap ${
+            isRejected ? "text-[var(--accent-fault)] font-medium" : "text-[var(--text-secondary)]"
+          }`}
+        >
+          {isRejected
+            ? "Measurement Rejected — Do Not Interpret"
+            : fMaxHz
+              ? `1X / 2X highlighted · > ${fMaxHz.toFixed(0)} Hz masked`
+              : "1X / 2X highlighted"}
         </div>
       </div>
 
@@ -501,7 +554,7 @@ export const HarmonicFingerprint: React.FC<HarmonicFingerprintProps> = ({
               type="button"
               data-testid="btn-jump-to-runup"
               onClick={onOpenRunup}
-              className="px-2 py-0.5 rounded bg-[var(--accent-telemetry)] text-slate-950 font-semibold text-[11.5px] whitespace-nowrap shrink-0 cursor-pointer"
+              className="btn-primary-cta px-2 py-0.5 rounded font-semibold text-[11.5px] whitespace-nowrap shrink-0 cursor-pointer"
             >
               Open Run-up →
             </button>
@@ -509,10 +562,10 @@ export const HarmonicFingerprint: React.FC<HarmonicFingerprintProps> = ({
         </div>
       )}
 
-      <div ref={svgWrapRef} className="w-full">
+      <div ref={svgWrapRef} className="relative w-full rounded-md bg-[var(--bg-well)]/65 px-1.5 pt-1.5 pb-1">
         <svg
           viewBox={`0 0 ${width} ${height}`}
-          className="w-full h-[138px] overflow-visible select-none"
+          className="w-full h-[134px] overflow-visible select-none"
           role="img"
           aria-label={
             hasBaselineDelta
@@ -527,10 +580,22 @@ export const HarmonicFingerprint: React.FC<HarmonicFingerprintProps> = ({
               y1="0"
               x2="0"
               y2="6"
-              stroke={isLight ? "rgba(100,116,139,0.28)" : "rgba(148,163,184,0.35)"}
+              stroke={isLight ? "rgba(113,113,122,0.28)" : "rgba(161,161,170,0.32)"}
               strokeWidth="1.5"
             />
           </pattern>
+          <linearGradient id="stem-teal-rot" x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0%" stopColor={isLight ? "#0F766E" : "#2DD4BF"} stopOpacity="0.96" />
+            <stop offset="100%" stopColor={isLight ? "#0F766E" : "#2DD4BF"} stopOpacity="0.28" />
+          </linearGradient>
+          <linearGradient id="stem-fault-rot" x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0%" stopColor={isLight ? "#DC2626" : "#EF4444"} stopOpacity="0.96" />
+            <stop offset="100%" stopColor={isLight ? "#DC2626" : "#EF4444"} stopOpacity="0.30" />
+          </linearGradient>
+          <linearGradient id="stem-muted-rot" x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0%" stopColor={isLight ? "#71717A" : "#52525B"} stopOpacity="0.82" />
+            <stop offset="100%" stopColor={isLight ? "#71717A" : "#52525B"} stopOpacity="0.24" />
+          </linearGradient>
         </defs>
 
         {!hasBaselineDelta ? (
@@ -607,28 +672,39 @@ export const HarmonicFingerprint: React.FC<HarmonicFingerprintProps> = ({
           const barHeight = Math.abs((clamped / dbSpan) * maxHalf);
           const rectY = clamped >= 0 ? baseY - Math.max(3, barHeight) : baseY;
           const tipY = baseY - (clamped / dbSpan) * maxHalf;
-          // Strictly match the legend ("1X / 2X highlighted") plus any explicitly locked harmonic order
-          const isHighlightedOrder =
-            isOrderSelected || slot.orderMultiple === 1 || slot.orderMultiple === 2;
+          // Strictly match the legend ("1X / 2X highlighted"): keep bright teal on 1X / 2X only.
+          const isCanonicalHighlightedOrder =
+            slot.orderMultiple === 1 || slot.orderMultiple === 2;
           const isElevated =
-            isHighlightedOrder &&
+            isCanonicalHighlightedOrder &&
             (hasBaselineDelta
               ? hasVal && clamped > 6 && slot.orderMultiple !== 1
               : hasVal && clamped >= 25 && slot.orderMultiple !== 1);
 
-          const barColor = !hasVal
+          const barFill = !hasVal
             ? "var(--border-hairline)"
-            : isElevated
+            : isRejected
+              ? "url(#stem-muted-rot)"
+              : isElevated
+                ? "url(#stem-fault-rot)"
+                : isCanonicalHighlightedOrder && clamped > 0
+                  ? "url(#stem-teal-rot)"
+                  : "url(#stem-muted-rot)";
+          const capStroke = isElevated
+            ? isLight
+              ? "#DC2626"
+              : "#FCA5A5"
+            : isCanonicalHighlightedOrder
               ? isLight
-                ? "#DC2626"
-                : "#EF4444"
-              : isHighlightedOrder && clamped > 0
+                ? "#0F766E"
+                : "#99F6E4"
+              : isOrderSelected
                 ? isLight
-                  ? "#0284C7"
-                  : "#38BDF8"
+                  ? "#18181B"
+                  : "#E4E4E7"
                 : isLight
-                  ? "#94A3B8"
-                  : "#475569";
+                  ? "#71717A"
+                  : "#71717A";
 
           const valLabel =
             hasVal && Math.abs(rawDb) >= 0.5
@@ -639,6 +715,7 @@ export const HarmonicFingerprint: React.FC<HarmonicFingerprintProps> = ({
               ? Math.max(12, tipY - 8)
               : Math.min(height - 20, tipY + 15);
 
+          const isHoveredSlot = hoveredKey === slot.label;
           return (
             <g
               key={slot.label}
@@ -647,6 +724,16 @@ export const HarmonicFingerprint: React.FC<HarmonicFingerprintProps> = ({
                   ? () => onSelectFreqHz(freqAtOrder)
                   : undefined
               }
+              onMouseEnter={() => {
+                if (!maskedBeyondFmax && freqAtOrder) {
+                  setHoveredKey(slot.label);
+                  onHoverFreqHz?.(freqAtOrder);
+                }
+              }}
+              onMouseLeave={() => {
+                setHoveredKey(null);
+                onHoverFreqHz?.(null);
+              }}
               className={!maskedBeyondFmax && freqAtOrder && onSelectFreqHz ? "cursor-pointer" : undefined}
             >
               {slot.label === "Floor" && <title>Non-harmonic broadband vibration energy</title>}
@@ -664,21 +751,33 @@ export const HarmonicFingerprint: React.FC<HarmonicFingerprintProps> = ({
               ) : (
                 <>
                   <rect
-                    x={cx - 13}
+                    x={cx - 9}
                     y={hasVal ? rectY : baseY - 3}
-                    width={26}
+                    width={18}
                     height={hasVal ? Math.max(3, barHeight) : 3}
-                    rx={5}
-                    fill={barColor}
-                    opacity={isHighlightedOrder ? 1 : 0.72}
+                    rx={3}
+                    fill={barFill}
+                    opacity={isRejected ? 0.24 : isCanonicalHighlightedOrder || isOrderSelected || isHoveredSlot ? 1 : 0.72}
                   />
-                  {valLabel && isHighlightedOrder && (
+                  {!isRejected && hasVal && (isCanonicalHighlightedOrder || isOrderSelected || isHoveredSlot) && (
+                    <line
+                      x1={cx - 10}
+                      y1={(clamped >= 0 ? rectY : rectY + Math.max(3, barHeight)) + 0.5}
+                      x2={cx + 10}
+                      y2={(clamped >= 0 ? rectY : rectY + Math.max(3, barHeight)) + 0.5}
+                      stroke={capStroke}
+                      strokeWidth="2"
+                      strokeLinecap="round"
+                    />
+                  )}
+                  {valLabel && (isCanonicalHighlightedOrder || isOrderSelected || isHoveredSlot) && (
                     <text
                       x={cx}
                       y={labelY}
                       textAnchor="middle"
                       fontSize="12"
                       fontWeight="600"
+                      opacity={isRejected ? 0.4 : 1}
                       fill={
                         isElevated
                           ? isLight
@@ -700,17 +799,17 @@ export const HarmonicFingerprint: React.FC<HarmonicFingerprintProps> = ({
                 y={height - 4}
                 textAnchor="middle"
                 fontSize="12"
-                fontWeight={isOrderSelected || slot.orderMultiple === 1 ? "700" : "500"}
+                fontWeight={!isRejected && (isOrderSelected || slot.orderMultiple === 1) ? "700" : "500"}
                 fill={
-                  isOrderSelected
+                  !isRejected && isOrderSelected
                     ? isLight
-                      ? "#0284C7"
-                      : "#38BDF8"
-                    : maskedBeyondFmax
+                      ? "#0F766E"
+                      : "#2DD4BF"
+                    : maskedBeyondFmax || isRejected
                       ? "var(--text-muted)"
                       : isLight
-                        ? "#475569"
-                        : "#B6C2D2"
+                        ? "#52525B"
+                        : "#A1A1AA"
                 }
                 className="font-mono tabular-nums"
               >
@@ -720,6 +819,13 @@ export const HarmonicFingerprint: React.FC<HarmonicFingerprintProps> = ({
           );
         })}
         </svg>
+        {isRejected && (
+          <div className="pointer-events-none absolute inset-0 flex items-center justify-center">
+            <span className="px-2.5 py-1 rounded-md border border-[var(--accent-fault)]/35 bg-[var(--bg-surface-solid)]/90 text-[11.5px] font-sans font-medium text-[var(--accent-fault)] shadow-xs">
+              Harmonics withheld — measurement rejected
+            </span>
+          </div>
+        )}
       </div>
     </div>
   );

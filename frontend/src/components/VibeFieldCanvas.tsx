@@ -68,6 +68,7 @@ interface VibeFieldCanvasProps {
   theme?: "dark" | "light";
   odsUnits?: "mm" | "px" | null;
   playbackSubpixelHint?: string | null;
+  externalHoverSensorId?: string | null;
 }
 
 /**
@@ -325,6 +326,7 @@ export const VibeFieldCanvas: React.FC<VibeFieldCanvasProps> = ({
   theme = "dark",
   odsUnits = null,
   playbackSubpixelHint = null,
+  externalHoverSensorId = null,
 }) => {
   const isLight = theme === "light";
   const pillClass = isLight ? "glass-pill-light" : "glass-pill";
@@ -581,6 +583,40 @@ export const VibeFieldCanvas: React.FC<VibeFieldCanvasProps> = ({
       h: Math.max(100, Math.floor(nativeHeight * fitScale)),
     };
   }, [viewportSize, nativeWidth, nativeHeight]);
+
+  const effectiveUnit: "mm" | "px" =
+    odsUnits === "mm" || odsUnits === "px"
+      ? odsUnits
+      : calibration?.homography_px_to_mm != null || calibration?.scalar_mm_per_px != null
+        ? "mm"
+        : "px";
+
+  const sideMarginPx = Math.floor((viewportSize.w - fittedMediaBox.w) * 0.5);
+  const useVerticalBenchColorbar = Boolean(showColorbar && vibefield && sideMarginPx >= 92);
+
+  const colorbarStats = useMemo(() => {
+    if (!showColorbar || !vibefield) return null;
+    const rawPeakVal =
+      overlayMode === "delta"
+        ? maxDeltaAbs
+        : vibefield.status === "COLLINEAR_1D_SUPPORT"
+          ? maxSpineAmp
+          : maxFieldAmp;
+    const runAlreadyMm = odsUnits === "mm";
+    const mmScale =
+      effectiveUnit === "mm" && !runAlreadyMm
+        ? estimateCalibrationMmPerPx(calibration, nativeWidth, nativeHeight)
+        : null;
+    const peakVal = mmScale ? rawPeakVal * mmScale : rawPeakVal;
+    const isDiverging = overlayMode === "phase" || overlayMode === "delta";
+    const footerLabel =
+      overlayMode === "amplitude"
+        ? "Peak"
+        : overlayMode === "delta"
+          ? "Δ Base"
+          : "Deflection";
+    return { peakVal, isDiverging, footerLabel };
+  }, [showColorbar, vibefield, overlayMode, maxDeltaAbs, maxSpineAmp, maxFieldAmp, odsUnits, effectiveUnit, calibration, nativeWidth, nativeHeight]);
 
   const SCALE_STEPS = [1, 5, 15, 30, 50] as const;
   const scaleIdx = SCALE_STEPS.findIndex((g) => g >= magGain);
@@ -1028,7 +1064,7 @@ export const VibeFieldCanvas: React.FC<VibeFieldCanvasProps> = ({
         ctx.restore();
 
         ctx.save();
-        ctx.strokeStyle = isLight ? "#0284C7" : "#F8FAFC";
+        ctx.strokeStyle = isLight ? "#0F766E" : "#F4F4F5";
         ctx.lineWidth = 2.1;
         ctx.beginPath();
         sampled.forEach((pt, idx) => {
@@ -1059,30 +1095,7 @@ export const VibeFieldCanvas: React.FC<VibeFieldCanvasProps> = ({
           ctx.stroke();
         });
 
-        // Crisp inline tag near the deflected shaft curve
-        const midPt = sampled[Math.floor(sampled.length * 0.5)] ?? sPts[0];
-        if (midPt) {
-          const midDefl =
-            overlayMode === "amplitude"
-              ? Math.max(0, Math.min(1, (midPt.amp * gainScale) / denom))
-              : Math.max(-1, Math.min(1, midPt.inst / denom));
-          const labelX = midPt.sx + nxAxis * (midDefl * maxCurvePx + (midDefl >= 0 ? 14 : -14));
-          const labelY = midPt.sy + nyAxis * (midDefl * maxCurvePx + (midDefl >= 0 ? 18 : -16));
-          const curveTxt = `Deflection shape · ${magGain}× scale`;
-          ctx.font = "600 11px var(--font-sans), sans-serif";
-          const ctw = ctx.measureText(curveTxt).width + 12;
-          const bx = Math.max(ox + 6, Math.min(ox + drawW - ctw - 6, labelX - ctw * 0.5));
-          const by = Math.max(oy + 6, Math.min(oy + drawH - 22, labelY));
-          ctx.fillStyle = isLight ? "rgba(255, 255, 255, 0.90)" : "rgba(15, 23, 42, 0.88)";
-          ctx.strokeStyle = isLight ? "rgba(15, 23, 42, 0.16)" : "rgba(255, 255, 255, 0.16)";
-          ctx.lineWidth = 1;
-          ctx.beginPath();
-          ctx.roundRect(bx, by, ctw, 18, 4);
-          ctx.fill();
-          ctx.stroke();
-          ctx.fillStyle = isLight ? "#0F172A" : "#F1F5F9";
-          ctx.fillText(curveTxt, bx + 6, by + 12.5);
-        }
+        {/* Subtle floating tag omitted over shaft geometry so rig stays unobstructed (scale/phase shown in Stage Bar) */}
         ctx.restore();
       }
 
@@ -1116,7 +1129,17 @@ export const VibeFieldCanvas: React.FC<VibeFieldCanvasProps> = ({
         const isAnchor = spec.role === "STATIC_ANCHOR";
         const isSpotlight = spotlightSensorId === spec.sensor_id;
         const isSelected = selectedSensorId === spec.sensor_id;
-        const isHovered = hoveredSensor?.id === spec.sensor_id;
+        const odsIdx = ods ? ods.sensor_ids.indexOf(spec.sensor_id) : -1;
+        const excludedFromOds =
+          !isPlaybackMode &&
+          ods != null &&
+          !isAnchor &&
+          ((odsIdx >= 0 && !ods.valid_mask[odsIdx]) ||
+            (vibefield?.valid_sensor_ids != null && !vibefield.valid_sensor_ids.includes(spec.sensor_id)));
+        const isExternalHover = Boolean(
+          externalHoverSensorId && externalHoverSensorId === spec.sensor_id,
+        );
+        const isHovered = hoveredSensor?.id === spec.sensor_id || isExternalHover;
         const compactOdsMarker =
           !isPlaybackMode &&
           ods !== null &&
@@ -1158,13 +1181,13 @@ export const VibeFieldCanvas: React.FC<VibeFieldCanvasProps> = ({
         const cx = ox + (spec.ref_center_px[0] + instDispX) * scale;
         const cy = oy + (spec.ref_center_px[1] + instDispY) * scale;
 
-        // Magnitude-tied subtle playback color (slate -> cyan -> amber)
+        // Magnitude-tied subtle playback color (neutral silver -> calibrated teal -> amber)
         const playbackMagnitudeColor =
           instMagRatio > 0.65
             ? "#F59E0B"
             : instMagRatio > 0.28
-              ? "#22D3EE"
-              : "#94A3B8";
+              ? "#2DD4BF"
+              : "#A1A1AA";
 
         ctx.save();
         if (isPlaybackMode && !isAnchor && !isRejected && Math.hypot(rawXFrame, rawYFrame) > 0.002) {
@@ -1175,8 +1198,8 @@ export const VibeFieldCanvas: React.FC<VibeFieldCanvasProps> = ({
           const tipX = restCx + ux * arrowPx;
           const tipY = restCy + uy * arrowPx;
           const headAngle = Math.atan2(tipY - restCy, tipX - restCx);
-          ctx.strokeStyle = "#22D3EE";
-          ctx.fillStyle = "#22D3EE";
+          ctx.strokeStyle = "#2DD4BF";
+          ctx.fillStyle = "#2DD4BF";
           ctx.globalAlpha = 0.94;
           ctx.lineWidth = 2.0;
           ctx.beginPath();
@@ -1191,15 +1214,32 @@ export const VibeFieldCanvas: React.FC<VibeFieldCanvasProps> = ({
           ctx.fill();
           ctx.globalAlpha = 1.0;
         }
-        if (compactOdsMarker) {
-          const dotColor = OKABE_ITO_PALETTE[idx % OKABE_ITO_PALETTE.length];
-          ctx.fillStyle = dotColor;
-          ctx.strokeStyle = isLight ? "#FFFFFF" : "#0A0D12";
+        if (compactOdsMarker && excludedFromOds) {
+          ctx.save();
+          ctx.globalAlpha = 0.52;
+          ctx.strokeStyle = isLight ? "#64748B" : "#94A3B8";
           ctx.lineWidth = 1.5;
+          ctx.setLineDash([2.5, 2.5]);
           ctx.beginPath();
-          ctx.arc(cx, cy, 4.5, 0, Math.PI * 2);
+          ctx.arc(cx, cy, 5, 0, Math.PI * 2);
+          ctx.stroke();
+          ctx.setLineDash([]);
+          ctx.restore();
+        } else if (compactOdsMarker) {
+          const dotColor = OKABE_ITO_PALETTE[idx % OKABE_ITO_PALETTE.length];
+          ctx.save();
+          ctx.beginPath();
+          ctx.arc(cx, cy, 7.2, 0, Math.PI * 2);
+          ctx.fillStyle = "rgba(9, 9, 11, 0.55)";
+          ctx.fill();
+          ctx.fillStyle = dotColor;
+          ctx.strokeStyle = isLight ? "#09090B" : "#FFFFFF";
+          ctx.lineWidth = 2;
+          ctx.beginPath();
+          ctx.arc(cx, cy, 5.5, 0, Math.PI * 2);
           ctx.fill();
           ctx.stroke();
+          ctx.restore();
         } else if (isRejected) {
           ctx.strokeStyle = SEMANTIC_COLORS.rejected;
           ctx.lineWidth = 1.5;
@@ -1238,7 +1278,7 @@ export const VibeFieldCanvas: React.FC<VibeFieldCanvasProps> = ({
             ? SEMANTIC_COLORS.faultDark
             : isPlaybackMode
               ? isSelected
-                ? "#38BDF8"
+                ? "#2DD4BF"
                 : playbackMagnitudeColor
               : OKABE_ITO_PALETTE[idx % OKABE_ITO_PALETTE.length];
           if (isPlaybackMode && instMagRatio > 0.05) {
@@ -1246,13 +1286,31 @@ export const VibeFieldCanvas: React.FC<VibeFieldCanvasProps> = ({
               instMagRatio > 0.65
                 ? "rgba(245, 158, 11, 0.14)"
                 : instMagRatio > 0.28
-                  ? "rgba(34, 211, 238, 0.12)"
-                  : "rgba(148, 163, 184, 0.08)";
+                  ? "rgba(45, 212, 191, 0.12)"
+                  : "rgba(161, 161, 170, 0.08)";
             ctx.fillRect(sx, sy, sw, sh);
           }
-          ctx.strokeStyle = color;
-          ctx.lineWidth = isSelected || isSpotlight ? 2.2 : 1.6;
+          const tBracket = Math.max(5, Math.min(sw, sh) * 0.26);
+          ctx.strokeStyle = isSelected || isSpotlight ? color : "rgba(255, 255, 255, 0.24)";
+          ctx.lineWidth = 1;
           ctx.strokeRect(sx, sy, sw, sh);
+          ctx.strokeStyle = color;
+          ctx.lineWidth = isSelected || isSpotlight ? 2.2 : 1.75;
+          ctx.beginPath();
+          ctx.moveTo(sx, sy + tBracket);
+          ctx.lineTo(sx, sy);
+          ctx.lineTo(sx + tBracket, sy);
+          ctx.moveTo(sx + sw - tBracket, sy);
+          ctx.lineTo(sx + sw, sy);
+          ctx.lineTo(sx + sw, sy + tBracket);
+          ctx.moveTo(sx + sw, sy + sh - tBracket);
+          ctx.lineTo(sx + sw, sy + sh);
+          ctx.lineTo(sx + sw - tBracket, sy + sh);
+          ctx.moveTo(sx + tBracket, sy + sh);
+          ctx.lineTo(sx, sy + sh);
+          ctx.lineTo(sx, sy + sh - tBracket);
+          ctx.stroke();
+
           const ax = spec.valid_axis_unit?.[0] ?? 1;
           const ay = spec.valid_axis_unit?.[1] ?? 0;
           const angle = Math.atan2(ay, ax);
@@ -1270,7 +1328,7 @@ export const VibeFieldCanvas: React.FC<VibeFieldCanvasProps> = ({
           const color = isSpotlight
             ? SEMANTIC_COLORS.faultDark
             : isSelected
-              ? "#38BDF8"
+              ? "#2DD4BF"
               : isPlaybackMode
                 ? playbackMagnitudeColor
                 : OKABE_ITO_PALETTE[idx % OKABE_ITO_PALETTE.length];
@@ -1279,13 +1337,31 @@ export const VibeFieldCanvas: React.FC<VibeFieldCanvasProps> = ({
               instMagRatio > 0.65
                 ? "rgba(245, 158, 11, 0.14)"
                 : instMagRatio > 0.28
-                  ? "rgba(34, 211, 238, 0.12)"
-                  : "rgba(148, 163, 184, 0.08)";
+                  ? "rgba(45, 212, 191, 0.12)"
+                  : "rgba(161, 161, 170, 0.08)";
             ctx.fillRect(sx, sy, sw, sh);
           }
-          ctx.strokeStyle = color;
-          ctx.lineWidth = isSelected || isSpotlight ? 2.2 : 1.5;
+          const tBracket = Math.max(5, Math.min(sw, sh) * 0.26);
+          ctx.strokeStyle = isSelected || isSpotlight ? color : "rgba(255, 255, 255, 0.22)";
+          ctx.lineWidth = 1;
           ctx.strokeRect(sx, sy, sw, sh);
+
+          ctx.strokeStyle = color;
+          ctx.lineWidth = isSelected || isSpotlight ? 2.2 : 1.75;
+          ctx.beginPath();
+          ctx.moveTo(sx, sy + tBracket);
+          ctx.lineTo(sx, sy);
+          ctx.lineTo(sx + tBracket, sy);
+          ctx.moveTo(sx + sw - tBracket, sy);
+          ctx.lineTo(sx + sw, sy);
+          ctx.lineTo(sx + sw, sy + tBracket);
+          ctx.moveTo(sx + sw, sy + sh - tBracket);
+          ctx.lineTo(sx + sw, sy + sh);
+          ctx.lineTo(sx + sw - tBracket, sy + sh);
+          ctx.moveTo(sx + tBracket, sy + sh);
+          ctx.lineTo(sx, sy + sh);
+          ctx.lineTo(sx, sy + sh - tBracket);
+          ctx.stroke();
 
           if (isSpotlight) {
             ctx.beginPath();
@@ -1297,7 +1373,8 @@ export const VibeFieldCanvas: React.FC<VibeFieldCanvasProps> = ({
             ctx.setLineDash([]);
           }
 
-          const cross = 6;
+          const cross = 5;
+          ctx.lineWidth = 1.25;
           ctx.beginPath();
           ctx.moveTo(cx - cross, cy);
           ctx.lineTo(cx + cross, cy);
@@ -1320,13 +1397,13 @@ export const VibeFieldCanvas: React.FC<VibeFieldCanvasProps> = ({
             const ey = cy + (spec.valid_axis_unit?.[1] ?? 0) * vecLen;
 
             ctx.save();
-            ctx.strokeStyle = instVal >= 0 ? "#EF4444" : "#38BDF8";
+            ctx.strokeStyle = instVal >= 0 ? "#EF4444" : "#2DD4BF";
             ctx.lineWidth = 2.0;
             ctx.beginPath();
             ctx.moveTo(cx, cy);
             ctx.lineTo(ex, ey);
             ctx.stroke();
-            ctx.fillStyle = instVal >= 0 ? "#EF4444" : "#38BDF8";
+            ctx.fillStyle = instVal >= 0 ? "#EF4444" : "#2DD4BF";
             ctx.beginPath();
             ctx.arc(ex, ey, 3.2, 0, Math.PI * 2);
             ctx.fill();
@@ -1334,23 +1411,49 @@ export const VibeFieldCanvas: React.FC<VibeFieldCanvasProps> = ({
           }
         }
 
+        if (isExternalHover && !isRejected) {
+          ctx.save();
+          ctx.strokeStyle = isLight ? "#0F766E" : "#2DD4BF";
+          ctx.fillStyle = isLight ? "rgba(15, 118, 110, 0.14)" : "rgba(45, 212, 191, 0.16)";
+          ctx.lineWidth = 2.2;
+          const haloPad = 4;
+          ctx.fillRect(sx - haloPad, sy - haloPad, sw + haloPad * 2, sh + haloPad * 2);
+          ctx.strokeRect(sx - haloPad, sy - haloPad, sw + haloPad * 2, sh + haloPad * 2);
+          ctx.restore();
+        }
+
         ctx.save();
-        ctx.font = "600 10px var(--font-mono), monospace";
+        ctx.font = "700 11px var(--font-mono), monospace";
         const displayId = shortSensorCode(spec.sensor_id);
         const labelTxt = isAnchor && autoMeshProposal ? `${displayId} [CONFIRM]` : displayId;
         const tw = ctx.measureText(labelTxt).width;
-        const lx = Math.max(ox + 2, Math.min(ox + drawW - tw - 10, sx));
-        const ly = Math.max(oy + 2, sy - 16);
+        const pillW = tw + 11;
+        const pillH = 16;
+        const lx = Math.max(ox + 2, Math.min(ox + drawW - pillW - 2, sx));
+        const ly = Math.max(oy + 2, sy - 18);
         ctx.fillStyle = isRejected
-          ? "rgba(71, 85, 105, 0.85)"
-          : isSpotlight
-            ? "rgba(220, 38, 38, 0.92)"
-            : isAnchor
-              ? "rgba(180, 83, 9, 0.88)"
-              : "rgba(15, 23, 42, 0.85)";
-        ctx.fillRect(lx, ly, tw + 8, 14);
-        ctx.fillStyle = "#F8FAFC";
-        ctx.fillText(labelTxt, lx + 4, ly + 10.5);
+          ? "rgba(82, 82, 91, 0.92)"
+          : isExternalHover
+            ? isLight
+              ? "rgba(15, 118, 110, 0.98)"
+              : "rgba(20, 184, 166, 0.96)"
+            : isSpotlight
+              ? "rgba(220, 38, 38, 0.94)"
+              : isAnchor
+                ? "rgba(180, 83, 9, 0.94)"
+                : "rgba(9, 9, 11, 0.92)";
+        ctx.strokeStyle = isExternalHover
+          ? "rgba(255, 255, 255, 0.85)"
+          : isAnchor
+            ? "rgba(245, 158, 11, 0.72)"
+            : "rgba(255, 255, 255, 0.58)";
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.roundRect(lx, ly, pillW, pillH, 3.5);
+        ctx.fill();
+        ctx.stroke();
+        ctx.fillStyle = "#FFFFFF";
+        ctx.fillText(labelTxt, lx + 5.5, ly + 11.5);
         ctx.restore();
       });
     },
@@ -1369,6 +1472,7 @@ export const VibeFieldCanvas: React.FC<VibeFieldCanvasProps> = ({
       textureScores,
       selectedSensorId,
       spotlightSensorId,
+      externalHoverSensorId,
       hoveredSensor,
       ods,
       odsMap,
@@ -1636,13 +1740,6 @@ export const VibeFieldCanvas: React.FC<VibeFieldCanvasProps> = ({
     return list.filter((s) => s.role === "TARGET");
   }, [autoMeshProposal, sensors]);
 
-  const effectiveUnit: "mm" | "px" =
-    odsUnits === "mm" || odsUnits === "px"
-      ? odsUnits
-      : calibration?.homography_px_to_mm != null || calibration?.scalar_mm_per_px != null
-        ? "mm"
-        : "px";
-
   const trackingRangeLabel = useMemo(() => {
     if (activeTargets.length === 0) return "No targets";
     const first = shortSensorCode(activeTargets[0].sensor_id);
@@ -1862,7 +1959,7 @@ export const VibeFieldCanvas: React.FC<VibeFieldCanvasProps> = ({
           {isBlockedGate && (
             <div
               data-testid="vibefield-gate-blocked-notice"
-              className={`pointer-events-none absolute top-2.5 left-2.5 ${pillClass} px-2.5 py-1 rounded-md border-rose-400/45 text-rose-400 text-xs font-sans font-medium flex items-center gap-1.5`}
+              className={`pointer-events-none absolute top-2.5 left-2.5 ${pillClass} px-2.5 py-1 rounded-md border-red-400/45 text-red-400 text-xs font-sans font-medium flex items-center gap-1.5`}
             >
               <ShieldAlert className="w-3.5 h-3.5 shrink-0" />
               <span>Field Masked ({validity?.validity_state || "GATED"})</span>
@@ -1895,29 +1992,88 @@ export const VibeFieldCanvas: React.FC<VibeFieldCanvasProps> = ({
                   {(hoveredEntry.mean_valid_zncc ?? 0).toFixed(3)}
                 </div>
               )}
+              {!isPlaybackMode && ods && hoveredSpec.role === "TARGET" && (() => {
+                const idx = ods.sensor_ids.indexOf(hoveredSpec.sensor_id);
+                const coh = idx >= 0 ? ods.coherences[idx] : null;
+                const maskExcluded = idx >= 0 && !ods.valid_mask[idx];
+                const hullExcluded =
+                  vibefield?.valid_sensor_ids != null &&
+                  !vibefield.valid_sensor_ids.includes(hoveredSpec.sensor_id);
+                if (!maskExcluded && !hullExcluded) return null;
+                return (
+                  <div className="font-sans text-[10.5px] text-amber-400 mt-0.5">
+                    Excluded from ODS hull{coh != null ? ` (coherence ${coh.toFixed(2)} < 0.70)` : ""}
+                  </div>
+                );
+              })()}
             </div>
           )}
 
         </div>
+
+        {/* Vertical Optical-Bench Colorbar Rail (for 1:1 square clips with generous side bench margin — strictly OUTSIDE video frame) */}
+        {useVerticalBenchColorbar && colorbarStats && (
+          <div
+            data-testid="vibefield-colorbar"
+            className="pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2 flex flex-col items-end gap-1.5 text-[11.5px] font-mono tabular-nums text-[var(--text-primary)]"
+          >
+            <span className="font-sans text-[10.5px] font-semibold uppercase tracking-wider text-[var(--text-secondary)]">
+              {colorbarStats.footerLabel}
+            </span>
+            <span className="font-semibold text-[var(--text-primary)] whitespace-nowrap">
+              {formatPhysicalMag(
+                colorbarStats.peakVal,
+                effectiveUnit,
+                colorbarStats.isDiverging ? "+" : "",
+              )}
+            </span>
+            <div className="flex items-center gap-1.5">
+              {colorbarStats.isDiverging && (
+                <span className="text-[11px] font-medium text-[var(--text-secondary)]">0</span>
+              )}
+              <div
+                className="w-2.5 h-32 rounded-sm border border-current/25 shadow-xs"
+                style={{
+                  background:
+                    overlayMode === "amplitude"
+                      ? "linear-gradient(to top, rgba(15, 23, 42, 0.16), #0891B2, #22D3EE, #E0F2FE)"
+                      : "linear-gradient(to top, #1D4ED8, #38BDF8, rgba(248,250,252,0.18), #FB923C, #DC2626)",
+                }}
+              />
+            </div>
+            <span className="font-semibold text-[var(--text-primary)] whitespace-nowrap">
+              {colorbarStats.isDiverging
+                ? formatPhysicalMag(colorbarStats.peakVal, effectiveUnit, "-")
+                : `0 ${effectiveUnit}`}
+            </span>
+            <div className="mt-2 pt-2 border-t border-[var(--border-hairline)] flex flex-col items-end gap-0.5 text-[11.5px] font-medium text-[var(--text-primary)]">
+              <div
+                className="h-1.5 border-x border-b border-current"
+                style={{ width: `${Math.min(54, scaleBar.widthPx)}px` }}
+              />
+              <span className="whitespace-nowrap">{scaleBar.label}</span>
+            </div>
+          </div>
+        )}
       </div>
 
-      {/* Dedicated Slim Story Caption, Docked Unobstructed Colorbar, Tracking Micro-Legend & Scale Bar (below video) */}
-      <div className="shrink-0 border-t border-[var(--border-hairline)] bg-[var(--bg-surface-solid)] px-3 py-1 flex flex-wrap items-center justify-between gap-2 text-xs">
-        <div className="flex flex-wrap items-center gap-2 min-w-0">
+      {/* Slim Single-Line Borderless Telemetry Strip (zero pill clutter) */}
+      <div className="shrink-0 border-t border-[var(--border-hairline)] bg-[var(--bg-surface-solid)] px-2.5 py-0.5 flex items-center justify-between gap-1.5 text-[11.5px] min-h-[24px] overflow-hidden">
+        <div className="flex items-center gap-1.5 min-w-0 overflow-hidden whitespace-nowrap">
           {isPlaybackMode ? (
             <span
               data-testid="badge-video-playback"
-              className="inline-flex items-center gap-1.5 font-sans font-medium text-[var(--text-primary)] whitespace-nowrap"
+              className="inline-flex items-center gap-1 font-sans font-semibold text-[var(--text-primary)] shrink-0"
             >
-              <Film className="w-3.5 h-3.5 text-[var(--accent-telemetry)] shrink-0" />
+              <Film className="w-3 h-3 text-[var(--accent-telemetry)] shrink-0" />
               <span>Playback</span>
             </span>
           ) : (
             <span
               data-testid="badge-modal-reconstruction"
-              className="inline-flex items-center gap-1.5 font-sans font-medium text-[var(--accent-telemetry)] whitespace-nowrap"
+              className="inline-flex items-center gap-1 font-sans font-semibold text-[var(--accent-telemetry)] shrink-0"
             >
-              <Activity className="w-3.5 h-3.5 shrink-0" />
+              <Activity className="w-3 h-3 shrink-0" />
               <span>Mode ODS</span>
             </span>
           )}
@@ -1927,102 +2083,114 @@ export const VibeFieldCanvas: React.FC<VibeFieldCanvasProps> = ({
             body="Operating Deflection Shape freezes or animates how tracked points move relative to each other at a selected frequency. Visual exaggeration (5×–50×) aids inspection without altering measured amplitudes."
           />
 
+          <span className="text-[var(--text-muted)]">·</span>
           <span
             data-testid={isPlaybackMode && playbackSubpixelHint ? "badge-subpixel-hint" : undefined}
-            className="text-[12.5px] text-[#A8B5C7] [html[data-theme=light]_&]:text-[#475569] truncate"
+            className={`text-[var(--text-secondary)] ${
+              isPlaybackMode ? "truncate" : "shrink-0 font-mono tabular-nums"
+            }`}
           >
             {isPlaybackMode
               ? playbackSubpixelHint
                 ? "~0.03 mm (sub-pixel) · Use Mode ODS / Magnifier"
                 : `${playbackSpeed}× Slow-Mo · ${pluralize(activeTargets.length, "sensor")}`
-              : `${ods ? `${ods.frequency_hz.toFixed(2)} Hz` : "Selected mode"} · ${magGain}× Scale`}
+              : `${ods ? `${ods.frequency_hz.toFixed(2)} Hz` : "Selected mode"}`}
           </span>
 
-          {!isPlaybackMode && vibefield && vibefield.status === "OK" && (
-            <span
-              data-testid="vibefield-integrity-badge"
-              className="inline-flex items-center gap-1 px-2 py-0.5 rounded border border-[var(--border-hairline)] bg-[var(--bg-subtle)] text-[12px] font-sans font-medium text-[var(--text-primary)] whitespace-nowrap"
-            >
-              <span>Convex Hull Only</span>
-              {vibefield.lono_rel_error != null && (
-                <>
-                  <span className="text-[var(--text-muted)]">·</span>
-                  <span className="text-[var(--text-secondary)]">Hull Fit</span>
-                  <InfoTip
-                    title="Convex-Hull Interpolation Fit"
-                    body={`Mode ODS is strictly bounded inside the measured sensor hull (no extrapolation). Leave-one-node-out cross-validation relative error is ±${(vibefield.lono_rel_error * 100).toFixed(1)}% across the sparse mesh; measured sensor node values themselves are exact.`}
-                  />
-                </>
-              )}
-            </span>
-          )}
-
-          {!isPlaybackMode && isCollinear1D && (
-            <span
-              data-testid="vibefield-collinear-notice"
-              className="px-2 py-0.5 rounded border border-[var(--border-strong)] bg-[var(--bg-subtle)] text-[12px] font-sans font-medium text-[var(--text-primary)] whitespace-nowrap"
-            >
-              1D Shaft Spine · No 2D Extrapolation
-            </span>
-          )}
-        </div>
-
-        <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 min-w-0">
-          {/* Docked External Horizontal Colorbar (NEVER overlaps sensors inside video frame) */}
-          {showColorbar && vibefield && (() => {
-            const rawPeakVal =
-              overlayMode === "delta"
-                ? maxDeltaAbs
-                : vibefield.status === "COLLINEAR_1D_SUPPORT"
-                  ? maxSpineAmp
-                  : maxFieldAmp;
-            const runAlreadyMm = odsUnits === "mm";
-            const mmScale =
-              effectiveUnit === "mm" && !runAlreadyMm
-                ? estimateCalibrationMmPerPx(calibration, nativeWidth, nativeHeight)
-                : null;
-            const peakVal = mmScale ? rawPeakVal * mmScale : rawPeakVal;
-            const isDiverging = overlayMode === "phase" || overlayMode === "delta";
-            const footerLabel =
-              overlayMode === "amplitude"
-                ? "Peak"
-                : overlayMode === "delta"
-                  ? "Δ Base"
-                  : "Deflection";
+          {!isPlaybackMode && vibefield && vibefield.status === "OK" && (() => {
+            const targetSensors = sensors.filter((s) => s.role === "TARGET");
+            const validIds = vibefield.valid_sensor_ids || [];
+            const excludedSensors =
+              validIds.length > 0
+                ? targetSensors
+                    .filter((s) => !validIds.includes(s.sensor_id))
+                    .map((s) => shortSensorCode(s.sensor_id))
+                : [];
+            const partialHull = excludedSensors.length > 0 && targetSensors.length > 0;
             return (
-              <div
-                data-testid="vibefield-colorbar"
-                className="inline-flex items-center gap-1.5 px-1.5 py-0.5 rounded border border-[var(--border-hairline)] bg-[var(--bg-subtle)] text-[11px] font-mono tabular-nums text-[var(--text-primary)] shrink-0"
-              >
-                <span className="font-sans text-[10.5px] text-[var(--text-muted)] uppercase tracking-wide">
-                  {footerLabel}
+              <>
+                <span className="text-[var(--text-muted)] hidden sm:inline">·</span>
+                <span
+                  data-testid="vibefield-integrity-badge"
+                  title={
+                    partialHull
+                      ? `Low-coherence nodal sensors excluded from ODS hull: ${excludedSensors.join(", ")}`
+                      : "Mode ODS bounded strictly inside active target sensor hull"
+                  }
+                  className="hidden sm:inline-flex items-center gap-1 text-[var(--text-secondary)] whitespace-nowrap shrink-0"
+                >
+                  <span>
+                    {partialHull
+                      ? `${validIds.length}/${targetSensors.length} coherent in hull`
+                      : "Convex Hull Only"}
+                  </span>
+                  {vibefield.lono_rel_error != null && (
+                    <>
+                      <span className="text-[var(--text-muted)]">·</span>
+                      <span>Hull Fit</span>
+                      <InfoTip
+                        title="Convex-Hull Interpolation Fit"
+                        body={`Mode ODS is strictly bounded inside the measured sensor hull (no extrapolation). Leave-one-node-out cross-validation relative error is ±${(vibefield.lono_rel_error * 100).toFixed(1)}% across the sparse mesh; measured sensor node values themselves are exact.`}
+                      />
+                    </>
+                  )}
                 </span>
-                <span className="whitespace-nowrap">
-                  {isDiverging ? formatPhysicalMag(peakVal, effectiveUnit, "-") : `0 ${effectiveUnit}`}
-                </span>
-                <div
-                  className="w-12 sm:w-14 h-2 rounded-sm border border-current/20 shrink-0"
-                  style={{
-                    background:
-                      overlayMode === "amplitude"
-                        ? "linear-gradient(to right, rgba(15, 23, 42, 0.14), #0891B2, #22D3EE, #E0F2FE)"
-                        : "linear-gradient(to right, #1D4ED8, #38BDF8, rgba(248,250,252,0.18), #FB923C, #DC2626)",
-                  }}
-                />
-                <span className="whitespace-nowrap">
-                  {formatPhysicalMag(peakVal, effectiveUnit, isDiverging ? "+" : "")}
-                </span>
-              </div>
+              </>
             );
           })()}
 
-          {activeTargets.length > 0 && (
-            <div className="hidden sm:flex items-center gap-1.5 text-[12px] text-[#B6C2D2] [html[data-theme=light]_&]:text-[#475569]">
+          {!isPlaybackMode && isCollinear1D && !(!useVerticalBenchColorbar && colorbarStats && viewportSize.w < 640) && (
+            <>
+              <span className="text-[var(--text-muted)] hidden sm:inline shrink-0">·</span>
+              <span
+                data-testid="vibefield-collinear-notice"
+                title="1D Shaft Spine — collinear sensor support"
+                className="hidden sm:inline text-[var(--text-secondary)] truncate min-w-0"
+              >
+                1D Spine
+              </span>
+            </>
+          )}
+        </div>
+
+        <div className="flex items-center gap-2 shrink-0">
+          {/* Compact Inline Colorbar when side bench margin is narrow (e.g. 16:10 Rotor / Run-up) */}
+          {!useVerticalBenchColorbar && colorbarStats && (
+            <div
+              data-testid="vibefield-colorbar"
+              className="inline-flex items-center gap-1.5 text-[11.5px] font-mono font-semibold tabular-nums text-[var(--text-primary)] shrink-0"
+            >
+              <span className="whitespace-nowrap">
+                {colorbarStats.isDiverging
+                  ? formatPhysicalMag(colorbarStats.peakVal, effectiveUnit, "-")
+                  : `0 ${effectiveUnit}`}
+              </span>
+              <div
+                className="w-10 h-2 rounded-sm border border-current/20 shrink-0"
+                style={{
+                  background:
+                    overlayMode === "amplitude"
+                      ? "linear-gradient(to right, rgba(15, 23, 42, 0.14), #0891B2, #22D3EE, #E0F2FE)"
+                      : "linear-gradient(to right, #1D4ED8, #38BDF8, rgba(248,250,252,0.18), #FB923C, #DC2626)",
+                }}
+              />
+              <span className="whitespace-nowrap">
+                {formatPhysicalMag(
+                  colorbarStats.peakVal,
+                  effectiveUnit,
+                  colorbarStats.isDiverging ? "+" : "",
+                )}
+              </span>
+            </div>
+          )}
+
+          {activeTargets.length > 0 && !(!useVerticalBenchColorbar && colorbarStats && viewportSize.w < 640) && (
+            <div className="hidden sm:flex items-center gap-1 text-[11.5px] text-[var(--text-secondary)]">
               <span className="flex items-center gap-0.5">
                 {activeTargets.slice(0, 4).map((t, idx) => (
                   <span
                     key={t.sensor_id}
-                    className="w-2 h-2 rounded-full"
+                    className="w-1.5 h-1.5 rounded-full"
                     style={{ backgroundColor: OKABE_ITO_PALETTE[idx % OKABE_ITO_PALETTE.length] }}
                     title={`Sensor ${shortSensorCode(t.sensor_id)}`}
                   />
@@ -2032,32 +2200,41 @@ export const VibeFieldCanvas: React.FC<VibeFieldCanvasProps> = ({
             </div>
           )}
 
-          <div className="flex items-center gap-1.5 text-[12px] font-mono tabular-nums text-[#B6C2D2] [html[data-theme=light]_&]:text-[#475569]">
-            <div
-              className="h-1.5 border-x border-b border-current"
-              style={{ width: `${Math.min(64, scaleBar.widthPx)}px` }}
-            />
-            <span className="whitespace-nowrap">{scaleBar.label}</span>
-          </div>
+          {!useVerticalBenchColorbar && (
+            <div className="hidden md:flex items-center gap-1.5 text-[11.5px] font-mono tabular-nums text-[var(--text-secondary)]">
+              <div
+                className="h-1.5 border-x border-b border-current"
+                style={{ width: `${Math.min(52, scaleBar.widthPx)}px` }}
+              />
+              <span className="whitespace-nowrap">{scaleBar.label}</span>
+            </div>
+          )}
         </div>
       </div>
 
-      {/* Separated 3-Group Transport & View Controls (below story footer) */}
+      {/* Unified Single-Row 40px Stage Control Bar (zero 2-line wrap in Inspect at 1280x800; wraps cleanly in narrow Run-up pane) */}
       {showTransport && (
         <div
           data-testid="vibefield-transport-pill"
-          className="shrink-0 border-t border-[var(--border-hairline)] bg-[var(--bg-surface-solid)] px-3 py-1 flex flex-wrap items-center justify-between gap-2 text-xs"
+          className={`shrink-0 border-t border-[var(--border-hairline)] bg-[var(--bg-surface-solid)] px-2.5 flex items-center justify-between gap-1.5 text-xs ${
+            viewportSize.w < 640 ? "py-1 flex-wrap" : "h-10 flex-nowrap"
+          }`}
         >
-          {/* Group 1: View Mode + ODS Sub-Modes */}
+          {/* Group 1: Animated Sliding View Mode + ODS Sub-Modes */}
           <div className="flex items-center gap-1.5 shrink-0">
-            <div className="segmented-track inline-flex items-center p-0.5 rounded-lg gap-0.5">
+            <div className="segmented-track relative grid grid-cols-2 p-0.5 rounded-md">
+              <span
+                aria-hidden="true"
+                className="pointer-events-none absolute top-0.5 bottom-0.5 left-0.5 w-[calc(50%-2px)] rounded-[5px] segmented-pill-active transition-transform duration-200 ease-out"
+                style={{ transform: `translateX(${isOdsMode ? 100 : 0}%)` }}
+              />
               <button
                 type="button"
                 data-testid="btn-overlay-playback"
                 onClick={() => onOverlayModeChange("playback")}
-                className={`px-2.5 py-1 rounded-md text-xs font-medium whitespace-nowrap cursor-pointer transition-colors ${
+                className={`relative z-10 px-1.5 min-[1360px]:px-2 py-1 rounded-[5px] text-[12px] font-medium whitespace-nowrap cursor-pointer transition-colors ${
                   isPlaybackMode
-                    ? "segmented-pill-active font-semibold"
+                    ? "text-[var(--accent-telemetry)] font-semibold"
                     : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
                 }`}
               >
@@ -2067,9 +2244,9 @@ export const VibeFieldCanvas: React.FC<VibeFieldCanvasProps> = ({
                 type="button"
                 data-testid="btn-overlay-ods"
                 onClick={() => onOverlayModeChange(lastOdsSubMode)}
-                className={`px-2.5 py-1 rounded-md text-xs font-medium whitespace-nowrap cursor-pointer transition-colors ${
+                className={`relative z-10 px-1.5 min-[1360px]:px-2 py-1 rounded-[5px] text-[12px] font-medium whitespace-nowrap cursor-pointer transition-colors ${
                   isOdsMode
-                    ? "segmented-pill-active font-semibold"
+                    ? "text-[var(--accent-telemetry)] font-semibold"
                     : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
                 }`}
               >
@@ -2077,51 +2254,58 @@ export const VibeFieldCanvas: React.FC<VibeFieldCanvasProps> = ({
               </button>
             </div>
 
-            {isOdsMode && (
-              <div className="inline-flex items-center rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-subtle)] p-0.5 gap-0.5">
-                {(
-                  [
-                    ["amplitude", "Peak Map"],
-                    ["phase", "Signed Cycle"],
-                    ["delta", "Δ Base"],
-                  ] as const
-                ).map(([modeId, modeLabel]) => {
-                  const deltaDisabled = modeId === "delta" && !hasDeltaBaseline;
-                  return (
-                    <button
-                      key={modeId}
-                      type="button"
-                      data-testid={`btn-overlay-${modeId}`}
-                      disabled={deltaDisabled}
-                      title={
-                        deltaDisabled
-                          ? "Save a Baseline first to view Δ Baseline"
-                          : undefined
-                      }
-                      onClick={() => {
-                        if (!deltaDisabled) {
-                          setLastOdsSubMode(modeId);
-                          onOverlayModeChange(modeId);
+            {isOdsMode && (() => {
+              const subModes = [
+                ["amplitude", "Peak Map"],
+                ["phase", "Signed Cycle"],
+                ["delta", "Δ Base"],
+              ] as const;
+              const subIdx = Math.max(0, subModes.findIndex(([id]) => id === overlayMode));
+              return (
+                <div className="relative grid grid-cols-3 rounded-md border border-[var(--border-hairline)] bg-[var(--bg-subtle)] p-0.5">
+                  <span
+                    aria-hidden="true"
+                    className="pointer-events-none absolute top-0.5 bottom-0.5 left-0.5 w-[calc((100%-4px)/3)] rounded-[4px] bg-[var(--bg-surface-solid)] border border-[var(--border-hairline)] shadow-2xs transition-transform duration-200 ease-out"
+                    style={{ transform: `translateX(${subIdx * 100}%)` }}
+                  />
+                  {subModes.map(([modeId, modeLabel]) => {
+                    const deltaDisabled = modeId === "delta" && !hasDeltaBaseline;
+                    return (
+                      <button
+                        key={modeId}
+                        type="button"
+                        data-testid={`btn-overlay-${modeId}`}
+                        disabled={deltaDisabled}
+                        title={
+                          deltaDisabled
+                            ? "Save a Baseline first to view Δ Baseline"
+                            : undefined
                         }
-                      }}
-                      className={`px-2 py-0.5 rounded-md text-xs font-medium whitespace-nowrap transition-colors ${
-                        deltaDisabled
-                          ? "opacity-40 cursor-not-allowed text-[var(--text-muted)]"
-                          : overlayMode === modeId
-                            ? "bg-[var(--accent-telemetry-dim)] text-[var(--accent-telemetry)] font-semibold cursor-pointer"
-                            : "text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
-                      }`}
-                    >
-                      {modeLabel}
-                    </button>
-                  );
-                })}
-              </div>
-            )}
+                        onClick={() => {
+                          if (!deltaDisabled) {
+                            setLastOdsSubMode(modeId);
+                            onOverlayModeChange(modeId);
+                          }
+                        }}
+                        className={`relative z-10 px-1 min-[1360px]:px-1.5 py-0.5 rounded-[4px] text-[11.5px] font-medium whitespace-nowrap transition-colors ${
+                          deltaDisabled
+                            ? "opacity-40 cursor-not-allowed text-[var(--text-muted)]"
+                            : overlayMode === modeId
+                              ? "text-[var(--accent-telemetry)] font-semibold cursor-pointer"
+                              : "text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
+                        }`}
+                      >
+                        {modeLabel}
+                      </button>
+                    );
+                  })}
+                </div>
+              );
+            })()}
           </div>
 
           {/* Group 2: Playback / Cycle Transport */}
-          <div className="flex items-center gap-2 shrink-0">
+          <div className="flex items-center gap-1.5 min-w-0">
             {(isPlaybackMode || overlayMode === "phase") && (
               <button
                 type="button"
@@ -2156,9 +2340,9 @@ export const VibeFieldCanvas: React.FC<VibeFieldCanvasProps> = ({
                       type="button"
                       data-testid={`btn-speed-${spd}`}
                       onClick={() => setPlaybackSpeed(spd)}
-                      className={`px-1.5 py-0.5 rounded font-mono text-[11px] tabular-nums cursor-pointer transition-colors ${
+                      className={`px-1.5 py-0.5 rounded-[4px] font-mono text-[11px] tabular-nums cursor-pointer transition-colors ${
                         playbackSpeed === spd
-                          ? "bg-[var(--accent-telemetry-dim)] text-[var(--accent-telemetry)] font-semibold"
+                          ? "bg-[var(--bg-surface-solid)] text-[var(--accent-telemetry)] font-semibold shadow-2xs"
                           : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
                       }`}
                     >
@@ -2199,7 +2383,7 @@ export const VibeFieldCanvas: React.FC<VibeFieldCanvasProps> = ({
                     onPlaybackFrameChangeRef.current?.(fIdx, frac);
                     drawViewfinderFrame(animPhaseRef.current);
                   }}
-                  className={stageSize.w < 700 ? "w-16 cursor-pointer" : "w-24 cursor-pointer"}
+                  className={viewportSize.w < 700 ? "w-14 cursor-pointer" : "w-24 cursor-pointer"}
                 />
                 <span
                   ref={timeTextRef}
@@ -2209,7 +2393,7 @@ export const VibeFieldCanvas: React.FC<VibeFieldCanvasProps> = ({
                 </span>
               </div>
             ) : overlayMode === "phase" ? (
-              <div className="flex items-center gap-1.5 shrink-0">
+              <div className="flex items-center gap-1 shrink-0">
                 <input
                   ref={phaseRangeRef}
                   type="range"
@@ -2225,20 +2409,20 @@ export const VibeFieldCanvas: React.FC<VibeFieldCanvasProps> = ({
                     onPhaseFrameRef.current?.(v);
                     onPhaseDegChange(v);
                   }}
-                  className={stageSize.w < 920 ? "w-16 cursor-pointer" : "w-20 cursor-pointer"}
+                  className={viewportSize.w < 740 ? "w-9 cursor-pointer" : "w-20 cursor-pointer"}
                 />
-                <span ref={phaseTextRef} className="font-mono text-[11px] w-8 text-right tabular-nums text-[var(--text-secondary)]">
+                <span ref={phaseTextRef} className="font-mono text-[11px] w-7 text-right tabular-nums shrink-0 text-[var(--text-secondary)]">
                   {Math.round(phaseDeg)}°
                 </span>
               </div>
             ) : null}
           </div>
 
-          {/* Group 3: Interactive Visual Scale Stepper & Wireframe Mesh (Mode ODS only) */}
+          {/* Group 3: Compact Visual Scale Stepper & Wireframe Mesh (Mode ODS only) */}
           {isOdsMode && (
-            <div className="flex items-center gap-1.5 shrink-0">
+            <div className="flex items-center gap-1 shrink-0">
               <div
-                className="inline-flex items-center rounded-md border border-[var(--border-strong)] bg-[var(--bg-subtle)] divide-x divide-[var(--border-hairline)] overflow-hidden"
+                className="inline-flex items-center rounded-md border border-[var(--border-hairline)] bg-[var(--bg-subtle)] divide-x divide-[var(--border-hairline)] overflow-hidden"
                 title="Visual exaggeration of structural deflection — does not alter measured numbers or heatmap colors"
               >
                 <button
@@ -2247,7 +2431,7 @@ export const VibeFieldCanvas: React.FC<VibeFieldCanvasProps> = ({
                   aria-label="Decrease visual motion scale"
                   disabled={currentScaleIdx <= 0}
                   onClick={() => onMagGainChange(SCALE_STEPS[Math.max(0, currentScaleIdx - 1)])}
-                  className="h-7 px-2 text-xs font-mono font-semibold text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-subtle-hover)] disabled:opacity-35 cursor-pointer transition-colors"
+                  className="h-7 px-1.5 text-xs font-mono font-semibold text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-subtle-hover)] disabled:opacity-35 cursor-pointer transition-colors"
                 >
                   −
                 </button>
@@ -2255,11 +2439,11 @@ export const VibeFieldCanvas: React.FC<VibeFieldCanvasProps> = ({
                   aria-label="Motion Scale exaggeration"
                   value={magGain}
                   onChange={(e) => onMagGainChange(Number(e.target.value))}
-                  className="h-7 px-2 bg-transparent hover:bg-[var(--bg-subtle-hover)] font-mono text-[11.5px] font-semibold text-[var(--text-primary)] cursor-pointer transition-colors"
+                  className="select-compact h-7 pl-1.5 bg-transparent hover:bg-[var(--bg-subtle-hover)] font-mono text-[11.5px] font-semibold text-[var(--text-primary)] cursor-pointer transition-colors"
                 >
                   {SCALE_STEPS.map((g) => (
                     <option key={g} value={g} className="bg-[var(--bg-surface-solid)] text-[var(--text-primary)]">
-                      Scale: {g}×
+                      {g}×
                     </option>
                   ))}
                 </select>
@@ -2271,7 +2455,7 @@ export const VibeFieldCanvas: React.FC<VibeFieldCanvasProps> = ({
                   onClick={() =>
                     onMagGainChange(SCALE_STEPS[Math.min(SCALE_STEPS.length - 1, currentScaleIdx + 1)])
                   }
-                  className="h-7 px-2 text-xs font-mono font-semibold text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-subtle-hover)] disabled:opacity-35 cursor-pointer transition-colors"
+                  className="h-7 px-1.5 text-xs font-mono font-semibold text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-subtle-hover)] disabled:opacity-35 cursor-pointer transition-colors"
                 >
                   +
                 </button>
@@ -2282,9 +2466,9 @@ export const VibeFieldCanvas: React.FC<VibeFieldCanvasProps> = ({
                 data-testid="btn-toggle-wireframe-mesh"
                 onClick={() => setShowMesh((m) => !m)}
                 title="Toggle deformed wireframe lattice"
-                className={`h-7 px-2.5 rounded-md border text-xs font-medium cursor-pointer transition-colors shrink-0 ${
+                className={`h-7 px-2 rounded-md border text-[11.5px] font-medium cursor-pointer transition-colors shrink-0 ${
                   showMesh
-                    ? "border-[var(--accent-telemetry)]/50 bg-[var(--accent-telemetry-dim)] text-[var(--accent-telemetry)] font-semibold"
+                    ? "border-[var(--accent-telemetry)]/45 bg-[var(--accent-telemetry-dim)] text-[var(--accent-telemetry)] font-semibold"
                     : "border-[var(--border-hairline)] bg-[var(--bg-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
                 }`}
               >

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import base64
+import gc
 from pathlib import Path
 import re
 from typing import Any
@@ -194,7 +195,7 @@ def run_mesh_analysis(
         raise HTTPException(status_code=422, detail=str(exc))
 
     nominal_rpm = request.nominal_rpm
-    if nominal_rpm is None and request.asset_id and request.machine_type != "STRUCTURAL":
+    if nominal_rpm is None and not request.upload_id and request.asset_id and request.machine_type != "STRUCTURAL":
         asset = storage.get_asset(request.asset_id)
         if asset is not None:
             nominal_rpm = asset.nominal_speed_rpm
@@ -333,12 +334,15 @@ def run_mesh_analysis(
         run_id, "completed", int(mesh_res["frames_analysed"]), int(mesh_res["frames_analysed"]), 0.0
     )
 
-    return sanitize_json(
+    out_payload = sanitize_json(
         {
             **stored.to_dict(),
             "diagnostics_v2": diag_dict,
         }
     )
+    del mesh_res, arrays
+    gc.collect()
+    return out_payload
 
 
 @router.get("/runs/mesh")

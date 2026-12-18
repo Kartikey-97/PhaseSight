@@ -1840,5 +1840,50 @@ def test_clear_mesh_runs_history_preserves_pinned_baselines(client: TestClient, 
     assert rem_ids == ["run_pinned_base"]
 
 
+def test_nyquist_aliasing_gate_and_upload_guardrails(client: TestClient, tmp_path: Path, monkeypatch):
+    """Entering nominal_rpm > usable Nyquist band flags FUNDAMENTAL_ABOVE_NYQUIST; upload size > limit returns 413."""
+    from phasesight.metrology import ML_DIAGNOSTICS, REASON_FUNDAMENTAL_ABOVE_NYQUIST
+    from phasesight.synthetic import generate_multipoint_ods_video
+
+    # 1. Verify upload limit returns 413 without buffering arbitrarily huge videos
+    monkeypatch.setenv("PHASESIGHT_MAX_UPLOAD_MB", "1")
+    oversized = b"\x00" * (1024 * 1024 + 64)
+    up_res = client.post(
+        "/api/v1/videos/preview",
+        files={"file": ("too_big.mp4", oversized, "video/mp4")},
+    )
+    assert up_res.status_code == 413, up_res.text
+
+    # 2. Verify nominal_rpm > usable band triggers FUNDAMENTAL_ABOVE_NYQUIST & strips ML_DIAGNOSTICS
+    mp4_30fps = tmp_path / "alias_30fps.mp4"
+    scene = generate_multipoint_ods_video(
+        mode_weights=(1.0, 0.5, -0.5, -1.0),
+        fps=30.0,
+        duration_s=3.0,
+        frequency_hz=8.0,
+        base_amplitude_px=0.45,
+        include_static_anchor=True,
+        output_path=mp4_30fps,
+    )
+    run_res = client.post(
+        "/api/runs/mesh",
+        json={
+            "asset_id": None,
+            "video_path": str(mp4_30fps),
+            "sensors": [sp.to_dict() for sp in scene.sensors],
+            "nominal_rpm": 1320.0,  # 22.0 Hz > 12.6 Hz usable max @ 30 FPS
+            "nperseg": 32,
+            "shutter_mode": "GLOBAL",
+            "exposure_us": 500.0,
+        },
+    )
+    assert run_res.status_code == 200, run_res.text
+    val = run_res.json()["validity"]
+    assert val["validity_state"] == "DEGRADED"
+    assert REASON_FUNDAMENTAL_ABOVE_NYQUIST in val["reasons"]
+    assert ML_DIAGNOSTICS not in val["permitted_analyses"]
+
+
+
 
 

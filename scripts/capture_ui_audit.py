@@ -290,39 +290,50 @@ async def main() -> None:
             page.on("response", _on_res)
 
             await page.goto(f"http://127.0.0.1:{fe_port}", wait_until="networkidle")
-            await page.locator("[data-testid='top-command-bar']").wait_for(state="visible", timeout=15000)
+            await page.locator("[data-testid='workspace-rail']").wait_for(state="visible", timeout=15000)
 
             async def assert_layout_clean(label: str) -> None:
                 metrics = await page.evaluate("""() => {
-                    const bar = document.querySelector("[data-testid='top-command-bar']");
+                    const topBar = document.querySelector("[data-testid='top-command-bar']");
+                    const rail = document.querySelector("[data-testid='workspace-rail']");
+                    const brandLogo = document.querySelector("[data-testid='rail-brand-logo']");
+                    const cmdBtn = document.querySelector("[data-testid='btn-command-palette']");
                     const demoBtn = document.querySelector("[data-testid='btn-guided-demo-toggle']");
                     const trustPill = document.querySelector("[data-testid='trust-annunciator-pill']");
-                    const r = bar?.getBoundingClientRect();
+                    const rr = rail?.getBoundingClientRect();
+                    const br = brandLogo?.getBoundingClientRect();
+                    const cr = cmdBtn?.getBoundingClientRect();
                     const dr = demoBtn?.getBoundingClientRect();
                     const tr = trustPill?.getBoundingClientRect();
                     const navTabs = Array.from(document.querySelectorAll("[data-testid^='nav-tab-']"));
                     const minNavFont = navTabs.length
                         ? Math.min(...navTabs.map((el) => parseFloat(getComputedStyle(el).fontSize || "0")))
                         : 0;
-                    const movedInBar = !!bar?.querySelector(
-                        "[data-testid='btn-topbar-automesh'], [data-testid='btn-topbar-baseline'], [data-testid='btn-topbar-calibrate']"
-                    );
                     return {
+                        hasTopBar: !!topBar,
                         scrollW: document.documentElement.scrollWidth,
                         innerW: window.innerWidth,
-                        barHeight: r ? r.height : 999,
-                        barRight: r ? r.right : 9999,
+                        innerH: window.innerHeight,
+                        railWidth: rr ? rr.width : 0,
+                        hasBrandLogo: !!br && br.width > 0 && br.height > 0,
+                        hasCmdBtn: !!cr && cr.width > 0 && cr.height > 0,
                         demoRight: dr ? dr.right : 0,
                         trustLeft: tr ? tr.left : 9999,
+                        trustRight: tr ? tr.right : 9999,
+                        trustTop: tr ? tr.top : -1,
                         minNavFont,
-                        movedInBar,
                     };
                 }""")
+                assert not metrics["hasTopBar"], f"{label} expected top-command-bar to be removed: {metrics}"
+                assert 64 <= metrics["railWidth"] <= 80, f"{label} workspace-rail width off (expected ~72px): {metrics}"
+                assert metrics["hasBrandLogo"], f"{label} missing rail-brand-logo: {metrics}"
+                assert metrics["hasCmdBtn"], f"{label} missing btn-command-palette in rail footer: {metrics}"
                 assert metrics["scrollW"] <= metrics["innerW"] + 1, f"{label} horizontal overflow: {metrics}"
-                assert 52 <= metrics["barHeight"] <= 62, f"{label} top command bar height off (expected ~56px): {metrics}"
-                assert metrics["demoRight"] < metrics["trustLeft"], f"{label} top bar overlap: {metrics}"
-                assert not metrics["movedInBar"], f"{label} unexpected moved inspect buttons in top bar: {metrics}"
-                assert metrics["minNavFont"] >= 13, f"{label} nav font too small (<13px): {metrics}"
+                assert metrics["demoRight"] < metrics["trustLeft"], f"{label} rail/trust overlap: {metrics}"
+                assert metrics["trustRight"] <= metrics["innerW"] + 1 and metrics["trustTop"] >= 0, (
+                    f"{label} trust pill out of viewport: {metrics}"
+                )
+                assert metrics["minNavFont"] >= 9.5, f"{label} nav font too small (<9.5px): {metrics}"
 
             await assert_layout_clean("initial_1440")
 

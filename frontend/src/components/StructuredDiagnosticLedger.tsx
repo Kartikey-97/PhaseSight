@@ -42,9 +42,11 @@ interface EngineerVerdictCardProps {
   freqNum?: number | null;
   nominalRpm?: number | null;
   hotspotSensorId: string;
+  embedded?: boolean;
+  flush?: boolean;
 }
 
-/** Verdict-first top summary card in Engineer mode (above the hero peak readout). */
+/** Verdict-first top summary card in Engineer mode (above or fused with the hero peak readout). */
 export const EngineerVerdictCard: React.FC<EngineerVerdictCardProps> = ({
   diagnosticsV2,
   validityV2,
@@ -54,6 +56,8 @@ export const EngineerVerdictCard: React.FC<EngineerVerdictCardProps> = ({
   freqNum = null,
   nominalRpm = null,
   hotspotSensorId,
+  embedded = false,
+  flush = false,
 }) => {
   const [reasoningOpen, setReasoningOpen] = useState(false);
   const l1 = diagnosticsV2.layer1_physics;
@@ -152,12 +156,25 @@ export const EngineerVerdictCard: React.FC<EngineerVerdictCardProps> = ({
       ? `Physics notes ${l1.hypotheses[0].label.toLowerCase()}; AI pattern prior leans ${topAiCand.label} (${(topAiCand.probability * 100).toFixed(0)}%).`
       : null;
 
-  const cardSurfaceStyle =
+  const accentBarCls =
     tone === "rejected"
-      ? "border-[var(--accent-fault)]/35 border-l-[3px] border-l-[var(--accent-fault)] bg-[var(--accent-fault-dim)]"
+      ? "bg-[var(--accent-fault)]"
       : tone === "degraded"
-        ? "border-[var(--advisory-border)] border-l-[3px] border-l-[var(--advisory-border)] bg-[var(--advisory-bg)]"
-        : "border-[var(--accent-valid)]/30 border-l-[3px] border-l-[var(--accent-valid)] bg-[var(--accent-valid-dim)]";
+        ? "bg-[var(--advisory-border)]"
+        : "bg-[var(--accent-valid)]";
+
+  const cardSurfaceStyle =
+    embedded || flush
+      ? tone === "rejected"
+        ? "border-b border-b-[var(--border-hairline)] bg-[var(--accent-fault-dim)]"
+        : tone === "degraded"
+          ? "border-b border-b-[var(--border-hairline)] bg-[var(--advisory-bg)]"
+          : "border-b border-b-[var(--border-hairline)] bg-[var(--accent-valid-dim)]"
+      : tone === "rejected"
+        ? "rounded-lg border border-[var(--accent-fault)]/35 bg-[var(--accent-fault-dim)]"
+        : tone === "degraded"
+          ? "rounded-lg border border-[var(--advisory-border)] bg-[var(--advisory-bg)]"
+          : "rounded-lg border border-[var(--accent-valid)]/30 bg-[var(--accent-valid-dim)]";
 
   const pillCls =
     tone === "rejected"
@@ -168,18 +185,27 @@ export const EngineerVerdictCard: React.FC<EngineerVerdictCardProps> = ({
 
   const primaryHyp = l1.hypotheses[0] ?? null;
 
+  const statusDotCls =
+    tone === "rejected"
+      ? "bg-[var(--accent-fault)]"
+      : tone === "degraded"
+        ? "bg-[var(--accent-degraded)]"
+        : "bg-[var(--accent-valid)]";
+
   return (
     <div
       data-testid="engineer-verdict-card"
-      className={`rounded-lg border ${cardSurfaceStyle} px-3.5 py-2.5 flex flex-col gap-1.5 shrink-0`}
+      className={`relative overflow-hidden ${cardSurfaceStyle} ${flush ? "px-4 py-3" : "px-4 py-2.5"} flex flex-col gap-1 shrink-0`}
     >
+      {!flush && <span aria-hidden="true" className={`absolute inset-y-0 left-0 w-[3px] ${accentBarCls}`} />}
       <div className="flex items-center justify-between gap-2">
         <span
-          className={`text-[15px] font-semibold leading-snug ${
+          className={`inline-flex items-center gap-2 text-[15px] font-semibold tracking-[-0.015em] leading-snug ${
             tone === "degraded" ? "text-[var(--advisory-text)]" : "text-[var(--text-primary)]"
           }`}
         >
-          {title}
+          {flush && <span aria-hidden="true" className={`w-2 h-2 rounded-full shrink-0 ${statusDotCls}`} />}
+          <span>{title}</span>
         </span>
         <span className={`px-2.5 py-0.5 rounded-full border text-[12px] font-sans font-semibold shrink-0 ${pillCls}`}>
           {badge}
@@ -315,6 +341,18 @@ export const StructuredDiagnosticLedger: React.FC<StructuredDiagnosticLedgerProp
   const filteredNoticeReasons = effectiveCalibrated
     ? noticeReasons.filter((r) => r !== "PIXEL_ONLY" && r !== "PIXEL_ONLY_UNCALIBRATED")
     : noticeReasons;
+  const blockingInterlockReasons = noticeReasons.filter(
+    (r) =>
+      r !== "PIXEL_ONLY_UNCALIBRATED" &&
+      r !== "PIXEL_ONLY" &&
+      r !== "CALIBRATION_UNVERIFIED",
+  );
+  const interlockReasons =
+    blockingInterlockReasons.length > 0 ? blockingInterlockReasons : noticeReasons;
+  const hasPixelOnlyInterlockNote =
+    !effectiveCalibrated &&
+    blockingInterlockReasons.length > 0 &&
+    noticeReasons.some((r) => r === "PIXEL_ONLY_UNCALIBRATED" || r === "PIXEL_ONLY");
   const calNote = effectiveCalibrated
     ? `Planar calibrated${calibrationLabel ? ` (${calibrationLabel})` : ""} — physical mm scale active`
     : "Uncalibrated pixel scale — run 4-point planar calibration for mm scale";
@@ -333,34 +371,21 @@ export const StructuredDiagnosticLedger: React.FC<StructuredDiagnosticLedgerProp
 
   const aiTabBadge = isLayer2Locked
     ? { label: "Locked", cls: "bg-[var(--accent-fault-dim)] text-[var(--accent-fault)] border-[var(--accent-fault)]/30" }
-    : !isStructural &&
-        (l2?.status === "BASELINE_REQUIRED" ||
-          (l2?.status === "OUTSIDE_ENVELOPE" &&
-            (!l2.baseline_status ||
-              /no reference healthy baseline/i.test(l2.model_evidence?.abstention_reason || ""))))
-      ? { label: "Pin Baseline", cls: "bg-[var(--accent-telemetry-dim)] text-[var(--accent-telemetry)] border-[var(--accent-telemetry)]/35" }
-      : l2?.status === "CANDIDATE_MECHANISMS" || l2?.baseline_status === "WITHIN_BASELINE"
-        ? { label: "Active", cls: "bg-[var(--accent-valid-dim)] text-[var(--accent-valid)] border-[var(--accent-valid)]/30" }
-        : null;
+    : l2?.status === "CANDIDATE_MECHANISMS" || l2?.baseline_status === "WITHIN_BASELINE"
+      ? { label: "Active", cls: "bg-[var(--accent-valid-dim)] text-[var(--accent-valid)] border-[var(--accent-valid)]/30" }
+      : null;
 
   return (
     <div
       data-testid="two-layer-diagnostics"
       className="flex flex-col gap-2 shrink-0"
     >
-      {/* Connected Sliding Layer Switcher */}
+      {/* Crisp Tactile Segmented Layer Switcher */}
       <div
         role="tablist"
         aria-label="Diagnostic Views"
-        className="relative grid grid-cols-2 p-0.5 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-subtle)] shrink-0"
+        className="grid grid-cols-2 p-0.5 rounded-lg bg-[var(--bg-subtle)] border border-[var(--border-hairline)] shrink-0 gap-0.5"
       >
-        <div
-          aria-hidden="true"
-          className="pointer-events-none absolute top-0.5 bottom-0.5 left-0.5 w-[calc(50%-2px)] rounded-md bg-[var(--bg-surface-solid)] border border-[var(--border-hairline)] transition-transform duration-200 ease-out"
-          style={{
-            transform: layer === "layer1" ? "translateX(0%)" : "translateX(100%)",
-          }}
-        />
         <button
           id={tab1Id}
           type="button"
@@ -368,10 +393,10 @@ export const StructuredDiagnosticLedger: React.FC<StructuredDiagnosticLedgerProp
           data-testid="tab-layer1-physics"
           aria-selected={layer === "layer1"}
           onClick={() => setLayer("layer1")}
-          className={`relative z-10 px-2.5 py-1 rounded-md text-[13px] font-semibold cursor-pointer transition-colors duration-200 whitespace-nowrap ${
+          className={`py-1.5 px-2.5 rounded-md text-[12px] cursor-pointer transition-all duration-150 whitespace-nowrap ${
             layer === "layer1"
-              ? "text-[var(--accent-telemetry)]"
-              : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+              ? "bg-[var(--bg-surface-solid)] text-[var(--text-primary)] font-semibold shadow-xs"
+              : "text-[var(--text-muted)] hover:text-[var(--text-primary)] font-medium"
           }`}
         >
           Physics Model
@@ -384,10 +409,10 @@ export const StructuredDiagnosticLedger: React.FC<StructuredDiagnosticLedgerProp
           data-testid="tab-layer2-ml"
           aria-selected={layer === "layer2"}
           onClick={() => setLayer("layer2")}
-          className={`relative z-10 px-2.5 py-1 rounded-md text-[13px] font-semibold cursor-pointer flex items-center justify-center gap-1.5 transition-colors duration-200 whitespace-nowrap ${
+          className={`py-1.5 px-2.5 rounded-md text-[12px] cursor-pointer flex items-center justify-center gap-1.5 transition-all duration-150 whitespace-nowrap ${
             layer === "layer2"
-              ? "text-[var(--accent-telemetry)]"
-              : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+              ? "bg-[var(--bg-surface-solid)] text-[var(--text-primary)] font-semibold shadow-xs"
+              : "text-[var(--text-muted)] hover:text-[var(--text-primary)] font-medium"
           }`}
         >
           {isLayer2Locked && <Lock className="w-3.5 h-3.5 text-[var(--accent-fault)] shrink-0" />}
@@ -419,26 +444,35 @@ export const StructuredDiagnosticLedger: React.FC<StructuredDiagnosticLedgerProp
             {l1.status === "INSUFFICIENT_MEASUREMENT_VALIDITY" ? (
               <div
                 data-testid="layer1-rejected-banner"
-                className="hatch-lock-surface rounded-lg border border-rose-500/40 p-3 text-[13px] flex flex-col gap-2"
+                className="relative overflow-hidden hatch-lock-surface rounded-lg border border-[var(--border-hairline)] pl-4 pr-3.5 py-3.5 text-[13.5px] flex flex-col gap-2.5"
               >
-                <div className="flex items-center gap-1.5 font-semibold text-[var(--accent-fault)]">
-                  <ShieldAlert className="w-4 h-4 shrink-0" />
-                  Physics Gates Withheld Fault Inference
+                <span aria-hidden="true" className="absolute inset-y-0 left-0 w-[3px] bg-[var(--accent-fault)]" />
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2 font-semibold text-[var(--text-primary)]">
+                    <ShieldAlert className="w-4 h-4 text-[var(--accent-fault)] shrink-0" />
+                    <span>Physics Gates Withheld Fault Inference</span>
+                  </div>
+                  <span className="px-2 py-0.5 rounded-full text-[11px] font-medium border border-[var(--accent-fault)]/35 bg-[var(--accent-fault-dim)] text-[var(--accent-fault)] shrink-0">
+                    Gate Locked
+                  </span>
                 </div>
-                <p className="text-[13px] text-[var(--text-secondary)] leading-relaxed">
+                <p className="text-[13.5px] text-[var(--text-secondary)] leading-relaxed">
                   Measurement validity was rejected by physical camera, anchor, or texture gates. Correct acquisition conditions before interpreting fault modes.
                 </p>
-                {Array.isArray(valSummary.reasons) && valSummary.reasons.length > 0 && (
-                  <div className="flex flex-wrap gap-1.5 pt-1">
-                    {valSummary.reasons.map((r) => (
-                      <span
-                        key={r}
-                        className="px-2 py-0.5 rounded bg-[var(--accent-fault-dim)] border border-[var(--accent-fault)]/30 text-xs text-[var(--accent-fault)]"
-                      >
-                        {humanizeGateNotice(r)}
-                      </span>
+                {interlockReasons.length > 0 && (
+                  <ul className="rounded-md border border-[var(--border-hairline)] bg-[var(--bg-surface-solid)]/80 divide-y divide-[var(--border-hairline)] text-[12.5px] text-[var(--text-primary)]">
+                    {interlockReasons.map((r) => (
+                      <li key={r} title={r} className="px-2.5 py-1.5 flex items-center gap-2">
+                        <span className="w-1.5 h-1.5 rounded-full bg-[var(--accent-fault)] shrink-0" />
+                        <span>{humanizeGateNotice(r)}</span>
+                      </li>
                     ))}
-                  </div>
+                  </ul>
+                )}
+                {hasPixelOnlyInterlockNote && (
+                  <p className="text-[11.5px] text-[var(--text-muted)]">
+                    Note: Measurements are uncalibrated (px) — run Calibrate for millimeter units.
+                  </p>
                 )}
               </div>
             ) : (
@@ -458,7 +492,7 @@ export const StructuredDiagnosticLedger: React.FC<StructuredDiagnosticLedgerProp
                               : `N/A (${ind.unit})`}
                           </span>
                         </div>
-                        <p className="text-[14px] text-[#CBD5E1] [html[data-theme=light]_&]:text-[#334155] leading-relaxed">
+                        <p className="text-[14px] text-[var(--text-secondary)] leading-relaxed">
                           {cleanTechnicalProse(ind.interpretation)}
                         </p>
                       </div>
@@ -473,33 +507,42 @@ export const StructuredDiagnosticLedger: React.FC<StructuredDiagnosticLedgerProp
             {isLayer2Locked || !l2 ? (
               <div
                 data-testid="layer2-ml-locked-banner"
-                className="hatch-lock-surface rounded-lg border border-[var(--accent-fault)]/40 p-3 flex flex-col gap-2 text-[13.5px]"
+                className="relative overflow-hidden hatch-lock-surface rounded-lg border border-[var(--border-hairline)] pl-4 pr-3.5 py-3.5 flex flex-col gap-2.5 text-[13.5px]"
               >
+                <span aria-hidden="true" className="absolute inset-y-0 left-0 w-[3px] bg-[var(--accent-fault)]" />
                 <div className="flex items-center justify-between gap-2">
-                  <div className="flex items-center gap-2 font-semibold text-[var(--accent-fault)]">
-                    <Lock className="w-4 h-4 shrink-0" />
+                  <div className="flex items-center gap-2 font-semibold text-[var(--text-primary)]">
+                    <Lock className="w-4 h-4 text-[var(--accent-fault)] shrink-0" />
                     <span data-testid="layer2-ml-title">Hard AI Interlock — Classifier Locked</span>
                   </div>
-                  <InfoTip
-                    align="right"
-                    title="Hard AI Interlock"
-                    body="PhaseSight locks AI fault pattern ranking whenever camera shake, roll, poor lighting, or anchor contamination violates physical metrology gates."
-                  />
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    <span className="px-2 py-0.5 rounded-full text-[11px] font-medium border border-[var(--accent-fault)]/35 bg-[var(--accent-fault-dim)] text-[var(--accent-fault)]">
+                      Gate Locked
+                    </span>
+                    <InfoTip
+                      align="right"
+                      title="Hard AI Interlock"
+                      body="PhaseSight locks AI fault pattern ranking whenever camera shake, roll, poor lighting, or anchor contamination violates physical metrology gates."
+                    />
+                  </div>
                 </div>
-                <p className="text-[14px] text-[#CBD5E1] [html[data-theme=light]_&]:text-[#334155] leading-relaxed">
+                <p className="text-[13.5px] text-[var(--text-secondary)] leading-relaxed">
                   Measurement quality gates withheld AI fault ranking so low-quality video never produces hallucinated faults.
                 </p>
-                {Array.isArray(valSummary.reasons) && valSummary.reasons.length > 0 && (
-                  <div className="flex flex-wrap gap-1.5">
-                    {valSummary.reasons.map((r) => (
-                      <span
-                        key={r}
-                        className="px-2 py-0.5 rounded bg-[var(--accent-fault-dim)] border border-[var(--accent-fault)]/30 text-xs text-[var(--accent-fault)]"
-                      >
-                        {humanizeGateNotice(r)}
-                      </span>
+                {interlockReasons.length > 0 && (
+                  <ul className="rounded-md border border-[var(--border-hairline)] bg-[var(--bg-surface-solid)]/80 divide-y divide-[var(--border-hairline)] text-[12.5px] text-[var(--text-primary)]">
+                    {interlockReasons.map((r) => (
+                      <li key={r} title={r} className="px-2.5 py-1.5 flex items-center gap-2">
+                        <span className="w-1.5 h-1.5 rounded-full bg-[var(--accent-fault)] shrink-0" />
+                        <span>{humanizeGateNotice(r)}</span>
+                      </li>
                     ))}
-                  </div>
+                  </ul>
+                )}
+                {hasPixelOnlyInterlockNote && (
+                  <p className="text-[11.5px] text-[var(--text-muted)]">
+                    Note: Measurements are uncalibrated (px) — run Calibrate for millimeter units.
+                  </p>
                 )}
               </div>
             ) : isStructural ? (
@@ -515,10 +558,10 @@ export const StructuredDiagnosticLedger: React.FC<StructuredDiagnosticLedgerProp
                     Structural
                   </span>
                 </div>
-                <p className="text-[14px] text-[#CBD5E1] [html[data-theme=light]_&]:text-[#334155] leading-relaxed">
+                <p className="text-[14px] text-[var(--text-secondary)] leading-relaxed">
                   Structural vibration screening operates directly from optical modal physics. Rotating fault rankings require a configured machine RPM.
                 </p>
-                <div className="pt-1.5 border-t border-[var(--border-hairline)] text-[14px] text-[#CBD5E1] [html[data-theme=light]_&]:text-[#334155]">
+                <div className="pt-1.5 border-t border-[var(--border-hairline)] text-[14px] text-[var(--text-secondary)]">
                   <strong className="text-[var(--text-primary)]">Next step:</strong> {cleanTechnicalProse(l2.recommended_inspection)}
                 </div>
               </div>
@@ -579,7 +622,7 @@ export const StructuredDiagnosticLedger: React.FC<StructuredDiagnosticLedgerProp
                   })}
                 </div>
 
-                <div className="pt-1.5 border-t border-[var(--border-hairline)] text-[14px] text-[#CBD5E1] [html[data-theme=light]_&]:text-[#334155]">
+                <div className="pt-1.5 border-t border-[var(--border-hairline)] text-[14px] text-[var(--text-secondary)]">
                   <strong className="text-[var(--text-primary)]">Verify:</strong> {cleanTechnicalProse(l2.recommended_inspection)}
                 </div>
               </div>
@@ -603,7 +646,7 @@ export const StructuredDiagnosticLedger: React.FC<StructuredDiagnosticLedgerProp
                     body="Compares spectral shifts against a pinned healthy run from this exact camera mount so machine-to-machine geometry differences never trigger false alarms."
                   />
                 </div>
-                <p className="text-[14px] text-[#CBD5E1] [html[data-theme=light]_&]:text-[#334155] leading-relaxed">
+                <p className="text-[14px] text-[var(--text-secondary)] leading-relaxed">
                   AI fault ranking compares harmonic shifts against a healthy reference to prevent false positives across different machines.
                 </p>
                 {onSaveBaseline && (
@@ -622,7 +665,7 @@ export const StructuredDiagnosticLedger: React.FC<StructuredDiagnosticLedgerProp
                   <button
                     type="button"
                     onClick={() => setWhyBaselineOpen((o) => !o)}
-                    className="inline-flex items-center gap-1 text-[12.5px] font-medium text-[#A8B5C7] [html[data-theme=light]_&]:text-[#475569] hover:text-[var(--text-primary)] cursor-pointer transition-colors"
+                    className="inline-flex items-center gap-1 text-[12.5px] font-medium text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer transition-colors"
                   >
                     <span>Why baseline-relative?</span>
                     <ChevronDown
@@ -630,7 +673,7 @@ export const StructuredDiagnosticLedger: React.FC<StructuredDiagnosticLedgerProp
                     />
                   </button>
                   {whyBaselineOpen && (
-                    <p className="mt-1.5 text-[13px] text-[#CBD5E1] [html[data-theme=light]_&]:text-[#334155] leading-relaxed border-t border-[var(--border-hairline)] pt-1.5">
+                    <p className="mt-1.5 text-[13px] text-[var(--text-secondary)] leading-relaxed border-t border-[var(--border-hairline)] pt-1.5">
                       Evaluating delta orders relative to a pinned healthy clip generalizes cleanly across shafts, camera angles, and lighting setups without overfitting to absolute amplitude.
                     </p>
                   )}
@@ -643,13 +686,13 @@ export const StructuredDiagnosticLedger: React.FC<StructuredDiagnosticLedgerProp
                     Pattern Confidence Below Ranking Threshold
                   </span>
                 </div>
-                <p className="text-[14px] text-[#CBD5E1] [html[data-theme=light]_&]:text-[#334155] leading-relaxed">
+                <p className="text-[14px] text-[var(--text-secondary)] leading-relaxed">
                   {l2.status === "MECHANISM_UNCERTAIN"
                     ? "Harmonic shifts sit between multiple fault patterns without a decisive leader. Check physical order bars above or inspect under steady speed."
                     : cleanTechnicalProse(l2.model_evidence?.abstention_reason) ||
                       "Order signature lies outside the calibrated fault ranking envelope."}
                 </p>
-                <div className="pt-1.5 border-t border-[var(--border-hairline)] text-[14px] text-[#CBD5E1] [html[data-theme=light]_&]:text-[#334155]">
+                <div className="pt-1.5 border-t border-[var(--border-hairline)] text-[14px] text-[var(--text-secondary)]">
                   <strong className="text-[var(--text-primary)]">Verify:</strong> {cleanTechnicalProse(l2.recommended_inspection)}
                 </div>
               </div>
@@ -665,7 +708,7 @@ export const StructuredDiagnosticLedger: React.FC<StructuredDiagnosticLedgerProp
           data-testid="btn-metrology-details-toggle"
           aria-expanded={detailsOpen}
           onClick={() => setDetailsOpen((o) => !o)}
-          className="w-full flex items-center justify-between gap-2 text-[13px] font-sans font-medium text-[#CBD5E1] [html[data-theme=light]_&]:text-[#334155] hover:text-[var(--text-primary)] cursor-pointer"
+          className="w-full flex items-center justify-between gap-2 text-[13px] font-sans font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
         >
           <span className="inline-flex items-center gap-1.5">
             <Info className="w-4 h-4 text-[var(--text-muted)] shrink-0" />
@@ -681,7 +724,7 @@ export const StructuredDiagnosticLedger: React.FC<StructuredDiagnosticLedgerProp
         {detailsOpen && (
           <div
             data-testid="metrology-details-panel"
-            className="mt-1 rounded-md bg-[var(--bg-surface-solid)] border border-[var(--border-hairline)] p-2.5 text-[13px] leading-relaxed text-[#CBD5E1] [html[data-theme=light]_&]:text-[#475569] space-y-1.5 max-h-36 overflow-y-auto"
+            className="mt-1 rounded-md bg-[var(--bg-surface-solid)] border border-[var(--border-hairline)] p-2.5 text-[13px] leading-relaxed text-[var(--text-secondary)] space-y-1.5 max-h-36 overflow-y-auto"
           >
             {secondaryIndicators.map((ind) => (
               <div key={ind.indicator_name} className="flex items-center justify-between gap-2">
@@ -872,6 +915,7 @@ interface OperatorSummaryPanelProps {
   sensorSummaries?: MeshSensorSummaryEntryV2[];
   spotlightSensorId: string | null;
   onSpotlightSensor: (sid: string | null) => void;
+  onHoverSensor?: (sid: string | null) => void;
   meshRuns: StoredMeshRunV2[];
   referenceRun: StoredMeshRunV2 | null;
   onSelectReferenceRun?: (run: StoredMeshRunV2 | null) => void;
@@ -886,7 +930,22 @@ const COMPROMISED_GATES = new Set<string>([
   "DEGRADED_PARALLAX_UNVERIFIED",
   "NO_VALID_SENSORS",
   "INSUFFICIENT_BANDWIDTH",
+  "FUNDAMENTAL_ABOVE_NYQUIST",
 ]);
+
+const RESHOOT_FIX_GUIDE: Record<string, string> = {
+  CONTAMINATED_ANCHOR: "Move the amber reference box onto a stationary wall, floor, or heavy frame off the vibrating machine.",
+  EXCESSIVE_CAMERA_SHAKE: "Mount the camera on a tripod or rigid bracket — hand-held sway exceeded stabilization limits.",
+  EXCESSIVE_CAMERA_ROLL: "Level and lock the camera mount so the frame does not twist or roll during recording.",
+  PARALLAX_EXCEEDS_SNR: "Position the camera squarely facing the measurement plane and confirm all targets and anchors sit at the same depth.",
+  DEGRADED_PARALLAX_UNVERIFIED: "Verify the amber reference box is on the same flat plane as the machine surface.",
+  TRACKING_CORRELATION_LOW: "Improve surface lighting, avoid shiny glare/spinning blades, or run AutoMesh on textured housing spots.",
+  REJECTED_LOW_TEXTURE: "Point sensors at high-contrast matte markings, bolts, or stickers rather than smooth uniform paint.",
+  LOW_TEXTURE_SNR: "Increase illumination or place small matte target markers on the machine housing.",
+  NO_VALID_SENSORS: "Re-run AutoMesh or drag sensor boxes onto sharp, well-lit corners of the machine.",
+  FUNDAMENTAL_ABOVE_NYQUIST: "Record at a higher frame rate (60–240 FPS slow-motion) so the shaft speed stays inside the usable band.",
+  INSUFFICIENT_BANDWIDTH: "Use a higher frame rate or lower shutter blur so the target vibration frequency is clearly resolved.",
+};
 
 export const OperatorSummaryPanel: React.FC<OperatorSummaryPanelProps> = ({
   activeRun,
@@ -904,6 +963,7 @@ export const OperatorSummaryPanel: React.FC<OperatorSummaryPanelProps> = ({
   sensorSummaries = [],
   spotlightSensorId,
   onSpotlightSensor,
+  onHoverSensor,
   meshRuns,
   referenceRun,
   onSelectReferenceRun,
@@ -978,7 +1038,10 @@ export const OperatorSummaryPanel: React.FC<OperatorSummaryPanelProps> = ({
       headlineTone = "degraded";
       urgencyStage = "Inspect";
       subDetail = `${humanizeGateNotice(compromisedGate)}. Move reference anchors onto stationary background structure.`;
-    } else if (topAiCand && topAiCand.mechanism === "shaft_misalignment") {
+    } else if (
+      topAiCand &&
+      (topAiCand.mechanism === "misalignment" || topAiCand.mechanism === "shaft_misalignment")
+    ) {
       headline = "Possible Shaft Misalignment or Unbalance";
       statusBadge = "Inspect";
       headlineTone = "degraded";
@@ -1039,18 +1102,18 @@ export const OperatorSummaryPanel: React.FC<OperatorSummaryPanelProps> = ({
         : "Structural modes measured"
     : matchedOrder === 2 && p2x != null
       ? mixed1x2x
-        ? `2X running speed (${p2x.toFixed(1)} dB) · 1X & 2X both elevated`
-        : `2X running speed (${p2x.toFixed(1)} dB)`
+        ? "Elevated at both 1× and 2× running speed"
+        : "Strongest at 2× running speed (alignment harmonic)"
       : matchedOrder === 1 && p1x != null
         ? mixed1x2x && p2x != null
-          ? `1X (${p1x.toFixed(1)} dB) & 2X (${p2x.toFixed(1)} dB) both elevated`
-          : `1X running speed dominant (${p1x.toFixed(1)} dB)`
+          ? "Elevated at both 1× and 2× running speed"
+          : "Strongest at running speed (1× RPM)"
         : p1x != null && p2x != null
           ? p2x > p1x + 3
-            ? `2X harmonic prominent (${p2x.toFixed(1)} dB)`
+            ? "Strongest at 2× running speed (alignment harmonic)"
             : mixed1x2x
-              ? `1X & 2X both elevated (${p1x.toFixed(1)} / ${p2x.toFixed(1)} dB)`
-              : `1X running speed dominant (${p1x.toFixed(1)} dB)`
+              ? "Elevated at both 1× and 2× running speed"
+              : "Strongest at running speed (1× RPM)"
           : freqHzNum != null
             ? `Peak at ${freqHzNum.toFixed(1)} Hz`
             : "Dominant shaft motion tracked";
@@ -1070,7 +1133,8 @@ export const OperatorSummaryPanel: React.FC<OperatorSummaryPanelProps> = ({
   const recommendedCheck =
     valState === "REJECTED"
       ? "Improve surface lighting or stabilize the camera tripod, then recapture video."
-      : topAiCand && topAiCand.mechanism === "shaft_misalignment"
+      : topAiCand &&
+          (topAiCand.mechanism === "misalignment" || topAiCand.mechanism === "shaft_misalignment")
         ? "Check coupling alignment first, then inspect rotor balance and bearing clearance."
         : mixed1x2x || matchedOrder === 2
           ? `Check coupling alignment first, then rotor balance near Sensor ${hotspotCode}, or pin a healthy baseline.`
@@ -1120,6 +1184,19 @@ export const OperatorSummaryPanel: React.FC<OperatorSummaryPanelProps> = ({
 
   const otherRuns = meshRuns.filter((r) => !activeRun || r.run_id !== activeRun.run_id);
 
+  const reshootChecklist = Array.from(
+    new Set(
+      reasons
+        .map((r) => RESHOOT_FIX_GUIDE[r])
+        .filter((msg): msg is string => Boolean(msg)),
+    ),
+  );
+  if (valState === "REJECTED" && reshootChecklist.length === 0) {
+    reshootChecklist.push(
+      "Stabilize the camera on a tripod, brighten surface lighting, and verify reference anchors sit on a rigid wall or floor.",
+    );
+  }
+
   return (
     <div
       data-testid="operator-summary-panel"
@@ -1128,16 +1205,28 @@ export const OperatorSummaryPanel: React.FC<OperatorSummaryPanelProps> = ({
       {/* Machine Status Banner with 4-Step Severity Bar (OK | Watch | Inspect | Stop) */}
       <div
         data-testid="operator-status-card"
-        className={`rounded-lg border p-3.5 flex flex-col gap-2 ${
+        className={`relative overflow-hidden rounded-lg border pl-4 pr-3.5 py-3.5 flex flex-col gap-2 ${
           headlineTone === "rejected"
-            ? "border-[var(--accent-fault)]/35 border-l-[3px] border-l-[var(--accent-fault)] bg-[var(--accent-fault-dim)]"
+            ? "border-[var(--accent-fault)]/35 bg-[var(--accent-fault-dim)]"
             : headlineTone === "degraded"
-              ? "border-[var(--advisory-border)] border-l-[3px] border-l-[var(--advisory-border)] bg-[var(--advisory-bg)]"
+              ? "border-[var(--advisory-border)] bg-[var(--advisory-bg)]"
               : activeRun
-                ? "border-[var(--accent-valid)]/30 border-l-[3px] border-l-[var(--accent-valid)] bg-[var(--accent-valid-dim)]"
-                : "surface-card border-[var(--border-hairline)] border-l-[3px] border-l-[var(--border-strong)]"
+                ? "border-[var(--accent-valid)]/30 bg-[var(--accent-valid-dim)]"
+                : "surface-card border-[var(--border-hairline)]"
         }`}
       >
+        <span
+          aria-hidden="true"
+          className={`absolute inset-y-0 left-0 w-[3px] ${
+            headlineTone === "rejected"
+              ? "bg-[var(--accent-fault)]"
+              : headlineTone === "degraded"
+                ? "bg-[var(--advisory-border)]"
+                : activeRun
+                  ? "bg-[var(--accent-valid)]"
+                  : "bg-[var(--border-strong)]"
+          }`}
+        />
         <div className="flex items-center justify-between gap-2 text-xs font-sans text-[var(--text-secondary)]">
           <span
             className={`flex items-center gap-2 font-medium ${
@@ -1216,35 +1305,62 @@ export const OperatorSummaryPanel: React.FC<OperatorSummaryPanelProps> = ({
 
         <p
           className={`text-[14px] leading-relaxed ${
-            headlineTone === "degraded" ? "text-[var(--advisory-text)]/95" : "text-[#CBD5E1] [html[data-theme=light]_&]:text-[#334155]"
+            headlineTone === "degraded" ? "text-[var(--advisory-text)]/95" : "text-[var(--text-secondary)]"
           }`}
         >
           {cleanTechnicalProse(subDetail)}
         </p>
       </div>
 
+      {/* Actionable Re-Shoot Checklist when REJECTED (never display corrupted telemetry) */}
+      {activeRun && valState === "REJECTED" && (
+        <div
+          data-testid="operator-reshoot-checklist"
+          className="surface-card rounded-lg p-3.5 flex flex-col gap-2"
+        >
+          <span className="text-[13.5px] font-semibold text-[var(--text-primary)]">
+            How to Fix Your Recording
+          </span>
+          <ul className="space-y-1.5 text-[13.5px] text-[var(--text-secondary)] leading-relaxed">
+            {reshootChecklist.map((step) => (
+              <li key={step} className="flex items-start gap-2">
+                <span className="mt-1.5 w-1.5 h-1.5 rounded-full bg-[var(--accent-fault)] shrink-0" />
+                <span>{step}</span>
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+
       {/* 3-Row Hairline Field Inspection Checklist */}
-      {activeRun && (
+      {activeRun && valState !== "REJECTED" && (
         <div
           data-testid="operator-maintenance-steps"
           className="surface-card rounded-lg divide-y divide-[var(--border-hairline)] text-[14px]"
         >
-          <div className="px-3.5 py-2.5 flex items-baseline justify-between gap-3">
-            <span className="text-[14px] font-medium text-[#CBD5E1] [html[data-theme=light]_&]:text-[#475569] shrink-0">
-              Measured Vibration
-            </span>
-            <span className="text-[13.5px] font-mono tabular-nums text-[var(--text-primary)] text-right">
-              {ampStr} {unit} at {freqStr}
-              {cpmText}
-              {repairComparison?.pctChange != null
-                ? ` (${repairComparison.pctChange > 0 ? "+" : ""}${repairComparison.pctChange.toFixed(1)}%)`
-                : ""}
-            </span>
+          <div className="px-3.5 py-2.5 flex flex-col gap-0.5">
+            <div className="flex items-baseline justify-between gap-3">
+              <span className="text-[14px] font-medium text-[var(--text-secondary)] shrink-0">
+                Measured Vibration
+              </span>
+              <span className="text-[13.5px] font-mono tabular-nums text-[var(--text-primary)] text-right">
+                {ampStr} {unit} at {freqStr}
+                {cpmText}
+                {repairComparison?.pctChange != null
+                  ? ` (${repairComparison.pctChange > 0 ? "+" : ""}${repairComparison.pctChange.toFixed(1)}%)`
+                  : ""}
+              </span>
+            </div>
+            {!isCalibrated && (
+              <span className="text-[11.5px] text-[var(--text-muted)] text-right">
+                Relative pixel units — run Calibrate for mm
+              </span>
+            )}
           </div>
 
           <div className="px-3.5 py-2.5 flex items-center justify-between gap-3">
             <div className="flex flex-col gap-0.5 min-w-0">
-              <span className="text-[14px] font-medium text-[#CBD5E1] [html[data-theme=light]_&]:text-[#475569]">
+              <span className="text-[14px] font-medium text-[var(--text-secondary)]">
                 Strongest Motion Point
               </span>
               <span className="text-[13.5px] text-[var(--text-primary)] leading-snug break-words">
@@ -1271,7 +1387,7 @@ export const OperatorSummaryPanel: React.FC<OperatorSummaryPanelProps> = ({
           </div>
 
           <div className="px-3.5 py-2.5 flex flex-col gap-1">
-            <span className="text-[14px] font-medium text-[#CBD5E1] [html[data-theme=light]_&]:text-[#475569]">
+            <span className="text-[14px] font-medium text-[var(--text-secondary)]">
               Recommended Next Step
             </span>
             <p className="text-[14px] text-[var(--text-primary)] leading-relaxed">
@@ -1281,60 +1397,84 @@ export const OperatorSummaryPanel: React.FC<OperatorSummaryPanelProps> = ({
         </div>
       )}
 
-      {/* Hotspot & Sensor Health Summary */}
-      {activeRun && targetSummaryRows.length > 0 && (
+      {/* Plain-English Relative Motion Map */}
+      {activeRun && valState !== "REJECTED" && targetSummaryRows.length > 0 && (
         <div
           data-testid="operator-sensor-health-card"
           className="surface-card rounded-lg p-3.5 flex flex-col gap-2 shrink-0"
         >
-          <div className="flex items-center justify-between gap-2 text-[13px]">
-            <span className="font-semibold text-[var(--text-primary)]">
-              Hotspot &amp; Sensor Health Summary
-            </span>
-            <span className="font-mono text-[12px] text-[var(--accent-valid)] tabular-nums">
-              Signal Quality: {overallSignalPct}% tracked
+          <div className="flex items-start justify-between gap-2 text-[13px]">
+            <div className="flex flex-col gap-0.5">
+              <span className="font-semibold text-[var(--text-primary)]">
+                Where the Machine Is Moving Most
+              </span>
+              <span className="text-[11.5px] text-[var(--text-muted)]">
+                Click any point to highlight it on the video · bars compare share vs. the strongest point
+              </span>
+            </div>
+            <span className="font-mono text-[12px] text-[var(--accent-valid)] tabular-nums shrink-0">
+              {overallSignalPct}% tracked
             </span>
           </div>
           <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
-            {targetSummaryRows.slice(0, 6).map((t) => {
+            {targetSummaryRows.map((t) => {
               const isHot = t.id === hotspotSensorId;
-              const pct = Math.max(8, Math.round((t.barVal / maxTargetBar) * 100));
+              const relPct = Math.max(0, Math.min(100, Math.round((t.barVal / maxTargetBar) * 100)));
+              const barPct = Math.max(6, relPct);
               return (
                 <button
                   key={t.id}
                   type="button"
+                  title={`${t.code}: ${t.barVal.toFixed(4)} ${unit} (${relPct}% of strongest sensor)`}
                   onClick={() => onSpotlightSensor(spotlightSensorId === t.id ? null : t.id)}
+                  onMouseEnter={() => onHoverSensor?.(t.id)}
+                  onMouseLeave={() => onHoverSensor?.(null)}
                   className={`p-2 rounded-md border text-left transition-colors cursor-pointer ${
                     isHot
-                      ? "border-[var(--accent-telemetry)]/55 bg-[var(--accent-telemetry-dim)]"
+                      ? "border-[var(--accent-telemetry)]/50 bg-[var(--accent-telemetry-dim)]"
                       : "border-[var(--border-hairline)] bg-[var(--bg-subtle)] hover:bg-[var(--bg-subtle-hover)]"
                   }`}
                 >
-                  <div className="flex items-center justify-between text-[12px] font-mono">
-                    <span className="font-semibold text-[var(--text-primary)]">
+                  <div className="flex items-center justify-between gap-1 text-[12px] font-mono">
+                    <span className="font-semibold text-[var(--text-primary)] inline-flex items-center gap-1">
+                      {t.validPct < 80 && (
+                        <span
+                          title={`Tracking ${t.validPct}% valid`}
+                          className="w-1.5 h-1.5 rounded-full bg-amber-400 shrink-0"
+                        />
+                      )}
                       {t.code}
                       {isHot ? " · Peak" : ""}
                     </span>
-                    <span className="text-[var(--text-secondary)] tabular-nums">
-                      {t.validPct}%
+                    <span className="text-[11.5px] font-semibold text-[var(--text-primary)] tabular-nums">
+                      {relPct}%
                     </span>
+                  </div>
+                  <div className="text-[11px] font-mono text-[var(--text-muted)] tabular-nums mt-0.5">
+                    {t.barVal.toFixed(3)} {unit}
                   </div>
                   <div className="mt-1 h-1.5 rounded-full bg-[var(--bg-surface-solid)] overflow-hidden">
                     <div
                       className={`h-full rounded-full ${
-                        isHot ? "bg-[var(--accent-telemetry)]" : "bg-slate-400"
+                        isHot ? "bg-[var(--accent-telemetry)]" : "bg-slate-400/75"
                       }`}
-                      style={{ width: `${pct}%` }}
+                      style={{ width: `${barPct}%` }}
                     />
                   </div>
                 </button>
               );
             })}
           </div>
+          {!isCalibrated && (
+            <div className="text-[11px] text-[var(--text-muted)]">
+              Measured in camera pixels (px) — run Calibrate for physical millimeter (mm) readings.
+            </div>
+          )}
         </div>
       )}
 
-      {/* Demoted Repair Verification (Optional) Card at Bottom */}
+      {/* Demoted Repair Verification (Optional) Card at Bottom (hidden during cold Standby) */}
+      {activeRun && (
       <div className="surface-card rounded-lg p-3 flex flex-col gap-2.5 shrink-0">
         <div className="flex items-center justify-between gap-2">
           <span className="text-[13px] font-semibold text-[var(--text-primary)]">
@@ -1389,6 +1529,7 @@ export const OperatorSummaryPanel: React.FC<OperatorSummaryPanelProps> = ({
           />
         )}
       </div>
+      )}
     </div>
   );
 };

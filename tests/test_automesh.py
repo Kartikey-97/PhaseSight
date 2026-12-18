@@ -342,3 +342,43 @@ def test_automesh_rotor_1000rpm_stays_on_shaft_with_high_1x_snr(tmp_path) -> Non
         temp_manager.shutdown()
         temp_storage.close()
         app.dependency_overrides.clear()
+
+
+def test_automesh_1080p_reserves_peripheral_anchors_on_static_background() -> None:
+    """1080p HD frames with higher-contrast central machinery must still reserve peripheral background anchors."""
+    import math
+    import cv2
+
+    from phasesight.virtual_sensors import propose_virtual_sensor_mesh
+
+    rng = np.random.default_rng(7)
+    w, h = 1920, 1080
+    bg = cv2.GaussianBlur(rng.normal(120, 42, (h, w)).astype(np.float32), (3, 3), 0.8).clip(15, 240)
+    obj = cv2.GaussianBlur(rng.normal(140, 58, (h, w)).astype(np.float32), (3, 3), 0.7).clip(20, 245)
+    x0, x1 = int(w * 0.28), int(w * 0.72)
+    y0, y1 = int(h * 0.25), int(h * 0.75)
+
+    frames = []
+    for i in range(24):
+        t = i / 60.0
+        dx = 0.55 * math.sin(2.0 * math.pi * 10.0 * t)
+        frame = bg.copy()
+        obj_shifted = cv2.warpAffine(
+            obj,
+            np.float32([[1, 0, dx], [0, 1, 0.0]]),
+            (w, h),
+            flags=cv2.INTER_CUBIC,
+            borderMode=cv2.BORDER_REFLECT,
+        )
+        frame[y0:y1, x0:x1] = obj_shifted[y0:y1, x0:x1]
+        frames.append(np.clip(frame, 0, 255).astype(np.uint8))
+
+    prop = propose_virtual_sensor_mesh(frames, max_targets=6, max_anchors=2, preview_frame_limit=24)
+    assert len(prop.targets) >= 2
+    assert len(prop.anchors) >= 1
+    for anc in prop.anchors:
+        cx, cy = anc.spec.ref_center_px
+        on_center_machine = (x0 <= cx <= x1) and (y0 <= cy <= y1)
+        assert not on_center_machine, f"Anchor {anc.spec.sensor_id} landed on vibrating motor at ({cx}, {cy})"
+        assert (anc.preview_rms_px or 0.0) < 0.05
+

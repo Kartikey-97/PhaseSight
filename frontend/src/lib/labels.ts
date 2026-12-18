@@ -62,6 +62,7 @@ export function humanizeGateNotice(reason: string): string {
     LOW_TEXTURE_SNR: "Low surface texture contrast in region",
     EGO_RESIDUAL_HIGH: "Residual camera motion remains after stabilization",
     ROLLING_SHUTTER_RISK: "Rolling shutter phase lag across frame height",
+    FUNDAMENTAL_ABOVE_NYQUIST: "Entered RPM exceeds the video's alias-free frequency limit — record at a higher frame rate (>=60-240 FPS)",
     PIXEL_ONLY: "Uncalibrated pixel scale",
     PIXEL_ONLY_UNCALIBRATED: "Measurements reported in pixels — run Calibrate for millimeter units",
     MODEL_ESTIMATED_UNVALIDATED: "Estimated bounds (< 30 validation trials)",
@@ -83,6 +84,7 @@ export function humanizeGateTitle(reason: string): string {
     LOW_TEXTURE_SNR: "Low Surface Contrast",
     EGO_RESIDUAL_HIGH: "High Ego-Motion Residual",
     ROLLING_SHUTTER_RISK: "Rolling Shutter Skew",
+    FUNDAMENTAL_ABOVE_NYQUIST: "Running Speed Above Usable Band",
     PIXEL_ONLY: "Uncalibrated Pixel Scale",
     PIXEL_ONLY_UNCALIBRATED: "Uncalibrated Pixel Scale",
     MODEL_ESTIMATED_UNVALIDATED: "Model-Estimated Uncertainty",
@@ -196,4 +198,41 @@ export function cleanTechnicalProse(text: string | null | undefined): string {
     .replace(/\bINCONCLUSIVE_MEASUREMENT\b/g, "inconclusive comparison")
     .replace(/MECHANISM_UNCERTAIN:\s*[^.]*\.?/gi, "Measured order shifts sit between multiple fault candidates with close probability margins.")
     .replace(/OUTSIDE_ENVELOPE:\s*/gi, "");
+}
+
+/**
+ * Condense verbose preset catalog titles so <select> controls never clip at 1280x800 or 1440x900
+ * while keeping distinctive FPS / RPM / condition descriptors scannable.
+ */
+export function formatCompactPresetLabel(label: string): string {
+  const trimmed = (label || "").trim();
+  if (!trimmed) return "Preset";
+  const exactMap: Record<string, string> = {
+    "2D Structural Plate (1,000 FPS)": "2D Structural Plate · 1k FPS",
+    "2D Structural Plate (1,000 FPS, 130×350 mm)": "2D Structural Plate · 1k FPS",
+    "Steel Rotor — 1,000 RPM (500 FPS)": "Steel Rotor · 1,000 RPM",
+    "Steel Rotor — 2,000 RPM (500 FPS)": "Steel Rotor · 2,000 RPM",
+    "Steel Rotor — 3,000 RPM (500 FPS)": "Steel Rotor · 3,000 RPM",
+    "Steel Rotor — Transient Run-Up": "Steel Rotor · Run-Up",
+    "Steel Rotor — Transient Run-Up (500 FPS)": "Steel Rotor · Run-Up",
+    "Portable Rig — Healthy Baseline": "Portable Rig · Healthy",
+    "Portable Rig — Healthy Baseline (60 FPS)": "Portable Rig · Healthy",
+    "Portable Rig — Faulty/Changed": "Portable Rig · Fault",
+    "Portable Rig — Mechanical Fault (60 FPS)": "Portable Rig · Fault",
+    "Portable Rig — Camera Shake (Rejected)": "Portable Rig · Shake (Rejected)",
+    "Portable Rig — Excessive Camera Shake (60 FPS)": "Portable Rig · Camera Shake",
+  };
+  if (exactMap[trimmed]) return exactMap[trimmed];
+
+  // Fallback for synthetic or future catalog items: normalize dash separator and trim trailing parens if long
+  let compact = trimmed
+    .replace(/\s+—\s+Transient Run-Up\s*\([^)]*\)/i, " · Run-Up")
+    .replace(/\s+—\s+/g, " · ")
+    .replace(/Healthy Baseline/i, "Healthy")
+    .replace(/Mechanical Fault/i, "Fault")
+    .replace(/Excessive Camera Shake/i, "Camera Shake");
+  if (compact.length > 32) {
+    compact = compact.replace(/\s*\([^)]*\)\s*$/, "").trim();
+  }
+  return compact;
 }

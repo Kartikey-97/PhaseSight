@@ -38,8 +38,6 @@ def _extract_video_preview(video_path: Path) -> dict[str, Any]:
     if not cap.isOpened():
         raise ValueError(f"Could not open video file: {video_path}")
     try:
-        width = int(cap.get(cv2.CAP_PROP_FRAME_WIDTH))
-        height = int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT))
         fps = float(cap.get(cv2.CAP_PROP_FPS))
         count = int(cap.get(cv2.CAP_PROP_FRAME_COUNT))
         duration = float(count / fps) if fps > 0 and count > 0 else 0.0
@@ -47,6 +45,9 @@ def _extract_video_preview(video_path: Path) -> dict[str, Any]:
         ret, frame = cap.read()
         if not ret or frame is None:
             raise ValueError("Could not read first frame from video")
+
+        # Use decoded upright pixel dimensions (honors phone rotation metadata via OpenCV orientation)
+        height, width = int(frame.shape[0]), int(frame.shape[1])
 
         ret_png, buf = cv2.imencode(".png", frame)
         if not ret_png:
@@ -63,6 +64,101 @@ def _extract_video_preview(video_path: Path) -> dict[str, Any]:
         }
     finally:
         cap.release()
+
+
+def _normalize_uploaded_video(video_path: Path) -> Path:
+    """Downscale oversized (>720p/1280px) or non-standard uploaded videos once at ingest to keep RAM bounded."""
+    max_dim = max(480, int(os.environ.get("PHASESIGHT_MAX_UPLOAD_DIM", "1280")))
+    max_frames = max(60, int(os.environ.get("PHASESIGHT_MAX_UPLOAD_FRAMES", "600")))
+    cap = cv2.VideoCapture(str(video_path))
+    if not cap.isOpened():
+        return video_path
+    try:
+        fps = float(cap.get(cv2.CAP_PROP_FPS) or 30.0)
+        if not np.isfinite(fps) or fps <= 0.0:
+            fps = 30.0
+        total_frames = int(cap.get(cv2.CAP_PROP_FRAME_COUNT) or 0)
+        ret, frame = cap.read()
+        if not ret or frame is None:
+            return video_path
+        h, w = int(frame.shape[0]), int(frame.shape[1])
+        if max(w, h) <= max_dim and (total_frames <= 0 or total_frames <= max_frames):
+            return video_path
+
+        scale = min(1.0, float(max_dim) / float(max(w, h)))
+        out_w = max(2, int(round(w * scale)) & ~1)
+        out_h = max(2, int(round(h * scale)) & ~1)
+    finally:
+        cap.release()
+
+    ffmpeg_bin = shutil.which("ffmpeg")
+    if ffmpeg_bin:
+        norm_mp4 = video_path.with_name(f"{video_path.stem}.norm.mp4")
+        cmd = [
+            ffmpeg_bin,
+            "-y",
+            "-v",
+            "error",
+            "-threads",
+            "1",
+            "-i",
+            str(video_path),
+            "-vf",
+            f"scale={out_w}:{out_h}",
+            "-vframes",
+            str(max_frames),
+            "-c:v",
+            "libx264",
+            "-pix_fmt",
+            "yuv420p",
+            "-movflags",
+            "+faststart",
+            "-preset",
+            "ultrafast",
+            str(norm_mp4),
+        ]
+        proc = subprocess.run(cmd, capture_output=True, text=True, check=False)
+        if proc.returncode == 0 and norm_mp4.exists() and norm_mp4.stat().st_size > 0:
+            video_path.unlink(missing_ok=True)
+            final_mp4 = video_path.with_suffix(".mp4")
+            os.replace(norm_mp4, final_mp4)
+            return final_mp4
+        norm_mp4.unlink(missing_ok=True)
+
+    # Lightweight OpenCV MJPG fallback when ffmpeg is absent
+    norm_avi = video_path.with_name(f"{video_path.stem}.norm.avi")
+    cap2 = cv2.VideoCapture(str(video_path))
+    if not cap2.isOpened():
+        return video_path
+    writer = cv2.VideoWriter(
+        str(norm_avi),
+        cv2.VideoWriter_fourcc(*"MJPG"),
+        min(max(fps, 1.0), 1000.0),
+        (out_w, out_h),
+    )
+    if not writer.isOpened():
+        cap2.release()
+        return video_path
+    written = 0
+    try:
+        while written < max_frames:
+            ok, frm = cap2.read()
+            if not ok or frm is None:
+                break
+            if frm.shape[1] != out_w or frm.shape[0] != out_h:
+                frm = cv2.resize(frm, (out_w, out_h), interpolation=cv2.INTER_AREA)
+            writer.write(frm)
+            written += 1
+    finally:
+        cap2.release()
+        writer.release()
+    if written > 0 and norm_avi.exists() and norm_avi.stat().st_size > 0:
+        video_path.unlink(missing_ok=True)
+        final_avi = video_path.with_suffix(".avi")
+        os.replace(norm_avi, final_avi)
+        return final_avi
+    norm_avi.unlink(missing_ok=True)
+    return video_path
 
 
 def _check_rois_on_video(
@@ -127,12 +223,18 @@ async def preview_video(
 
     saved_upload_id = upload_id
     if file is not None and file.filename:
+        max_upload_mb = max(1, int(os.environ.get("PHASESIGHT_MAX_UPLOAD_MB", "150")))
+        content = await file.read()
+        if len(content) > max_upload_mb * 1024 * 1024:
+            raise HTTPException(
+                status_code=status.HTTP_413_CONTENT_TOO_LARGE,
+                detail=f"Uploaded video exceeds {max_upload_mb} MB limit — trim clip to 3-10 seconds and retry.",
+            )
         saved_upload_id = f"upl_{uuid.uuid4().hex[:10]}"
         ext = Path(file.filename).suffix or ".mp4"
         dest_path = manager.uploads_dir / f"{saved_upload_id}{ext}"
-        content = await file.read()
         dest_path.write_bytes(content)
-        resolved_path = dest_path
+        resolved_path = await asyncio.to_thread(_normalize_uploaded_video, dest_path)
         preset_id = None
     else:
         try:
@@ -323,6 +425,8 @@ def _ensure_browser_stream(video_path: Path, cache_dir: Path) -> tuple[Path, str
             "-y",
             "-v",
             "error",
+            "-threads",
+            "1",
             "-i",
             str(video_path),
             "-vf",
@@ -338,7 +442,7 @@ def _ensure_browser_stream(video_path: Path, cache_dir: Path) -> tuple[Path, str
             "-movflags",
             "+faststart",
             "-preset",
-            "veryfast",
+            "ultrafast",
             str(tmp_mp4),
         ]
         proc = subprocess.run(cmd, capture_output=True, text=True, check=False)

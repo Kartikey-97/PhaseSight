@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import base64
 from collections import OrderedDict
+import gc
 from pathlib import Path
 from typing import Any, Literal
 import uuid
@@ -50,7 +51,7 @@ from phasesight.virtual_sensors import (
 
 router = APIRouter(tags=["v3"])
 
-_TRANSIENT_CACHE_MAX = 4
+_TRANSIENT_CACHE_MAX = 2
 
 
 def _get_transient_cache(request: Request) -> OrderedDict[str, dict[str, Any]]:
@@ -109,7 +110,8 @@ def _load_preview_frames(req: AutoMeshProposeRequest, uploads_dir: Path) -> list
             if not ok or frm is None:
                 break
             gray = cv2.cvtColor(frm, cv2.COLOR_BGR2GRAY) if frm.ndim == 3 else frm
-            frames.append(gray)
+            frames.append(np.ascontiguousarray(gray, dtype=np.uint8))
+            del frm
         if not frames:
             raise HTTPException(
                 status_code=400, detail=f"Could not read preview frames starting at {req.frame_start}"
@@ -206,7 +208,10 @@ def propose_automesh_route(
         )
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc))
-    return sanitize_json(proposal.to_dict())
+    out_payload = sanitize_json(proposal.to_dict())
+    del frames_gray, proposal
+    gc.collect()
+    return out_payload
 
 
 @router.post("/runs/mesh/{run_id}/vibefield")
@@ -385,7 +390,7 @@ def analyze_transient_route(
         },
     )
 
-    return sanitize_json(
+    out_payload = sanitize_json(
         {
             "transient_id": transient_id,
             "frames_analysed": int(mesh_res["frames_analysed"]),
@@ -400,6 +405,9 @@ def analyze_transient_route(
             "campbell": campbell.to_dict(),
         }
     )
+    del mesh_res, sig_mat, mask_mat
+    gc.collect()
+    return out_payload
 
 
 @router.post("/transient/ods-slice")
@@ -569,7 +577,10 @@ def run_disturbance_lab_route(
                 exposure_us=request.exposure_us,
                 max_frames=request.max_frames,
             )
-            return sanitize_json({"mode": "sweep", "sweep": curve.to_dict()})
+            out_sweep = sanitize_json({"mode": "sweep", "sweep": curve.to_dict()})
+            del curve
+            gc.collect()
+            return out_sweep
 
         exp = run_disturbance_experiment(
             v_path,
@@ -585,4 +596,7 @@ def run_disturbance_lab_route(
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc))
 
-    return sanitize_json({"mode": "single", "result": exp.to_dict()})
+    out_single = sanitize_json({"mode": "single", "result": exp.to_dict()})
+    del exp
+    gc.collect()
+    return out_single

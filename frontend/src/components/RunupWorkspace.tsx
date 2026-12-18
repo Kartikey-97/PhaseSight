@@ -13,6 +13,7 @@ import { OSLO_LUT_256, sampleColormapLut } from "@/lib/colormaps";
 import { VibeFieldCanvas, type ViewfinderOverlayMode } from "./VibeFieldCanvas";
 import { Activity, ChevronDown, LayoutGrid, Loader2, Play, SlidersHorizontal, X } from "lucide-react";
 import { InfoTip } from "./InfoTip";
+import { formatCompactPresetLabel } from "@/lib/labels";
 
 const CAMPBELL_PAD = { l: 46, r: 18, t: 18, b: 32 } as const;
 
@@ -28,6 +29,7 @@ interface RunupWorkspaceProps {
   sliceResult: TransientOdsSliceResponseV3 | null;
   onSliceResultChange: (slice: TransientOdsSliceResponseV3 | null) => void;
   previewImageBase64?: string | null;
+  trustSlot?: React.ReactNode;
   theme?: "dark" | "light";
 }
 
@@ -43,6 +45,7 @@ export const RunupWorkspace: React.FC<RunupWorkspaceProps> = ({
   sliceResult,
   onSliceResultChange,
   previewImageBase64,
+  trustSlot,
   theme = "dark",
 }) => {
   const campbellWrapRef = useRef<HTMLDivElement | null>(null);
@@ -52,7 +55,7 @@ export const RunupWorkspace: React.FC<RunupWorkspaceProps> = ({
   const [tachAssisted, setTachAssisted] = useState<boolean>(false);
   const [rpmStart, setRpmStart] = useState<string>("600");
   const [rpmEnd, setRpmEnd] = useState<string>("3000");
-  const [nperseg, setNperseg] = useState<number>(128);
+  const [nperseg, setNperseg] = useState<number>(256);
   const [settingsOpen, setSettingsOpen] = useState<boolean>(false);
   const settingsWrapRef = useRef<HTMLDivElement | null>(null);
 
@@ -136,6 +139,8 @@ export const RunupWorkspace: React.FC<RunupWorkspaceProps> = ({
   } | null>(null);
   const [seekReq, setSeekReq] = useState<{ seq: number; fraction: number } | null>(null);
   const seekSeqRef = useRef<number>(0);
+  const campbellSeqRef = useRef<number>(0);
+  const busyRef = useRef<boolean>(false);
 
   useEffect(() => {
     const el = campbellWrapRef.current;
@@ -179,6 +184,11 @@ export const RunupWorkspace: React.FC<RunupWorkspaceProps> = ({
     }
     return sensors;
   }, [runupCustomSensors, effectivePresetId, selectedPresetMeta, sensors]);
+
+  useEffect(() => {
+    campbellSeqRef.current += 1;
+    busyRef.current = false;
+  }, [effectivePresetId]);
 
   useEffect(() => {
     if (!effectivePresetId) return;
@@ -257,6 +267,9 @@ export const RunupWorkspace: React.FC<RunupWorkspaceProps> = ({
   };
 
   const handleRunCampbell = async () => {
+    if (busyRef.current) return;
+    busyRef.current = true;
+    const seq = ++campbellSeqRef.current;
     setBusy(true);
     setErrorMsg(null);
     setIsPlaying(false);
@@ -269,6 +282,7 @@ export const RunupWorkspace: React.FC<RunupWorkspaceProps> = ({
           max_anchors: 2,
           preview_frames: 15,
         });
+        if (seq !== campbellSeqRef.current) return;
         sensorsToUse = [
           ...prop.targets.map((c) => c.spec),
           ...prop.anchors.map((c) => ({
@@ -310,6 +324,7 @@ export const RunupWorkspace: React.FC<RunupWorkspaceProps> = ({
         rpm_trace_t_s: rpmT,
         rpm_trace_rpm: rpmV,
       });
+      if (seq !== campbellSeqRef.current) return;
       onTransientResultChange(res);
 
       // Snap cursor onto primary resonance crossing or peak ridge bin
@@ -326,8 +341,11 @@ export const RunupWorkspace: React.FC<RunupWorkspaceProps> = ({
       setSeekReq({ seq: seekSeqRef.current, fraction: initFrac });
       await queryOdsSlice(initT, initF, res.transient_id);
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : "Transient Campbell analysis failed.");
+      if (seq === campbellSeqRef.current) {
+        setErrorMsg(err instanceof Error ? err.message : "Transient Campbell analysis failed.");
+      }
     } finally {
+      busyRef.current = false;
       setBusy(false);
     }
   };
@@ -349,7 +367,7 @@ export const RunupWorkspace: React.FC<RunupWorkspaceProps> = ({
         if (v < minLog) minLog = v;
       }
     }
-    const span = Math.max(1.5, maxLog - Math.max(minLog, maxLog - 4.5));
+    const span = Math.max(1.5, maxLog - Math.max(minLog, maxLog - 2.6));
     const lowFloor = maxLog - span;
 
     const off = document.createElement("canvas");
@@ -422,14 +440,14 @@ export const RunupWorkspace: React.FC<RunupWorkspaceProps> = ({
     ctx.strokeStyle = isLight ? "rgba(15, 23, 42, 0.14)" : "rgba(255,255,255,0.12)";
     ctx.lineWidth = 1;
     ctx.strokeRect(pad.l, pad.t, pw, ph);
-    ctx.font = "10px monospace";
-    ctx.fillStyle = isLight ? "#475569" : "#94A3B8";
+    ctx.font = "10.5px monospace";
+    ctx.fillStyle = isLight ? "#475569" : "#B6C2D2";
 
     for (let k = 0; k <= 5; k++) {
       const f = fMin + ((fMax - fMin) * k) / 5;
       const y = yOfF(f);
       ctx.fillText(`${f.toFixed(0)}`, 6, y + 3);
-      ctx.strokeStyle = "rgba(255,255,255,0.06)";
+      ctx.strokeStyle = isLight ? "rgba(15, 23, 42, 0.08)" : "rgba(255,255,255,0.08)";
       ctx.beginPath();
       ctx.moveTo(pad.l, y);
       ctx.lineTo(pad.l + pw, y);
@@ -449,7 +467,7 @@ export const RunupWorkspace: React.FC<RunupWorkspaceProps> = ({
       // Structural dominant ridge trace
       if (campbell.ridge_freqs_hz.length > 1) {
         ctx.save();
-        ctx.strokeStyle = "rgba(56, 189, 248, 0.85)";
+        ctx.strokeStyle = "rgba(45, 212, 191, 0.88)";
         ctx.lineWidth = 1.6;
         ctx.beginPath();
         campbell.times_s.forEach((t, idx) => {
@@ -463,34 +481,88 @@ export const RunupWorkspace: React.FC<RunupWorkspaceProps> = ({
         ctx.restore();
       }
 
-      // Dashed 1X..4X order rays
-      campbell.order_curves.forEach((ord) => {
-        ctx.save();
-        ctx.strokeStyle = "rgba(255,255,255,0.5)";
-        ctx.setLineDash([4, 4]);
+      const drawOrderTag = (label: string, lx: number, ly: number) => {
+        ctx.font = "600 10px monospace";
+        const tw = ctx.measureText(label).width;
+        const bx = Math.max(pad.l + 4, Math.min(pad.l + pw - tw - 10, lx));
+        const by = Math.max(pad.t + 26, Math.min(pad.t + ph - 18, ly));
+        ctx.fillStyle = "rgba(9, 9, 11, 0.82)";
+        ctx.strokeStyle = "rgba(255, 255, 255, 0.22)";
         ctx.lineWidth = 1;
         ctx.beginPath();
-        ord.times_s.forEach((t, i) => {
-          const x = xOfT(t);
-          const y = yOfF(ord.order_freqs_hz[i]);
-          if (i === 0) ctx.moveTo(x, y);
-          else ctx.lineTo(x, y);
-        });
+        ctx.roundRect(bx, by, tw + 8, 15, 3);
+        ctx.fill();
         ctx.stroke();
-        const lastIdx = ord.times_s.length - 1;
-        if (lastIdx >= 0) {
-          ctx.fillStyle = "#F8FAFC";
-          ctx.fillText(
-            `${ord.order_multiple}X`,
-            Math.min(w - 22, xOfT(ord.times_s[lastIdx]) - 18),
-            Math.max(pad.t + 10, yOfF(ord.order_freqs_hz[lastIdx]) - 3),
-          );
-        }
-        ctx.restore();
-      });
+        ctx.fillStyle = "#F8FAFC";
+        ctx.fillText(label, bx + 4, by + 11);
+      };
 
-      // Candidate resonance crossing markers
-      campbell.candidate_crossings.forEach((cr) => {
+      // Dashed 1X..4X order rays (tachometer curves if supplied, or smooth monotonic ridge ramp in tach-free mode)
+      if (campbell.order_curves.length > 0) {
+        campbell.order_curves.forEach((ord) => {
+          ctx.save();
+          ctx.strokeStyle = "rgba(255,255,255,0.58)";
+          ctx.setLineDash([4, 4]);
+          ctx.lineWidth = 1.1;
+          ctx.beginPath();
+          ord.times_s.forEach((t, i) => {
+            const x = xOfT(t);
+            const y = yOfF(ord.order_freqs_hz[i]);
+            if (i === 0) ctx.moveTo(x, y);
+            else ctx.lineTo(x, y);
+          });
+          ctx.stroke();
+          ctx.setLineDash([]);
+          const lastIdx = ord.times_s.length - 1;
+          if (lastIdx >= 0 && ord.order_multiple <= 3) {
+            drawOrderTag(
+              `${ord.order_multiple}X`,
+              xOfT(ord.times_s[lastIdx]) - 26,
+              yOfF(ord.order_freqs_hz[lastIdx]) - 17,
+            );
+          }
+          ctx.restore();
+        });
+      } else if (campbell.candidate_crossings.length > 0 || campbell.ridge_freqs_hz.length > 2) {
+        const ridge = campbell.ridge_freqs_hz;
+        const nEarly = Math.max(1, Math.floor(ridge.length * 0.15));
+        const earlySlice = [...ridge.slice(0, nEarly)].sort((a, b) => a - b);
+        const f1Start = Math.max(2, Math.min(fMax * 0.35, earlySlice[Math.floor(earlySlice.length / 2)] || 5));
+        const primaryCross = campbell.candidate_crossings[0];
+        let slope = 0;
+        if (primaryCross && primaryCross.time_s > tMin + 0.25) {
+          slope = Math.max(0.5, (primaryCross.frequency_hz - f1Start) / (primaryCross.time_s - tMin));
+        } else {
+          const midIdx = Math.min(ridge.length - 1, Math.floor(ridge.length * 0.65));
+          const midT = campbell.times_s[midIdx] ?? tMax;
+          const midF = ridge[midIdx] ?? f1Start;
+          slope = Math.max(0.5, (midF - f1Start) / Math.max(0.5, midT - tMin));
+        }
+        [1, 2, 3].forEach((mult) => {
+          const fStart = f1Start * mult;
+          if (fStart > fMax) return;
+          const fEndRaw = (f1Start + slope * (tMax - tMin)) * mult;
+          const tEnd =
+            fEndRaw > fMax && slope * mult > 1e-6
+              ? tMin + (fMax - fStart) / (slope * mult)
+              : tMax;
+          const fEnd = Math.min(fMax, fEndRaw);
+          ctx.save();
+          ctx.strokeStyle = "rgba(255, 255, 255, 0.48)";
+          ctx.setLineDash([4, 4]);
+          ctx.lineWidth = 1.05;
+          ctx.beginPath();
+          ctx.moveTo(xOfT(tMin), yOfF(fStart));
+          ctx.lineTo(xOfT(tEnd), yOfF(fEnd));
+          ctx.stroke();
+          ctx.setLineDash([]);
+          drawOrderTag(`${mult}X`, xOfT(tEnd) - 26, yOfF(fEnd) + 4);
+          ctx.restore();
+        });
+      }
+
+      // Candidate resonance crossing markers + Critical speed callout on primary crossing
+      campbell.candidate_crossings.forEach((cr, idx) => {
         const cx = xOfT(cr.time_s);
         const cy = yOfF(cr.frequency_hz);
         ctx.save();
@@ -498,9 +570,25 @@ export const RunupWorkspace: React.FC<RunupWorkspaceProps> = ({
         ctx.strokeStyle = "#0A0B0E";
         ctx.lineWidth = 1.5;
         ctx.beginPath();
-        ctx.arc(cx, cy, 4.5, 0, Math.PI * 2);
+        ctx.arc(cx, cy, idx === 0 ? 5.5 : 4.5, 0, Math.PI * 2);
         ctx.fill();
         ctx.stroke();
+        if (idx === 0) {
+          const critTxt = `Critical ~${cr.frequency_hz.toFixed(1)} Hz`;
+          ctx.font = "600 10.5px sans-serif";
+          const cw = ctx.measureText(critTxt).width + 12;
+          const lx = Math.max(pad.l + 6, Math.min(pad.l + pw - cw - 6, cx + 10));
+          const ly = Math.max(pad.t + 30, Math.min(pad.t + ph - 24, cy - 22));
+          ctx.fillStyle = "rgba(9, 9, 11, 0.88)";
+          ctx.strokeStyle = "rgba(245, 158, 11, 0.65)";
+          ctx.lineWidth = 1;
+          ctx.beginPath();
+          ctx.roundRect(lx, ly, cw, 18, 4);
+          ctx.fill();
+          ctx.stroke();
+          ctx.fillStyle = "#FCD34D";
+          ctx.fillText(critTxt, lx + 6, ly + 12.5);
+        }
         ctx.restore();
       });
 
@@ -557,7 +645,7 @@ export const RunupWorkspace: React.FC<RunupWorkspaceProps> = ({
         {/* Flat Unboxed Hairline Toolbar matching Inspect */}
         <div
           ref={settingsWrapRef}
-          className="border-b border-[var(--border-hairline)] bg-[var(--bg-surface-solid)] px-3 py-1.5 flex items-center justify-between gap-2 shrink-0 relative z-20"
+          className="h-[46px] border-b border-[var(--border-hairline)] bg-[var(--bg-canvas)] [html[data-theme=light]_&]:bg-[var(--bg-elevated)] px-3 flex items-center justify-between gap-2 shrink-0 relative z-20"
         >
           <div className="flex items-center gap-1.5 min-w-0">
             <select
@@ -567,11 +655,11 @@ export const RunupWorkspace: React.FC<RunupWorkspaceProps> = ({
                 setIsPlaying(false);
                 onSelectPresetId(e.target.value);
               }}
-              className="h-8 font-sans text-[12.5px] font-medium px-2.5 rounded-md border border-[var(--border-hairline)] bg-[var(--bg-subtle)] hover:border-[var(--border-strong)] text-[var(--text-primary)] max-w-[260px] truncate cursor-pointer transition-colors"
+              className="h-8 font-sans text-[12.5px] font-medium pl-2.5 pr-7 rounded-md border border-[var(--border-hairline)] bg-[var(--bg-subtle)] hover:border-[var(--border-strong)] text-[var(--text-primary)] max-w-[260px] truncate cursor-pointer transition-colors"
             >
               {presets.map((p) => (
-                <option key={p.preset_id} value={p.preset_id} disabled={!p.exists}>
-                  {p.label}
+                <option key={p.preset_id} value={p.preset_id} disabled={!p.exists} title={p.label}>
+                  {formatCompactPresetLabel(p.label)}
                 </option>
               ))}
             </select>
@@ -617,9 +705,7 @@ export const RunupWorkspace: React.FC<RunupWorkspaceProps> = ({
               data-testid="btn-run-campbell"
               onClick={handleRunCampbell}
               disabled={busy}
-              className={`h-8 flex items-center gap-1.5 px-3 rounded-md bg-[var(--accent-telemetry)] font-semibold text-[13px] cursor-pointer hover:opacity-90 disabled:opacity-50 ${
-                theme === "light" ? "text-white" : "text-slate-950"
-              }`}
+              className="btn-primary-cta h-8 flex items-center gap-1.5 px-3 rounded-md font-semibold text-[12.5px] cursor-pointer disabled:opacity-50 whitespace-nowrap"
             >
               {busy ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Play className="w-3.5 h-3.5" />}
               <span>{busy ? "Computing STFT..." : "Compute Campbell"}</span>
@@ -706,19 +792,33 @@ export const RunupWorkspace: React.FC<RunupWorkspaceProps> = ({
 
         <div className="p-2.5 flex-1 min-h-0 flex flex-col gap-2">
         {errorMsg && (
-          <div className="px-3 py-1.5 rounded border border-rose-500/40 bg-rose-500/10 text-rose-400 text-xs shrink-0">
+          <div className="px-3 py-1.5 rounded border border-red-500/40 bg-red-500/10 text-red-400 text-xs shrink-0">
             {errorMsg}
           </div>
         )}
 
-        <div className="px-1 flex items-center gap-1.5 text-[12.5px] text-[var(--text-secondary)] shrink-0">
-          <span className="truncate">
-            Campbell spectrogram maps frequency vs. time ridges as rotor speed crosses structural resonances.
-          </span>
-          <InfoTip
-            title="Campbell Spectrogram"
-            body="Shows how vibration frequencies evolve as machine speed ramps up or down. Bright diagonal bands follow shaft speed (1X, 2X); horizontal hot spots show structural resonances."
-          />
+        <div className="px-1 flex items-center justify-between gap-2 text-[12px] text-[var(--text-secondary)] shrink-0">
+          <div className="flex items-center gap-1.5 min-w-0">
+            <span className="truncate">
+              Diagonal rays = rising shaft harmonics · White hotspot = structural resonance crossing
+            </span>
+            <InfoTip
+              title="Campbell Spectrogram"
+              body="STFT time-frequency power map (darker blue = quiet floor; bright white = peak vibration). As shaft speed ramps up, 1X/2X/3X harmonics sweep diagonally and flare where they cross natural frequencies."
+            />
+          </div>
+          <div className="hidden sm:inline-flex items-center gap-1.5 text-[10.5px] font-mono text-[var(--text-muted)] shrink-0">
+            <span>Floor</span>
+            <span
+              aria-hidden="true"
+              className="w-24 h-2 rounded-sm border border-[var(--border-hairline)]"
+              style={{
+                background:
+                  "linear-gradient(to right, #0A1322, #1D4B7A, #5B8FC9, #F8FAFC)",
+              }}
+            />
+            <span>Peak (dB)</span>
+          </div>
         </div>
 
         {/* Campbell Diagram Viewfinder */}
@@ -759,7 +859,7 @@ export const RunupWorkspace: React.FC<RunupWorkspaceProps> = ({
             <div
               className={`${theme === "light" ? "glass-pill-light text-amber-800" : "glass-pill text-amber-300"} px-2.5 py-1 rounded text-[11.5px] font-mono tabular-nums shrink-0`}
             >
-              t={cursorTimeS.toFixed(2)} s · f={cursorFreqHz.toFixed(1)} Hz
+              t={cursorTimeS.toFixed(2)} s · f={cursorFreqHz.toFixed(1)} Hz · ~{Math.round(cursorFreqHz * 60)} RPM
               {sliceBusy ? " · slicing..." : ""}
             </div>
           </div>
@@ -777,8 +877,15 @@ export const RunupWorkspace: React.FC<RunupWorkspaceProps> = ({
         </div>
       </section>
 
-      {/* RIGHT STAGE (~44%): Slice Readouts + Paired Time-Localized VibeField */}
-      <aside className="lg:w-[44%] flex flex-col min-h-0 min-w-0 p-2.5 gap-2.5 overflow-hidden">
+      {/* RIGHT STAGE (~44%): Header + Slice Readouts + Paired Time-Localized VibeField */}
+      <aside className="lg:w-[44%] flex flex-col min-h-0 min-w-0 overflow-hidden">
+        <div className="h-[46px] px-3 border-b border-[var(--border-hairline)] bg-[var(--bg-surface-solid)] flex items-center justify-between gap-2 shrink-0">
+          <span className="text-[12.5px] font-semibold text-[var(--text-primary)] whitespace-nowrap">
+            Transient Mode Slice
+          </span>
+          {trustSlot}
+        </div>
+        <div className="flex-1 min-h-0 flex flex-col p-2.5 gap-2.5 overflow-hidden">
         {/* Slice Telemetry Header */}
         <div className="surface-card rounded-lg p-3 flex flex-col gap-1 shrink-0">
           <div className="flex items-center justify-between text-[12px] font-sans text-[var(--text-secondary)]">
@@ -867,7 +974,7 @@ export const RunupWorkspace: React.FC<RunupWorkspaceProps> = ({
         </div>
 
         {/* Resonance Crossings List */}
-        <div className="surface-card rounded-lg p-2.5 h-[148px] shrink-0 flex flex-col overflow-hidden">
+        <div className="surface-card rounded-lg p-2.5 h-[124px] shrink-0 flex flex-col overflow-hidden">
           <div className="flex items-center justify-between text-xs font-sans text-[var(--text-secondary)] pb-1 border-b border-[var(--border-hairline)]">
             <span className="flex items-center gap-1.5 font-semibold text-[var(--text-primary)]">
               <Activity className="w-3.5 h-3.5 text-[var(--accent-telemetry)]" />
@@ -912,6 +1019,7 @@ export const RunupWorkspace: React.FC<RunupWorkspaceProps> = ({
               </div>
             )}
           </div>
+        </div>
         </div>
       </aside>
     </div>

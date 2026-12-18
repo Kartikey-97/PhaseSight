@@ -223,3 +223,26 @@ def test_sliding_window_live_fft_tracks_upward_frequency_shift_on_sweep() -> Non
     pk_early = _window_peak_hz(0.25)
     pk_late = _window_peak_hz(0.80)
     assert pk_late > pk_early + 8.0, f"Expected live FFT shift t=0.25s ({pk_early}) -> t=0.80s ({pk_late})"
+
+
+def test_viterbi_ridge_avoids_distant_harmonic_teleport() -> None:
+    """Continuous Viterbi ridge tracking follows the smooth 1X sweep without jumping to a brief distant 3X burst."""
+    fs_hz = 250.0
+    signals, _, _ = _synthetic_sweep_signals(fs_hz=fs_hz, duration_s=8.0, f_start_hz=8.0, f_end_hz=30.0, f_res_hz=20.0)
+    n = signals.shape[1]
+    t = np.arange(n, dtype=np.float64) / fs_hz
+    # Inject a brief localized high-frequency 95 Hz spike near t=6.0s that would fool naive column argmax
+    burst_env = np.exp(-0.5 * ((t - 6.0) / 0.25) ** 2)
+    signals = signals + 1.4 * burst_env[None, :] * np.sin(2.0 * math.pi * 95.0 * t)[None, :]
+
+    stft = compute_multipoint_stft(
+        signals,
+        fs_hz=fs_hz,
+        sensor_ids=["S1", "S2", "S3", "S4"],
+        nperseg=128,
+        overlap_frac=0.75,
+        f_max_hz=110.0,
+    )
+    max_step_hz = float(np.max(np.abs(np.diff(stft.ridge_freqs_hz))))
+    assert max_step_hz < 15.0, f"Viterbi ridge teleported unexpectedly: max step {max_step_hz:.2f} Hz"
+    assert float(np.max(stft.ridge_freqs_hz)) < 45.0, "Ridge jumped to the distant 95 Hz burst"

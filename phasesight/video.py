@@ -891,6 +891,7 @@ def analyse_video_mesh(
         n_segments_eff=csd_res.n_segments_eff if csd_res is not None else None,
         contaminated_target_ids=contaminated_target_ids,
         has_uncontaminated_target_signal=has_uncontaminated_target_signal,
+        nominal_rpm=nominal_rpm,
     )
 
     ods_results: list[OdsResult] = []

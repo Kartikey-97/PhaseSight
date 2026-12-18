@@ -29,6 +29,7 @@ from phasesight.metrology.validity import (
     REASON_EXCESSIVE_CAMERA_ROLL,
     REASON_EXCESSIVE_CAMERA_SHAKE,
     REASON_EXPOSURE_UNQUANTIFIED,
+    REASON_FUNDAMENTAL_ABOVE_NYQUIST,
     REASON_INSUFFICIENT_ANCHORS,
     REASON_INSUFFICIENT_BANDWIDTH,
     REASON_NO_VALID_SENSORS,
@@ -458,6 +459,7 @@ def evaluate_mesh_metrology(
     sigma_intensity: float = 1.5,
     contaminated_target_ids: Sequence[str] | None = None,
     has_uncontaminated_target_signal: bool | None = None,
+    nominal_rpm: float | None = None,
     uncertainty_state: Literal[
         "EMPIRICALLY_VALIDATED",
         "MODEL_ESTIMATED_UNVALIDATED",
@@ -622,10 +624,17 @@ def evaluate_mesh_metrology(
             degraded = True
             _append_unique(reasons, REASON_EXCESSIVE_CAMERA_ROLL)
 
-    # 6. Bandwidth sanity gate
+    # 6. Bandwidth sanity gate & Nyquist aliasing guard against entered nominal RPM
     if frequency_envelope.f_max_hz <= frequency_envelope.f_min_hz:
         rejected = True
         _append_unique(reasons, REASON_INSUFFICIENT_BANDWIDTH)
+
+    if nominal_rpm is not None and math.isfinite(float(nominal_rpm)) and float(nominal_rpm) > 0.0:
+        f1_nom = float(nominal_rpm) / 60.0
+        if f1_nom > float(frequency_envelope.f_max_hz):
+            degraded = True
+            _append_unique(reasons, REASON_FUNDAMENTAL_ABOVE_NYQUIST)
+            _strip(CROSS_PHASE, ODS, ML_DIAGNOSTICS)
 
     # 7. Per-sensor health & UncertaintyBudget assembly
     target_specs = [s for s in sensors if s.role == "TARGET"]

@@ -410,6 +410,14 @@ export const CalibrationModal: React.FC<CalibrationModalProps> = ({
     setFitBusy(true);
     setFitError(null);
     try {
+      const kw = Number(knownWidthMm);
+      const kh = Number(knownHeightMm);
+      if (
+        (knownWidthMm.trim() !== "" && (!Number.isFinite(kw) || kw <= 0)) ||
+        (knownHeightMm.trim() !== "" && (!Number.isFinite(kh) || kh <= 0))
+      ) {
+        throw new Error("Known Width and Known Height must be positive numbers (> 0 mm).");
+      }
       const imgPts: [number, number][] = points.map((p) => [Number(p.u), Number(p.v)]);
       const worldPts: [number, number][] = points.map((p) => [Number(p.x), Number(p.y)]);
       if (
@@ -417,6 +425,14 @@ export const CalibrationModal: React.FC<CalibrationModalProps> = ({
         worldPts.some(([x, y]) => !Number.isFinite(x) || !Number.isFinite(y))
       ) {
         throw new Error("All 4 image & physical coordinate pairs must be finite numbers.");
+      }
+      const xsW = worldPts.map(([x]) => x);
+      const ysW = worldPts.map(([, y]) => y);
+      if (
+        Math.max(...xsW) - Math.min(...xsW) <= 1e-6 ||
+        Math.max(...ysW) - Math.min(...ysW) <= 1e-6
+      ) {
+        throw new Error("World calibration points must span positive width and height (> 0 mm).");
       }
 
       const trimmedTol = tolerancePct.trim();
@@ -584,11 +600,11 @@ export const CalibrationModal: React.FC<CalibrationModalProps> = ({
             <div className="flex items-center justify-between gap-3 text-xs font-mono text-[var(--text-secondary)]">
               <div
                 data-testid="cal-loupe"
-                className="rounded-lg border border-sky-400/45 bg-[#0A0B0E] p-1 shadow-lg flex items-center gap-2.5 shrink-0"
+                className="rounded-lg border border-[var(--accent-telemetry)]/45 bg-[#0A0B0E] p-1 shadow-lg flex items-center gap-2.5 shrink-0"
               >
                 <canvas ref={loupeCanvasRef} width={110} height={110} className="rounded block shrink-0" />
                 <div className="flex flex-col gap-0.5 pr-2 text-xs">
-                  <span className="text-sky-300 font-semibold">
+                  <span className="text-[var(--accent-telemetry)] font-semibold">
                     4x Loupe · P{(activeLoupeTarget.idx ?? 0) + 1}
                   </span>
                   <span className="text-slate-300 tabular-nums">
@@ -787,7 +803,7 @@ export const CalibrationModal: React.FC<CalibrationModalProps> = ({
                 data-testid="btn-fit-planar-homography"
                 onClick={handleFitPlanar}
                 disabled={fitBusy}
-                className="flex-1 py-2 px-3 rounded-lg bg-[var(--accent-telemetry)] text-slate-950 font-semibold text-xs cursor-pointer hover:opacity-90 disabled:opacity-50 flex items-center justify-center gap-1.5"
+                className="btn-primary-cta flex-1 py-2 px-3 rounded-lg font-semibold text-xs cursor-pointer disabled:opacity-50 flex items-center justify-center gap-1.5"
               >
                 {fitBusy && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
                 Fit Planar Homography &amp; Activate

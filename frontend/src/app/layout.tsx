@@ -52,7 +52,7 @@ export default function RootLayout({
         <meta name="color-scheme" content="dark light" />
         <script dangerouslySetInnerHTML={{ __html: THEME_INIT_SCRIPT }} />
       </head>
-      <body className="antialiased font-sans selection:bg-sky-500/30">
+      <body className="antialiased font-sans">
         {children}
       </body>
     </html>

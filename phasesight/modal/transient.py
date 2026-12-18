@@ -270,14 +270,35 @@ def compute_multipoint_stft(
     ridge_freqs = np.zeros(n_t, dtype=np.float64)
     ridge_amps = np.zeros(n_t, dtype=np.float64)
 
-    if pos_idx.size > 0:
+    if pos_idx.size > 0 and n_t > 0:
+        freqs_pos = freqs_out[pos_idx]
+        log_mag = np.log(np.maximum(mag_spec[pos_idx, :], 1e-12))
+        # Viterbi DP continuous ridge tracking prevents instantaneous multi-harmonic jumps
+        # while easily following real speed ramps (scaling slew allowance with frame step dt_s).
+        step_scale_hz = max(2.5, 28.0 * max(dt_s, 0.04))
+        df_mat = freqs_pos[:, None] - freqs_pos[None, :]
+        trans_cost = -0.5 * (df_mat / step_scale_hz) ** 2
+
+        n_pos = pos_idx.size
+        dp = np.empty((n_pos, n_t), dtype=np.float64)
+        back = np.zeros((n_pos, n_t), dtype=np.int32)
+        dp[:, 0] = log_mag[:, 0]
+        for ti in range(1, n_t):
+            cand = dp[:, ti - 1][None, :] + trans_cost
+            best_prev = np.argmax(cand, axis=1)
+            back[:, ti] = best_prev
+            dp[:, ti] = cand[np.arange(n_pos), best_prev] + log_mag[:, ti]
+
+        best_path = np.zeros(n_t, dtype=np.int32)
+        best_path[-1] = int(np.argmax(dp[:, -1]))
+        for ti in range(n_t - 1, 0, -1):
+            best_path[ti - 1] = back[best_path[ti], ti]
+
         for ti in range(n_t):
-            col = mag_spec[pos_idx, ti]
-            k_rel = int(np.argmax(col))
-            k = int(pos_idx[k_rel])
+            k = int(pos_idx[best_path[ti]])
             peak_amp = float(mag_spec[k, ti])
             ridge_amps[ti] = peak_amp
-            # Sub-bin parabolic interpolation around STFT peak
+            # Sub-bin parabolic interpolation around STFT ridge bin
             if 0 < k < n_f - 1 and freqs_out[k - 1] > 0.0:
                 y0, y1, y2 = float(mag_spec[k - 1, ti]), peak_amp, float(mag_spec[k + 1, ti])
                 denom = y0 - 2.0 * y1 + y2
