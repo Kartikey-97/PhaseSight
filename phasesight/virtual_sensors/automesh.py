@@ -849,6 +849,22 @@ def propose_virtual_sensor_mesh(
         nat_rms = float(item["preview_rms"]) * inv_s if item["preview_rms"] is not None else None
         return (x0_nat, y0_nat, nat_sz, nat_sz), nat_center, int(nat_sz), nat_sc, nat_rms, nat_crlb
 
+    if len(selected_targets_raw) > 1:
+        xs = [float(item["center"][0]) for item in selected_targets_raw]
+        ys = [float(item["center"][1]) for item in selected_targets_raw]
+        x_span = max(xs) - min(xs)
+        y_span = max(ys) - min(ys)
+        if force_radial_axis is not None or x_span >= 1.5 * y_span:
+            selected_targets_raw.sort(key=lambda item: (float(item["center"][0]), float(item["center"][1])))
+        else:
+            row_band = max(24.0, y_span / 3.0)
+            y_min = min(ys)
+            selected_targets_raw.sort(
+                key=lambda item: (round((float(item["center"][1]) - y_min) / row_band), float(item["center"][0]))
+            )
+    if len(selected_anchors_raw) > 1:
+        selected_anchors_raw.sort(key=lambda item: (float(item["center"][0]), float(item["center"][1])))
+
     targets_out: list[ProposedSensorCandidate] = []
     for idx, item in enumerate(selected_targets_raw):
         nat_bbox, nat_center, nat_size, sc, nat_rms, nat_crlb = _map_item_to_native(item)

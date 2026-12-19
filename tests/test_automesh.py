@@ -132,8 +132,9 @@ def test_automesh_separates_vibrating_target_under_camera_shake() -> None:
 
     prop = propose_virtual_sensor_mesh(frames, max_targets=3, max_anchors=2, min_spacing_px=55)
     assert prop.targets
-    cx0, cy0 = prop.targets[0].spec.ref_center_px
-    # Top-priority target MUST land inside the differentially oscillating [220..300, 140..220] block
+    top_target = max(prop.targets, key=lambda t: t.preview_rms_px or 0.0)
+    cx0, cy0 = top_target.spec.ref_center_px
+    # Highest-motion target MUST land inside the differentially oscillating [220..300, 140..220] block
     assert tx - 5 <= cx0 <= tx + tw + 5 and ty - 5 <= cy0 <= ty + th + 5
     # No anchor may fall inside the vibrating target block
     for anc in prop.anchors:

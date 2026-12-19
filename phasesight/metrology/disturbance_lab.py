@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import base64
 from dataclasses import dataclass, field
+import gc
 import math
 from pathlib import Path
 import tempfile
@@ -352,94 +353,106 @@ def run_disturbance_experiment(
         kept_indices = list(range(n_total))
 
     kept_timestamps = [float(i) / fps for i in kept_indices]
-    pert_frames: list[np.ndarray] = []
-    preview_idx = 0
-    best_disturbance_score = -1.0
+    n_kept = len(kept_indices)
+    mid_target = min(n_kept // 2, max(0, n_kept - 1))
+    preview_holder: dict[str, Any] = {"score": -1.0, "frame": None, "mid_frame": None}
 
     cx_img, cy_img = w / 2.0, h / 2.0
     row_y_norm = np.arange(h, dtype=np.float32)
 
-    for out_i, src_i in enumerate(kept_indices):
-        fr = frames_src[src_i].astype(np.float32)
-        t_s = kept_timestamps[out_i]
+    def _iter_perturbed_frames():
+        for out_i, src_i in enumerate(kept_indices):
+            fr = frames_src[src_i].astype(np.float32)
+            t_s = kept_timestamps[out_i]
 
-        # 1. Rolling-shutter temporal scanline skew (row-wise continuous sub-frame temporal sampling across frames)
-        if config.rolling_shutter_row_us is not None:
-            row_f = np.clip(
-                float(src_i) + row_y_norm * float(config.rolling_shutter_row_us) * 1e-6 * fps,
-                0.0,
-                float(n_total - 1),
-            )
-            i0 = np.floor(row_f).astype(np.int32)
-            frac = (row_f - i0).astype(np.float32)
-            fr_rs = np.empty_like(fr)
-            for u_i0 in np.unique(i0):
-                mask_rows = i0 == u_i0
-                a = frac[mask_rows, None] if fr.ndim == 2 else frac[mask_rows, None, None]
-                idx0 = int(u_i0)
-                idx1 = min(idx0 + 1, n_total - 1)
-                s0 = frames_src[idx0][mask_rows].astype(np.float32)
-                s1 = frames_src[idx1][mask_rows].astype(np.float32)
-                fr_rs[mask_rows] = (1.0 - a) * s0 + a * s1
-            fr = fr_rs
+            # 1. Rolling-shutter temporal scanline skew (row-wise continuous sub-frame temporal sampling across frames)
+            if config.rolling_shutter_row_us is not None:
+                row_f = np.clip(
+                    float(src_i) + row_y_norm * float(config.rolling_shutter_row_us) * 1e-6 * fps,
+                    0.0,
+                    float(n_total - 1),
+                )
+                i0 = np.floor(row_f).astype(np.int32)
+                frac = (row_f - i0).astype(np.float32)
+                fr_rs = np.empty_like(fr)
+                for u_i0 in np.unique(i0):
+                    mask_rows = i0 == u_i0
+                    a = frac[mask_rows, None] if fr.ndim == 2 else frac[mask_rows, None, None]
+                    idx0 = int(u_i0)
+                    idx1 = min(idx0 + 1, n_total - 1)
+                    s0 = frames_src[idx0][mask_rows].astype(np.float32)
+                    s1 = frames_src[idx1][mask_rows].astype(np.float32)
+                    fr_rs[mask_rows] = (1.0 - a) * s0 + a * s1
+                fr = fr_rs
 
-        # 2. Defocus blur across frames (including reference k=0 so texture gradient drops physically)
-        if config.blur_sigma_px > 0.05:
-            sig = float(config.blur_sigma_px)
-            fr = cv2.GaussianBlur(fr, (0, 0), sigmaX=sig, sigmaY=sig, borderType=cv2.BORDER_REPLICATE)
+            # 2. Defocus blur across frames (including reference k=0 so texture gradient drops physically)
+            if config.blur_sigma_px > 0.05:
+                sig = float(config.blur_sigma_px)
+                fr = cv2.GaussianBlur(fr, (0, 0), sigmaX=sig, sigmaY=sig, borderType=cv2.BORDER_REPLICATE)
 
-        # 3. Camera shake & roll for k >= 1 (multi-frequency sinusoidal + high-freq tremor)
-        if src_i >= 1 and (config.camera_shake_px > 0.0 or config.camera_roll_deg > 0.0):
-            dx = float(config.camera_shake_px) * (
-                0.75 * math.sin(2.0 * math.pi * 2.9 * t_s) + 0.25 * math.sin(2.0 * math.pi * 11.7 * t_s)
-            )
-            dy = float(config.camera_shake_px) * (
-                0.65 * math.cos(2.0 * math.pi * 3.7 * t_s) + 0.20 * math.cos(2.0 * math.pi * 13.1 * t_s)
-            )
-            ang = float(config.camera_roll_deg) * math.sin(2.0 * math.pi * 1.9 * t_s)
-            m_aff = cv2.getRotationMatrix2D((cx_img, cy_img), ang, 1.0)
-            m_aff[0, 2] += dx
-            m_aff[1, 2] += dy
-            fr = cv2.warpAffine(
-                fr, m_aff, (w, h), flags=cv2.INTER_CUBIC, borderMode=cv2.BORDER_REFLECT_101
-            )
-            score_dist = abs(dx) + abs(dy) + abs(ang) * 5.0
-        else:
-            score_dist = 0.0
+            # 3. Camera shake & roll for k >= 1 (multi-frequency sinusoidal + high-freq tremor)
+            if src_i >= 1 and (config.camera_shake_px > 0.0 or config.camera_roll_deg > 0.0):
+                dx = float(config.camera_shake_px) * (
+                    0.75 * math.sin(2.0 * math.pi * 2.9 * t_s) + 0.25 * math.sin(2.0 * math.pi * 11.7 * t_s)
+                )
+                dy = float(config.camera_shake_px) * (
+                    0.65 * math.cos(2.0 * math.pi * 3.7 * t_s) + 0.20 * math.cos(2.0 * math.pi * 13.1 * t_s)
+                )
+                ang = float(config.camera_roll_deg) * math.sin(2.0 * math.pi * 1.9 * t_s)
+                m_aff = cv2.getRotationMatrix2D((cx_img, cy_img), ang, 1.0)
+                m_aff[0, 2] += dx
+                m_aff[1, 2] += dy
+                fr = cv2.warpAffine(
+                    fr, m_aff, (w, h), flags=cv2.INTER_CUBIC, borderMode=cv2.BORDER_REFLECT_101
+                )
+                score_dist = abs(dx) + abs(dy) + abs(ang) * 5.0
+            else:
+                score_dist = 0.0
 
-        # 4. Illumination flicker modulation
-        if src_i >= 1 and config.lighting_flicker_amp > 0.0:
-            gain = max(0.05, 1.0 + float(config.lighting_flicker_amp) * math.sin(2.0 * math.pi * 12.0 * t_s))
-            fr = fr * gain
-            score_dist += abs(gain - 1.0) * 10.0
+            # 4. Illumination flicker modulation
+            if src_i >= 1 and config.lighting_flicker_amp > 0.0:
+                gain = max(0.05, 1.0 + float(config.lighting_flicker_amp) * math.sin(2.0 * math.pi * 12.0 * t_s))
+                fr = fr * gain
+                score_dist += abs(gain - 1.0) * 10.0
 
-        fr_u8 = np.clip(np.rint(fr), 0, 255).astype(np.uint8)
-        pert_frames.append(fr_u8)
-        if src_i >= 1 and score_dist > best_disturbance_score:
-            best_disturbance_score = score_dist
-            preview_idx = out_i
+            fr_u8 = np.clip(np.rint(fr), 0, 255).astype(np.uint8)
+            if src_i >= 1 and score_dist > preview_holder["score"]:
+                preview_holder["score"] = score_dist
+                preview_holder["frame"] = fr_u8.copy()
+            if out_i == mid_target:
+                preview_holder["mid_frame"] = fr_u8.copy()
+            yield fr_u8
 
-    if preview_idx == 0 and len(pert_frames) > 1:
-        preview_idx = min(len(pert_frames) // 2, len(pert_frames) - 1)
-    ok_enc, enc_buf = cv2.imencode(
-        ".jpg", pert_frames[preview_idx], [int(cv2.IMWRITE_JPEG_QUALITY), 82]
-    )
-    preview_b64 = base64.b64encode(enc_buf.tobytes()).decode("ascii") if ok_enc else ""
-
+    eff_nperseg = min(nperseg, max(32, n_kept // 2)) if n_kept < nperseg else nperseg
     eff_shutter = "ROLLING" if config.rolling_shutter_row_us is not None else "GLOBAL"
     pert_res = analyse_video_mesh(
         None,
         sensors,
-        frames_override=pert_frames,
+        frames_override=_iter_perturbed_frames(),
         fps_override=fps,
         timestamps_override_s=kept_timestamps if config.frame_drop_rate > 0.0 else None,
-        nperseg=min(nperseg, max(32, len(pert_frames) // 2)) if len(pert_frames) < nperseg else nperseg,
+        nperseg=eff_nperseg,
         shutter_mode=eff_shutter,
         exposure_us=exposure_us,
         row_readout_us=config.rolling_shutter_row_us,
         calibration=calibration,
         nominal_rpm=nominal_rpm,
     )
+    if _preloaded_frames is None:
+        frames_src = []
+    preview_src = (
+        preview_holder["frame"]
+        if preview_holder["frame"] is not None
+        else preview_holder["mid_frame"]
+    )
+    if preview_src is not None:
+        ok_enc, enc_buf = cv2.imencode(
+            ".jpg", preview_src, [int(cv2.IMWRITE_JPEG_QUALITY), 82]
+        )
+        preview_b64 = base64.b64encode(enc_buf.tobytes()).decode("ascii") if ok_enc else ""
+    else:
+        preview_b64 = ""
+    preview_holder.clear()
     pert_diag_obj = run_two_layer_diagnostics(pert_res, nominal_rpm=nominal_rpm)
 
     base_val = base_res["measurement_validity"]
@@ -467,7 +480,8 @@ def run_disturbance_experiment(
         else "UNAVAILABLE"
     )
 
-    del pert_frames, pert_res, pert_diag_obj
+    del pert_res, pert_diag_obj
+    gc.collect()
     return DisturbanceExperimentResult(
         config=config,
         baseline_validity_state=str(base_val["validity_state"]),
@@ -567,4 +581,5 @@ def run_disturbance_sweep(
         del exp_res
 
     del frames_src, cached_base_res, cached_base_diag
+    gc.collect()
     return OperatingBoundaryCurve(param_name=param_name, points=points)

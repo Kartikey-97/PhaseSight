@@ -486,18 +486,27 @@ export const LiveWorkspace: React.FC<LiveWorkspaceProps> = ({
           ? "GLOBAL"
           : "UNKNOWN";
 
+  const rpmKey =
+    sourceType === "browser_webcam"
+      ? "__webcam__"
+      : sourceType === "rtsp"
+        ? "__rtsp__"
+        : effectivePresetId;
+
   const nominalRpm =
-    rpmOverride?.presetId === effectivePresetId
+    rpmOverride?.presetId === rpmKey
       ? rpmOverride.val
-      : effectivePresetId === "rotor_1000rpm_unb1"
-        ? "1000"
-        : effectivePresetId === "rotor_2000rpm_unb1"
-          ? "2000"
-          : effectivePresetId === "rotor_3000rpm_unb1"
-            ? "3000"
-            : effectivePresetId.startsWith("rotor_")
-              ? "1500"
-              : "510";
+      : sourceType === "browser_webcam" || sourceType === "rtsp"
+        ? ""
+        : effectivePresetId === "rotor_1000rpm_unb1"
+          ? "1000"
+          : effectivePresetId === "rotor_2000rpm_unb1"
+            ? "2000"
+            : effectivePresetId === "rotor_3000rpm_unb1"
+              ? "3000"
+              : effectivePresetId.startsWith("rotor_")
+                ? "1500"
+                : "510";
 
   const exposureUs =
     exposureOverride?.presetId === effectivePresetId
@@ -1782,23 +1791,30 @@ export const LiveWorkspace: React.FC<LiveWorkspaceProps> = ({
                   type="button"
                   data-testid={`live-source-${id}`}
                   onClick={() => {
-                    if (rtspRemoteBlocked) return;
+                    if (rtspRemoteBlocked) {
+                      setSnapNotice(
+                        "RTSP connects to local LAN IP cameras (e.g. rtsp://192.168.x.x) and is disabled on cloud deployments. Run ./scripts/dev.sh locally to stream RTSP.",
+                      );
+                      return;
+                    }
                     if (id !== "browser_webcam" && webcamReady) {
                       webcamRef.current?.stopCamera();
                       setWebcamReady(false);
                     }
                     setErrMsg(null);
+                    setSnapNotice(null);
                     setSourceType(id);
                   }}
-                  disabled={Boolean(sessionId) || starting || rtspRemoteBlocked}
+                  disabled={Boolean(sessionId) || starting}
+                  aria-disabled={rtspRemoteBlocked || Boolean(sessionId) || starting}
                   title={
                     rtspRemoteBlocked
-                      ? "Local workstation only — RTSP ingestion is disabled on remote hosted deployments"
+                      ? "Local workstation only — click for details"
                       : undefined
                   }
                   className={`relative z-10 h-8 flex items-center justify-center gap-1.5 px-3 rounded-md text-[13px] font-medium transition-colors ${
                     rtspRemoteBlocked
-                      ? "opacity-45 cursor-not-allowed text-[var(--text-muted)]"
+                      ? "opacity-55 text-[var(--text-muted)] hover:opacity-80 cursor-pointer"
                       : sourceType === id
                         ? "text-[var(--accent-telemetry)] font-semibold cursor-pointer"
                         : "text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
@@ -1806,15 +1822,15 @@ export const LiveWorkspace: React.FC<LiveWorkspaceProps> = ({
                 >
                   <Icon className="w-3.5 h-3.5" />
                   <span>{lbl}</span>
+                  {rtspRemoteBlocked && (
+                    <span className="text-[9.5px] font-mono uppercase tracking-wide px-1 py-0 rounded bg-[var(--bg-subtle)] border border-[var(--border-hairline)] text-[var(--text-muted)]">
+                      Local
+                    </span>
+                  )}
                 </button>
               );
             })}
           </div>
-          {isHostedOrigin && sourceType === "browser_webcam" && (
-            <span className="font-mono text-xs text-[var(--text-secondary)] px-2 py-1 rounded border border-[var(--border-hairline)] bg-[var(--bg-subtle)]">
-              Hosted cap: 480p · 15 FPS
-            </span>
-          )}
 
           {sourceType === "replay" && (
             <>
@@ -1882,60 +1898,6 @@ export const LiveWorkspace: React.FC<LiveWorkspaceProps> = ({
             <span>{autoPlacing ? "Placing..." : "Auto-Place Sensors"}</span>
           </button>
 
-          {sourceType === "browser_webcam" && !sessionId && (
-            <>
-              <button
-                type="button"
-                data-testid="btn-live-draw-box"
-                onClick={() => setDrawBoxMode((v) => !v)}
-                title="Drag a bounding rectangle over the vibrating machine/fan before auto-placing"
-                className={`h-9 flex items-center gap-1.5 px-2.5 rounded-lg border text-[13px] font-medium cursor-pointer ${
-                  drawBoxMode
-                    ? "border-[var(--accent-telemetry)] bg-[var(--accent-telemetry-dim)] text-[var(--accent-telemetry)]"
-                    : "border-[var(--border-hairline)] bg-[var(--bg-subtle)] hover:bg-[var(--bg-subtle-hover)] text-[var(--text-primary)]"
-                }`}
-              >
-                <Crosshair className="w-3.5 h-3.5" />
-                <span>{drawBoxMode ? "Drag Box on Feed..." : "Draw Machine Box"}</span>
-              </button>
-
-              <button
-                type="button"
-                data-testid="btn-live-reset-box"
-                onClick={() => {
-                  setDrawBoxMode(false);
-                  setDrawingRect(null);
-                  setTargetRegion(null);
-                  setWebcamSensorsOverride(null);
-                  setSnapNotice("Reset webcam Machine Box and sensors to default layout.");
-                }}
-                title="Reset Machine Box and webcam sensor placements"
-                className="h-9 flex items-center gap-1 px-2.5 rounded-lg text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-subtle)] text-[13px] cursor-pointer transition-colors"
-              >
-                <RotateCcw className="w-3.5 h-3.5" />
-                <span>Clear / Reset Box</span>
-              </button>
-
-              <div className="flex items-center gap-0.5 p-0.5 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-subtle)] font-mono text-[11px]">
-                {safeLiveSensors.slice(0, 6).map((s) => (
-                  <button
-                    key={s.sensor_id}
-                    type="button"
-                    onClick={() => setSelectedWebcamSensorId(s.sensor_id)}
-                    title={`Click feed to nudge ${s.sensor_id}`}
-                    className={`px-1.5 py-1 rounded cursor-pointer ${
-                      selectedWebcamSensorId === s.sensor_id
-                        ? "bg-[var(--accent-telemetry-dim)] text-[var(--accent-telemetry)] font-semibold"
-                        : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
-                    }`}
-                  >
-                    {s.sensor_id}
-                  </button>
-                ))}
-              </div>
-            </>
-          )}
-
           {/* Compact Stream Settings Popover (matches Inspect) */}
           <div ref={streamSettingsWrapRef} className="relative">
             <button
@@ -1991,8 +1953,9 @@ export const LiveWorkspace: React.FC<LiveWorkspaceProps> = ({
                   <input
                     type="number"
                     value={nominalRpm}
+                    placeholder={sourceType === "browser_webcam" || sourceType === "rtsp" ? "Optional" : ""}
                     onChange={(e) =>
-                      setRpmOverride({ presetId: effectivePresetId, val: e.target.value })
+                      setRpmOverride({ presetId: rpmKey, val: e.target.value })
                     }
                     disabled={Boolean(sessionId)}
                     className="h-8 w-24 px-2 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-subtle)] font-mono text-xs text-[var(--text-primary)]"
@@ -2025,7 +1988,7 @@ export const LiveWorkspace: React.FC<LiveWorkspaceProps> = ({
             )}
           </div>
 
-          {rollingGateTriggered && (
+          {rollingGateTriggered && sourceType !== "browser_webcam" && (
             <span
               data-testid="rolling-shutter-gate-banner"
               title="Rolling-shutter row skew leaves inter-sensor cross-phase uncalibrated unless scanline timing is quantified"
@@ -2150,7 +2113,98 @@ export const LiveWorkspace: React.FC<LiveWorkspaceProps> = ({
       {/* Main Live Split Grid */}
       <div className="flex-1 min-h-0 grid grid-cols-1 lg:grid-cols-12 gap-3 overflow-hidden">
         {/* Left: Tightly Aspect-Fitted Live Viewfinder + Compact Live Integrity Footer */}
-        <div className="lg:col-span-7 flex flex-col gap-2.5 min-h-0 overflow-hidden">
+        <div className="lg:col-span-7 flex flex-col gap-2 min-h-0 overflow-hidden">
+          {sourceType === "browser_webcam" && (
+            <div
+              data-testid="webcam-setup-strip"
+              className="shrink-0 flex flex-wrap items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] text-xs"
+            >
+              <div className="flex flex-wrap items-center gap-1.5 min-w-0">
+                {!sessionId && (
+                  <>
+                    <button
+                      type="button"
+                      data-testid="btn-live-draw-box"
+                      onClick={() => setDrawBoxMode((v) => !v)}
+                      title="Drag a bounding rectangle over the vibrating machine/fan before auto-placing"
+                      className={`h-7 flex items-center gap-1 px-2 rounded-md border text-[11.5px] font-medium cursor-pointer transition-colors ${
+                        drawBoxMode
+                          ? "border-[var(--accent-telemetry)] bg-[var(--accent-telemetry-dim)] text-[var(--accent-telemetry)]"
+                          : "border-[var(--border-hairline)] bg-[var(--bg-subtle)] hover:bg-[var(--bg-subtle-hover)] text-[var(--text-primary)]"
+                      }`}
+                    >
+                      <Crosshair className="w-3 h-3 shrink-0" />
+                      <span>{drawBoxMode ? "Drag Box..." : "Draw Machine Box"}</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      data-testid="btn-live-reset-box"
+                      onClick={() => {
+                        setDrawBoxMode(false);
+                        setDrawingRect(null);
+                        setTargetRegion(null);
+                        setWebcamSensorsOverride(null);
+                        setSnapNotice("Reset webcam Machine Box and sensors to default layout.");
+                      }}
+                      title="Reset Machine Box and webcam sensor placements"
+                      className="h-7 flex items-center gap-1 px-2 rounded-md text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-subtle)] text-[11.5px] cursor-pointer transition-colors"
+                    >
+                      <RotateCcw className="w-3 h-3 shrink-0" />
+                      <span>Reset Box</span>
+                    </button>
+
+                    <div className="flex items-center gap-0.5 p-0.5 rounded-md border border-[var(--border-hairline)] bg-[var(--bg-subtle)] font-mono text-[10.5px]">
+                      {safeLiveSensors.slice(0, 6).map((s) => (
+                        <button
+                          key={s.sensor_id}
+                          type="button"
+                          onClick={() => setSelectedWebcamSensorId(s.sensor_id)}
+                          title={`Click feed to nudge ${s.sensor_id}`}
+                          className={`px-1.5 py-0.5 rounded cursor-pointer ${
+                            selectedWebcamSensorId === s.sensor_id
+                              ? "bg-[var(--accent-telemetry-dim)] text-[var(--accent-telemetry)] font-semibold"
+                              : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                          }`}
+                        >
+                          {s.sensor_id}
+                        </button>
+                      ))}
+                    </div>
+                  </>
+                )}
+                <span className="text-[11px] text-[var(--text-muted)] whitespace-nowrap">
+                  Tip: open{" "}
+                  <a
+                    href="/target"
+                    target="_blank"
+                    rel="noreferrer"
+                    className="font-mono text-[var(--accent-telemetry)] hover:underline"
+                  >
+                    /target
+                  </a>{" "}
+                  on a phone for calibration test
+                </span>
+              </div>
+
+              <div className="flex items-center gap-1.5 shrink-0">
+                {isHostedOrigin && (
+                  <span className="font-mono text-[10.5px] text-[var(--text-secondary)] px-1.5 py-0.5 rounded border border-[var(--border-hairline)] bg-[var(--bg-subtle)] whitespace-nowrap">
+                    Hosted cap: 480p · 15 FPS
+                  </span>
+                )}
+                {rollingGateTriggered && (
+                  <span
+                    data-testid="rolling-shutter-gate-banner"
+                    title="Rolling-shutter row skew leaves inter-sensor cross-phase uncalibrated unless scanline timing is quantified"
+                    className="px-2 py-0.5 rounded-full border border-amber-500/35 bg-amber-500/10 text-amber-400 font-mono text-[10.5px] whitespace-nowrap"
+                  >
+                    Rolling Shutter · Phase Gated
+                  </span>
+                )}
+              </div>
+            </div>
+          )}
           <div
             ref={leftSlotRef}
             className="optical-bench-well flex-1 min-h-0 rounded-lg border border-[var(--border-hairline)] flex items-center justify-center overflow-hidden p-1.5"

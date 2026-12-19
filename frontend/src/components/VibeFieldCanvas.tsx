@@ -343,6 +343,7 @@ export const VibeFieldCanvas: React.FC<VibeFieldCanvasProps> = ({
   const playbackProgressRef = useRef<number>(0);
   const playbackFrameRef = useRef<number>(0);
   const lastEmittedFrameRef = useRef<number>(-1);
+  const lastFallbackSeekRef = useRef<number>(0);
   const timeRangeRef = useRef<HTMLInputElement | null>(null);
   const timeTextRef = useRef<HTMLSpanElement | null>(null);
   const onPhaseFrameRef = useRef(onPhaseFrame);
@@ -1610,11 +1611,26 @@ export const VibeFieldCanvas: React.FC<VibeFieldCanvasProps> = ({
         if (isPlaybackMode) {
           const vid = videoRef.current;
           let progress01 = playbackProgressRef.current;
-          if (vid && vid.readyState >= 2 && Number.isFinite(vid.duration) && vid.duration > 0) {
+          if (vid && !vid.paused && vid.readyState >= 2 && Number.isFinite(vid.duration) && vid.duration > 0) {
             progress01 = Math.max(0, Math.min(1, vid.currentTime / vid.duration));
           } else {
             const stepFrac = (dt * 30 * playbackSpeed) / Math.max(2, totalTrackedFrames);
             progress01 = (progress01 + stepFrac) % 1.0;
+            if (
+              vid &&
+              vid.readyState >= 2 &&
+              Number.isFinite(vid.duration) &&
+              vid.duration > 0 &&
+              now - lastFallbackSeekRef.current >= 70 &&
+              !vid.seeking
+            ) {
+              try {
+                vid.currentTime = progress01 * vid.duration;
+                lastFallbackSeekRef.current = now;
+              } catch {
+                // Ignore seek errors while browser finishes buffering
+              }
+            }
           }
           playbackProgressRef.current = progress01;
           const fIdx = Math.max(
@@ -1856,6 +1872,13 @@ export const VibeFieldCanvas: React.FC<VibeFieldCanvasProps> = ({
             }
             drawViewfinderFrame(animPhaseRef.current);
           }}
+          onLoadedData={(e) => {
+            const vid = e.currentTarget;
+            vid.playbackRate = playbackSpeed;
+            if (isPlaybackMode && isPlaying && vid.paused) {
+              vid.play().catch(() => {});
+            }
+          }}
           onCanPlay={(e) => {
             const vid = e.currentTarget;
             vid.playbackRate = playbackSpeed;
@@ -1863,7 +1886,7 @@ export const VibeFieldCanvas: React.FC<VibeFieldCanvasProps> = ({
               vid.play().catch(() => {});
             }
           }}
-          className="hidden"
+          className="pointer-events-none absolute -left-[9999px] top-0 w-px h-px opacity-0"
         />
       )}
 
@@ -1937,6 +1960,9 @@ export const VibeFieldCanvas: React.FC<VibeFieldCanvasProps> = ({
             }}
             onMouseLeave={() => setHoveredSensor(null)}
             onClick={(e) => {
+              if (isPlaybackMode && isPlaying && videoRef.current?.paused) {
+                videoRef.current.play().catch(() => {});
+              }
               const hit = hitTestSensor(e.clientX, e.clientY);
               if (!hit) return;
               if (hit.sensor) {

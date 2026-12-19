@@ -687,3 +687,89 @@ def test_cors_wildcard_disables_credentials(monkeypatch: pytest.MonkeyPatch, tmp
         assert resp.status_code == 200
         assert resp.headers.get("access-control-allow-credentials", "").lower() != "true"
     reset_dependencies()
+
+
+def test_disturbance_lab_frame_drops_no_nameerror(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    """POST /api/disturbance-lab/run on ladisk_plate_2d with frame drops must return 200 (no warnings NameError)."""
+    reset_dependencies()
+    monkeypatch.setenv("PHASESIGHT_DB_PATH", str(tmp_path / "disturb.db"))
+    monkeypatch.setenv("PHASESIGHT_STORAGE_ROOT", str(tmp_path / "disturb_storage"))
+    app = create_app()
+    with TestClient(app) as client:
+        presets_resp = client.get("/api/v1/videos/presets")
+        assert presets_resp.status_code == 200
+        presets_data = presets_resp.json()
+        preset_list = presets_data if isinstance(presets_data, list) else presets_data.get("presets", [])
+        plate_preset = next(p for p in preset_list if p.get("preset_id") == "ladisk_plate_2d")
+        plate_sensors = plate_preset.get("default_sensors") or plate_preset.get("sensors") or []
+        if not plate_sensors:
+            plate_sensors = [
+                {
+                    "sensor_id": "T1",
+                    "label": "Plate T1",
+                    "role": "TARGET",
+                    "asset_id": "ladisk_plate_2d",
+                    "bbox_xywh": [120, 120, 31, 31],
+                    "ref_center_px": [135.5, 135.5],
+                },
+                {
+                    "sensor_id": "T2",
+                    "label": "Plate T2",
+                    "role": "TARGET",
+                    "asset_id": "ladisk_plate_2d",
+                    "bbox_xywh": [200, 200, 31, 31],
+                    "ref_center_px": [215.5, 215.5],
+                },
+            ]
+        for drop_rate in (0.05, 0.20):
+            resp = client.post(
+                "/api/disturbance-lab/run",
+                json={
+                    "preset_id": "ladisk_plate_2d",
+                    "sensors": plate_sensors,
+                    "fps_override": float(plate_preset.get("recommended_fps_override") or 1000.0),
+                    "config": {"frame_drop_rate": drop_rate},
+                },
+            )
+            assert resp.status_code == 200, f"drop_rate={drop_rate}: {resp.text}"
+            payload = resp.json()
+            result = payload.get("result", payload)
+            assert "perturbed_validity_state" in result
+            assert "layer2_ml_status" in result
+    reset_dependencies()
+
+
+def test_automesh_sorts_targets_left_to_right() -> None:
+    """AutoMesh must assign auto_T1..auto_TN in monotonic left-to-right order along a horizontal strip."""
+    from phasesight.virtual_sensors.automesh import propose_virtual_sensor_mesh
+
+    rng = np.random.default_rng(42)
+    h, w = 240, 640
+    frame = np.full((h, w), 28, dtype=np.uint8)
+    # Paint a horizontal band of high-contrast textured patches along y=100..150
+    for cx in (90, 210, 330, 450, 560):
+        patch = rng.integers(30, 240, size=(48, 48), dtype=np.uint8)
+        frame[96:144, cx - 24 : cx + 24] = patch
+    # Add two static anchor textures near bottom corners
+    frame[185:225, 30:70] = rng.integers(20, 240, size=(40, 40), dtype=np.uint8)
+    frame[185:225, 570:610] = rng.integers(20, 240, size=(40, 40), dtype=np.uint8)
+
+    # Give targets slight vertical oscillation so they classify as moving targets
+    frames = []
+    for k in range(12):
+        dy = int(round(np.sin(2.0 * np.pi * k / 12.0)))
+        fr = np.full((h, w), 28, dtype=np.uint8)
+        fr[96 + dy : 144 + dy, :] = frame[96:144, :]
+        fr[185:225, :] = frame[185:225, :]
+        frames.append(fr)
+
+    proposal = propose_virtual_sensor_mesh(frames, max_targets=4, max_anchors=2, asset_id="strip_test")
+    assert len(proposal.targets) >= 2
+    xs = [float(c.spec.ref_center_px[0]) for c in proposal.targets]
+    assert xs == sorted(xs), f"Expected left-to-right target order, got xs={xs}"
+    assert [c.spec.sensor_id for c in proposal.targets] == [
+        f"auto_T{i + 1}" for i in range(len(proposal.targets))
+    ]
+    if len(proposal.anchors) >= 2:
+        axs = [float(c.spec.ref_center_px[0]) for c in proposal.anchors]
+        assert axs == sorted(axs), f"Expected left-to-right anchor order, got axs={axs}"

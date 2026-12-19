@@ -15,7 +15,7 @@ import { Activity, ChevronDown, LayoutGrid, Loader2, Play, SlidersHorizontal, X 
 import { InfoTip } from "./InfoTip";
 import { formatCompactPresetLabel } from "@/lib/labels";
 
-const CAMPBELL_PAD = { l: 46, r: 18, t: 18, b: 32 } as const;
+const CAMPBELL_PAD = { l: 48, r: 18, t: 28, b: 32 } as const;
 
 interface RunupWorkspaceProps {
   presets: Preset[];
@@ -214,9 +214,9 @@ export const RunupWorkspace: React.FC<RunupWorkspaceProps> = ({
   }, [effectivePresetId]);
 
   const queryOdsSlice = useCallback(
-    async (tS: number, fHz: number, tId?: string) => {
+    async (tS: number, fHz: number, tId?: string): Promise<TransientOdsSliceResponseV3 | null> => {
       const targetId = tId || transientResult?.transient_id;
-      if (!targetId || fHz <= 0.1) return;
+      if (!targetId || fHz <= 0.1) return null;
       setSliceBusy(true);
       try {
         const res = await api.extractTransientOdsSlice({
@@ -227,8 +227,10 @@ export const RunupWorkspace: React.FC<RunupWorkspaceProps> = ({
           min_coherence: 0.4,
         });
         onSliceResultChange(res);
+        return res;
       } catch {
         // Ignore transient edge bins gracefully
+        return null;
       } finally {
         setSliceBusy(false);
       }
@@ -339,7 +341,13 @@ export const RunupWorkspace: React.FC<RunupWorkspaceProps> = ({
       const initFrac = Math.max(0, Math.min(1, (initT - t0) / Math.max(1e-6, t1 - t0)));
       seekSeqRef.current += 1;
       setSeekReq({ seq: seekSeqRef.current, fraction: initFrac });
-      await queryOdsSlice(initT, initF, res.transient_id);
+      const slice = await queryOdsSlice(initT, initF, res.transient_id);
+      if (
+        slice?.vibefield &&
+        (slice.vibefield.status === "OK" || slice.vibefield.status === "COLLINEAR_1D_SUPPORT")
+      ) {
+        setVfOverlayMode("phase");
+      }
     } catch (err) {
       if (seq === campbellSeqRef.current) {
         setErrorMsg(err instanceof Error ? err.message : "Transient Campbell analysis failed.");
@@ -459,7 +467,7 @@ export const RunupWorkspace: React.FC<RunupWorkspaceProps> = ({
     }
     ctx.fillStyle = isLight ? "#334155" : "#CBD5E1";
     ctx.font = "600 10px sans-serif";
-    ctx.fillText("Hz", 8, pad.t - 5);
+    ctx.fillText("Hz", 6, 12);
 
     if (transientResult) {
       const campbell = transientResult.campbell;

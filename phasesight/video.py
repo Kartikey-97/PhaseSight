@@ -6,7 +6,7 @@ import math
 from dataclasses import asdict, replace
 from pathlib import Path
 import time
-from typing import Any, Callable, Literal, Mapping, Sequence
+from typing import Any, Callable, Iterable, Literal, Mapping, Sequence
 
 import cv2
 import numpy as np
@@ -373,7 +373,7 @@ def analyse_video_mesh(
     sensors: Sequence[VirtualSensorSpec],
     output_dir: str | Path | None = None,
     *,
-    frames_override: Sequence[np.ndarray] | None = None,
+    frames_override: Iterable[np.ndarray] | None = None,
     fps_override: float | None = None,
     timestamps_override_s: Sequence[float] | None = None,
     min_frequency_hz: float = 0.5,
@@ -405,7 +405,8 @@ def analyse_video_mesh(
         raise ValueError("analyse_video_mesh requires at least one VirtualSensorSpec")
 
     if frames_override is not None:
-        if len(frames_override) < 2:
+        total_est = len(frames_override) if hasattr(frames_override, "__len__") else 0
+        if total_est > 0 and total_est < 2:
             raise RuntimeError("Video is too short: need at least 2 frames")
         if fps_override is not None:
             try:
@@ -431,7 +432,10 @@ def analyse_video_mesh(
         else:
             raise ValueError("frames_override requires fps_override or timestamps_override_s")
 
-        first_frame = frames_override[0]
+        frame_iter = iter(frames_override)
+        first_frame = next(frame_iter, None)
+        if first_frame is None:
+            raise RuntimeError("Video contains no readable frames")
         frame_height, frame_width = int(first_frame.shape[0]), int(first_frame.shape[1])
         mesh = VirtualSensorMeshTracker(
             first_frame,
@@ -442,16 +446,17 @@ def analyse_video_mesh(
         mesh.process_frame(first_frame, 0.0)
         del first_frame
 
-        total_est = len(frames_override)
         stream_t0 = time.perf_counter()
         if progress_callback is not None:
             progress_callback("tracking", 1, total_est, None)
-        for index, frame in enumerate(frames_override[1:], start=1):
+        for index, frame in enumerate(frame_iter, start=1):
             t_s = index / fps
             mesh.process_frame(frame, t_s)
-            if progress_callback is not None and ((index + 1) % 15 == 0 or (index + 1) == total_est):
+            if progress_callback is not None and (
+                (index + 1) % 15 == 0 or (total_est > 0 and (index + 1) == total_est)
+            ):
                 elapsed = max(time.perf_counter() - stream_t0, 1e-6)
-                rem = max(0, total_est - (index + 1))
+                rem = max(0, total_est - (index + 1)) if total_est > 0 else 0
                 eta = (rem * elapsed / float(index + 1)) if total_est > (index + 1) else 0.0
                 progress_callback("tracking", index + 1, total_est, eta)
     else:
@@ -632,6 +637,7 @@ def analyse_video_mesh(
     )
 
     sensor_summaries: list[dict[str, Any]] = []
+    spectral_warnings: list[str] = []
     for m, spec in enumerate(mesh.sensors):
         mask = ts.valid_mask[m]
         valid_fraction = float(np.mean(mask))
@@ -778,7 +784,7 @@ def analyse_video_mesh(
                     )
             except ValueError as exc:
                 spectrum_status = "SPECTRAL_DEGRADED"
-                warnings.append(f"{spec.sensor_id}: {exc}")
+                spectral_warnings.append(f"{spec.sensor_id}: {exc}")
 
         sensor_summaries.append(
             {
@@ -1003,6 +1009,7 @@ def analyse_video_mesh(
         ),
         "target_sensor_ids": target_sensor_ids,
         "sensors": sensor_summaries,
+        "spectral_warnings": spectral_warnings,
         "timeseries": ts,
         "ego_compensated_px": ego_res.compensated_px,
         "disp_mm": disp_mm_targets,
