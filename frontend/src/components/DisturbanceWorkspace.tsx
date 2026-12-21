@@ -808,7 +808,7 @@ export const DisturbanceWorkspace: React.FC<DisturbanceWorkspaceProps> = ({
             <img
               src={corruptedSrc}
               alt="Corrupted frame under active physical disturbances"
-              className="optical-media-frame w-full h-full object-contain bg-black"
+              className="optical-media-frame max-w-full max-h-full object-contain rounded"
             />
           ) : (
             <canvas

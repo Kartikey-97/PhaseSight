@@ -568,7 +568,11 @@ export const AppShell: React.FC<AppShellProps> = ({
               data-testid="btn-topbar-export"
               onClick={onExportBundle}
               disabled={!canExportBundle}
-              title="Download reproducible audit ZIP (manifest.json + displacements.csv)"
+              title={
+                canExportBundle
+                  ? "Download reproducible audit ZIP (manifest.json + displacements.csv)"
+                  : "Run an analysis in Inspect to enable audit ZIP export"
+              }
               className="w-full py-1.5 px-1 rounded-lg flex flex-col items-center justify-center gap-1 cursor-pointer text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-subtle-hover)] disabled:opacity-35 disabled:cursor-not-allowed font-medium transition-colors"
             >
               <Download className="w-4 h-4 shrink-0" />

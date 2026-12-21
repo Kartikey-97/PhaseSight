@@ -1439,6 +1439,8 @@ export const InspectWorkspace: React.FC<InspectWorkspaceProps> = ({
                   <span className="text-xs text-[var(--text-secondary)]">Exp µs</span>
                   <input
                     type="number"
+                    placeholder="e.g. 500"
+                    title="Shutter exposure in microseconds (500 µs = 1/2000 s)"
                     value={exposureUs}
                     onChange={(e) =>
                       setExposureOverride({ scope: activeScope, val: e.target.value })

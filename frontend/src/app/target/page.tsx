@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useCallback, useEffect, useRef, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import Link from "next/link";
 import { Activity, ArrowLeft, Gauge, Maximize2, Minimize2, SunMedium } from "lucide-react";
 
@@ -13,14 +13,30 @@ const FREQUENCIES = [
   { label: "6.0 Hz", value: 6.0 },
   { label: "7.5 Hz", value: 7.5 },
   { label: "10.0 Hz", value: 10.0 },
+  { label: "11.5 Hz", value: 11.5 },
+  { label: "12.0 Hz", value: 12.0 },
 ];
 
 const FULLSCREEN_FREQUENCIES = [
   { label: "OFF", value: 0.0 },
   { label: "2.0 Hz", value: 2.0 },
   { label: "4.0 Hz", value: 4.0 },
+  { label: "5.0 Hz", value: 5.0 },
+  { label: "6.0 Hz", value: 6.0 },
   { label: "7.5 Hz", value: 7.5 },
+  { label: "10.0 Hz", value: 10.0 },
+  { label: "12.0 Hz", value: 12.0 },
 ];
+
+const emptySubscribe = () => () => {};
+
+function isPublicHostedHost(hostname: string): boolean {
+  if (!hostname) return false;
+  if (/^(localhost|127\.0\.0\.1|\[::1\])$/.test(hostname)) return false;
+  if (hostname.endsWith(".local")) return false;
+  if (/^(192\.168\.|10\.|172\.(1[6-9]|2\d|3[01])\.)/.test(hostname)) return false;
+  return true;
+}
 
 const AMPLITUDES = [
   { label: "6 px", value: 6 },
@@ -71,11 +87,18 @@ export default function OpticalTargetPage() {
   const [vibrationAxis, setVibrationAxis] = useState<"horizontal" | "vertical">("horizontal");
   const [brightness, setBrightness] = useState<BrightnessId>("med");
   const [isFullscreen, setIsFullscreen] = useState<boolean>(false);
+  const [displayFps, setDisplayFps] = useState<number | null>(null);
+  const hostedTarget = useSyncExternalStore(
+    emptySubscribe,
+    () => (typeof window !== "undefined" ? isPublicHostedHost(window.location.hostname) : false),
+    () => false
+  );
 
   const anchorCanvasRef = useRef<HTMLCanvasElement>(null);
   const targetCanvasRef = useRef<HTMLCanvasElement>(null);
   const speckleCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const wakeLockRef = useRef<WakeLockSentinel | null>(null);
+  const fpsCounterRef = useRef<{ frames: number; startMs: number }>({ frames: 0, startMs: 0 });
 
   // Live mutable refs so the persistent requestAnimationFrame loop reads latest state without teardown/stale closures
   const paramsRef = useRef({
@@ -253,10 +276,18 @@ export default function OpticalTargetPage() {
   useEffect(() => {
     let animId: number;
     let lastTime = performance.now();
+    fpsCounterRef.current = { frames: 0, startMs: lastTime };
 
     const render = (nowMs: number) => {
       const dt = Math.min((nowMs - lastTime) / 1000.0, 0.05);
       lastTime = nowMs;
+
+      fpsCounterRef.current.frames += 1;
+      const elapsed = nowMs - fpsCounterRef.current.startMs;
+      if (elapsed >= 1000) {
+        setDisplayFps(Math.round((fpsCounterRef.current.frames * 1000) / elapsed));
+        fpsCounterRef.current = { frames: 0, startMs: nowMs };
+      }
 
       const {
         frequency: f,
@@ -308,6 +339,9 @@ export default function OpticalTargetPage() {
 
   const currentBrightness =
     BRIGHTNESS_LEVELS.find((b) => b.id === brightness) ?? BRIGHTNESS_LEVELS[1];
+  const effectiveMaxHz = enableHarmonic && frequency > 0 ? frequency * 2 : frequency;
+  const exceedsHostedBand = effectiveMaxHz > 6.3;
+  const exceedsDisplayComfort = displayFps != null && frequency > 0 && effectiveMaxHz > displayFps / 4;
 
   return (
     <div
@@ -395,8 +429,37 @@ export default function OpticalTargetPage() {
               </span>
             </div>
             <span className="text-[11px] text-slate-400">
-              Dark-ground 16–38px matte blocks (~40% coverage · {currentBrightness.label})
+              {displayFps != null && (
+                <span
+                  data-testid="target-display-fps"
+                  className={
+                    displayFps < 45
+                      ? "text-amber-400 font-semibold mr-2"
+                      : "text-emerald-400 font-semibold mr-2"
+                  }
+                >
+                  Display ~{displayFps} Hz
+                </span>
+              )}
+              Hosted 15 FPS: ≤ 6.0 Hz · Local 30 FPS: ≤ 12.0 Hz ({currentBrightness.label})
             </span>
+          </div>
+        )}
+
+        {!isFullscreen && (exceedsHostedBand || exceedsDisplayComfort) && frequency > 0 && (
+          <div
+            data-testid="target-aliasing-warning"
+            className={`w-full rounded px-3 py-2 text-[11px] font-mono border ${
+              hostedTarget || exceedsDisplayComfort
+                ? "bg-amber-500/10 border-amber-500/35 text-amber-300"
+                : "bg-slate-800/60 border-white/10 text-slate-300"
+            }`}
+          >
+            {exceedsDisplayComfort
+              ? `Display refresh (~${displayFps} Hz) is too low for ${effectiveMaxHz.toFixed(1)} Hz — disable Low Power Mode or lower frequency.`
+              : hostedTarget
+                ? `Active peak ${effectiveMaxHz.toFixed(1)} Hz exceeds hosted 15 FPS usable limit (6.3 Hz) and will alias on the deployed URL — use ≤ 6.0 Hz (or ≤ 3.0 Hz with 2X) on hosted, or test on localhost (30 FPS).`
+                : `Active peak ${effectiveMaxHz.toFixed(1)} Hz fits local 30 FPS webcam (≤ 12.6 Hz). Note: on a deployed URL (15 FPS cap), use ≤ 6.0 Hz (or ≤ 3.0 Hz with 2X).`}
           </div>
         )}
 
@@ -486,24 +549,39 @@ export default function OpticalTargetPage() {
         {isFullscreen ? (
           <div
             data-testid="fullscreen-bottom-controls"
-            className="relative z-20 w-full max-w-5xl mx-auto flex flex-wrap items-center justify-between gap-2 px-3 py-2 bg-[#0A0E17]/95 border border-white/10 rounded-lg font-mono text-[11px] shrink-0"
+            className="relative z-20 w-full max-w-5xl mx-auto flex flex-wrap items-center justify-between gap-1.5 px-2.5 py-1.5 bg-[#0A0E17]/95 border border-white/10 rounded-lg font-mono text-[11px] shrink-0"
           >
-            <div className="flex flex-wrap items-center gap-1.5">
+            <div className="flex flex-wrap items-center gap-1">
               {FULLSCREEN_FREQUENCIES.map((f) => (
                 <button
                   key={f.value}
                   type="button"
                   aria-pressed={frequency === f.value}
                   onClick={() => setFrequency(f.value)}
-                  className={`px-2.5 py-1.5 min-h-[32px] rounded font-semibold transition touch-manipulation cursor-pointer ${
+                  className={`px-2 py-1 min-h-[30px] rounded font-semibold transition touch-manipulation cursor-pointer ${
                     frequency === f.value
                       ? "bg-[#22D3EE] text-black"
                       : "bg-[#131B26] text-slate-300 hover:bg-white/10 border border-white/10"
                   }`}
                 >
-                  {f.label}
+                  {f.label.replace(" Hz", "")}
                 </button>
               ))}
+              {displayFps != null && (
+                <span
+                  data-testid="target-display-fps-fs"
+                  className={`px-1.5 py-0.5 text-[10px] font-semibold ${
+                    displayFps < 45 ? "text-amber-400" : "text-emerald-400"
+                  }`}
+                >
+                  {displayFps}Hz
+                </span>
+              )}
+              {hostedTarget && exceedsHostedBand && frequency > 0 && (
+                <span className="px-1.5 py-0.5 rounded bg-amber-500/15 border border-amber-500/35 text-amber-300 text-[10px]">
+                  Alias &gt;6.3Hz
+                </span>
+              )}
             </div>
 
             <div className="flex flex-wrap items-center gap-2">
@@ -560,7 +638,7 @@ export default function OpticalTargetPage() {
             data-testid="target-controls-bar"
             className="relative z-10 w-full max-w-3xl bg-[#0D121A] border border-white/10 rounded-lg p-4 sm:p-5 flex flex-col gap-4 font-mono text-xs"
           >
-            <div className="flex flex-wrap items-start justify-between gap-4 border-b border-white/10 pb-4">
+            <div className="flex flex-col gap-3 border-b border-white/10 pb-4">
               {/* Frequency Selection */}
               <div className="flex flex-col gap-1.5">
                 <label className="text-[10px] text-slate-400 font-bold uppercase tracking-wider">
@@ -574,7 +652,7 @@ export default function OpticalTargetPage() {
                       data-testid={`btn-freq-${f.value}`}
                       aria-pressed={frequency === f.value}
                       onClick={() => setFrequency(f.value)}
-                      className={`px-3 py-2 min-h-[36px] rounded font-semibold transition touch-manipulation cursor-pointer ${
+                      className={`px-2.5 py-2 min-h-[36px] rounded font-semibold transition touch-manipulation cursor-pointer ${
                         frequency === f.value
                           ? "bg-[#22D3EE] text-black shadow-md shadow-[#22D3EE]/30"
                           : "bg-[#131B26] text-slate-300 hover:bg-white/10 border border-white/10"
@@ -587,7 +665,7 @@ export default function OpticalTargetPage() {
               </div>
 
               {/* Amplitude Selection */}
-              <div className="flex flex-col gap-1.5">
+              <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
                 <label className="text-[10px] text-slate-400 font-bold uppercase tracking-wider">
                   Displacement Amplitude
                 </label>
@@ -599,7 +677,7 @@ export default function OpticalTargetPage() {
                       data-testid={`btn-amp-${a.value}`}
                       aria-pressed={amplitude === a.value}
                       onClick={() => setAmplitude(a.value)}
-                      className={`px-3 py-2 min-h-[36px] rounded font-semibold transition touch-manipulation cursor-pointer ${
+                      className={`px-3 py-1.5 min-h-[34px] rounded font-semibold transition touch-manipulation cursor-pointer ${
                         amplitude === a.value
                           ? "bg-amber-400 text-black shadow-md shadow-amber-400/30"
                           : "bg-[#131B26] text-slate-300 hover:bg-white/10 border border-white/10"

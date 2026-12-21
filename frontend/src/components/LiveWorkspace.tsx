@@ -1884,11 +1884,13 @@ export const LiveWorkspace: React.FC<LiveWorkspaceProps> = ({
             onClick={handleLiveAutoPlace}
             disabled={Boolean(sessionId) || autoPlacing || starting || sourceType === "rtsp"}
             title={
-              sourceType === "browser_webcam"
-                ? "Deterministically place 4 targets inside Machine Box and 1–2 corner anchors outside"
-                : "Auto-detect high-texture targets & static anchor directly on the active Live source"
+              sessionId
+                ? "Stop active stream to auto-place sensors"
+                : sourceType === "browser_webcam"
+                  ? "Deterministically place 4 targets inside Machine Box and 1–2 corner anchors outside"
+                  : "Auto-detect high-texture targets & static anchor directly on the active Live source"
             }
-            className="h-8 flex items-center gap-1.5 px-2.5 rounded-md text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-subtle-hover)] text-[12.5px] font-medium cursor-pointer disabled:opacity-45 transition-colors"
+            className="h-8 flex items-center gap-1.5 px-2.5 rounded-md text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-subtle-hover)] text-[12.5px] font-medium cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed transition-colors"
           >
             {autoPlacing ? (
               <Loader2 className="w-3.5 h-3.5 animate-spin" />
@@ -2574,7 +2576,7 @@ export const LiveWorkspace: React.FC<LiveWorkspaceProps> = ({
             </div>
           </div>
 
-          <div className="surface-card rounded-lg p-2.5 shrink-0 max-h-[225px] min-h-[125px] flex flex-col overflow-hidden">
+          <div className="surface-card rounded-lg p-2.5 shrink-0 max-h-[252px] min-h-[125px] flex flex-col overflow-hidden">
             <div className="flex items-center justify-between text-[13px] font-semibold pb-1.5 border-b border-[var(--border-hairline)] shrink-0">
               <span>Live Virtual Sensor Channels ({liveChannelRows.length})</span>
               {telemetry?.ods_live?.frequency_hz != null && (
@@ -2588,6 +2590,7 @@ export const LiveWorkspace: React.FC<LiveWorkspaceProps> = ({
               const showLiveU95 = liveChannelRows.some(
                 ({ budget }) => budget?.u_expanded_95_disp_mm != null,
               );
+              const odsFreq = telemetry?.ods_live?.frequency_hz ?? null;
               return (
                 <div className="flex-1 min-h-0 overflow-auto">
                   <table className="w-full text-left border-collapse font-mono text-[13px]">
@@ -2602,32 +2605,62 @@ export const LiveWorkspace: React.FC<LiveWorkspaceProps> = ({
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-[var(--border-hairline)]">
-                      {liveChannelRows.map(({ row, budget }) => (
-                        <tr key={row.spec.sensor_id}>
-                          <td className="py-1 px-1.5 font-semibold">{shortSensorCode(row.spec.sensor_id)}</td>
-                          <td className="py-1 px-1.5 font-sans text-[12px]">{humanizeDofMode(row.spec.dof_mode)}</td>
-                          <td className="py-1 px-1.5 tabular-nums">
-                            {(row.valid_frame_fraction * 100).toFixed(0)}%
-                          </td>
-                          <td className="py-1 px-1.5 tabular-nums">
-                            {row.x_axis?.dominant_frequency_hz != null
-                              ? `${row.x_axis.dominant_frequency_hz.toFixed(1)} Hz`
-                              : "--"}
-                          </td>
-                          <td className="py-1 px-1.5 text-right tabular-nums">
-                            {row.x_axis?.rms_displacement_mm != null
-                              ? `${row.x_axis.rms_displacement_mm.toFixed(4)} mm`
-                              : `${(row.x_axis?.rms_displacement_px ?? 0).toFixed(3)} px`}
-                          </td>
-                          {showLiveU95 && (
-                            <td className="py-1 px-1.5 text-right tabular-nums text-[var(--text-secondary)]">
-                              {budget?.u_expanded_95_disp_mm != null
-                                ? `±${budget.u_expanded_95_disp_mm.toFixed(4)} mm`
-                                : "--"}
+                      {liveChannelRows.map(({ row, budget }) => {
+                        const isAnchor = row.spec.role === "STATIC_ANCHOR";
+                        const domFreq = row.x_axis?.dominant_frequency_hz ?? null;
+                        const harmonicTag =
+                          !isAnchor && domFreq != null && odsFreq != null && odsFreq > 0.25
+                            ? Math.abs(domFreq / odsFreq - 2) <= 0.1
+                              ? "2×"
+                              : Math.abs(domFreq / odsFreq - 3) <= 0.12
+                                ? "3×"
+                                : null
+                            : null;
+                        return (
+                          <tr
+                            key={row.spec.sensor_id}
+                            className={isAnchor ? "text-[var(--text-muted)]" : undefined}
+                          >
+                            <td className="py-[3px] px-1.5 font-semibold whitespace-nowrap">
+                              {shortSensorCode(row.spec.sensor_id)}
+                              {isAnchor && (
+                                <span className="ml-1 font-sans text-[10px] font-medium px-1 py-px rounded border border-[var(--border-hairline)] text-[var(--text-muted)]">
+                                  Anchor
+                                </span>
+                              )}
                             </td>
-                          )}
-                        </tr>
-                      ))}
+                            <td className="py-[3px] px-1.5 font-sans text-[12px] whitespace-nowrap">
+                              {humanizeDofMode(row.spec.dof_mode)}
+                            </td>
+                            <td className="py-[3px] px-1.5 tabular-nums">
+                              {(row.valid_frame_fraction * 100).toFixed(0)}%
+                            </td>
+                            <td className="py-[3px] px-1.5 tabular-nums whitespace-nowrap">
+                              {domFreq != null ? `${domFreq.toFixed(1)} Hz` : "--"}
+                              {harmonicTag && (
+                                <span
+                                  title={`Dominant peak is near ${harmonicTag} of ODS frequency`}
+                                  className="ml-1 font-mono text-[10px] font-semibold px-1 py-px rounded bg-[var(--accent-degraded-dim)] text-[var(--accent-degraded)]"
+                                >
+                                  {harmonicTag}
+                                </span>
+                              )}
+                            </td>
+                            <td className="py-[3px] px-1.5 text-right tabular-nums whitespace-nowrap">
+                              {row.x_axis?.rms_displacement_mm != null
+                                ? `${row.x_axis.rms_displacement_mm.toFixed(4)} mm`
+                                : `${(row.x_axis?.rms_displacement_px ?? 0).toFixed(3)} px`}
+                            </td>
+                            {showLiveU95 && (
+                              <td className="py-[3px] px-1.5 text-right tabular-nums text-[var(--text-secondary)] whitespace-nowrap">
+                                {budget?.u_expanded_95_disp_mm != null
+                                  ? `±${budget.u_expanded_95_disp_mm.toFixed(4)} mm`
+                                  : "--"}
+                              </td>
+                            )}
+                          </tr>
+                        );
+                      })}
                     </tbody>
                   </table>
                 </div>

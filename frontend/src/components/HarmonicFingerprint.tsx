@@ -762,14 +762,13 @@ export const HarmonicFingerprint: React.FC<HarmonicFingerprintProps> = ({
                       strokeLinecap="round"
                     />
                   )}
-                  {valLabel && (isCanonicalHighlightedOrder || isOrderSelected || isHoveredSlot) && (
+                  {!isRejected && valLabel && (isCanonicalHighlightedOrder || isOrderSelected || isHoveredSlot) && (
                     <text
                       x={cx}
                       y={labelY}
                       textAnchor="middle"
                       fontSize="12"
                       fontWeight="600"
-                      opacity={isRejected ? 0.4 : 1}
                       fill={
                         isElevated
                           ? isLight

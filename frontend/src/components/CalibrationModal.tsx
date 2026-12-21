@@ -613,12 +613,12 @@ export const CalibrationModal: React.FC<CalibrationModalProps> = ({
                 </div>
               </div>
 
-              <div className="flex flex-col items-end gap-1 text-right min-w-0">
-                <span className="text-xs">
-                  Drag P1–P4 handles onto planar fiducials, or enter exact pixel coordinates
+              <div className="flex flex-col items-start justify-center gap-1 text-left flex-1 min-w-0 max-w-[270px] font-sans">
+                <span className="text-xs leading-snug text-[var(--text-secondary)]">
+                  Drag P1–P4 handles onto planar fiducials, or enter exact pixel coordinates.
                 </span>
                 {jacobianSummary && (
-                  <span className="text-[var(--accent-telemetry)] font-semibold">
+                  <span className="font-mono text-xs text-[var(--accent-telemetry)] font-semibold">
                     Center J ≈ {jacobianSummary.effScaleMmPerPx.toFixed(4)} mm/px
                   </span>
                 )}
