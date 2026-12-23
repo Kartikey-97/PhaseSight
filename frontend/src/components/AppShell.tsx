@@ -90,6 +90,7 @@ interface AppShellProps {
   onExportBundle: () => void;
   canExportBundle: boolean;
   presets?: Array<{ preset_id: string; label: string; exists: boolean }>;
+  usingPrecomputedDemo?: boolean;
   onSelectPreset?: (presetId: string) => void;
   onEngineReady?: () => void;
   children: React.ReactNode;
@@ -184,7 +185,19 @@ export const TrustAnnunciatorPill: React.FC<{
         ) : (
           <ShieldAlert className="w-3.5 h-3.5 shrink-0" />
         )}
-        <span>{compact ? shortText : annunciator.label}</span>
+        <span>
+          {compact ? (
+            shortText
+          ) : annunciator.state === "VALID" && annunciator.label.includes("· Uncalibrated") ? (
+            <>
+              <span>Signal Valid</span>
+              <span className="mx-1 opacity-55">·</span>
+              <span className="text-[var(--accent-degraded)]">Uncalibrated</span>
+            </>
+          ) : (
+            annunciator.label
+          )}
+        </span>
         {(annunciator.reasons?.length ?? 0) > 0 && (
           <ChevronDown className="w-3.5 h-3.5 opacity-70 shrink-0" />
         )}
@@ -288,6 +301,7 @@ export const AppShell: React.FC<AppShellProps> = ({
   onExportBundle,
   canExportBundle,
   presets = [],
+  usingPrecomputedDemo = false,
   onSelectPreset,
   onEngineReady,
   children,
@@ -608,10 +622,13 @@ export const AppShell: React.FC<AppShellProps> = ({
               <div className="flex items-center gap-2 min-w-0">
                 <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0 text-amber-400" />
                 <span className="truncate">
-                  Connecting to analysis engine...
-                  {engineEverReady
-                    ? " Re-establishing telemetry link."
-                    : " Initial cold container wake-up can take 15–30 s."}
+                  {usingPrecomputedDemo
+                    ? "Instant demo preview active · Waking live analysis engine (15–30 s)..."
+                    : `Connecting to analysis engine...${
+                        engineEverReady
+                          ? " Re-establishing telemetry link."
+                          : " Initial cold container wake-up can take 15–30 s."
+                      }`}
                 </span>
               </div>
               <span className="hidden sm:inline text-xs opacity-80 shrink-0">

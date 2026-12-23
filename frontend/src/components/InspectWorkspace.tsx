@@ -89,6 +89,8 @@ interface InspectWorkspaceProps {
   onAcceptAutoMesh: () => void;
   onDiscardAutoMesh: () => void;
   activeRun: StoredMeshRunV2 | null;
+  precomputedBundle?: { runId: string; data: ParsedMeshDisplacements } | null;
+  precomputedVideoUrl?: string | null;
   onRunCompleted: (run: StoredMeshRunV2) => void;
   activeVibeField: VibeFieldResultV3 | null;
   onVibeFieldChange: (vf: VibeFieldResultV3 | null) => void;
@@ -169,6 +171,8 @@ export const InspectWorkspace: React.FC<InspectWorkspaceProps> = ({
   onAcceptAutoMesh,
   onDiscardAutoMesh,
   activeRun,
+  precomputedBundle = null,
+  precomputedVideoUrl = null,
   onRunCompleted,
   activeVibeField,
   onVibeFieldChange,
@@ -337,7 +341,9 @@ export const InspectWorkspace: React.FC<InspectWorkspaceProps> = ({
   } | null>(null);
   const activeRunId = activeRun?.run_id ?? null;
   const isPlaying =
-    playOverride?.runId === activeRunId ? playOverride.playing : false;
+    playOverride?.runId === activeRunId
+      ? playOverride.playing
+      : Boolean(activeRunId && overlayMode === "phase");
   const [magGain, setMagGain] = useState<number>(15);
 
   useEffect(() => {
@@ -385,11 +391,17 @@ export const InspectWorkspace: React.FC<InspectWorkspaceProps> = ({
   } | null>(null);
   const [bundleRetrySeq, setBundleRetrySeq] = useState<number>(0);
   const bundleData =
-    activeRun?.run_id && bundleState?.runId === activeRun.run_id ? bundleState.data : null;
+    activeRun?.run_id && precomputedBundle?.runId === activeRun.run_id
+      ? precomputedBundle.data
+      : activeRun?.run_id && bundleState?.runId === activeRun.run_id
+        ? bundleState.data
+        : null;
   const bundleError =
-    activeRun?.run_id && bundleErrorState?.runId === activeRun.run_id
-      ? bundleErrorState.msg
-      : null;
+    activeRun?.run_id && precomputedBundle?.runId === activeRun.run_id
+      ? null
+      : activeRun?.run_id && bundleErrorState?.runId === activeRun.run_id
+        ? bundleErrorState.msg
+        : null;
   const [magnifyOrder, setMagnifyOrder] = useState<1 | 2 | 3 | 4>(1);
   const [magnifyFreqOverride, setMagnifyFreqOverride] = useState<{
     scope: string;
@@ -421,6 +433,7 @@ export const InspectWorkspace: React.FC<InspectWorkspaceProps> = ({
   useEffect(() => {
     const rid = activeRun?.run_id;
     if (!rid) return;
+    if (precomputedBundle?.runId === rid) return;
     let cancelled = false;
     fetchMeshDisplacementsFromBundle(rid)
       .then((parsed) => {
@@ -446,7 +459,7 @@ export const InspectWorkspace: React.FC<InspectWorkspaceProps> = ({
     return () => {
       cancelled = true;
     };
-  }, [activeRun?.run_id, bundleRetrySeq]);
+  }, [activeRun?.run_id, bundleRetrySeq, precomputedBundle?.runId]);
 
   const summary = activeRun?.summary as Record<string, unknown> | undefined;
   const sensorSummaries = useMemo(() => {
@@ -1040,6 +1053,9 @@ export const InspectWorkspace: React.FC<InspectWorkspaceProps> = ({
       const displayAmp = useNarrowband ? odsAmp : (broadbandRms ?? 0);
       const hasAnyAmp = useNarrowband || broadbandRms != null;
 
+      const relUncPct =
+        hasAnyAmp && u95 != null && displayAmp > 1e-9 ? (u95 / displayAmp) * 100 : null;
+
       return {
         sensorId: sensorIdOut,
         isExplicitFocus: Boolean(explicitEntry),
@@ -1048,6 +1064,7 @@ export const InspectWorkspace: React.FC<InspectWorkspaceProps> = ({
         ampKind: (useNarrowband ? "Narrowband" : "RMS") as "RMS" | "Narrowband",
         broadbandRmsStr: broadbandRms != null ? broadbandRms.toFixed(4) : null,
         u95Str: u95 != null ? `± ${u95.toFixed(4)}` : "",
+        relUncPct,
         unit,
         freqNum: dispFreq,
         freqStr: dispFreq != null ? `${dispFreq.toFixed(2)} Hz` : "--",
@@ -1211,12 +1228,16 @@ export const InspectWorkspace: React.FC<InspectWorkspaceProps> = ({
               value={uploadId ? "__upload__" : selectedPresetId}
               onChange={(e) => {
                 if (e.target.value !== "__upload__") {
-                  onUploadIdChange(null);
                   onSelectPresetId(e.target.value);
                 }
               }}
               className="h-8 font-sans text-[12.5px] font-medium pl-2.5 pr-7 rounded-md border border-[var(--border-hairline)] bg-[var(--bg-surface-solid)] hover:border-[var(--border-strong)] text-[var(--text-primary)] min-w-[140px] min-[1380px]:min-w-[215px] w-auto max-w-[225px] min-[1380px]:max-w-[255px] truncate cursor-pointer transition-colors"
             >
+              {realPresets.length === 0 && syntheticPresets.length === 0 && !uploadId && (
+                <option value={selectedPresetId}>
+                  Steel Rotor · 1,000 RPM (Connecting...)
+                </option>
+              )}
               {realPresets.length > 0 && (
                 <optgroup label="Real Hardware Benchmarks">
                   {realPresets.map((p) => (
@@ -1552,10 +1573,13 @@ export const InspectWorkspace: React.FC<InspectWorkspaceProps> = ({
           <div className="flex-1 min-h-0 min-w-0">
             <VibeFieldCanvas
             previewImageBase64={previewImageBase64}
-            videoStreamUrl={getVideoStreamUrl({
-              presetId: uploadId ? null : selectedPresetId,
-              uploadId,
-            })}
+            videoStreamUrl={
+              precomputedVideoUrl ||
+              getVideoStreamUrl({
+                presetId: uploadId ? null : selectedPresetId,
+                uploadId,
+              })
+            }
             playbackTrajectories={bundleData}
             analysisFps={Number(summary?.fps_used || fpsOverride || previewFps || 30)}
             frameCount={Number(summary?.frames_analysed || 0) || previewFrameCount || null}
@@ -1581,7 +1605,12 @@ export const InspectWorkspace: React.FC<InspectWorkspaceProps> = ({
             spotlightSensorId={spotlightSensorId}
             externalHoverSensorId={hoveredSensorId}
             overlayMode={overlayMode}
-            onOverlayModeChange={onOverlayModeChange}
+            onOverlayModeChange={(nextMode) => {
+              onOverlayModeChange(nextMode);
+              if (nextMode === "phase" && activeRunId) {
+                setPlayOverride({ runId: activeRunId, playing: true });
+              }
+            }}
             phaseDeg={phaseDeg}
             onPhaseDegChange={setPhaseDeg}
             isPlaying={isPlaying}
@@ -1614,7 +1643,7 @@ export const InspectWorkspace: React.FC<InspectWorkspaceProps> = ({
         </div>
 
         {/* Bottom Dock Tabs: Spectrum | Channels | Magnifier | ?  +  ODS Locked Badge */}
-        <div className="border-t border-[var(--border-hairline)] bg-[var(--bg-surface-solid)] h-[236px] shrink-0 flex flex-col overflow-hidden">
+        <div className="border-t border-[var(--border-hairline)] bg-[var(--bg-surface-solid)] h-[208px] shrink-0 flex flex-col overflow-hidden">
           <div className="h-9 px-3 border-b border-[var(--border-hairline)] flex items-center justify-between gap-2 shrink-0 overflow-hidden">
             <div className="flex items-center gap-1.5 shrink-0 whitespace-nowrap">
               <div
@@ -2407,14 +2436,28 @@ export const InspectWorkspace: React.FC<InspectWorkspaceProps> = ({
                   </div>
                 ) : (
                   <>
-                    <div className="flex items-baseline gap-2.5 font-mono tabular-nums pt-0.5">
+                    <div className="flex flex-wrap items-baseline gap-x-2.5 gap-y-1 font-mono tabular-nums pt-0.5">
                       <span className="text-[36px] leading-none font-bold tracking-tight text-[var(--text-primary)]">
                         {heroStats.ampStr}
                       </span>
-                      <span className="text-[13px] font-normal text-[var(--text-secondary)]">
+                      <span className="text-[13.5px] font-normal text-[var(--text-secondary)]">
                         {heroStats.u95Str ? `${heroStats.u95Str} ` : ""}
                         {heroStats.unit}
                       </span>
+                      {heroStats.relUncPct != null && heroStats.relUncPct >= 25 && (
+                        <span
+                          data-testid="hero-rel-uncertainty-note"
+                          className="inline-flex items-center gap-1 font-sans text-[12px] text-[var(--text-muted)]"
+                        >
+                          <span>
+                            Sub-pixel screening (±{Math.round(heroStats.relUncPct)}% rel. U95)
+                          </span>
+                          <InfoTip
+                            title="Relative Sub-Pixel Uncertainty"
+                            body={`At tiny ${heroStats.ampStr} ${heroStats.unit} micro-motion amplitudes, even a small optical noise floor (${heroStats.u95Str} ${heroStats.unit}) spans ±${Math.round(heroStats.relUncPct)}% relative uncertainty. Treat absolute amplitude as screening-grade and confirm physically before maintenance.`}
+                          />
+                        </span>
+                      )}
                     </div>
 
                     <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[12.5px] text-[var(--text-secondary)] pt-0.5">

@@ -445,13 +445,16 @@ async def main() -> None:
             await page.keyboard.press("Escape")
             await pop_boot.wait_for(state="hidden", timeout=3000)
 
-            # Switch to Mode Shape (ODS) -> verify Peak Map hides Play & reveals Scale stepper, then return to Playback
+            # Switch to Mode Shape (ODS) -> defaults to animated Signed Cycle (Play + Scale visible), then Peak Map hides Play
             await page.click("[data-testid='btn-overlay-ods']")
             await page.locator("[data-testid='badge-modal-reconstruction']").wait_for(state="visible", timeout=10000)
             await page.locator("[data-testid='btn-scale-up']").wait_for(state="visible", timeout=3000)
+            await page.locator("[data-testid='btn-transport-play']").wait_for(state="visible", timeout=3000)
+            await page.click("[data-testid='btn-overlay-amplitude']")
             assert await page.locator("[data-testid='btn-transport-play']").count() == 0, (
                 "Play/Pause must be hidden in Peak Map amplitude mode"
             )
+            await page.click("[data-testid='btn-overlay-phase']")
             await page.click("[data-testid='btn-overlay-playback']")
 
             if has_rotor_boot:

@@ -28,6 +28,7 @@ import type {
   VirtualSensorSpecV2,
 } from "@/lib/types";
 import { api, downloadMeshAuditBundle } from "@/lib/api";
+import type { ParsedMeshDisplacements } from "@/lib/meshBundle";
 import {
   AppShell,
   TrustAnnunciatorPill,
@@ -286,6 +287,13 @@ export default function PhaseSightWorkstationPage() {
   const [activeVibeField, setActiveVibeField] = useState<VibeFieldResultV3 | null>(null);
   const [activeOdsQuery, setActiveOdsQuery] = useState<OdsQueryResponseV2 | null>(null);
   const [overlayMode, setOverlayMode] = useState<ViewfinderOverlayMode>("playback");
+  const [usingPrecomputedDemo, setUsingPrecomputedDemo] = useState<boolean>(false);
+  const usingPrecomputedDemoRef = useRef<boolean>(false);
+  const [precomputedBundle, setPrecomputedBundle] = useState<{
+    runId: string;
+    data: ParsedMeshDisplacements;
+  } | null>(null);
+  const [precomputedVideoUrl, setPrecomputedVideoUrl] = useState<string | null>(null);
 
   // Run-up & Disturbance Workspace state persisted across tabs
   const [transientResult, setTransientResult] = useState<TransientAnalyzeResponseV3 | null>(
@@ -393,7 +401,7 @@ export default function PhaseSightWorkstationPage() {
           prev && !runList.some((r) => r.run_id === prev.run_id) ? null : prev,
         );
         setActiveRun((prev) => {
-          if (prev && !runList.some((r) => r.run_id === prev.run_id)) {
+          if (prev && !usingPrecomputedDemoRef.current && !runList.some((r) => r.run_id === prev.run_id)) {
             setActiveVibeField(null);
             setActiveOdsQuery(null);
             return null;
@@ -471,13 +479,15 @@ export default function PhaseSightWorkstationPage() {
         } else {
           scaleSensorsNextPreviewRef.current = true;
         }
-        // Clean Standby on open: stage Frame 0 preview + curated overlay paused at 0.00 s;
-        // do not auto-execute POST /api/runs/mesh until operator clicks Run Analysis.
-        setActiveRun(null);
-        setActiveVibeField(null);
-        setActiveOdsQuery(null);
-        setOverlayMode("playback");
-        setPreviewNonce((n) => n + 1);
+        // Preserve instant cold-start demo preview if already hydrated while engine was waking;
+        // otherwise open in clean Standby (zero POST /api/runs/mesh on boot).
+        if (!usingPrecomputedDemoRef.current) {
+          setActiveRun(null);
+          setActiveVibeField(null);
+          setActiveOdsQuery(null);
+          setOverlayMode("playback");
+          setPreviewNonce((n) => n + 1);
+        }
       } catch {
         // Backend still starting up
       } finally {
@@ -486,8 +496,78 @@ export default function PhaseSightWorkstationPage() {
     };
     runBootSequenceRef.current = initBoot;
     initBoot();
+
+    // Instant cold-start demo hydration: if live backend takes >1500ms (e.g. Render cold start),
+    // hydrate precomputed Steel Rotor 1,000 RPM snapshot so judges see animated Mode ODS immediately.
+    // On healthy local dev, initBoot finishes in <100ms so Standby loads normally.
+    const demoTimer = setTimeout(() => {
+      if (cancelled || bootStartedRef.current || userInteractedRef.current) return;
+      fetch("/demo/kang_1000rpm_snapshot.json")
+        .then((r) => (r.ok ? r.json() : null))
+        .then((snap) => {
+          if (cancelled || !snap || bootStartedRef.current || userInteractedRef.current) return;
+          const rawBundle = snap.bundle as {
+            timestamps_s?: number[];
+            channels?: Record<string, { dx_px?: number[]; dy_px?: number[] }>;
+          } | null;
+          const parsedChannels: ParsedMeshDisplacements["channels"] = {};
+          if (rawBundle?.channels) {
+            for (const [k, v] of Object.entries(rawBundle.channels)) {
+              const isEgo = k.endsWith("_ego_comp");
+              const isRaw = k.endsWith("_raw");
+              const sid = isEgo
+                ? k.slice(0, -"_ego_comp".length)
+                : isRaw
+                  ? k.slice(0, -"_raw".length)
+                  : k;
+              if (!parsedChannels[sid]) {
+                parsedChannels[sid] = { rawDxPx: [], rawDyPx: [], egoDxPx: [], egoDyPx: [] };
+              }
+              if (isEgo) {
+                parsedChannels[sid].egoDxPx = v.dx_px || [];
+                parsedChannels[sid].egoDyPx = v.dy_px || [];
+              } else {
+                parsedChannels[sid].rawDxPx = v.dx_px || [];
+                parsedChannels[sid].rawDyPx = v.dy_px || [];
+              }
+            }
+          }
+          usingPrecomputedDemoRef.current = true;
+          setUsingPrecomputedDemo(true);
+          if (snap.native_width && snap.native_height) {
+            setNativeDims({ w: snap.native_width, h: snap.native_height });
+          }
+          if (snap.frame0_url) setPreviewImg(snap.frame0_url);
+          if (snap.video_url) setPrecomputedVideoUrl(snap.video_url);
+          if (snap.fps) {
+            setPreviewFps(Number(snap.fps));
+            setFpsOverride(String(snap.fps));
+          }
+          if (snap.frame_count) setPreviewFrameCount(Number(snap.frame_count));
+          if (Array.isArray(snap.sensors) && snap.sensors.length > 0) {
+            setSensors(snap.sensors);
+          }
+          if (snap.run) {
+            setActiveRun(snap.run);
+            if (rawBundle?.timestamps_s) {
+              setPrecomputedBundle({
+                runId: snap.run.run_id,
+                data: { timestamps_s: rawBundle.timestamps_s, channels: parsedChannels },
+              });
+            }
+          }
+          if (snap.vibefield) setActiveVibeField(snap.vibefield);
+          setOverlayMode("phase");
+        })
+        .catch(() => {
+          // Static demo snapshot unavailable — fall back silently to normal standby
+        });
+    }, 1500);
+
     return () => {
       cancelled = true;
+      bootInFlightRef.current = false;
+      clearTimeout(demoTimer);
     };
   }, [ensureAssetRegistered]);
 
@@ -531,12 +611,26 @@ export default function PhaseSightWorkstationPage() {
 
   const activeSpatialBaselineId = useMemo(() => {
     if (uploadId) return null;
-    if (!activeAsset) return spatialBaselines[0]?.spatial_baseline.baseline_id ?? null;
-    const match = spatialBaselines.find(
-      (b) => b.spatial_baseline.asset_id === activeAsset.asset_id,
-    );
-    return match?.spatial_baseline.baseline_id ?? null;
-  }, [uploadId, activeAsset, spatialBaselines]);
+    const presetMeta = presets.find((p) => p.preset_id === selectedPresetId);
+    const expectedHz =
+      presetMeta?.recommended_nominal_rpm && presetMeta.recommended_nominal_rpm > 0
+        ? presetMeta.recommended_nominal_rpm / 60
+        : null;
+    const candidates = activeAsset
+      ? spatialBaselines.filter((b) => b.spatial_baseline.asset_id === activeAsset.asset_id)
+      : spatialBaselines;
+    if (expectedHz != null) {
+      const speedMatched = candidates.find((b) => {
+        const freqs = Object.keys(b.spatial_baseline.reference_ods_by_freq || {})
+          .map((k) => Number(k))
+          .filter((n) => Number.isFinite(n) && n > 0);
+        if (freqs.length === 0) return true;
+        return freqs.some((f) => Math.abs(f - expectedHz) / expectedHz <= 0.25);
+      });
+      return speedMatched?.spatial_baseline.baseline_id ?? null;
+    }
+    return candidates[0]?.spatial_baseline.baseline_id ?? null;
+  }, [uploadId, activeAsset, spatialBaselines, presets, selectedPresetId]);
 
   // Trust Annunciator derived dynamically from live active workspace results
   const [liveValidity, setLiveValidity] = useState<MeasurementValidityV2 | null>(null);
@@ -1013,6 +1107,10 @@ export default function PhaseSightWorkstationPage() {
         });
       }
       uploadAutoMeshSeqRef.current += 1;
+      usingPrecomputedDemoRef.current = false;
+      setUsingPrecomputedDemo(false);
+      setPrecomputedBundle(null);
+      setPrecomputedVideoUrl(null);
       setUploadId(null);
       setUploadedFileName(null);
       setSelectedPresetId(nextId);
@@ -1056,6 +1154,10 @@ export default function PhaseSightWorkstationPage() {
     (nextUploadId: string | null, fileName?: string | null) => {
       userInteractedRef.current = true;
       uploadAutoMeshSeqRef.current += 1;
+      usingPrecomputedDemoRef.current = false;
+      setUsingPrecomputedDemo(false);
+      setPrecomputedBundle(null);
+      setPrecomputedVideoUrl(null);
       const mySeq = uploadAutoMeshSeqRef.current;
       const nextScope = nextUploadId ? `upload:${nextUploadId}` : `preset:${selectedPresetId}`;
       setUploadId(nextUploadId);
@@ -1178,6 +1280,7 @@ export default function PhaseSightWorkstationPage() {
       onExportBundle={() => activeRun?.run_id && downloadMeshAuditBundle(activeRun.run_id)}
       canExportBundle={Boolean(activeRun?.run_id)}
       presets={presets}
+      usingPrecomputedDemo={usingPrecomputedDemo}
       onSelectPreset={(pid) => {
         handleInspectPresetSelect(pid);
         setTab("inspect");
@@ -1218,8 +1321,14 @@ export default function PhaseSightWorkstationPage() {
           onAcceptAutoMesh={handleAcceptAutoMesh}
           onDiscardAutoMesh={() => setAutoMeshProposal(null)}
           activeRun={activeRun}
+          precomputedBundle={precomputedBundle}
+          precomputedVideoUrl={precomputedVideoUrl}
           onRunCompleted={(run) => {
             userInteractedRef.current = true;
+            usingPrecomputedDemoRef.current = false;
+            setUsingPrecomputedDemo(false);
+            setPrecomputedBundle(null);
+            setPrecomputedVideoUrl(null);
             setActiveRun(run);
             setActiveOdsQuery(null);
             refreshMetadata();

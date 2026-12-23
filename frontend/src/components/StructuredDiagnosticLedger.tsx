@@ -97,16 +97,20 @@ export const EngineerVerdictCard: React.FC<EngineerVerdictCardProps> = ({
     ? hasBaselineContext
       ? "Healthy Structural Response"
       : "Structural Modal Screening Complete"
-    : mixed1x2x || peakAt2x
-      ? "Elevated 1X & 2X Vibration — Unbalance / Possible Misalignment"
-      : "Synchronous 1X Vibration Signature";
+    : hasBaselineContext
+      ? "Machine Healthy — Within Baseline"
+      : mixed1x2x || peakAt2x
+        ? "Likely Unbalance or Misalignment"
+        : "Synchronous 1X Vibration Signature";
   let badge = isStructural && !hasBaselineContext ? "Screened" : "Healthy";
   let tone: "valid" | "degraded" | "rejected" = "valid";
   let takeaway = isStructural
     ? `Peak plate deflection ${ampStr} ${unit} at ${freqStr} (${humanizeSensorName(hotspotSensorId)}).`
-    : mixed1x2x || peakAt2x
-      ? `Matched 1X (${f1Nom ? f1Nom.toFixed(1) : "--"} Hz) and 2X (${f1Nom ? (2 * f1Nom).toFixed(1) : "--"} Hz) energy — link a healthy baseline or verify alignment and balance.`
-      : `Dominant shaft response at ${freqStr} (${ampStr} ${unit} at ${humanizeSensorName(hotspotSensorId)}). Pin a healthy baseline to track changes over time.`;
+    : hasBaselineContext
+      ? `Vibration level (${ampStr} ${unit} at ${freqStr}) and deflection shape match your saved healthy baseline.`
+      : mixed1x2x || peakAt2x
+        ? `Matched 1X (${f1Nom ? f1Nom.toFixed(1) : "--"} Hz) and 2X (${f1Nom ? (2 * f1Nom).toFixed(1) : "--"} Hz) energy — link a healthy baseline or verify alignment and balance.`
+        : `Dominant shaft response at ${freqStr} (${ampStr} ${unit} at ${humanizeSensorName(hotspotSensorId)}). Pin a healthy baseline to track changes over time.`;
 
   if (valState === "REJECTED" || l1.status === "INSUFFICIENT_MEASUREMENT_VALIDITY") {
     title = "Hard AI Interlock — Measurement Rejected";
@@ -125,19 +129,39 @@ export const EngineerVerdictCard: React.FC<EngineerVerdictCardProps> = ({
       : "Quality gate blocked diagnostics due to unstable tracking or insufficient motion SNR.";
   } else {
     if (l1.hypotheses.length > 0) {
-      if ((mixed1x2x || peakAt2x) && l1.hypotheses[0].hypothesis_id === "mass_unbalance") {
-        title = "Elevated 1X & 2X Vibration — Unbalance / Possible Misalignment";
+      const h0 = l1.hypotheses[0];
+      if ((mixed1x2x || peakAt2x) && h0.hypothesis_id === "mass_unbalance") {
+        title = "Likely Unbalance or Misalignment";
         badge = "Advisory";
         tone = "degraded";
-        takeaway = `Matched 1X and 2X energy (peak at ${freqStr}) — link a healthy baseline or verify alignment and balance.`;
+        takeaway = `Both once-per-turn (1X) and twice-per-turn (2X) shaft motion are elevated around ${freqStr} — verify rotor balance and shaft alignment.`;
+      } else if (h0.hypothesis_id === "mass_unbalance") {
+        title = "Likely Unbalance or Shaft Runout";
+        badge = "Advisory";
+        tone = "degraded";
+        takeaway = `The shaft oscillates strongly once per turn (${freqStr}) — classic rotor mass unbalance or mechanical runout.`;
+      } else if (h0.hypothesis_id === "shaft_misalignment" || h0.hypothesis_id === "misalignment") {
+        title = "Likely Shaft Misalignment";
+        badge = "Advisory";
+        tone = "degraded";
+        takeaway = `Strong twice-per-turn (2X) vibration around ${freqStr} points to coupling or bearing misalignment.`;
+      } else if (h0.hypothesis_id === "structural_looseness" || h0.hypothesis_id === "looseness") {
+        title = "Possible Mechanical Looseness";
+        badge = "Advisory";
+        tone = "degraded";
+        takeaway = `Deflection shape or harmonic pattern around ${freqStr} suggests a loose mount, bearing fit, or structural shift.`;
+      } else if (h0.hypothesis_id === "mixed_1x_2x_screening") {
+        title = "Likely Unbalance or Misalignment";
+        badge = "Advisory";
+        tone = "degraded";
+        takeaway = `Both once-per-turn (1X) and twice-per-turn (2X) motion are elevated around ${freqStr} — check rotor balance and alignment.`;
       } else {
-        title = l1.hypotheses[0].label;
+        title = h0.label;
         badge = "Advisory";
         tone = "degraded";
         takeaway =
           cleanTechnicalProse(
-            l1.hypotheses[0].supporting_evidence[0] ||
-              l1.hypotheses[0].required_verification,
+            h0.supporting_evidence[0] || h0.required_verification,
           ) || `Elevated vibration response observed at ${freqStr}.`;
       }
     } else if (!isStructural && (mixed1x2x || peakAt2x)) {

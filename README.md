@@ -104,7 +104,7 @@ flowchart TD
 
 ## Benchmarks
 
-All quantitative metrics below come directly from reproducible scripts and committed reports in `reports/` (`309/309` automated pytest checks across `28` test modules + full Playwright Chromium & WebKit cross-browser audits) — spanning `500/1,000 FPS` lab rigs down to an ordinary **25 FPS Canon EOS 1100D consumer DSLR** (`0.987–0.995` Hardware MAC and `0.000 Hz` bracing-change shift error).
+All quantitative metrics below come directly from reproducible scripts and committed reports in `reports/` (`332/332` automated pytest checks across `29` test modules + full Playwright Chromium & WebKit cross-browser audits) — spanning `500/1,000 FPS` lab rigs down to an ordinary **25 FPS Canon EOS 1100D consumer DSLR** (`0.987–0.995` Hardware MAC and `0.000 Hz` bracing-change shift error).
 
 ### 1. Synthetic Stress & Metrology Invariance ([`PHASESIGHT_BASELINE_AUDIT.md`](reports/PHASESIGHT_BASELINE_AUDIT.md), [`v1_vs_v2_audit.json`](reports/v2_benchmark/v1_vs_v2_audit.json))
 
@@ -254,7 +254,7 @@ MPLCONFIGDIR=/tmp .venv/bin/python -m phasesight.cli validate --test all
 | **`phasesight/`** | Core scientific library: `calibration/`, `diagnostics/`, `ego_motion/`, `metrology/` (incl. `disturbance_lab.py`), `ml/`, `modal/` (`csd.py`, `ods.py`, `fdd.py`, `transient.py`, `vibefield.py`), `monitoring/`, `virtual_sensors/` (incl. `automesh.py`, `dic.py`), `analysis.py`, `baseline.py`, `capture.py`, `cli.py`, `magnifier.py`, `storage.py`, `synthetic.py`, `tracker.py`, `validation.py`, `video.py` |
 | **`backend/` & REST/WS** | `GET /api/v1/health`, `/api/v1/assets*`, `/api/v1/videos*`, `POST /api/calibrations/{intrinsics,planar}`, `POST /api/automesh/propose`, `POST/GET /api/runs/mesh*`, `POST /api/runs/mesh/{id}/vibefield`, `POST /api/transient/{analyze,ods-slice}`, `POST /api/disturbance-lab/run`, `/api/baselines/spatial`, `/api/v1/runs*`, `/api/v1/diagnostics*`, `/api/v1/sessions/mesh*`, WS `/ws/v1/sessions/mesh/{id}`, `/ws/v1/mesh/{id}/progress`, `/ws/v1/sessions/{id}/{ingest,telemetry}` |
 | **`frontend/src/`** | Next.js 16 + React 19 + Tailwind CSS 4 UI (`Inspect`, `Run-up`, `Live`, `Disturbance`, `Assets`, `CalibrationModal`, `VibeFieldCanvas`, `HarmonicFingerprint`, `StructuredDiagnosticLedger`, `repairComparison.ts`) |
-| **`tests/`, `reports/`, `tools/`** | `309` pytest tests across `28` modules (incl. `test_cloud_survival_and_fuzz.py`, `test_evidence_intelligence.py`); benchmark runners (`tools/benchmarks/`, `tools/ml_audit/`); Playwright UI audit (`scripts/capture_ui_audit.py`) |
+| **`tests/`, `reports/`, `tools/`** | `332` pytest tests across `29` modules (incl. `test_cloud_survival_and_fuzz.py`, `test_evidence_intelligence.py`, `test_audit_bugfixes.py`); benchmark runners (`tools/benchmarks/`, `tools/ml_audit/`); Playwright UI audit (`scripts/capture_ui_audit.py`) |
 
 ### 4. Verification Commands
 ```bash

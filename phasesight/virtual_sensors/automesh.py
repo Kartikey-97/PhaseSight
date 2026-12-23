@@ -699,11 +699,20 @@ def propose_virtual_sensor_mesh(
         best_first = max(target_eligible, key=_target_quality)
         selected_targets_raw.append(best_first)
 
+        # For 1D horizontal shafts (force_radial_axis), stay on the same shaft edge as best_first
+        # so farthest-point spacing never jumps 30-40 px down to the opposite edge / probe clamp.
+        edge_pool = target_eligible
+        if force_radial_axis is not None:
+            ref_y = float(best_first["center"][1])
+            same_edge = [c for c in target_eligible if abs(float(c["center"][1]) - ref_y) <= 16.0]
+            if len(same_edge) >= min(int(max_targets), 3):
+                edge_pool = same_edge
+
         # Greedy farthest-point spatial coverage optimization
         while len(selected_targets_raw) < int(max_targets):
             best_next: dict[str, Any] | None = None
             best_obj = -1.0
-            for cand in target_eligible:
+            for cand in edge_pool:
                 if any(cand is prev for prev in selected_targets_raw):
                     continue
                 if any(_boxes_overlap(cand["bbox"], prev["bbox"], pad=4) for prev in selected_targets_raw):

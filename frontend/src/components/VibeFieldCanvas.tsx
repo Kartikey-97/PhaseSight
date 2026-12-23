@@ -357,7 +357,9 @@ export const VibeFieldCanvas: React.FC<VibeFieldCanvasProps> = ({
   const [bgLoadedKey, setBgLoadedKey] = useState<string>("");
   const [showMesh, setShowMesh] = useState<boolean>(true);
   const [playbackSpeed, setPlaybackSpeed] = useState<0.25 | 0.5 | 1>(0.5);
-  const [lastOdsSubMode, setLastOdsSubMode] = useState<"amplitude" | "phase" | "delta">("amplitude");
+  const [lastOdsSubMode, setLastOdsSubMode] = useState<"amplitude" | "phase" | "delta">("phase");
+  const [magnifyCompareMode, setMagnifyCompareMode] = useState<"wipe" | "side_by_side">("wipe");
+  const [wipePct, setWipePct] = useState<number>(50);
   const isPlaybackMode = overlayMode === "playback" || overlayMode === "nodes";
   const isOdsMode = overlayMode === "amplitude" || overlayMode === "phase" || overlayMode === "delta";
   const [hoveredSensor, setHoveredSensor] = useState<{
@@ -370,9 +372,15 @@ export const VibeFieldCanvas: React.FC<VibeFieldCanvasProps> = ({
 
   const imgSrc = useMemo(() => {
     if (!previewImageBase64) return null;
-    return previewImageBase64.startsWith("data:")
-      ? previewImageBase64
-      : `data:image/png;base64,${previewImageBase64}`;
+    if (
+      previewImageBase64.startsWith("data:") ||
+      previewImageBase64.startsWith("/") ||
+      previewImageBase64.startsWith("http://") ||
+      previewImageBase64.startsWith("https://")
+    ) {
+      return previewImageBase64;
+    }
+    return `data:image/png;base64,${previewImageBase64}`;
   }, [previewImageBase64]);
 
   useEffect(() => {
@@ -973,8 +981,7 @@ export const VibeFieldCanvas: React.FC<VibeFieldCanvasProps> = ({
         const nxAxis = -spineDy / spineLen;
         const nyAxis = spineDx / spineLen;
 
-        const maxHalfPx = Math.max(12, Math.min(drawW, drawH) * 0.055);
-        const maxCurvePx = Math.max(16, Math.min(drawW, drawH) * 0.075);
+        const maxCurvePx = Math.max(24, Math.min(drawW, drawH) * 0.115);
 
         const sampled: Array<{ sx: number; sy: number; unscaledInst: number; inst: number; amp: number }> = [];
         const stepsPerSpan = 16;
@@ -994,11 +1001,19 @@ export const VibeFieldCanvas: React.FC<VibeFieldCanvasProps> = ({
           }
         }
 
+        const curveOffsetFor = (pt: { inst: number; amp: number }) => {
+          const deflNorm =
+            overlayMode === "amplitude"
+              ? Math.max(0, Math.min(1, (pt.amp * gainScale) / denom))
+              : Math.max(-1, Math.min(1, pt.inst / denom));
+          return deflNorm * maxCurvePx;
+        };
+
+        // Flush directional bending-envelope fill from the rest shaft axis directly to the white deflected curve (zero gap)
         ctx.save();
         for (let i = 0; i < sampled.length - 1; i++) {
           const a = sampled[i];
           const b = sampled[i + 1];
-          // Heatmap LUT color stays invariant to Motion Scale (gainScale only exaggerates curve/width geometry)
           const midUnscaledInst = 0.5 * (a.unscaledInst + b.unscaledInst);
           const midAmp = 0.5 * (a.amp + b.amp);
           const signedColorNorm = Math.max(-1, Math.min(1, midUnscaledInst / denom));
@@ -1010,74 +1025,82 @@ export const VibeFieldCanvas: React.FC<VibeFieldCanvasProps> = ({
             overlayMode === "amplitude"
               ? sampleColormapLut(AMPLITUDE_OPTICAL_LUT_256, magColorNorm)
               : sampleColormapLut(VIK_OPTICAL_GLOW_LUT_256, 0.5 + 0.5 * signedColorNorm);
-          const alpha = 0.14 + Math.pow(magColorNorm, 0.85) * 0.44;
-          const hwA =
-            4 +
-            Math.min(
-              1,
-              (overlayMode === "amplitude" ? Math.abs(a.amp) * gainScale : Math.abs(a.inst)) / denom,
-            ) *
-              maxHalfPx;
-          const hwB =
-            4 +
-            Math.min(
-              1,
-              (overlayMode === "amplitude" ? Math.abs(b.amp) * gainScale : Math.abs(b.inst)) / denom,
-            ) *
-              maxHalfPx;
-
-          // Soft feathered outer halo (fast alpha quad, avoids 96x Skia Gaussian blur overhead)
-          ctx.beginPath();
-          ctx.moveTo(a.sx + nxAxis * (hwA + 3), a.sy + nyAxis * (hwA + 3));
-          ctx.lineTo(b.sx + nxAxis * (hwB + 3), b.sy + nyAxis * (hwB + 3));
-          ctx.lineTo(b.sx - nxAxis * (hwB + 3), b.sy - nyAxis * (hwB + 3));
-          ctx.lineTo(a.sx - nxAxis * (hwA + 3), a.sy - nyAxis * (hwA + 3));
-          ctx.closePath();
-          ctx.globalCompositeOperation = "source-over";
-          ctx.fillStyle = `rgba(${r}, ${g}, ${bl}, ${(alpha * 0.34).toFixed(3)})`;
-          ctx.fill();
+          const alpha = 0.20 + Math.pow(magColorNorm, 0.78) * 0.44;
+          const offA = curveOffsetFor(a);
+          const offB = curveOffsetFor(b);
 
           ctx.beginPath();
-          ctx.moveTo(a.sx + nxAxis * hwA, a.sy + nyAxis * hwA);
-          ctx.lineTo(b.sx + nxAxis * hwB, b.sy + nyAxis * hwB);
-          ctx.lineTo(b.sx - nxAxis * hwB, b.sy - nyAxis * hwB);
-          ctx.lineTo(a.sx - nxAxis * hwA, a.sy - nyAxis * hwA);
+          ctx.moveTo(a.sx, a.sy);
+          ctx.lineTo(b.sx, b.sy);
+          ctx.lineTo(b.sx + nxAxis * offB, b.sy + nyAxis * offB);
+          ctx.lineTo(a.sx + nxAxis * offA, a.sy + nyAxis * offA);
           ctx.closePath();
 
           ctx.globalCompositeOperation = "source-over";
           ctx.fillStyle = `rgba(${r}, ${g}, ${bl}, ${alpha.toFixed(3)})`;
           ctx.fill();
-
-          ctx.globalCompositeOperation = "multiply";
-          ctx.fillStyle = `rgba(${r}, ${g}, ${bl}, ${(alpha * 0.45).toFixed(3)})`;
-          ctx.fill();
         }
         ctx.restore();
 
+        // Rest-position ghost centerline so bending displacement is immediately legible
         ctx.save();
-        ctx.strokeStyle = isLight ? "rgba(15, 23, 42, 0.42)" : "rgba(255, 255, 255, 0.42)";
-        ctx.lineWidth = 1.1;
-        ctx.setLineDash([4, 4]);
+        ctx.strokeStyle = isLight ? "rgba(15, 23, 42, 0.50)" : "rgba(255, 255, 255, 0.52)";
+        ctx.lineWidth = 1.5;
+        ctx.setLineDash([5, 5]);
         ctx.beginPath();
         ctx.moveTo(p0.sx, p0.sy);
         ctx.lineTo(pN.sx, pN.sy);
         ctx.stroke();
         ctx.restore();
 
+        // Vertical displacement drop-lines from rest axis to deflected sensor nodes
         ctx.save();
-        ctx.strokeStyle = isLight ? "#0F766E" : "#F4F4F5";
-        ctx.lineWidth = 2.1;
-        ctx.beginPath();
-        sampled.forEach((pt, idx) => {
+        sPts.forEach((pt) => {
           const deflNorm =
             overlayMode === "amplitude"
               ? Math.max(0, Math.min(1, (pt.amp * gainScale) / denom))
               : Math.max(-1, Math.min(1, pt.inst / denom));
           const dx = pt.sx + nxAxis * deflNorm * maxCurvePx;
           const dy = pt.sy + nyAxis * deflNorm * maxCurvePx;
-          if (idx === 0) ctx.moveTo(dx, dy);
-          else ctx.lineTo(dx, dy);
+          ctx.strokeStyle =
+            overlayMode === "amplitude"
+              ? "rgba(45, 212, 191, 0.72)"
+              : pt.inst >= 0
+                ? "rgba(248, 113, 113, 0.78)"
+                : "rgba(56, 189, 248, 0.78)";
+          ctx.lineWidth = 1.6;
+          ctx.beginPath();
+          ctx.moveTo(pt.sx, pt.sy);
+          ctx.lineTo(dx, dy);
+          ctx.stroke();
         });
+        ctx.restore();
+
+        // High-contrast dual-stroke mode-shape curve (dark/light halo + bold foreground line)
+        ctx.save();
+        ctx.lineJoin = "round";
+        ctx.lineCap = "round";
+        const traceModePath = () => {
+          ctx.beginPath();
+          sampled.forEach((pt, idx) => {
+            const deflNorm =
+              overlayMode === "amplitude"
+                ? Math.max(0, Math.min(1, (pt.amp * gainScale) / denom))
+                : Math.max(-1, Math.min(1, pt.inst / denom));
+            const dx = pt.sx + nxAxis * deflNorm * maxCurvePx;
+            const dy = pt.sy + nyAxis * deflNorm * maxCurvePx;
+            if (idx === 0) ctx.moveTo(dx, dy);
+            else ctx.lineTo(dx, dy);
+          });
+        };
+        traceModePath();
+        ctx.strokeStyle = isLight ? "rgba(255, 255, 255, 0.85)" : "rgba(9, 9, 11, 0.80)";
+        ctx.lineWidth = 5.4;
+        ctx.stroke();
+
+        traceModePath();
+        ctx.strokeStyle = isLight ? "#0F766E" : "#F8FAFC";
+        ctx.lineWidth = 3.2;
         ctx.stroke();
 
         sPts.forEach((pt) => {
@@ -1089,9 +1112,9 @@ export const VibeFieldCanvas: React.FC<VibeFieldCanvasProps> = ({
           const dy = pt.sy + nyAxis * deflNorm * maxCurvePx;
           ctx.fillStyle = pt.inst >= 0 ? "#EF4444" : "#38BDF8";
           ctx.strokeStyle = isLight ? "#FFFFFF" : "#0A0B0E";
-          ctx.lineWidth = 1.4;
+          ctx.lineWidth = 1.8;
           ctx.beginPath();
-          ctx.arc(dx, dy, 4, 0, Math.PI * 2);
+          ctx.arc(dx, dy, 5, 0, Math.PI * 2);
           ctx.fill();
           ctx.stroke();
         });
@@ -1789,19 +1812,117 @@ export const VibeFieldCanvas: React.FC<VibeFieldCanvasProps> = ({
               </span>
             </span>
           </div>
-          {onExitMagnifyOverride && (
-            <button
-              type="button"
-              data-testid="btn-exit-magnify-stage"
-              onClick={onExitMagnifyOverride}
-              className={`${pillClass} px-3 py-1 rounded-full text-xs font-medium flex items-center gap-1.5 cursor-pointer hover:opacity-90`}
-            >
-              <ArrowLeft className="w-3.5 h-3.5" />
-              <span>Back to Viewfinder</span>
-            </button>
-          )}
+          <div className="flex items-center gap-2">
+            <div className="segmented-track relative grid grid-cols-2 p-0.5 rounded-full text-xs">
+              <button
+                type="button"
+                data-testid="btn-magnify-wipe"
+                onClick={() => setMagnifyCompareMode("wipe")}
+                className={`px-2.5 py-0.5 rounded-full font-medium cursor-pointer transition-colors ${
+                  magnifyCompareMode === "wipe"
+                    ? "segmented-pill-active font-semibold"
+                    : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                }`}
+              >
+                Wipe Compare
+              </button>
+              <button
+                type="button"
+                data-testid="btn-magnify-side"
+                onClick={() => setMagnifyCompareMode("side_by_side")}
+                className={`px-2.5 py-0.5 rounded-full font-medium cursor-pointer transition-colors ${
+                  magnifyCompareMode === "side_by_side"
+                    ? "segmented-pill-active font-semibold"
+                    : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                }`}
+              >
+                Side-by-Side
+              </button>
+            </div>
+            {onExitMagnifyOverride && (
+              <button
+                type="button"
+                data-testid="btn-exit-magnify-stage"
+                onClick={onExitMagnifyOverride}
+                className={`${pillClass} px-3 py-1 rounded-full text-xs font-medium flex items-center gap-1.5 cursor-pointer hover:opacity-90`}
+              >
+                <ArrowLeft className="w-3.5 h-3.5" />
+                <span>Back to Viewfinder</span>
+              </button>
+            )}
+          </div>
         </div>
 
+        {magnifyCompareMode === "wipe" ? (
+          <div className="flex-1 min-h-0 flex flex-col gap-2">
+            <div
+              data-testid="magnifier-wipe-stage"
+              className="relative flex-1 min-h-0 rounded-lg overflow-hidden border border-[var(--border-strong)] bg-black flex items-center justify-center"
+            >
+              {/* Base layer: Original footage (left of wipe divider) */}
+              {videoStreamUrl ? (
+                <video
+                  src={videoStreamUrl}
+                  autoPlay
+                  loop
+                  muted
+                  playsInline
+                  className="absolute inset-0 w-full h-full object-contain"
+                />
+              ) : imgSrc ? (
+                // eslint-disable-next-line @next/next/no-img-element
+                <img
+                  src={imgSrc}
+                  alt="Original reference footage frame"
+                  className="absolute inset-0 w-full h-full object-contain"
+                />
+              ) : null}
+
+              {/* Top layer: Band-pass magnified clip revealed right of wipePct */}
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img
+                src={magnifyOverride.media_data_url}
+                alt="Expanded motion magnified clip"
+                style={{ clipPath: `inset(0 0 0 ${wipePct}%)` }}
+                className="absolute inset-0 w-full h-full object-contain"
+              />
+
+              {/* Wipe divider hairline & pill labels */}
+              <div
+                aria-hidden="true"
+                style={{ left: `${wipePct}%` }}
+                className="pointer-events-none absolute inset-y-0 w-0.5 bg-[var(--accent-telemetry)] shadow-[0_0_12px_rgba(45,212,191,0.75)]"
+              >
+                <div className="absolute top-1/2 -translate-y-1/2 -translate-x-1/2 w-6 h-10 rounded-full bg-[var(--bg-surface-solid)] border border-[var(--accent-telemetry)] flex items-center justify-center shadow-md">
+                  <span className="text-[10px] font-mono text-[var(--accent-telemetry)] select-none">
+                    ⇄
+                  </span>
+                </div>
+              </div>
+              <span className="pointer-events-none absolute top-2.5 left-3 px-2 py-0.5 rounded bg-black/70 border border-white/15 text-[11px] font-mono text-zinc-200">
+                Raw Footage
+              </span>
+              <span className="pointer-events-none absolute top-2.5 right-3 px-2 py-0.5 rounded bg-black/70 border border-[var(--accent-telemetry)]/50 text-[11px] font-mono text-[var(--accent-telemetry)]">
+                Magnified {magnifyOverride.gain.toFixed(0)}× · {magnifyOverride.target_freq_hz.toFixed(1)} Hz
+              </span>
+
+              {/* Accessible full-surface range input for smooth drag/keyboard wipe */}
+              <input
+                type="range"
+                aria-label="Compare raw footage against magnified vibration"
+                min={0}
+                max={100}
+                value={wipePct}
+                onChange={(e) => setWipePct(Number(e.target.value))}
+                className="absolute inset-0 w-full h-full opacity-0 cursor-ew-resize z-20"
+              />
+            </div>
+            <div className="shrink-0 flex items-center justify-between text-xs text-[var(--text-secondary)] px-1">
+              <span>Drag across frame to compare raw camera footage against amplified micro-motion</span>
+              <span className="font-mono tabular-nums text-[var(--text-muted)]">Split {wipePct}%</span>
+            </div>
+          </div>
+        ) : (
         <div className="flex-1 min-h-0 grid grid-cols-1 md:grid-cols-2 gap-3">
           <div className="surface-card rounded-lg overflow-hidden flex flex-col border border-[var(--border-hairline)]">
             <div className="px-3 py-1.5 border-b border-[var(--border-hairline)] text-xs font-mono text-[var(--text-secondary)]">
@@ -1843,6 +1964,7 @@ export const VibeFieldCanvas: React.FC<VibeFieldCanvasProps> = ({
             </div>
           </div>
         </div>
+        )}
       </div>
     );
   }
@@ -1894,17 +2016,27 @@ export const VibeFieldCanvas: React.FC<VibeFieldCanvasProps> = ({
       {autoMeshProposal && (
         <div
           data-testid="automesh-confirm-banner"
-          className="shrink-0 border-b border-[var(--accent-telemetry)]/35 bg-[var(--accent-telemetry-dim)] px-3 py-1.5 text-xs flex items-center justify-between gap-2.5"
+          className="shrink-0 border-b border-[var(--accent-telemetry)]/35 bg-[var(--accent-telemetry-dim)] px-3 py-1.5 text-xs flex flex-wrap items-center justify-between gap-2"
         >
-          <span className="font-sans text-xs text-[var(--text-primary)]">
-            Proposed mesh:{" "}
-            <span className="font-mono tabular-nums font-medium">
-              {pluralize(autoMeshProposal.targets.length, "target")} · {pluralize(autoMeshProposal.anchors.length, "anchor")}
-            </span>{" "}
-            <span className="text-[var(--text-secondary)]">
-              ({autoMeshProposal.rejected_count} flat regions filtered)
+          <div className="flex flex-col gap-0.5 min-w-0">
+            <span className="font-sans text-xs text-[var(--text-primary)]">
+              Proposed mesh:{" "}
+              <span className="font-mono tabular-nums font-medium">
+                {pluralize(autoMeshProposal.targets.length, "target")} · {pluralize(autoMeshProposal.anchors.length, "anchor")}
+              </span>{" "}
+              <span className="text-[var(--text-secondary)]">
+                ({autoMeshProposal.rejected_count} flat regions filtered)
+              </span>
             </span>
-          </span>
+            {autoMeshProposal.anchors.length === 0 && (
+              <span
+                data-testid="automesh-zero-anchors-note"
+                className="font-sans text-[11px] text-[var(--accent-warn)]"
+              >
+                No stationary anchors found (bench vibrating) — camera shake cannot be cancelled.
+              </span>
+            )}
+          </div>
           <div className="flex items-center gap-1.5 shrink-0">
             {onAcceptAutoMesh && (
               <button
@@ -1914,7 +2046,7 @@ export const VibeFieldCanvas: React.FC<VibeFieldCanvasProps> = ({
                 className="flex items-center gap-1 px-2.5 py-1 rounded-md bg-[var(--accent-valid)] text-slate-950 font-semibold text-xs cursor-pointer hover:opacity-90"
               >
                 <Check className="w-3.5 h-3.5" />
-                Confirm Anchors &amp; Commit
+                {autoMeshProposal.anchors.length === 0 ? "Apply Mesh" : "Confirm Anchors & Commit"}
               </button>
             )}
             {onDiscardAutoMesh && (
