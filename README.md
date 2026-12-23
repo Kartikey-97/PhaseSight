@@ -25,7 +25,7 @@ PhaseSight is built as a **non-contact vibration screening and maintenance-verif
 
 | System / Approach | Typical Cost | Usable Frequency Band | Typical Accuracy / Noise Floor | Setup & Access | Failure-Mode Honesty |
 |---|---|---|---|---|---|
-| **PhaseSight** (Portable Camera + Laptop CPU) | `USD 0` software (`USD 100–2k` camera) | `0.5 Hz` to `0.42 × FPS` (e.g. `10.5 Hz` @ `25 FPS`, `210 Hz` @ `500 FPS`, `420 Hz` @ `1,000 FPS`) | **`0.0008–0.001 px`** synthetic RMSE; **`0.03–0.05 Hz`** vs eddy probes; **`0.948–0.995` ODS MAC** | **Non-contact (`~1 s` AutoMesh)**; no shutdown or wiring | **Hard AI interlock:** strips `ODS`/`CROSS_PHASE` and locks ML on parallax, shake, blur, or rolling-shutter violations |
+| **PhaseSight** (Portable Camera + Laptop CPU) | `USD 0` software (`USD 100–2k` camera) | Up to `min(0.42 × FPS, 0.443 / T_exp)` for visible, textured surfaces moving above the `~0.01–0.02 px` optical noise floor (`10.5 Hz` @ `25 FPS`, `210 Hz` @ `500 FPS`, `420 Hz` @ `1,000 FPS`; global shutter required for high-freq phase) | **`0.0008–0.001 px`** synthetic RMSE; **`0.03–0.05 Hz`** vs eddy probes; **`0.948–0.995` ODS MAC** | **Non-contact (`~1 s` AutoMesh)**; no shutdown or wiring | **Hard AI interlock:** strips `ODS`/`CROSS_PHASE` and locks ML on parallax, shake, blur, or rolling-shutter violations |
 | **Wired Piezo / IEPE Accelerometer + DAQ** | `USD 500–2,000+` per channel | `0.5 Hz` to `10–20+ kHz` (catches high-freq bearing spalls & gear mesh) | Accredited (`±1–5%` ISO 16063 calibration); `ug` resolution | Requires stud/magnet mounting, cables, and safe access | Detects open/short circuit; cannot image hot, energized, or thin surfaces without mass loading |
 | **Wireless MEMS Condition Sensors** | `USD 150–600` per node + subscription | `2 Hz` to `1–6 kHz` (sampled periodically) | `±5–10%` broadband RMS; single-point only (no mode shapes) | Adhesive/stud install on housing | Basic battery/clipping flags; no spatial phase across machine |
 | **RDI Iris M (Commercial Motion Amplification)** | `USD 25k–50k+` hardware + license | Up to `~50–1,400+ Hz` (camera dependent) | Sub-mil (`~0.01–0.025 mm`) displacement screening; patented visualization | Non-contact tripod setup | Vendor-locked ecosystem; proprietary processing |
@@ -88,24 +88,52 @@ PhaseSight evaluates exact Nyquist (`0.42 × FPS`), exposure aperture (`0.443 / 
 Core physics, metrology, storage, and diagnostics live strictly inside `phasesight/` (`48` files). FastAPI (`backend/`, `50` OpenAPI paths + `4` WebSockets) and Next.js 16 (`frontend/src/`) stay decoupled from numerical computation.
 
 ```mermaid
-flowchart TD
-  Ingest["Video & Stream Ingest (MP4 / AVI / MRAW / Webcam / RTSP)"] --> AutoMesh["Frame-0 AutoMesh & Texture Tensor Gate"]
-  Ingest --> Calib["Planar Homography H + K/D Undistortion + Local Jacobian J_geom"]
-  AutoMesh --> Trackers["Fixed-Reference Trackers (B-Spline ICGN_2D / DIRECTIONAL_1D / uZNCC)"]
-  Trackers --> EgoMotion["Tiered Multi-Anchor Ego-Motion & LOAO + Parallax Bound Gate"]
+flowchart LR
+  subgraph S1["1. Acquisition & Geometry"]
+    Ingest["Video / Stream<br/>(MP4 · AVI · MRAW · RTSP · Webcam)"]
+    AutoMesh["Frame-0 AutoMesh<br/>& Texture Tensor Gate"]
+    Calib["Planar Homography H<br/>+ K/D + Local J_geom"]
+    Ingest --> AutoMesh
+    Ingest --> Calib
+  end
+
+  subgraph S2["2. Optical Metrology Engine"]
+    Trackers["Fixed-Ref Trackers<br/>(B-Spline ICGN_2D · 1D_DIR)"]
+    EgoMotion["Tiered Multi-Anchor<br/>Ego-Motion + Parallax Gate"]
+    Metrology["JCGM Uncertainty &<br/>Hard Validity Gate"]
+    Trackers --> EgoMotion --> Metrology
+  end
+
+  subgraph S3["3. Spectral & Modal Suite"]
+    Stationary["Welch PSD · CSD<br/>ODS · MAC · FDD"]
+    Transient["STFT Campbell &<br/>Convex-Hull VibeField"]
+    Disturbance["Disturbance Lab<br/>(Boundary Sweeps)"]
+  end
+
+  subgraph S4["4. Dual-Layer Diagnostics"]
+    DiagL1["Layer 1: Direct Physics<br/>(Zero ML)"]
+    HardGate["Hard AI Interlock<br/>(Locks on REJECTED)"]
+    DiagL2["Layer 2: Baseline-Relative<br/>ML Ranker + Next-Step Engine"]
+    HardGate --> DiagL2
+  end
+
+  subgraph S5["5. Persistence & UI"]
+    Persist["SQLite WAL · NPZ<br/>SHA-256 Audit ZIP"]
+    Surface["CLI (11 Cmds) &<br/>FastAPI + Next.js UI"]
+    Persist --> Surface
+  end
+
+  AutoMesh --> Trackers
   Calib --> Metrology
-  EgoMotion --> Metrology["JCGM Uncertainty & Hard Metrology Gate (VALID / DEGRADED / REJECTED)"]
-  Metrology --> Stationary["Welch PSD & Multichannel Hermitian CSD / ODS / MAC / Basic FDD"]
-  Metrology --> Transient["Multi-Point STFT Campbell & TPS Convex-Hull VibeField"]
-  Metrology --> Disturbance["Physical Disturbance Lab (HFYU Shake / Roll / Blur / Drop / RS Sweeps)"]
-  Stationary --> DiagL1["Layer 1: Direct Optical Spatial Physics (Zero ML)"]
-  Metrology --> HardGate["Hard AI Interlock (Blocks Layer 2 on REJECTED / ML_DIAGNOSTICS Strip)"]
-  Stationary --> DiagL2["Layer 2: Baseline-Relative Ensemble Fault Ranker + Next-Inspection Engine"]
-  HardGate --> DiagL2
-  DiagL1 --> Persist["SQLite WAL / Compressed NPZ / SHA-256 Audit ZIP"]
+  Metrology --> Stationary
+  Metrology --> Transient
+  Metrology --> Disturbance
+  Stationary --> DiagL1
+  Stationary --> DiagL2
+  Metrology --> HardGate
+  DiagL1 --> Persist
   DiagL2 --> Persist
-  Persist --> Surface["Headless CLI (11 Commands) & FastAPI + Next.js Workstation"]
-  Trackers -. Anchor Shifts Only .-> Magnifier["Band-Selective Y-Laplacian Motion Magnifier (Never Feeds DSP/ML)"]
+  Trackers -. Anchor Shifts Only .-> Magnifier["Quarantined Y-Laplacian<br/>Motion Magnifier (Visual Only)"]
 ```
 
 ### Core Mathematical Pillars
@@ -121,7 +149,7 @@ flowchart TD
 All numbers below come directly from reproducible scripts and committed reports in `reports/` (`332/332` passing pytest checks across `29` modules + Playwright Chromium & WebKit audits).
 
 ### 1. Synthetic Metrology & Invariance Matrix
-Reports: [`PHASESIGHT_BASELINE_AUDIT.md`](reports/PHASESIGHT_BASELINE_AUDIT.md), [`v1_vs_v2_audit.json`](reports/v2_benchmark/v1_vs_v2_audit.json)
+Reports: [`v1_vs_v2_audit.json`](reports/v2_benchmark/v1_vs_v2_audit.json), [`PRODUCTION_HARDENING_AND_STRESS_TEST_REPORT.md`](reports/PRODUCTION_HARDENING_AND_STRESS_TEST_REPORT.md) *(earlier v2-core baseline snapshot archived in [`PHASESIGHT_BASELINE_AUDIT.md`](reports/PHASESIGHT_BASELINE_AUDIT.md))*
 
 | Benchmark Scenario | Baseline Comparator | PhaseSight Measured Result | Outcome |
 |---|---|---|---|

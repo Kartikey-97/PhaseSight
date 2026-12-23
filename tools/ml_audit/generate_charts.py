@@ -77,15 +77,31 @@ def _style_axis(ax: plt.Axes) -> None:
 
 
 def generate_fig1_subpixel_harmonic_fix(eb: dict[str, Any], out_path: Path) -> None:
-    """Plot Exp 0A noisy displacement RMSE & spurious 2X harmonic distortion."""
+    """Plot Exp 0A + v2 ICGN_2D noisy displacement RMSE & spurious harmonic distortion."""
     amps = [0.10, 0.20, 0.35, 0.50, 1.00]
     x_pos = np.arange(len(amps), dtype=np.float64)
 
     est_specs = [
         ("phase_correlate", "cv2.phaseCorrelate (Baseline)", ROSE, "o", "--"),
         ("ic_lucas_kanade", "IC Lucas-Kanade (Cubic)", VIOLET, "s", "-."),
-        ("upsampled_zncc", "Guizar-Sicairos ZNCC (PhaseSight v1.0)", CYAN, "D", "-"),
+        ("upsampled_zncc", "Guizar-Sicairos ZNCC (v1)", CYAN, "D", ":"),
     ]
+
+    # Load current PhaseSight v2 B-Spline ICGN_2D benchmark from v1_vs_v2_audit.json
+    v2_audit_path = REPO_ROOT / "reports" / "v2_benchmark" / "v1_vs_v2_audit.json"
+    v2_x: list[float] = []
+    v2_rmse: list[float] = []
+    v2_thd: list[float] = []
+    if v2_audit_path.is_file():
+        v2_data = json.loads(v2_audit_path.read_text(encoding="utf-8"))
+        for row in v2_data.get("synthetic", {}).get("c1_subpixel_u8_noise", []):
+            a_val = float(row["amp_px"])
+            for idx_a, a_ref in enumerate(amps):
+                if abs(a_val - a_ref) < 1e-6:
+                    v2_x.append(float(idx_a))
+                    v2_rmse.append(float(row["v2_icgn_2d"]["rmse_px"]))
+                    v2_thd.append(float(row["v2_icgn_2d"]["thd_2x3x_pct"]))
+                    break
 
     rmse_series: dict[str, list[float]] = {}
     harm2_series: dict[str, list[float]] = {}
@@ -112,12 +128,12 @@ def generate_fig1_subpixel_harmonic_fix(eb: dict[str, Any], out_path: Path) -> N
             sum(int(v["total"]) for v in gbc.values()),
         )
 
-    fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(14.4, 6.2), dpi=200)
-    fig.subplots_adjust(left=0.07, right=0.97, top=0.80, bottom=0.16, wspace=0.22)
+    fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(14.4, 6.6), dpi=200)
+    fig.subplots_adjust(left=0.075, right=0.97, top=0.80, bottom=0.22, wspace=0.22)
 
     fig.suptitle(
-        "Experiment 0A: Eliminating 8-Bit Pixel-Locking Harmonics Under Noisy Quantization",
-        fontsize=14.5,
+        "Sub-Pixel Tracking Accuracy & Pixel-Locking Harmonic Elimination (v1 vs. Current B-Spline ICGN_2D)",
+        fontsize=13.8,
         fontweight="bold",
         y=0.95,
         color=TEXT_MAIN,
@@ -125,9 +141,9 @@ def generate_fig1_subpixel_harmonic_fix(eb: dict[str, Any], out_path: Path) -> N
     fig.text(
         0.5,
         0.895,
-        "256x256 band-limited speckle | 8-bit uint8 + Gaussian intensity noise (σ = 0.5 gray levels) | Mean across 64x64 & 128x128 ROIs",
+        "Band-limited speckle | 8-bit uint8 + Gaussian intensity noise (σ = 0.5 gray levels) | v1 Exp 0A (0.10–1.00 px) + v2 B-Spline ICGN_2D (0.10–0.50 px)",
         ha="center",
-        fontsize=10,
+        fontsize=9.6,
         color=TEXT_MUTED,
     )
 
@@ -139,16 +155,28 @@ def generate_fig1_subpixel_harmonic_fix(eb: dict[str, Any], out_path: Path) -> N
             color=color,
             marker=marker,
             linestyle=ls,
-            linewidth=2.3,
-            markersize=7,
+            linewidth=2.1,
+            markersize=6.5,
             label=label,
             zorder=4,
         )
+    if v2_x:
+        ax1.plot(
+            v2_x,
+            v2_rmse,
+            color=EMERALD,
+            marker="*",
+            linestyle="-",
+            linewidth=2.7,
+            markersize=10,
+            label="B-Spline ICGN_2D (PhaseSight Current · 0.48 ms/f)",
+            zorder=5,
+        )
 
     ax1.set_yscale("log")
-    ax1.set_ylim(0.0015, 0.35)
-    ax1.set_yticks([0.002, 0.005, 0.01, 0.02, 0.05, 0.10, 0.20])
-    ax1.get_yaxis().set_major_formatter(mticker.FormatStrFormatter("%.3f"))
+    ax1.set_ylim(0.00055, 0.35)
+    ax1.set_yticks([0.0008, 0.001, 0.002, 0.005, 0.01, 0.02, 0.05, 0.10, 0.20])
+    ax1.get_yaxis().set_major_formatter(mticker.FormatStrFormatter("%.4f"))
     ax1.set_xticks(x_pos)
     ax1.set_xticklabels([f"{a:.2f} px" for a in amps])
     ax1.set_xlabel("True Sinusoidal Vibration Amplitude", fontsize=10.5, labelpad=8)
@@ -156,29 +184,30 @@ def generate_fig1_subpixel_harmonic_fix(eb: dict[str, Any], out_path: Path) -> N
     ax1.set_title("A. Sub-Pixel Displacement Tracking Error", fontsize=11.5, fontweight="bold", pad=10)
     _style_axis(ax1)
 
-    r_010 = rmse_series["phase_correlate"][0] / rmse_series["upsampled_zncc"][0]
-    r_100 = rmse_series["phase_correlate"][-1] / rmse_series["upsampled_zncc"][-1]
+    if v2_rmse:
+        ratio_v2_vs_pc = rmse_series["phase_correlate"][3] / v2_rmse[-1]
+        ratio_v2_vs_v1 = rmse_series["upsampled_zncc"][3] / v2_rmse[-1]
+        ax1.annotate(
+            f"ICGN_2D: {v2_rmse[-1]:.5f} px @ 0.50 px\n({ratio_v2_vs_pc:.0f}x vs phaseCorrelate · {ratio_v2_vs_v1:.1f}x vs v1)",
+            xy=(v2_x[-1], v2_rmse[-1]),
+            xytext=(1.42, 0.00148),
+            fontsize=8.5,
+            fontweight="bold",
+            color=EMERALD,
+            bbox=dict(boxstyle="round,pad=0.35", facecolor="#081C15", edgecolor=EMERALD, alpha=0.95),
+            arrowprops=dict(arrowstyle="->", color=EMERALD, lw=1.5, connectionstyle="arc3,rad=-0.16"),
+            zorder=6,
+        )
 
     ax1.annotate(
-        f"{r_010:.1f}x lower RMSE\n({rmse_series['upsampled_zncc'][0]:.4f} vs {rmse_series['phase_correlate'][0]:.4f} px)",
+        f"v1 ZNCC: {rmse_series['upsampled_zncc'][0]:.4f} px\n(2.1 ms/f)",
         xy=(0, rmse_series["upsampled_zncc"][0]),
-        xytext=(0.42, 0.0072),
-        fontsize=8.8,
+        xytext=(0.40, 0.0072),
+        fontsize=8.3,
         fontweight="bold",
         color=CYAN,
-        bbox=dict(boxstyle="round,pad=0.35", facecolor="#0B1622", edgecolor=CYAN, alpha=0.95),
-        arrowprops=dict(arrowstyle="->", color=CYAN, lw=1.4, connectionstyle="arc3,rad=0.18"),
-        zorder=5,
-    )
-    ax1.annotate(
-        f"{r_100:.1f}x lower RMSE\n({rmse_series['upsampled_zncc'][-1]:.4f} vs {rmse_series['phase_correlate'][-1]:.4f} px)",
-        xy=(4, rmse_series["upsampled_zncc"][-1]),
-        xytext=(2.35, 0.0020),
-        fontsize=8.8,
-        fontweight="bold",
-        color=CYAN,
-        bbox=dict(boxstyle="round,pad=0.35", facecolor="#0B1622", edgecolor=CYAN, alpha=0.95),
-        arrowprops=dict(arrowstyle="->", color=CYAN, lw=1.4, connectionstyle="arc3,rad=-0.15"),
+        bbox=dict(boxstyle="round,pad=0.32", facecolor="#0B1622", edgecolor=CYAN, alpha=0.95),
+        arrowprops=dict(arrowstyle="->", color=CYAN, lw=1.3, connectionstyle="arc3,rad=0.18"),
         zorder=5,
     )
 
@@ -186,17 +215,17 @@ def generate_fig1_subpixel_harmonic_fix(eb: dict[str, Any], out_path: Path) -> N
     zncc_pass, zncc_tot = gate_totals["upsampled_zncc"]
     ax1.text(
         0.03,
-        0.94,
-        f"Exp 0A Total Gate Pass:\n  upsampled_zncc: {zncc_pass}/{zncc_tot}\n  phaseCorrelate: {pc_pass}/{pc_tot}",
+        0.95,
+        f"Tracking Gate Summary:\n  ICGN_2D (Current): 0.00083–0.00101 px\n  v1 ZNCC Gate Pass: {zncc_pass}/{zncc_tot}\n  phaseCorrelate Pass: {pc_pass}/{pc_tot}",
         transform=ax1.transAxes,
         va="top",
         ha="left",
-        fontsize=8.6,
+        fontsize=8.2,
         color=TEXT_MAIN,
         bbox=dict(boxstyle="round,pad=0.4", facecolor="#0D1520", edgecolor=BORDER, alpha=0.95),
     )
 
-    # Panel B: Spurious 2X Harmonic Distortion (%)
+    # Panel B: Spurious Harmonic Distortion (%)
     ax2.axhspan(0.0, 5.0, color=EMERALD, alpha=0.07, zorder=1)
     ax2.axhspan(5.0, 26.0, color=ROSE, alpha=0.06, zorder=1)
     ax2.axhline(5.0, color=EMERALD, linestyle=":", linewidth=1.8, zorder=2)
@@ -208,18 +237,30 @@ def generate_fig1_subpixel_harmonic_fix(eb: dict[str, Any], out_path: Path) -> N
             color=color,
             marker=marker,
             linestyle=ls,
-            linewidth=2.3,
-            markersize=7,
+            linewidth=2.1,
+            markersize=6.5,
             label=label,
             zorder=4,
+        )
+    if v2_x:
+        ax2.plot(
+            v2_x,
+            v2_thd,
+            color=EMERALD,
+            marker="*",
+            linestyle="-",
+            linewidth=2.7,
+            markersize=10,
+            label="B-Spline ICGN_2D (2X+3X THD · Current)",
+            zorder=5,
         )
 
     ax2.set_ylim(0.0, 25.0)
     ax2.set_xticks(x_pos)
     ax2.set_xticklabels([f"{a:.2f} px" for a in amps])
     ax2.set_xlabel("True Sinusoidal Vibration Amplitude", fontsize=10.5, labelpad=8)
-    ax2.set_ylabel("Worst-Case Spurious 2X Harmonic (%)", fontsize=10.5, labelpad=8)
-    ax2.set_title("B. Fake 2X Harmonic Injection vs. 5% Gate", fontsize=11.5, fontweight="bold", pad=10)
+    ax2.set_ylabel("Spurious Harmonic Distortion (%)", fontsize=10.5, labelpad=8)
+    ax2.set_title("B. Fake Harmonic Injection vs. 5% Gate", fontsize=11.5, fontweight="bold", pad=10)
     _style_axis(ax2)
 
     ax2.text(
@@ -234,7 +275,6 @@ def generate_fig1_subpixel_harmonic_fix(eb: dict[str, Any], out_path: Path) -> N
     )
 
     pc_peak = max(harm2_series["phase_correlate"])
-    zncc_peak = max(harm2_series["upsampled_zncc"])
     ax2.annotate(
         f"phaseCorrelate FAILS gate\n({pc_peak:.1f}% fake 2X @ 0.10 px)",
         xy=(0, harm2_series["phase_correlate"][0]),
@@ -246,38 +286,39 @@ def generate_fig1_subpixel_harmonic_fix(eb: dict[str, Any], out_path: Path) -> N
         arrowprops=dict(arrowstyle="->", color=ROSE, lw=1.4, connectionstyle="arc3,rad=-0.15"),
         zorder=5,
     )
-    ax2.annotate(
-        f"upsampled_zncc stays <= {zncc_peak:.2f}%\nacross all A >= 0.10 px",
-        xy=(1, harm2_series["upsampled_zncc"][1]),
-        xytext=(1.55, 8.8),
-        fontsize=8.8,
-        fontweight="bold",
-        color=CYAN,
-        bbox=dict(boxstyle="round,pad=0.35", facecolor="#0B1622", edgecolor=CYAN, alpha=0.95),
-        arrowprops=dict(arrowstyle="->", color=CYAN, lw=1.4, connectionstyle="arc3,rad=0.18"),
-        zorder=5,
-    )
+    if v2_thd:
+        ax2.annotate(
+            f"ICGN_2D stays {min(v2_thd):.2f}–{max(v2_thd):.2f}% THD\n(4.3x faster than v1 ZNCC)",
+            xy=(v2_x[2], v2_thd[2]),
+            xytext=(1.45, 9.2),
+            fontsize=8.6,
+            fontweight="bold",
+            color=EMERALD,
+            bbox=dict(boxstyle="round,pad=0.35", facecolor="#081C15", edgecolor=EMERALD, alpha=0.95),
+            arrowprops=dict(arrowstyle="->", color=EMERALD, lw=1.5, connectionstyle="arc3,rad=0.18"),
+            zorder=6,
+        )
 
     handles, labels = ax1.get_legend_handles_labels()
     fig.legend(
         handles,
         labels,
         loc="lower center",
-        ncol=3,
+        ncol=2,
         frameon=True,
         facecolor=BG_AX,
         edgecolor=BORDER,
-        fontsize=9.5,
-        bbox_to_anchor=(0.5, 0.015),
+        fontsize=9.0,
+        bbox_to_anchor=(0.5, 0.032),
     )
 
     fig.text(
         0.99,
-        0.008,
-        "Source: reports/ml_audit/estimator_benchmark.json (Experiment 0A/0C)",
+        0.005,
+        "Sources: reports/ml_audit/estimator_benchmark.json (v1 Exp 0A) & reports/v2_benchmark/v1_vs_v2_audit.json (v2 ICGN_2D)",
         ha="right",
         va="bottom",
-        fontsize=7.8,
+        fontsize=7.6,
         color=TEXT_MUTED,
     )
 

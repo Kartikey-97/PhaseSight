@@ -1,5 +1,7 @@
 # PhaseSight System Baseline & Technical Audit Document
 
+> **Historical Snapshot Notice:** This document captures the December 6, 2026 v2 scientific-core baseline (`265` tests, prior to the 5-tab workstation UI & cloud hardening passes). For the current end-to-end production stress test, Docker `512 MB` memory audit, WebKit verification, and `332`-test status, see [`PRODUCTION_HARDENING_AND_STRESS_TEST_REPORT.md`](PRODUCTION_HARDENING_AND_STRESS_TEST_REPORT.md) and [`README.md`](../README.md).
+
 **Audit Date:** December 6, 2026  
 **Environment:** `.venv` (`Python 3.13.15`) · Hardware Reference: `macOS-26.7.1-arm64` (Apple Silicon 8 GB CPU-Only)  
 **Test Suite Status:** `265 passed, 0 failed, 0 skipped` (`tests/`, 25 test files)  
