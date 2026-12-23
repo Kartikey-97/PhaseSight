@@ -773,3 +773,37 @@ def test_automesh_sorts_targets_left_to_right() -> None:
     if len(proposal.anchors) >= 2:
         axs = [float(c.spec.ref_center_px[0]) for c in proposal.anchors]
         assert axs == sorted(axs), f"Expected left-to-right anchor order, got axs={axs}"
+
+
+def test_hosted_presets_all_real_benchmarks_exist(tmp_path: Path) -> None:
+    """Every curated preset must resolve cleanly on Render even when local data/rotor_dataset/ is absent."""
+    from backend.presets import list_presets
+
+    repo_root = Path(__file__).resolve().parents[1]
+    fake_root = tmp_path / "render_app"
+    (fake_root / "data").mkdir(parents=True)
+    (fake_root / "data" / "hosted_samples").symlink_to(repo_root / "data" / "hosted_samples")
+    (fake_root / "data" / "portable").symlink_to(repo_root / "data" / "portable")
+
+    hosted_presets = list_presets(base_dir=fake_root)
+    missing = [p.preset_id for p in hosted_presets if not p.exists]
+    assert not missing, f"Hosted presets missing fallback clips: {missing}"
+
+    # Verify both newly bundled 2000 RPM and 3000 RPM clips decode cleanly and track their fundamentals
+    for pid, expected_hz in (("rotor_2000rpm_unb1", 33.33), ("rotor_3000rpm_unb1", 50.0)):
+        meta = next(p for p in hosted_presets if p.preset_id == pid)
+        clip_path = fake_root / meta.rel_path
+        assert clip_path.is_file()
+        sensors = [VirtualSensorSpec.from_dict(s) for s in (meta.default_sensors or [])]
+        res = analyse_video_mesh(
+            clip_path,
+            sensors,
+            fps_override=float(meta.recommended_fps_override),
+            shutter_mode="GLOBAL",
+            exposure_us=500.0,
+            nominal_rpm=float(meta.recommended_nominal_rpm or 2000.0),
+            nperseg=256,
+        )
+        assert res["ods_results"], f"Expected ODS results for {pid}"
+        ods_f = float(res["ods_results"][0]["frequency_hz"])
+        assert abs(ods_f - expected_hz) <= 3.0, f"{pid} expected ~{expected_hz} Hz, got {ods_f:.2f} Hz"

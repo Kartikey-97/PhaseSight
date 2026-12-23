@@ -1178,8 +1178,9 @@ export const InspectWorkspace: React.FC<InspectWorkspaceProps> = ({
     const max2xRpm = Math.floor((fMaxPreflight / 2) * 60);
     const rpmVal = Number(nominalRpm);
     const hasRpm = Number.isFinite(rpmVal) && rpmVal > 0;
-    const exceeds1x = hasRpm && rpmVal > max1xRpm;
-    const exceeds2x = hasRpm && !exceeds1x && rpmVal > max2xRpm;
+    const metadataReady = presets.length > 0 || Boolean(uploadId) || Boolean(activeRun);
+    const exceeds1x = metadataReady && hasRpm && rpmVal > max1xRpm;
+    const exceeds2x = metadataReady && hasRpm && !exceeds1x && rpmVal > max2xRpm;
     return {
       effFps,
       fMaxPreflight,
@@ -1189,7 +1190,7 @@ export const InspectWorkspace: React.FC<InspectWorkspaceProps> = ({
       exceeds2x,
       warn: exceeds1x || exceeds2x,
     };
-  }, [fpsOverride, uploadId, uploadedFpsState, previewFps, exposureUs, nominalRpm]);
+  }, [fpsOverride, uploadId, uploadedFpsState, previewFps, exposureUs, nominalRpm, presets.length, activeRun]);
 
   return (
     <div

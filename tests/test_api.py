@@ -1335,7 +1335,12 @@ def test_presets_hosted_samples_fallback_when_rotor_dataset_absent(tmp_path: Pat
     assert presets["rotor_4s_unb1"].recommended_fps_override == 250.0
     assert presets["rotor_4s_unb1"].default_target_roi["x"] == 435
 
-    assert presets["rotor_2000rpm_unb1"].exists is False
+    assert presets["rotor_2000rpm_unb1"].exists is True
+    assert presets["rotor_2000rpm_unb1"].rel_path == "data/hosted_samples/kang_2000rpm_demo.mp4"
+    assert presets["rotor_2000rpm_unb1"].recommended_fps_override == 500.0
+    assert presets["rotor_3000rpm_unb1"].exists is True
+    assert presets["rotor_3000rpm_unb1"].rel_path == "data/hosted_samples/kang_3000rpm_demo.mp4"
+    assert presets["rotor_3000rpm_unb1"].recommended_fps_override == 500.0
 
     p1 = resolve_video_path("rotor_1000rpm_unb1", None, tmp_path / "uploads", base_dir=tmp_path)
     p2 = resolve_video_path("rotor_4s_unb1", None, tmp_path / "uploads", base_dir=tmp_path)
@@ -1624,7 +1629,7 @@ def test_hosted_samples_h264_codec_curated_presets_and_disturbance_valid(client:
 
     hosted_dir = Path("data/hosted_samples")
     mp4s = sorted(hosted_dir.glob("*.mp4"))
-    assert len(mp4s) == 3, f"Expected 3 hosted samples, found {mp4s}"
+    assert len(mp4s) == 5, f"Expected 5 hosted samples, found {mp4s}"
     total_bytes = 0
     for mp4 in mp4s:
         total_bytes += os.path.getsize(mp4)

@@ -69,6 +69,7 @@ data/storage/evidence/
 .backup_pre_redesign/
 .agents/
 .claude/
+demo_video/
 scratch/
 PhaseSight_P0_Code_Review.zip
 FINAL_BENCHMARK_INTEGRITY_REPORT.md

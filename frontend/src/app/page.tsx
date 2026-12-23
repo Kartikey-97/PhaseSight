@@ -264,9 +264,9 @@ export default function PhaseSightWorkstationPage() {
   const [previewImg, setPreviewImg] = useState<string | null>(null);
   const [previewNonce, setPreviewNonce] = useState<number>(0);
   const [nativeDims, setNativeDims] = useState<{ w: number; h: number }>({ w: 640, h: 480 });
-  const [previewFps, setPreviewFps] = useState<number>(60);
+  const [previewFps, setPreviewFps] = useState<number>(500);
   const [previewFrameCount, setPreviewFrameCount] = useState<number | null>(null);
-  const [fpsOverride, setFpsOverride] = useState<string>("");
+  const [fpsOverride, setFpsOverride] = useState<string>("500");
 
   const [sensors, setSensors] = useState<VirtualSensorSpecV2[]>(() =>
     buildDefaultSensorsForDims(640, 480),
