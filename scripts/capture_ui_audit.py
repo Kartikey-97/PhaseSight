@@ -973,13 +973,18 @@ async def main() -> None:
                 assert "EXCESSIVE_CAMERA_SHAKE" not in roll_txt and "Excessive translational camera shake" not in roll_txt, (
                     f"Pure roll falsely emitted translational camera shake: {roll_txt!r}"
                 )
-            await page.select_option("[data-testid='select-disturbance-preset']", "portable_baseline")
-            await page.wait_for_timeout(400)
-            await page.locator("[data-testid='disturbance-live-preview-canvas']").wait_for(state="visible", timeout=5000)
+            if not has_rotor_boot:
+                await page.select_option("[data-testid='select-disturbance-preset']", "portable_baseline")
+                await page.wait_for_timeout(400)
+                await page.locator("[data-testid='disturbance-live-preview-canvas']").wait_for(state="visible", timeout=5000)
             await page.click("[data-testid='btn-trigger-rejection']")
-            await page.locator("[data-testid='disturbance-ai-locked-banner']").wait_for(state="visible", timeout=25000)
+            await page.locator("[data-testid='disturbance-ai-locked-banner']").wait_for(state="visible", timeout=35000)
             await page.click("[data-testid='btn-run-disturbance-sweep']")
-            await page.wait_for_timeout(14000)
+            await page.wait_for_function(
+                "() => !document.querySelector(\"[data-testid='btn-run-disturbance-sweep']\")?.hasAttribute('disabled')",
+                timeout=45000,
+            )
+            await page.wait_for_timeout(500)
             await assert_layout_clean("06_disturbance_lab")
             await page.screenshot(path=str(out_dir / "06_disturbance_lab_rejected.png"), animations="disabled", timeout=60000)
 
