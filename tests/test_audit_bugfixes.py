@@ -807,3 +807,72 @@ def test_hosted_presets_all_real_benchmarks_exist(tmp_path: Path) -> None:
         assert res["ods_results"], f"Expected ODS results for {pid}"
         ods_f = float(res["ods_results"][0]["frequency_hz"])
         assert abs(ods_f - expected_hz) <= 3.0, f"{pid} expected ~{expected_hz} Hz, got {ods_f:.2f} Hz"
+
+
+def test_hosted_kang_automesh_plus_manual_targets_stays_valid_no_false_anchor_vibration() -> None:
+    """Hosted 1,000 RPM AutoMesh anchors upgrade to 45x45 and adding manual targets never false-flags CONTAMINATED_ANCHOR."""
+    import cv2
+    from phasesight.virtual_sensors.automesh import propose_virtual_sensor_mesh
+
+    clip = Path("data/hosted_samples/kang_1000rpm_demo.mp4")
+    if not clip.is_file():
+        pytest.skip("Hosted 1,000 RPM demo clip not present")
+
+    cap = cv2.VideoCapture(str(clip))
+    frames_gray: list[np.ndarray] = []
+    while len(frames_gray) < 24:
+        ok, frm = cap.read()
+        if not ok or frm is None:
+            break
+        frames_gray.append(cv2.cvtColor(frm, cv2.COLOR_BGR2GRAY))
+    cap.release()
+
+    prop = propose_virtual_sensor_mesh(
+        frames_gray,
+        max_targets=6,
+        max_anchors=2,
+        target_y_range_norm=(0.568, 0.652),
+        target_x_ranges_norm=((0.23, 0.49), (0.53, 0.65), (0.78, 0.88)),
+        force_radial_axis=(0.0, 1.0),
+        anchor_y_exclude_range_norm=(0.05, 0.84),
+    )
+    assert len(prop.anchors) == 2
+    assert all(a.chosen_subset_size >= 31 for a in prop.anchors), [
+        (a.spec.sensor_id, a.chosen_subset_size) for a in prop.anchors
+    ]
+
+    sensors = [t.spec for t in prop.targets] + [
+        VirtualSensorSpec.from_dict({**a.spec.to_dict(), "plane_relation": "COPLANAR_VERIFIED"})
+        for a in prop.anchors
+    ]
+    # Add manual targets on coupling collar & flywheel (the exact interaction that triggered false CONTAMINATED_ANCHOR)
+    for sid, (bx, by, bw, bh) in (
+        ("T7", (695, 342, 45, 45)),
+        ("T8", (168, 330, 45, 45)),
+    ):
+        sensors.append(
+            VirtualSensorSpec(
+                sensor_id=sid,
+                label=sid,
+                role="TARGET",
+                asset_id="steel_rotor_rig",
+                bbox_xywh=(bx, by, bw, bh),
+                ref_center_px=(bx + bw / 2.0, by + bh / 2.0),
+                tracker_algo="AUTO",
+                dof_mode="2D_FULL",
+                plane_relation="UNKNOWN_DEPTH",
+            )
+        )
+
+    res = analyse_video_mesh(
+        clip,
+        sensors,
+        fps_override=500.0,
+        nominal_rpm=1000.0,
+        shutter_mode="GLOBAL",
+        exposure_us=500.0,
+    )
+    mv = res["measurement_validity"]
+    assert mv["validity_state"] == "VALID", mv
+    assert "CONTAMINATED_ANCHOR" not in mv["reasons"], mv
+    assert res["ego_motion"]["contaminated_anchor_ids"] == []

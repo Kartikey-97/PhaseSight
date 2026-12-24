@@ -914,8 +914,38 @@ def propose_virtual_sensor_mesh(
         )
 
     anchors_out: list[ProposedSensorCandidate] = []
+    target_nat_bboxes = [t.spec.bbox_xywh for t in targets_out]
+    anchor_nat_bboxes: list[tuple[int, int, int, int]] = []
+    anchor_upgrade_sizes = sorted(valid_sizes_native, reverse=True)
     for idx, item in enumerate(selected_anchors_raw):
         nat_bbox, nat_center, nat_size, sc, nat_rms, nat_crlb = _map_item_to_native(item)
+        # Prefer larger 2D_FULL patches (e.g. 45x45 over 21x21) for static reference anchors
+        # so H.264 quantization and shot noise average down by ~2x+ without hurting target spatial resolution.
+        for cand_sz in anchor_upgrade_sizes:
+            if cand_sz <= nat_size:
+                break
+            x0_try = int(round(nat_center[0] - 0.5 * cand_sz))
+            y0_try = int(round(nat_center[1] - 0.5 * cand_sz))
+            if x0_try < 0 or y0_try < 0 or (x0_try + cand_sz) > orig_w or (y0_try + cand_sz) > orig_h:
+                continue
+            cand_bbox = (x0_try, y0_try, cand_sz, cand_sz)
+            if any(_boxes_overlap(cand_bbox, tb, pad=6) for tb in target_nat_bboxes):
+                continue
+            if any(_boxes_overlap(cand_bbox, ab, pad=6) for ab in anchor_nat_bboxes):
+                continue
+            cand_sc = score_patch_texture(native_f0_f32[y0_try : y0_try + cand_sz, x0_try : x0_try + cand_sz])
+            if cand_sc.dof_mode != "2D_FULL":
+                continue
+            cand_sssig = max(float(cand_sc.lambda_2), 0.5 * float(cand_sc.sssig))
+            cand_crlb = float(sigma_intensity / math.sqrt(max(cand_sssig, 1e-9)))
+            if cand_crlb <= max(nat_crlb * 1.15, float(crlb_target_px)):
+                nat_bbox = cand_bbox
+                nat_center = (x0_try + 0.5 * cand_sz, y0_try + 0.5 * cand_sz)
+                nat_size = int(cand_sz)
+                sc = cand_sc
+                nat_crlb = cand_crlb
+                break
+        anchor_nat_bboxes.append(nat_bbox)
         sid = f"auto_A{idx + 1}"
         spec = VirtualSensorSpec(
             sensor_id=sid,

@@ -481,6 +481,110 @@ def _has_narrowband_tonal_prominence(
     return False
 
 
+def _max_tonal_anchor_target_coherence(
+    anc_xy: np.ndarray,
+    target_comp_xy: np.ndarray,
+    timestamps_s: np.ndarray,
+    *,
+    min_prom_db: float = 10.0,
+) -> float:
+    """Return max anchor-target coherence ONLY at bins where the anchor itself exhibits a true
+    narrowband tonal peak (excluding monotonic 1/f low-frequency drift skirts at bin 1..2) AND
+    the target exhibits dominant vibration energy."""
+    n = len(timestamps_s)
+    if n < 24 or len(target_comp_xy) == 0:
+        return 0.0
+    dt = np.diff(timestamps_s)
+    med_dt = float(np.median(dt)) if len(dt) > 0 else 0.0
+    if med_dt <= 0.0:
+        return 0.0
+    fs = 1.0 / med_dt
+    nperseg = min(128, max(24, n // 3))
+
+    # 1. Identify true narrowband tonal bins per axis on the anchor (strictly excluding DC bin 0
+    #    and monotonic 1/f low-frequency drift skirts).
+    anc_tonal_bins: dict[int, set[int]] = {0: set(), 1: set()}
+    for axis in (0, 1):
+        a_sig = signal.detrend(anc_xy[:, axis], type="linear")
+        if np.std(a_sig) <= 1e-7:
+            continue
+        freqs, psd_a = signal.welch(
+            a_sig, fs=fs, nperseg=nperseg, noverlap=nperseg // 2, detrend="constant"
+        )
+        band = (freqs >= 0.5) & (freqs <= 0.45 * fs)
+        idx_band = np.flatnonzero(band)
+        if len(idx_band) < 4:
+            continue
+
+        # Find genuine interior local maxima (b >= 2) plus sharp bin-1 tones (>= 6 dB drop to bin 2)
+        local_peaks: set[int] = set()
+        for b in idx_band:
+            b_i = int(b)
+            val = float(psd_a[b_i])
+            if val <= 1e-30:
+                continue
+            if b_i <= 1:
+                if b_i == 1 and (b_i + 1) < len(psd_a) and val >= 4.0 * max(float(psd_a[b_i + 1]), 1e-30):
+                    local_peaks.add(b_i)
+            else:
+                left_v = float(psd_a[b_i - 1])
+                right_v = float(psd_a[b_i + 1]) if (b_i + 1) < len(psd_a) else 0.0
+                if val >= left_v and val >= right_v:
+                    local_peaks.add(b_i)
+
+        # Include local peaks and their +/-1 bin leakage shoulders (for interior peaks >= 2)
+        # whenever prominence over broadband background exceeds min_prom_db.
+        candidate_bins: set[int] = set(local_peaks)
+        for pk in local_peaks:
+            if pk >= 2:
+                if (pk - 1) >= 2:
+                    candidate_bins.add(pk - 1)
+                if (pk + 1) < len(psd_a):
+                    candidate_bins.add(pk + 1)
+
+        band_set = {int(b) for b in idx_band}
+        for b_i in candidate_bins & band_set:
+            val = float(psd_a[b_i])
+            if val <= 1e-30:
+                continue
+            bg = idx_band[np.abs(idx_band - b_i) > 2]
+            if len(bg) == 0:
+                continue
+            med_bg = max(float(np.median(psd_a[bg])), 1e-30)
+            prom_db = 10.0 * math.log10(val / med_bg)
+            if prom_db >= float(min_prom_db):
+                anc_tonal_bins[axis].add(b_i)
+
+    # 2. Measure anchor-target coherence strictly on bins shared by anchor tonal peaks & target dominant peaks.
+    max_coh = 0.0
+    for t_idx in range(len(target_comp_xy)):
+        for axis in (0, 1):
+            if not anc_tonal_bins[axis]:
+                continue
+            a_sig = signal.detrend(anc_xy[:, axis], type="linear")
+            b_sig = signal.detrend(target_comp_xy[t_idx, :, axis], type="linear")
+            if np.std(a_sig) <= 1e-7 or np.std(b_sig) <= 1e-7:
+                continue
+            freqs, psd_b = signal.welch(
+                b_sig, fs=fs, nperseg=nperseg, noverlap=nperseg // 2, detrend="constant"
+            )
+            _, coh = signal.coherence(
+                a_sig, b_sig, fs=fs, nperseg=nperseg, noverlap=nperseg // 2, detrend="constant"
+            )
+            band = (freqs >= 0.5) & (freqs <= 0.45 * fs)
+            if not np.any(band):
+                continue
+            max_psd_b = float(np.max(psd_b[band]))
+            if max_psd_b <= 1e-18:
+                continue
+            dom_bins = {int(b) for b in np.flatnonzero(band & (psd_b >= 0.25 * max_psd_b))}
+            for b_i in dom_bins & anc_tonal_bins[axis]:
+                cand = float(coh[b_i])
+                if math.isfinite(cand):
+                    max_coh = max(max_coh, cand)
+    return max_coh
+
+
 def _detect_resonant_used_anchors(
     used_anchors: list[int],
     ordered_specs: list[VirtualSensorSpec],
@@ -541,9 +645,9 @@ def _detect_resonant_used_anchors(
                 _interpolate_invalid_for_spectral(anc_cent[:, 1], vm_j),
             ]
         )
-        if not _has_narrowband_tonal_prominence(anc_filled, timestamps_s, min_prom_db=10.0):
-            continue
-        coh = _max_dominant_target_coherence(anc_filled, tgt_filled, timestamps_s)
+        coh = _max_tonal_anchor_target_coherence(
+            anc_filled, tgt_filled, timestamps_s, min_prom_db=10.0
+        )
         if coh >= float(coherence_thresh):
             resonant_ids.append(spec.sensor_id)
     return resonant_ids

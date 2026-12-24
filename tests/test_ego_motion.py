@@ -559,3 +559,98 @@ def test_four_anchors_stay_on_validated_similarity_unless_forced():
         allow_unvalidated_4pt_homography=True,
     )
     assert res_forced.tier_used == "TIER3_HOMOGRAPHY"
+
+
+def test_low_freq_1f_anchor_drift_does_not_false_trigger_contaminated_anchor():
+    """Monotonic 1/f low-frequency drift on a small anchor must NOT self-inject and false-trigger CONTAMINATED_ANCHOR."""
+    from phasesight.virtual_sensors.mesh import VirtualSensorTimeSeries
+
+    fps = 500.0
+    n_frames = 300
+    t = np.arange(n_frames, dtype=np.float64) / fps
+    rng = np.random.default_rng(7)
+    # Construct pure monotonic 1/f drift on anchor a0 (5 Hz > 10 Hz > 15 Hz, RMS ~0.04 px)
+    drift_a0_y = (
+        0.042 * np.sin(2.0 * np.pi * 4.5 * t + 0.3)
+        + 0.032 * np.sin(2.0 * np.pi * 8.8 * t + 1.1)
+        + 0.015 * np.sin(2.0 * np.pi * 13.5 * t + 2.0)
+        + rng.normal(0.0, 0.004, n_frames)
+    )
+    drift_a0_x = (
+        0.024 * np.sin(2.0 * np.pi * 4.5 * t + 0.8)
+        + 0.018 * np.sin(2.0 * np.pi * 9.0 * t + 1.5)
+        + rng.normal(0.0, 0.003, n_frames)
+    )
+    # Target t_shaft vibrates cleanly at 16.7 Hz (1X); added target t_added is 2D_FULL near a0
+    vib_shaft = 0.14 * np.sin(2.0 * np.pi * 16.7 * t)
+    vib_added_y = 0.09 * np.sin(2.0 * np.pi * 16.7 * t + 0.2) + rng.normal(0.0, 0.004, n_frames)
+    vib_added_x = 0.06 * np.sin(2.0 * np.pi * 33.4 * t + 0.5) + rng.normal(0.0, 0.004, n_frames)
+
+    sensors = [
+        VirtualSensorSpec(
+            sensor_id="t_shaft",
+            label="Shaft",
+            role="TARGET",
+            asset_id="rotor",
+            bbox_xywh=(500, 350, 21, 21),
+            ref_center_px=(510.5, 360.5),
+            dof_mode="1D_DIRECTIONAL",
+            valid_axis_unit=(0.0, 1.0),
+            plane_relation="UNKNOWN_DEPTH",
+        ),
+        VirtualSensorSpec(
+            sensor_id="t_added",
+            label="Manual Target",
+            role="TARGET",
+            asset_id="rotor",
+            bbox_xywh=(170, 330, 45, 45),
+            ref_center_px=(192.5, 352.5),
+            dof_mode="2D_FULL",
+            plane_relation="UNKNOWN_DEPTH",
+        ),
+        VirtualSensorSpec(
+            sensor_id="a0",
+            label="Left Anchor",
+            role="STATIC_ANCHOR",
+            asset_id="rotor",
+            bbox_xywh=(93, 513, 21, 21),
+            ref_center_px=(103.5, 523.5),
+            dof_mode="2D_FULL",
+            plane_relation="COPLANAR_VERIFIED",
+        ),
+        VirtualSensorSpec(
+            sensor_id="a1",
+            label="Center Anchor",
+            role="STATIC_ANCHOR",
+            asset_id="rotor",
+            bbox_xywh=(461, 541, 45, 45),
+            ref_center_px=(483.5, 563.5),
+            dof_mode="2D_FULL",
+            plane_relation="COPLANAR_VERIFIED",
+        ),
+    ]
+    raw_px = np.zeros((4, n_frames, 2), dtype=np.float32)
+    raw_px[0, :, 1] = vib_shaft.astype(np.float32)
+    raw_px[1, :, 0] = vib_added_x.astype(np.float32)
+    raw_px[1, :, 1] = vib_added_y.astype(np.float32)
+    raw_px[2, :, 0] = drift_a0_x.astype(np.float32)
+    raw_px[2, :, 1] = drift_a0_y.astype(np.float32)
+    raw_px[3, :, 0] = rng.normal(0.0, 0.005, n_frames).astype(np.float32)
+    raw_px[3, :, 1] = rng.normal(0.0, 0.005, n_frames).astype(np.float32)
+
+    ts = VirtualSensorTimeSeries(
+        timestamps_s=t,
+        sensor_ids=[s.sensor_id for s in sensors],
+        roles=[s.role for s in sensors],
+        raw_px=raw_px,
+        zncc=np.full((4, n_frames), 0.99, dtype=np.float32),
+        valid_mask=np.ones((4, n_frames), dtype=bool),
+        dof_mode=["1D_DIRECTIONAL", "2D_FULL", "2D_FULL", "2D_FULL"],
+        valid_axis=[(0.0, 1.0), None, None, None],
+        texture_scores=[],
+        resolved_bboxes_xywh=[s.bbox_xywh for s in sensors],
+        unobservable_axis_reasons=["UNOBSERVABLE_APERTURE", None, None, None],
+    )
+    res = compensate_ego_motion(ts, sensors)
+    assert res.contaminated_anchor_ids == []
+    assert not any("CONTAMINATED_ANCHOR" in r for r in res.parallax_assessment.reasons)
