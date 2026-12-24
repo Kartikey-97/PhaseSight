@@ -62,6 +62,8 @@ interface VibeFieldCanvasProps {
   onAcceptAutoMesh?: () => void;
   onDiscardAutoMesh?: () => void;
   onCanvasClickAdd?: (xPx: number, yPx: number) => void;
+  onMoveSensor?: (sensorId: string, nextBbox: [number, number, number, number]) => void;
+  placeMode?: "TARGET" | "STATIC_ANCHOR" | null;
   onPhaseFrame?: (deg: number) => void;
   showTransport?: boolean;
   emptyPrompt?: string;
@@ -320,6 +322,8 @@ export const VibeFieldCanvas: React.FC<VibeFieldCanvasProps> = ({
   onAcceptAutoMesh,
   onDiscardAutoMesh,
   onCanvasClickAdd,
+  onMoveSensor,
+  placeMode = null,
   onPhaseFrame,
   showTransport = true,
   emptyPrompt = "Select a preset or upload optical footage to begin inspection",
@@ -367,6 +371,15 @@ export const VibeFieldCanvas: React.FC<VibeFieldCanvasProps> = ({
     x: number;
     y: number;
   } | null>(null);
+  const dragSensorRef = useRef<{
+    sensorId: string;
+    bw: number;
+    bh: number;
+    startClientX: number;
+    startClientY: number;
+    moved: boolean;
+  } | null>(null);
+  const suppressNextClickRef = useRef<boolean>(false);
   const [viewportSize, setViewportSize] = useState<{ w: number; h: number }>({ w: 800, h: 480 });
   const [stageSize, setStageSize] = useState<{ w: number; h: number }>({ w: 800, h: 480 });
 
@@ -2077,8 +2090,56 @@ export const VibeFieldCanvas: React.FC<VibeFieldCanvasProps> = ({
           <canvas
             ref={canvasRef}
             data-testid="vibefield-stage-canvas"
-            className="w-full h-full block cursor-crosshair"
-            onMouseMove={(e) => {
+            className={`w-full h-full block touch-none ${
+              placeMode
+                ? "cursor-crosshair"
+                : hoveredSensor && isPlaybackMode && onMoveSensor && !autoMeshProposal
+                  ? "cursor-grab"
+                  : "cursor-crosshair"
+            }`}
+            onPointerDown={(e) => {
+              if (placeMode || !isPlaybackMode || !onMoveSensor || autoMeshProposal) return;
+              const hit = hitTestSensor(e.clientX, e.clientY);
+              if (!hit?.sensor) return;
+              const [, , bw, bh] = hit.sensor.bbox_xywh;
+              dragSensorRef.current = {
+                sensorId: hit.sensor.sensor_id,
+                bw,
+                bh,
+                startClientX: e.clientX,
+                startClientY: e.clientY,
+                moved: false,
+              };
+              try {
+                canvasRef.current?.setPointerCapture(e.pointerId);
+              } catch {
+                // Ignore synthetic capture error
+              }
+            }}
+            onPointerMove={(e) => {
+              const drag = dragSensorRef.current;
+              if (drag && onMoveSensor) {
+                const dist = Math.hypot(
+                  e.clientX - drag.startClientX,
+                  e.clientY - drag.startClientY,
+                );
+                if (dist >= 4) drag.moved = true;
+                if (drag.moved) {
+                  const hit = hitTestSensor(e.clientX, e.clientY);
+                  if (hit) {
+                    const nx = Math.max(
+                      0,
+                      Math.min(nativeWidth - drag.bw, Math.round(hit.frameX - drag.bw / 2)),
+                    );
+                    const ny = Math.max(
+                      0,
+                      Math.min(nativeHeight - drag.bh, Math.round(hit.frameY - drag.bh / 2)),
+                    );
+                    onMoveSensor(drag.sensorId, [nx, ny, drag.bw, drag.bh]);
+                  }
+                }
+                return;
+              }
               const hit = hitTestSensor(e.clientX, e.clientY);
               if (hit?.sensor) {
                 setHoveredSensor({
@@ -2090,13 +2151,43 @@ export const VibeFieldCanvas: React.FC<VibeFieldCanvasProps> = ({
                 setHoveredSensor(null);
               }
             }}
+            onPointerUp={(e) => {
+              const drag = dragSensorRef.current;
+              if (drag) {
+                if (drag.moved) suppressNextClickRef.current = true;
+                dragSensorRef.current = null;
+                try {
+                  canvasRef.current?.releasePointerCapture(e.pointerId);
+                } catch {
+                  // Ignore
+                }
+              }
+            }}
+            onPointerCancel={() => {
+              dragSensorRef.current = null;
+            }}
             onMouseLeave={() => setHoveredSensor(null)}
             onClick={(e) => {
+              if (suppressNextClickRef.current) {
+                suppressNextClickRef.current = false;
+                return;
+              }
               if (isPlaybackMode && isPlaying && videoRef.current?.paused) {
                 videoRef.current.play().catch(() => {});
               }
               const hit = hitTestSensor(e.clientX, e.clientY);
               if (!hit) return;
+              if (placeMode && onCanvasClickAdd) {
+                if (
+                  hit.frameX >= 0 &&
+                  hit.frameX <= nativeWidth &&
+                  hit.frameY >= 0 &&
+                  hit.frameY <= nativeHeight
+                ) {
+                  onCanvasClickAdd(Math.round(hit.frameX), Math.round(hit.frameY));
+                }
+                return;
+              }
               if (hit.sensor) {
                 onSelectSensor?.(hit.sensor.sensor_id);
               } else if (
@@ -2110,6 +2201,21 @@ export const VibeFieldCanvas: React.FC<VibeFieldCanvasProps> = ({
               }
             }}
           />
+
+          {placeMode && (
+            <div
+              data-testid="vibefield-place-mode-pill"
+              className={`pointer-events-none absolute top-2.5 left-1/2 -translate-x-1/2 ${pillClass} px-3 py-1 rounded-full border text-xs font-sans font-medium flex items-center gap-1.5 z-20 ${
+                placeMode === "STATIC_ANCHOR"
+                  ? "border-amber-400/60 text-amber-300"
+                  : "border-cyan-400/60 text-cyan-300"
+              }`}
+            >
+              <span>
+                Click video to place {placeMode === "STATIC_ANCHOR" ? "Static Anchor (A)" : "Target Sensor (T)"} · Esc to cancel
+              </span>
+            </div>
+          )}
 
           {/* Empty prompt overlay if no frame loaded */}
           {!imgSrc && (

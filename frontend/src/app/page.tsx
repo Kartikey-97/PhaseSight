@@ -278,6 +278,7 @@ export default function PhaseSightWorkstationPage() {
 
   const [activeCalibration, setActiveCalibration] = useState<CameraCalibrationV2 | null>(null);
   const [calibrationScope, setCalibrationScope] = useState<string | null>(null);
+  const [calibrationSeq, setCalibrationSeq] = useState<number>(0);
   const [isCalModalOpen, setIsCalModalOpen] = useState<boolean>(false);
 
   const [meshRuns, setMeshRuns] = useState<StoredMeshRunV2[]>([]);
@@ -632,6 +633,12 @@ export default function PhaseSightWorkstationPage() {
     return candidates[0]?.spatial_baseline.baseline_id ?? null;
   }, [uploadId, activeAsset, spatialBaselines, presets, selectedPresetId]);
 
+  const currentInspectScope = uploadId ? `upload:${uploadId}` : `preset:${selectedPresetId}`;
+  const scopedCalibration =
+    activeCalibration && calibrationScope === currentInspectScope
+      ? activeCalibration
+      : null;
+
   // Trust Annunciator derived dynamically from live active workspace results
   const [liveValidity, setLiveValidity] = useState<MeasurementValidityV2 | null>(null);
 
@@ -680,14 +687,43 @@ export default function PhaseSightWorkstationPage() {
       };
     }
     if (activeRun?.validity) {
+      // If user just calibrated this clip and activeRun predates calibration, never show stale "Uncalibrated"
+      if (
+        scopedCalibration &&
+        (scopedCalibration.level === "PLANAR_CALIBRATED" ||
+          scopedCalibration.level === "SCALAR_LEGACY") &&
+        activeRun.calibration_id !== scopedCalibration.calibration_id &&
+        activeRun.validity.calibration_state === "PIXEL_ONLY"
+      ) {
+        return {
+          state: "VALID",
+          label: "Signal Valid · Calibrated",
+          detail: `Active calibration (${scopedCalibration.calibration_id}) — re-applying millimeter scale`,
+          reasons: [],
+          coverage: "Calibrated (mm) · Updating",
+        };
+      }
       return buildTrustAnnunciatorFromValidity(activeRun.validity);
+    }
+    if (
+      scopedCalibration &&
+      (scopedCalibration.level === "PLANAR_CALIBRATED" ||
+        scopedCalibration.level === "SCALAR_LEGACY")
+    ) {
+      return {
+        state: "VALID",
+        label: "Calibrated · Ready",
+        detail: `Calibration ${scopedCalibration.calibration_id} active — click Run Analysis for millimeter readings`,
+        reasons: [],
+        coverage: "Calibrated (mm)",
+      };
     }
     return {
       state: "STANDBY",
       label: "Standby · Ready",
       detail: "Place sensors or invoke AutoMesh to execute calibrated optical metrology",
     };
-  }, [tab, disturbanceResult, transientResult, liveValidity, activeRun]);
+  }, [tab, disturbanceResult, transientResult, liveValidity, activeRun, scopedCalibration]);
 
   // Action: Top Bar AutoMesh Proposal (always runs on currently active Inspect clip)
   const handleAutoMesh = useCallback(async () => {
@@ -1078,12 +1114,6 @@ export default function PhaseSightWorkstationPage() {
     }
   };
 
-  const currentInspectScope = uploadId ? `upload:${uploadId}` : `preset:${selectedPresetId}`;
-  const scopedCalibration =
-    activeCalibration && calibrationScope === currentInspectScope
-      ? activeCalibration
-      : null;
-
   const handleInspectPresetSelect = useCallback(
     (nextId: string) => {
       userInteractedRef.current = true;
@@ -1322,6 +1352,7 @@ export default function PhaseSightWorkstationPage() {
           sensors={sensors}
           onSensorsChange={setSensors}
           activeCalibration={scopedCalibration}
+          calibrationSeq={calibrationSeq}
           activeSpatialBaselineId={activeSpatialBaselineId}
           spatialBaselines={spatialBaselines}
           meshRuns={meshRuns}
@@ -1454,7 +1485,8 @@ export default function PhaseSightWorkstationPage() {
         onCalibrationSelected={(cal) => {
           setActiveCalibration(cal);
           setCalibrationScope(currentInspectScope);
-          showToast(`Calibration activated: ${cal.calibration_id} (${cal.level})`);
+          setCalibrationSeq((n) => n + 1);
+          showToast(`Calibration active (${cal.level === "PLANAR_CALIBRATED" ? "Planar mm" : "Scalar mm"}) — updating analysis`);
         }}
       />
 

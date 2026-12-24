@@ -80,6 +80,7 @@ interface InspectWorkspaceProps {
   sensors: VirtualSensorSpecV2[];
   onSensorsChange: (next: VirtualSensorSpecV2[]) => void;
   activeCalibration: CameraCalibrationV2 | null;
+  calibrationSeq?: number;
   activeSpatialBaselineId: string | null;
   spatialBaselines?: StoredSpatialBaselineV2[];
   meshRuns?: StoredMeshRunV2[];
@@ -162,6 +163,7 @@ export const InspectWorkspace: React.FC<InspectWorkspaceProps> = ({
   sensors,
   onSensorsChange,
   activeCalibration,
+  calibrationSeq = 0,
   activeSpatialBaselineId,
   spatialBaselines = [],
   meshRuns = [],
@@ -784,6 +786,7 @@ export const InspectWorkspace: React.FC<InspectWorkspaceProps> = ({
     };
     const updated = [...sensors, nextSensor];
     onSensorsChange(updated);
+    setSelectedSensorId(id);
     setPlaceMode(null);
 
     api
@@ -801,6 +804,49 @@ export const InspectWorkspace: React.FC<InspectWorkspaceProps> = ({
       })
       .catch(() => {});
   };
+
+  const handleMoveSensor = (sensorId: string, nextBbox: [number, number, number, number]) => {
+    const [nx, ny, bw, bh] = nextBbox;
+    const updated = sensors.map((s) =>
+      s.sensor_id === sensorId
+        ? {
+            ...s,
+            bbox_xywh: nextBbox,
+            ref_center_px: [nx + bw / 2, ny + bh / 2] as [number, number],
+          }
+        : s,
+    );
+    onSensorsChange(updated);
+  };
+
+  const handleDeleteSensor = (sensorId: string) => {
+    const updated = sensors.filter((s) => s.sensor_id !== sensorId);
+    onSensorsChange(updated);
+    if (selectedSensorId === sensorId) {
+      setSelectedSensorId(updated[0]?.sensor_id ?? null);
+    }
+  };
+
+  // Escape cancels manual placement mode
+  useEffect(() => {
+    if (!placeMode) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setPlaceMode(null);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [placeMode]);
+
+  // Automatically re-run analysis when user activates a calibration over an existing run
+  const lastAppliedCalSeqRef = useRef<number>(calibrationSeq);
+  const handleRunMeshRef = useRef<(() => Promise<void>) | null>(null);
+  useEffect(() => {
+    if (calibrationSeq <= 0 || calibrationSeq === lastAppliedCalSeqRef.current) return;
+    lastAppliedCalSeqRef.current = calibrationSeq;
+    if (!activeCalibration || !activeRun) return;
+    if (activeRun.calibration_id === activeCalibration.calibration_id) return;
+    void handleRunMeshRef.current?.();
+  }, [calibrationSeq, activeCalibration, activeRun]);
 
   const handleRunMesh = async () => {
     if (runningGuardRef.current) return;
@@ -925,6 +971,9 @@ export const InspectWorkspace: React.FC<InspectWorkspaceProps> = ({
       }
     }
   };
+  useEffect(() => {
+    handleRunMeshRef.current = handleRunMesh;
+  });
 
   const handleFrequencyClick = async (freqHz: number, switchToOdsIfPlayback = false) => {
     setMagnifyFreqOverride({ scope: activeScope, hz: freqHz });
@@ -1347,12 +1396,18 @@ export const InspectWorkspace: React.FC<InspectWorkspaceProps> = ({
                 }
                 className={`h-8 flex items-center gap-1 px-1.5 xl:px-2 rounded-md text-[12px] font-medium whitespace-nowrap cursor-pointer hover:bg-[var(--bg-subtle-hover)] transition-colors ${
                   calibrationLabel
-                    ? "text-[var(--text-primary)] font-semibold"
+                    ? "text-emerald-400 font-semibold"
                     : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
                 }`}
               >
                 <Ruler className="w-3.5 h-3.5 shrink-0" />
                 <span>Calibrate</span>
+                {calibrationLabel && (
+                  <span
+                    aria-hidden="true"
+                    className="w-1.5 h-1.5 rounded-full bg-emerald-400 shrink-0"
+                  />
+                )}
               </button>
 
               <button
@@ -1638,6 +1693,8 @@ export const InspectWorkspace: React.FC<InspectWorkspaceProps> = ({
             onAcceptAutoMesh={onAcceptAutoMesh}
             onDiscardAutoMesh={onDiscardAutoMesh}
             onCanvasClickAdd={handleCanvasClickAdd}
+            onMoveSensor={handleMoveSensor}
+            placeMode={placeMode}
           />
           </div>
         </div>
@@ -1654,7 +1711,7 @@ export const InspectWorkspace: React.FC<InspectWorkspaceProps> = ({
                 {(
                   [
                     ["spectrum", "Spectrum"],
-                    ["channels", `Channels (${sensorSummaries.length || sensors.length})`],
+                    ["channels", `Channels (${sensors.length || sensorSummaries.length})`],
                     ["magnifier", "Magnifier"],
                   ] as const
                 ).map(([tid, label]) => (
@@ -1679,6 +1736,42 @@ export const InspectWorkspace: React.FC<InspectWorkspaceProps> = ({
                 title="Spectrum, Channels & Magnifier"
                 body="Spectrum maps vibration frequencies (in Playback, cyan shows live window FFT over faint Welch average; click any spike to inspect Mode ODS). Channels lists per-sensor amplitudes; Magnifier visually amplifies a single frequency band."
               />
+              <div className="inline-flex items-center gap-1 ml-1">
+                <button
+                  type="button"
+                  data-testid="btn-add-target-sensor"
+                  onClick={() => {
+                    onOverlayModeChange("playback");
+                    setPlaceMode(placeMode === "TARGET" ? null : "TARGET");
+                  }}
+                  title="Click video to add a new vibration target sensor (drag existing boxes to reposition)"
+                  className={`h-6 inline-flex items-center gap-0.5 px-1.5 rounded text-[11px] font-sans font-medium border cursor-pointer transition-colors ${
+                    placeMode === "TARGET"
+                      ? "bg-[var(--accent-telemetry-dim)] border-[var(--accent-telemetry)] text-[var(--accent-telemetry)]"
+                      : "border-[var(--border-hairline)] bg-[var(--bg-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:border-[var(--border-strong)]"
+                  }`}
+                >
+                  <Plus className="w-3 h-3" />
+                  <span>Target</span>
+                </button>
+                <button
+                  type="button"
+                  data-testid="btn-add-anchor-sensor"
+                  onClick={() => {
+                    onOverlayModeChange("playback");
+                    setPlaceMode(placeMode === "STATIC_ANCHOR" ? null : "STATIC_ANCHOR");
+                  }}
+                  title="Click video to place a stationary camera-shake reference anchor"
+                  className={`h-6 inline-flex items-center gap-0.5 px-1.5 rounded text-[11px] font-sans font-medium border cursor-pointer transition-colors ${
+                    placeMode === "STATIC_ANCHOR"
+                      ? "bg-[var(--accent-degraded-dim)] border-[var(--accent-degraded)] text-[var(--accent-degraded)]"
+                      : "border-[var(--border-hairline)] bg-[var(--bg-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:border-[var(--border-strong)]"
+                  }`}
+                >
+                  <Plus className="w-3 h-3" />
+                  <span>Anchor</span>
+                </button>
+              </div>
             </div>
 
             <div className="flex items-center gap-2.5 min-w-0">
@@ -1786,11 +1879,20 @@ export const InspectWorkspace: React.FC<InspectWorkspaceProps> = ({
                         <th className="py-1 px-1">Freq</th>
                         <th className="py-1 px-1">RMS Amp</th>
                         <th className="py-1 px-1 text-right whitespace-nowrap">95% CI</th>
+                        <th className="py-1 px-1 w-6" aria-label="Remove sensor" />
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-[var(--border-hairline)]">
-                      {sensorSummaries.length > 0
-                        ? sensorSummaries.map((entry) => {
+                      {(() => {
+                        const activeSensorIds = new Set(sensors.map((s) => s.sensor_id));
+                        const visibleSummaries = sensorSummaries.filter((e) =>
+                          activeSensorIds.has(e.spec.sensor_id),
+                        );
+                        const summaryIds = new Set(visibleSummaries.map((e) => e.spec.sensor_id));
+                        const pendingSensors = sensors.filter((s) => !summaryIds.has(s.sensor_id));
+                        return (
+                          <>
+                            {visibleSummaries.map((entry) => {
                             const spec = entry.spec;
                             const budget = uncertaintyBudgets[spec.sensor_id];
                             const primaryAxis =
@@ -1892,26 +1994,72 @@ export const InspectWorkspace: React.FC<InspectWorkspaceProps> = ({
                                 <td className="py-0.5 px-1 xl:px-1.5 whitespace-nowrap text-right tabular-nums text-[var(--text-secondary)]">
                                   {u95Txt}
                                 </td>
+                                <td className="py-0.5 px-0.5 text-right">
+                                  <button
+                                    type="button"
+                                    data-testid={`btn-delete-sensor-${spec.sensor_id}`}
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      handleDeleteSensor(spec.sensor_id);
+                                    }}
+                                    title={`Remove ${spec.sensor_id}`}
+                                    className="p-0.5 rounded text-[var(--text-muted)] hover:text-rose-400 hover:bg-rose-500/10 cursor-pointer"
+                                  >
+                                    <X className="w-3 h-3" />
+                                  </button>
+                                </td>
                               </tr>
                             );
-                          })
-                        : sensors.map((spec) => (
-                            <tr
-                              key={spec.sensor_id}
-                              onClick={() => setSelectedSensorId(spec.sensor_id)}
-                              onMouseEnter={() => setHoveredSensorId(spec.sensor_id)}
-                              onMouseLeave={() => setHoveredSensorId(null)}
-                              className="cursor-pointer hover:bg-[var(--bg-subtle-hover)] transition-colors"
-                            >
-                              <td className="py-1 px-1.5 font-semibold">{shortSensorCode(spec.sensor_id)}</td>
-                              <td className="py-1 px-1.5 font-sans">{spec.role === "TARGET" ? "Target" : "Anchor"}</td>
-                              <td className="py-1 px-1.5 font-sans">{humanizeDofMode(spec.dof_mode)}</td>
-                              <td className="py-1 px-1.5">--</td>
-                              <td className="py-1 px-1.5">--</td>
-                              <td className="py-1 px-1.5">--</td>
-                              <td className="py-1 px-1.5 text-right">--</td>
-                            </tr>
-                          ))}
+                          })}
+                            {pendingSensors.map((spec) => (
+                              <tr
+                                key={spec.sensor_id}
+                                data-testid={`mesh-channel-row-${spec.sensor_id}`}
+                                onClick={() => setSelectedSensorId(spec.sensor_id)}
+                                onMouseEnter={() => setHoveredSensorId(spec.sensor_id)}
+                                onMouseLeave={() => setHoveredSensorId(null)}
+                                className={`cursor-pointer transition-colors ${
+                                  selectedSensorId === spec.sensor_id
+                                    ? "bg-[var(--accent-telemetry-dim)]"
+                                    : "hover:bg-[var(--bg-subtle-hover)]"
+                                }`}
+                              >
+                                <td className="py-1 px-1.5 font-semibold">{shortSensorCode(spec.sensor_id)}</td>
+                                <td className="py-1 px-1.5 font-sans">
+                                  <span
+                                    className={
+                                      spec.role === "TARGET"
+                                        ? "text-[var(--accent-telemetry)]"
+                                        : "text-[var(--accent-degraded)]"
+                                    }
+                                  >
+                                    {spec.role === "TARGET" ? "Target" : "Anchor"}
+                                  </span>
+                                </td>
+                                <td className="py-1 px-1.5 font-sans text-[var(--text-muted)]">Pending</td>
+                                <td className="py-1 px-1.5">--</td>
+                                <td className="py-1 px-1.5">--</td>
+                                <td className="py-1 px-1.5">--</td>
+                                <td className="py-1 px-1.5 text-right">--</td>
+                                <td className="py-1 px-0.5 text-right">
+                                  <button
+                                    type="button"
+                                    data-testid={`btn-delete-sensor-${spec.sensor_id}`}
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      handleDeleteSensor(spec.sensor_id);
+                                    }}
+                                    title={`Remove ${spec.sensor_id}`}
+                                    className="p-0.5 rounded text-[var(--text-muted)] hover:text-rose-400 hover:bg-rose-500/10 cursor-pointer"
+                                  >
+                                    <X className="w-3 h-3" />
+                                  </button>
+                                </td>
+                              </tr>
+                            ))}
+                          </>
+                        );
+                      })()}
                     </tbody>
                   </table>
                 </div>

@@ -2257,7 +2257,7 @@ export const LiveWorkspace: React.FC<LiveWorkspaceProps> = ({
                     </button>
 
                     <div className="flex items-center gap-0.5 p-0.5 rounded-md border border-[var(--border-hairline)] bg-[var(--bg-subtle)] font-mono text-[10.5px]">
-                      {safeLiveSensors.slice(0, 6).map((s) => (
+                      {safeLiveSensors.slice(0, 8).map((s) => (
                         <button
                           key={s.sensor_id}
                           type="button"
@@ -2272,6 +2272,80 @@ export const LiveWorkspace: React.FC<LiveWorkspaceProps> = ({
                           {s.sensor_id}
                         </button>
                       ))}
+                      {safeLiveSensors.length < 8 && (
+                        <>
+                          <button
+                            type="button"
+                            data-testid="btn-live-add-target"
+                            onClick={() => {
+                              const fw = Math.max(240, webcamDims.w);
+                              const fh = Math.max(180, webcamDims.h);
+                              const nums = safeLiveSensors
+                                .filter((s) => s.sensor_id.startsWith("T"))
+                                .map((s) => Number(s.sensor_id.slice(1)))
+                                .filter(Number.isFinite);
+                              const nid = `T${nums.length ? Math.max(...nums) + 1 : 1}`;
+                              const box = 32;
+                              const bx = Math.round(fw * 0.5 - box / 2);
+                              const by = Math.round(fh * 0.5 - box / 2);
+                              const next: VirtualSensorSpecV2[] = [
+                                ...safeLiveSensors,
+                                {
+                                  sensor_id: nid,
+                                  label: `Machine Target ${nid}`,
+                                  role: "TARGET",
+                                  asset_id: activeAsset?.asset_id || "webcam_asset",
+                                  bbox_xywh: [bx, by, box, box],
+                                  ref_center_px: [bx + box / 2, by + box / 2],
+                                  tracker_algo: "AUTO",
+                                  dof_mode: "2D_FULL",
+                                  plane_relation: "UNKNOWN_DEPTH",
+                                },
+                              ];
+                              setWebcamSensorsOverride(next);
+                              setSelectedWebcamSensorId(nid);
+                            }}
+                            title="Add Target sensor (drag or tap feed to position)"
+                            className="px-1.5 py-0.5 rounded text-[var(--accent-telemetry)] hover:bg-[var(--accent-telemetry-dim)] cursor-pointer font-semibold"
+                          >
+                            +T
+                          </button>
+                          <button
+                            type="button"
+                            data-testid="btn-live-add-anchor"
+                            onClick={() => {
+                              const nums = safeLiveSensors
+                                .filter((s) => s.sensor_id.startsWith("A"))
+                                .map((s) => Number(s.sensor_id.slice(1)))
+                                .filter(Number.isFinite);
+                              const nid = `A${nums.length ? Math.max(...nums) + 1 : 1}`;
+                              const box = 30;
+                              const bx = 14;
+                              const by = 14;
+                              const next: VirtualSensorSpecV2[] = [
+                                ...safeLiveSensors,
+                                {
+                                  sensor_id: nid,
+                                  label: `Corner Anchor ${nid}`,
+                                  role: "STATIC_ANCHOR",
+                                  asset_id: activeAsset?.asset_id || "webcam_asset",
+                                  bbox_xywh: [bx, by, box, box],
+                                  ref_center_px: [bx + box / 2, by + box / 2],
+                                  tracker_algo: "AUTO",
+                                  dof_mode: "2D_FULL",
+                                  plane_relation: "COPLANAR_VERIFIED",
+                                },
+                              ];
+                              setWebcamSensorsOverride(next);
+                              setSelectedWebcamSensorId(nid);
+                            }}
+                            title="Add Static Anchor (drag or tap stationary background)"
+                            className="px-1.5 py-0.5 rounded text-amber-400 hover:bg-amber-500/15 cursor-pointer font-semibold"
+                          >
+                            +A
+                          </button>
+                        </>
+                      )}
                     </div>
                   </>
                 )}

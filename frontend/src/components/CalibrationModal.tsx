@@ -791,9 +791,19 @@ export const CalibrationModal: React.FC<CalibrationModalProps> = ({
                   <CheckCircle2 className="w-4 h-4 shrink-0" />
                   {humanizeCalibrationLevel(fitResult.cal.level)} · Scale {fitResult.sampleScale.toFixed(4)} mm/px
                 </span>
-                <span className="whitespace-nowrap">
-                  RMSE {(fitResult.cal.reprojection_rmse_px ?? 0).toFixed(3)} px
-                </span>
+                <div className="flex items-center gap-2">
+                  <span className="whitespace-nowrap">
+                    RMSE {(fitResult.cal.reprojection_rmse_px ?? 0).toFixed(3)} px
+                  </span>
+                  <button
+                    type="button"
+                    data-testid="btn-cal-done-apply"
+                    onClick={onClose}
+                    className="px-2 py-0.5 rounded bg-emerald-500 text-slate-950 font-sans font-semibold text-[11px] cursor-pointer hover:opacity-90 whitespace-nowrap"
+                  >
+                    Done &amp; Apply
+                  </button>
+                </div>
               </div>
             )}
 
