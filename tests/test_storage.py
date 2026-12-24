@@ -570,14 +570,14 @@ def test_thread_concurrency_safety():
 
 
 def test_schema_migration_idempotence(storage_memory: StorageManager):
-    """PERSIST-06: Calling init_schema multiple times maintains latest user_version = 2."""
+    """PERSIST-06: Calling init_schema multiple times maintains latest user_version = 3."""
     conn = storage_memory._conn
     init_schema(conn)
     init_schema(conn)
 
     cur = conn.cursor()
     cur.execute("PRAGMA user_version;")
-    assert cur.fetchone()[0] == 2
+    assert cur.fetchone()[0] == 3
 
 
 def test_v1_to_v2_migration_and_v2_roundtrip(tmp_path: Path, sample_baseline_record: BaselineRecord, sample_run_arrays: RunArrays):
@@ -698,11 +698,11 @@ def test_v1_to_v2_migration_and_v2_roundtrip(tmp_path: Path, sample_baseline_rec
     conn.commit()
     conn.close()
 
-    # 2. Reopen with V2 PhaseSightStore (StorageManager) -> migrates additively to user_version = 2
+    # 2. Reopen with PhaseSightStore (StorageManager) -> migrates additively to user_version = 3
     sm = PhaseSightStore(storage_root=v1_root, db_path=db_file)
     try:
         info = sm.get_db_info()
-        assert info["schema_version"] == 2
+        assert info["schema_version"] == 3
         assert info["asset_count"] == 1
         assert info["baseline_count"] == 1
         assert info["run_count"] == 1
