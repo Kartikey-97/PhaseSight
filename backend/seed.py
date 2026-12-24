@@ -134,6 +134,7 @@ def seed_default_healthy_baselines(
         spatial_baseline_id=None,
         diagnostics_v2=diag_v2,
         run_id=PORTABLE_BASELINE_RUN_ID,
+        owner_id="__system__",
     )
 
     refs: dict[str, OdsResult] = {}
@@ -157,7 +158,7 @@ def seed_default_healthy_baselines(
             f"[source_run_id:{PORTABLE_BASELINE_RUN_ID}]"
         ),
     )
-    storage.save_spatial_baseline(sb)
+    storage.save_spatial_baseline(sb, owner_id="__system__")
     logger.info("Seeded healthy SpatialBaseline '%s' (%d ODS freqs)", PORTABLE_BASELINE_ID, len(refs))
     return {"seeded": True, "baseline_id": PORTABLE_BASELINE_ID, "run_id": PORTABLE_BASELINE_RUN_ID}
 

@@ -12,7 +12,7 @@ from fastapi import APIRouter, Depends, HTTPException, status
 import cv2
 import numpy as np
 
-from backend.deps import get_manager, get_storage
+from backend.deps import get_client_id, get_manager, get_storage
 from backend.manager import MonitoringManager
 from backend.presets import get_preset, resolve_video_path
 from backend.schemas import (
@@ -578,14 +578,26 @@ def _pad_roi_min_size(
     return ROI(x=new_x, y=new_y, width=new_w, height=new_h)
 
 
+def _rois_overlap(a: ROI | None, b: ROI | None) -> bool:
+    if a is None or b is None:
+        return False
+    return not (
+        a.x + a.width <= b.x
+        or b.x + b.width <= a.x
+        or a.y + a.height <= b.y
+        or b.y + b.height <= a.y
+    )
+
+
 @router.post("/magnify")
 async def magnify_saved_run(
     request: DiagnosticsMagnifyRequest,
     storage: StorageManager = Depends(get_storage),
+    client_id: str = Depends(get_client_id),
 ) -> dict[str, Any]:
     """Generate a quarantined anchor-stabilized animated WebP for V1 inspection or V2 mesh runs."""
     run = storage.get_inspection_run(request.run_id)
-    mesh_run = None if run is not None else storage.get_mesh_run(request.run_id)
+    mesh_run = None if run is not None else storage.get_mesh_run(request.run_id, owner_id=client_id)
     if run is None and mesh_run is None:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
@@ -650,7 +662,8 @@ async def magnify_saved_run(
             target_roi = _coerce_roi_from_sources(asset.target_roi if asset else None) or _default_upload_target_roi(v_path)
         if anchor_bboxes:
             ax, ay, aw, ah = anchor_bboxes[0]
-            anchor_roi = ROI(x=ax, y=ay, width=aw, height=ah)
+            cand_anchor = ROI(x=ax, y=ay, width=aw, height=ah)
+            anchor_roi = None if _rois_overlap(target_roi, cand_anchor) else cand_anchor
         else:
             anchor_roi = None
         fps = float(summ.get("fps_used") or 0.0)
@@ -815,6 +828,8 @@ async def magnify_curated_preset(
 
     target_roi = _pad_roi_min_size(target_roi, v_path, min_dim=48)
     anchor_roi = _pad_roi_min_size(anchor_roi, v_path, min_dim=48)
+    if _rois_overlap(target_roi, anchor_roi):
+        anchor_roi = None
 
     if request.target_freq_hz is not None:
         target_freq_hz = float(request.target_freq_hz)
@@ -826,6 +841,8 @@ async def magnify_curated_preset(
                 detail="Supply either target_freq_hz or harmonic_order >= 1.",
             )
         inferred_rpm: float | None = request.nominal_rpm_override
+        if inferred_rpm is None and preset and preset.get("recommended_nominal_rpm"):
+            inferred_rpm = float(preset["recommended_nominal_rpm"])
         if inferred_rpm is None and request.preset_id:
             if "1000rpm" in request.preset_id:
                 inferred_rpm = 1000.0

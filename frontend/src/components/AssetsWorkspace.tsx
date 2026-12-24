@@ -202,7 +202,13 @@ export const AssetsWorkspace: React.FC<AssetsWorkspaceProps> = ({
   const [searchQuery, setSearchQuery] = useState<string>("");
   const [showEmptyRuns, setShowEmptyRuns] = useState<boolean>(false);
   const [clearing, setClearing] = useState<boolean>(false);
-  const [drawerRun, setDrawerRun] = useState<StoredMeshRunV2 | null>(null);
+  const [confirmClearArmed, setConfirmClearArmed] = useState<boolean>(false);
+  const [actionError, setActionError] = useState<string | null>(null);
+  const [drawerRunState, setDrawerRun] = useState<StoredMeshRunV2 | null>(null);
+  const drawerRun = useMemo(
+    () => (drawerRunState ? meshRuns.find((r) => r.run_id === drawerRunState.run_id) ?? null : null),
+    [drawerRunState, meshRuns],
+  );
   const [downloadingId, setDownloadingId] = useState<string | null>(null);
 
   const emptyRunsCount = useMemo(
@@ -246,7 +252,14 @@ export const AssetsWorkspace: React.FC<AssetsWorkspaceProps> = ({
   }, [filteredRuns, groupBy]);
 
   const handleClearHistory = async () => {
+    if (!confirmClearArmed) {
+      setConfirmClearArmed(true);
+      setTimeout(() => setConfirmClearArmed(false), 4000);
+      return;
+    }
+    setConfirmClearArmed(false);
     setClearing(true);
+    setActionError(null);
     try {
       await api.clearMeshRuns({
         asset_id: filterAssetId || undefined,
@@ -254,6 +267,8 @@ export const AssetsWorkspace: React.FC<AssetsWorkspaceProps> = ({
       });
       setDrawerRun(null);
       onRefresh();
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : "Failed to clear history");
     } finally {
       setClearing(false);
     }
@@ -261,8 +276,11 @@ export const AssetsWorkspace: React.FC<AssetsWorkspaceProps> = ({
 
   const handleDownloadZip = async (runId: string) => {
     setDownloadingId(runId);
+    setActionError(null);
     try {
       await downloadMeshAuditBundle(runId);
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : "Failed to download audit bundle");
     } finally {
       setDownloadingId(null);
     }
@@ -406,12 +424,27 @@ export const AssetsWorkspace: React.FC<AssetsWorkspaceProps> = ({
               data-testid="btn-clear-mesh-history"
               onClick={handleClearHistory}
               disabled={clearing || meshRuns.length === 0}
-              title="Delete non-pinned inspection runs from local history"
-              className="h-8 inline-flex items-center gap-1 px-2.5 rounded-md border border-red-500/35 bg-red-500/10 text-red-400 hover:bg-red-500/20 text-[12px] font-medium cursor-pointer disabled:opacity-45 transition-colors"
+              title={
+                confirmClearArmed
+                  ? "Click again to confirm deleting non-pinned runs in this browser workspace"
+                  : "Delete non-pinned inspection runs from this browser workspace"
+              }
+              className={`h-8 inline-flex items-center gap-1 px-2.5 rounded-md border text-[12px] font-medium cursor-pointer disabled:opacity-45 transition-colors ${
+                confirmClearArmed
+                  ? "border-red-500 bg-red-500/25 text-red-200"
+                  : "border-red-500/35 bg-red-500/10 text-red-400 hover:bg-red-500/20"
+              }`}
             >
               <Trash2 className="w-3 h-3" />
-              <span>{clearing ? "Clearing..." : "Clear History"}</span>
+              <span>
+                {clearing ? "Clearing..." : confirmClearArmed ? "Confirm Clear" : "Clear History"}
+              </span>
             </button>
+            {actionError && (
+              <span className="text-[11px] font-mono text-red-400 truncate max-w-[200px]" title={actionError}>
+                {actionError}
+              </span>
+            )}
             {trustSlot}
           </div>
         </div>

@@ -10,7 +10,7 @@ from typing import Any
 import uuid
 
 import numpy as np
-from fastapi import APIRouter, Depends, HTTPException, Request, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from starlette.datastructures import UploadFile
 
 from backend.deps import get_manager, get_storage
@@ -632,8 +632,8 @@ def _serialize_run_record(run_rec: Any) -> dict[str, Any]:
 def list_runs(
     asset_id: str | None = None,
     status: str | None = None,
-    limit: int = 50,
-    offset: int = 0,
+    limit: int = Query(default=50, ge=1, le=500),
+    offset: int = Query(default=0, ge=0),
     storage: StorageManager = Depends(get_storage),
 ) -> list[dict[str, Any]]:
     """List inspection runs with filtering."""

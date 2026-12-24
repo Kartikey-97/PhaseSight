@@ -250,6 +250,7 @@ export default function PhaseSightWorkstationPage() {
   const [tab, setTab] = useState<WorkspaceTab>("inspect");
   const [assets, setAssets] = useState<Asset[]>([]);
   const [activeAsset, setActiveAsset] = useState<Asset | null>(null);
+  const [assetsFilterAsset, setAssetsFilterAsset] = useState<Asset | null>(null);
   const [presets, setPresets] = useState<Preset[]>([]);
   const [selectedPresetId, setSelectedPresetId] = useState<string>("rotor_1000rpm_unb1");
   const [uploadId, setUploadId] = useState<string | null>(null);
@@ -322,11 +323,22 @@ export default function PhaseSightWorkstationPage() {
   const [guidedDemoActive, setGuidedDemoActive] = useState<boolean>(false);
   const [guidedDemoStep, setGuidedDemoStep] = useState<GuidedDemoStep>(1);
   const [guidedDemoBusy, setGuidedDemoBusy] = useState<boolean>(false);
+  const demoSeqRef = useRef<number>(0);
   const [toastMsg, setToastMsg] = useState<string | null>(null);
+  const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const showToast = useCallback((msg: string) => {
     setToastMsg(msg);
-    setTimeout(() => setToastMsg((prev) => (prev === msg ? null : prev)), 1800);
+    if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
+    toastTimerRef.current = setTimeout(() => {
+      setToastMsg((prev) => (prev === msg ? null : prev));
+    }, 2400);
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
+    };
   }, []);
 
   const toggleTheme = () => {
@@ -480,15 +492,16 @@ export default function PhaseSightWorkstationPage() {
         } else {
           scaleSensorsNextPreviewRef.current = true;
         }
-        // Preserve instant cold-start demo preview if already hydrated while engine was waking;
-        // otherwise open in clean Standby (zero POST /api/runs/mesh on boot).
-        if (!usingPrecomputedDemoRef.current) {
-          setActiveRun(null);
-          setActiveVibeField(null);
-          setActiveOdsQuery(null);
-          setOverlayMode("playback");
-          setPreviewNonce((n) => n + 1);
-        }
+        // Always open in clean Standby on cold boot (zero unsolicited/fake results before user clicks Run Analysis).
+        usingPrecomputedDemoRef.current = false;
+        setUsingPrecomputedDemo(false);
+        setPrecomputedBundle(null);
+        setPrecomputedVideoUrl(null);
+        setActiveRun(null);
+        setActiveVibeField(null);
+        setActiveOdsQuery(null);
+        setOverlayMode("playback");
+        setPreviewNonce((n) => n + 1);
       } catch {
         // Backend still starting up
       } finally {
@@ -498,71 +511,13 @@ export default function PhaseSightWorkstationPage() {
     runBootSequenceRef.current = initBoot;
     initBoot();
 
-    // Instant cold-start demo hydration: if live backend takes >1500ms (e.g. Render cold start),
-    // hydrate precomputed Steel Rotor 1,000 RPM snapshot so judges see animated Mode ODS immediately.
-    // On healthy local dev, initBoot finishes in <100ms so Standby loads normally.
+    // Cold-start visual stage preview: if live backend takes >1500ms (e.g. Render wake-up),
+    // show ONLY the static Frame-0 reference image in clean Standby — never hydrate unsolicited
+    // precomputed results or phantom run IDs before the user clicks Run Analysis.
     const demoTimer = setTimeout(() => {
       if (cancelled || bootStartedRef.current || userInteractedRef.current) return;
-      fetch("/demo/kang_1000rpm_snapshot.json")
-        .then((r) => (r.ok ? r.json() : null))
-        .then((snap) => {
-          if (cancelled || !snap || bootStartedRef.current || userInteractedRef.current) return;
-          const rawBundle = snap.bundle as {
-            timestamps_s?: number[];
-            channels?: Record<string, { dx_px?: number[]; dy_px?: number[] }>;
-          } | null;
-          const parsedChannels: ParsedMeshDisplacements["channels"] = {};
-          if (rawBundle?.channels) {
-            for (const [k, v] of Object.entries(rawBundle.channels)) {
-              const isEgo = k.endsWith("_ego_comp");
-              const isRaw = k.endsWith("_raw");
-              const sid = isEgo
-                ? k.slice(0, -"_ego_comp".length)
-                : isRaw
-                  ? k.slice(0, -"_raw".length)
-                  : k;
-              if (!parsedChannels[sid]) {
-                parsedChannels[sid] = { rawDxPx: [], rawDyPx: [], egoDxPx: [], egoDyPx: [] };
-              }
-              if (isEgo) {
-                parsedChannels[sid].egoDxPx = v.dx_px || [];
-                parsedChannels[sid].egoDyPx = v.dy_px || [];
-              } else {
-                parsedChannels[sid].rawDxPx = v.dx_px || [];
-                parsedChannels[sid].rawDyPx = v.dy_px || [];
-              }
-            }
-          }
-          usingPrecomputedDemoRef.current = true;
-          setUsingPrecomputedDemo(true);
-          if (snap.native_width && snap.native_height) {
-            setNativeDims({ w: snap.native_width, h: snap.native_height });
-          }
-          if (snap.frame0_url) setPreviewImg(snap.frame0_url);
-          if (snap.video_url) setPrecomputedVideoUrl(snap.video_url);
-          if (snap.fps) {
-            setPreviewFps(Number(snap.fps));
-            setFpsOverride(String(snap.fps));
-          }
-          if (snap.frame_count) setPreviewFrameCount(Number(snap.frame_count));
-          if (Array.isArray(snap.sensors) && snap.sensors.length > 0) {
-            setSensors(snap.sensors);
-          }
-          if (snap.run) {
-            setActiveRun(snap.run);
-            if (rawBundle?.timestamps_s) {
-              setPrecomputedBundle({
-                runId: snap.run.run_id,
-                data: { timestamps_s: rawBundle.timestamps_s, channels: parsedChannels },
-              });
-            }
-          }
-          if (snap.vibefield) setActiveVibeField(snap.vibefield);
-          setOverlayMode("phase");
-        })
-        .catch(() => {
-          // Static demo snapshot unavailable — fall back silently to normal standby
-        });
+      setNativeDims({ w: 960, h: 600 });
+      setPreviewImg("/demo/kang_1000rpm_frame0.jpg");
     }, 1500);
 
     return () => {
@@ -804,6 +759,7 @@ export default function PhaseSightWorkstationPage() {
     setPrecomputedBundle(null);
     setPrecomputedVideoUrl(null);
     setAutoMeshProposal(null);
+    setTextureScores({});
 
     // Match preset source from video_path when possible so the correct clip & preview load
     const vp = (run.video_path || "").toLowerCase();
@@ -865,6 +821,12 @@ export default function PhaseSightWorkstationPage() {
 
   // 4-Step Live Guided Demo Runner
   const executeDemoStep = async (step: GuidedDemoStep) => {
+    const myDemoSeq = ++demoSeqRef.current;
+    const isCanceled = () => demoSeqRef.current !== myDemoSeq;
+    usingPrecomputedDemoRef.current = false;
+    setUsingPrecomputedDemo(false);
+    setPrecomputedBundle(null);
+    setPrecomputedVideoUrl(null);
     setGuidedDemoStep(step);
     setGuidedDemoBusy(true);
     try {
@@ -949,7 +911,10 @@ export default function PhaseSightWorkstationPage() {
         setOverlayMode(vf && vf.status === "OK" ? "phase" : "playback");
         await refreshMetadata();
       } else if (step === 2) {
-        // Step 2: Transient Run-Up Campbell Spectrogram (4s-Unb1.avi) — reset stale cursor/slice first
+        // Step 2: Transient Run-Up Campbell Spectrogram (4s-Unb1.avi) — clear stale Inspect & Run-up state
+        setActiveRun(null);
+        setActiveVibeField(null);
+        setActiveOdsQuery(null);
         setTransientResult(null);
         setTransientSlice(null);
         const use4s = presets.some((p) => p.preset_id === "rotor_4s_unb1" && p.exists);
@@ -999,6 +964,9 @@ export default function PhaseSightWorkstationPage() {
         // Step 3: Two-Layer Fault Diagnosis on portable_changed against healthy baseline (auto-open AI Diagnostics)
         setTab("inspect");
         setUploadId(null);
+        setActiveRun(null);
+        setActiveVibeField(null);
+        setActiveOdsQuery(null);
         setSelectedPresetId("portable_changed");
         setActiveCalibration(null);
         setCalibrationScope(null);
@@ -1042,12 +1010,12 @@ export default function PhaseSightWorkstationPage() {
         ];
         setSensors(pairedSensors);
 
-        const runPairedChanged = async (sbId: string) =>
+        const runPairedChanged = async (sbId?: string) =>
           api.runMeshInspection({
             asset_id: demoAssetId,
             preset_id: "portable_changed",
             sensors: pairedSensors,
-            spatial_baseline_id: sbId,
+            spatial_baseline_id: sbId || undefined,
             nominal_rpm: 510,
             nperseg: 128,
             shutter_mode: "GLOBAL",
@@ -1071,26 +1039,36 @@ export default function PhaseSightWorkstationPage() {
         };
 
         const existingSbs = await api.listSpatialBaselines(demoAssetId).catch(() => []);
+        if (isCanceled()) return;
         let sbId: string | undefined = existingSbs[0]?.spatial_baseline.baseline_id;
         if (!sbId) {
           sbId = await createFreshBaseline();
+          if (isCanceled()) return;
         }
-        let run = await runPairedChanged(sbId || "");
+        let run = await runPairedChanged(sbId);
+        if (isCanceled()) return;
         if (run.diagnostics_v2?.layer2_ml?.status !== "CANDIDATE_MECHANISMS") {
           const freshSbId = await createFreshBaseline();
+          if (isCanceled()) return;
           if (freshSbId) {
             run = await runPairedChanged(freshSbId);
+            if (isCanceled()) return;
           }
         }
         setActiveRun(run);
+        setActiveOdsQuery(null);
         setPreferredDiagLayer("layer2");
         setPreferredDiagLayerSeq((n) => n + 1);
         const vf = await api.computeRunVibeField(run.run_id, {}).catch(() => null);
+        if (isCanceled()) return;
         setActiveVibeField(vf);
         setOverlayMode("playback");
         await refreshMetadata();
       } else if (step === 4) {
         // Step 4: Break the Measurement via Disturbance Lab -> Hard AI Interlock (sliders 100% synced!)
+        setActiveRun(null);
+        setActiveVibeField(null);
+        setActiveOdsQuery(null);
         const rejectedCfg: DisturbanceConfigV3 = {
           camera_shake_px: 10.0,
           camera_roll_deg: 2.0,
@@ -1307,6 +1285,8 @@ export default function PhaseSightWorkstationPage() {
   const handleToggleGuidedDemo = () => {
     userInteractedRef.current = true;
     if (guidedDemoActive) {
+      demoSeqRef.current += 1;
+      setGuidedDemoBusy(false);
       setGuidedDemoActive(false);
     } else {
       setActiveRun(null);
@@ -1356,7 +1336,12 @@ export default function PhaseSightWorkstationPage() {
       guidedDemoBusy={guidedDemoBusy}
       onToggleGuidedDemo={handleToggleGuidedDemo}
       onSelectDemoStep={executeDemoStep}
-      onExportBundle={() => activeRun?.run_id && downloadMeshAuditBundle(activeRun.run_id)}
+      onExportBundle={() => {
+        if (!activeRun?.run_id) return;
+        downloadMeshAuditBundle(activeRun.run_id).catch((err) => {
+          showToast(err instanceof Error ? err.message : "Failed to export audit bundle");
+        });
+      }}
       canExportBundle={Boolean(activeRun?.run_id)}
       presets={presets}
       usingPrecomputedDemo={usingPrecomputedDemo}
@@ -1495,8 +1480,8 @@ export default function PhaseSightWorkstationPage() {
         <AssetsWorkspace
           assets={assets}
           presets={presets}
-          activeAsset={activeAsset}
-          onSelectActiveAsset={setActiveAsset}
+          activeAsset={assetsFilterAsset}
+          onSelectActiveAsset={setAssetsFilterAsset}
           meshRuns={meshRuns}
           spatialBaselines={spatialBaselines}
           referenceRunId={referenceRun?.run_id ?? null}

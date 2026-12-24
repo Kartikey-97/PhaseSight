@@ -353,6 +353,13 @@ CURATED_PRESETS: dict[str, dict[str, Any]] = {
         "recommended_nominal_rpm": 510.0,
         "default_target_roi": {"x": 360, "y": 110, "width": 160, "height": 160},
         "default_anchor_roi": {"x": 60, "y": 100, "width": 160, "height": 160},
+        "default_sensors": [
+            _make_sensor("T1", "Primary Rotor Bearing", "TARGET", (360, 110, 80, 80), plane_relation="COPLANAR_VERIFIED"),
+            _make_sensor("A1", "Top-Left Frame Anchor", "STATIC_ANCHOR", (40, 20, 80, 80), plane_relation="COPLANAR_VERIFIED"),
+            _make_sensor("A2", "Bottom-Left Frame Anchor", "STATIC_ANCHOR", (40, 260, 80, 80), plane_relation="COPLANAR_VERIFIED"),
+            _make_sensor("A3", "Top-Right Frame Anchor", "STATIC_ANCHOR", (520, 20, 80, 80), plane_relation="COPLANAR_VERIFIED"),
+            _make_sensor("A4", "Bottom-Right Frame Anchor", "STATIC_ANCHOR", (520, 260, 80, 80), plane_relation="COPLANAR_VERIFIED"),
+        ],
         "description": "Negative-control global camera shake clip verifying automated Hard AI Interlock.",
     },
 }

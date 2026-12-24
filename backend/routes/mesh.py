@@ -16,7 +16,7 @@ from fastapi.responses import StreamingResponse
 from pydantic import ValidationError
 from scipy import signal
 
-from backend.deps import get_manager, get_storage
+from backend.deps import HEAVY_CV_SEMAPHORE, get_client_id, get_manager, get_storage
 from backend.manager import MonitoringManager
 from backend.presets import resolve_video_path, validate_client_media_path
 from backend.schemas import (
@@ -177,10 +177,13 @@ def run_mesh_analysis(
     request: MeshRunRequest,
     storage: StorageManager = Depends(get_storage),
     manager: MonitoringManager = Depends(get_manager),
+    client_id: str = Depends(get_client_id),
 ) -> dict[str, Any]:
     """Execute streaming V2 multi-sensor mesh analysis + two-layer diagnostics and persist to V2 DB + NPZ."""
     if request.asset_id and storage.get_asset(request.asset_id) is None:
         raise HTTPException(status_code=404, detail=f"Asset '{request.asset_id}' not found")
+    if request.upload_id and not storage.can_access_upload(request.upload_id, client_id):
+        raise HTTPException(status_code=404, detail=f"Upload '{request.upload_id}' not found")
 
     v_path = _resolve_mesh_video_source(
         request.preset_id, request.upload_id, request.video_path, manager.uploads_dir
@@ -190,12 +193,18 @@ def run_mesh_analysis(
     cal: CameraCalibration | None = None
     cal_id = request.calibration_id
     if request.calibration is not None:
-        cal = CameraCalibration.from_dict(request.calibration.model_dump())
+        try:
+            cal = CameraCalibration.from_dict(request.calibration.model_dump())
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=f"Invalid calibration: {exc}")
         cal_id = cal.calibration_id
-        if storage.get_calibration(cal.calibration_id) is None:
-            storage.save_calibration(cal, asset_id=request.asset_id)
+        if storage.get_calibration(cal.calibration_id, owner_id=client_id) is None:
+            try:
+                storage.save_calibration(cal, asset_id=request.asset_id, owner_id=client_id)
+            except PermissionError as exc:
+                raise HTTPException(status_code=403, detail=str(exc))
     elif request.calibration_id:
-        rec = storage.get_calibration(request.calibration_id)
+        rec = storage.get_calibration(request.calibration_id, owner_id=client_id)
         if rec is None:
             raise HTTPException(
                 status_code=404, detail=f"Calibration '{request.calibration_id}' not found"
@@ -204,7 +213,7 @@ def run_mesh_analysis(
 
     spatial_baseline: SpatialBaseline | None = None
     if request.spatial_baseline_id:
-        sb_rec = storage.get_spatial_baseline(request.spatial_baseline_id)
+        sb_rec = storage.get_spatial_baseline(request.spatial_baseline_id, owner_id=client_id)
         if sb_rec is None:
             raise HTTPException(
                 status_code=404,
@@ -229,22 +238,23 @@ def run_mesh_analysis(
         publish_mesh_progress(run_id, stage, frame_idx, total_frames, eta_s)
 
     try:
-        mesh_res = analyse_video_mesh(
-            v_path,
-            sensors,
-            fps_override=request.fps_override,
-            nperseg=request.nperseg,
-            auto_expand_subset=request.auto_expand_subset,
-            min_zncc=request.min_zncc,
-            min_valid_frame_fraction=request.min_valid_frame_fraction,
-            shutter_mode=request.shutter_mode,
-            exposure_us=request.exposure_us,
-            row_readout_us=request.row_readout_us,
-            calibration=cal,
-            ods_frequencies_hz=request.ods_frequencies_hz,
-            nominal_rpm=nominal_rpm,
-            progress_callback=_progress_cb,
-        )
+        with HEAVY_CV_SEMAPHORE:
+            mesh_res = analyse_video_mesh(
+                v_path,
+                sensors,
+                fps_override=request.fps_override,
+                nperseg=request.nperseg,
+                auto_expand_subset=request.auto_expand_subset,
+                min_zncc=request.min_zncc,
+                min_valid_frame_fraction=request.min_valid_frame_fraction,
+                shutter_mode=request.shutter_mode,
+                exposure_us=request.exposure_us,
+                row_readout_us=request.row_readout_us,
+                calibration=cal,
+                ods_frequencies_hz=request.ods_frequencies_hz,
+                nominal_rpm=nominal_rpm,
+                progress_callback=_progress_cb,
+            )
     except Exception as exc:
         publish_mesh_progress(run_id, "failed", 0, 0, None)
         raise HTTPException(status_code=400, detail=f"Mesh analysis failed: {exc}")
@@ -279,12 +289,14 @@ def run_mesh_analysis(
             src_run_id = m.group(1).strip()
         cand_runs = []
         if src_run_id:
-            r_rec = storage.get_mesh_run(src_run_id)
+            r_rec = storage.get_mesh_run(src_run_id, owner_id=client_id)
             if r_rec is not None:
                 cand_runs.append(r_rec)
         if not cand_runs:
             for r_rec in storage.list_mesh_runs(
-                asset_id=request.asset_id or spatial_baseline.asset_id, limit=50
+                asset_id=request.asset_id or spatial_baseline.asset_id,
+                limit=50,
+                owner_id=client_id,
             ):
                 if r_rec.run_id != run_id and r_rec.npz_rel_path:
                     cand_runs.append(r_rec)
@@ -312,10 +324,20 @@ def run_mesh_analysis(
                         )
                         scale_factor = 1.0
                         if cur_units != cand_units:
-                            # Derive current run's local mm/px scale from preferred sensor if calibrated
+                            # Derive mm/px scale from whichever side (current run or baseline run) is calibrated
                             mm_per_px: float | None = None
-                            if cal is not None:
-                                for s_entry in mesh_res.get("sensors") or []:
+                            sources_to_check = (
+                                [(mesh_res.get("sensors") or [], cal.scalar_mm_per_px if cal else None)]
+                                if cur_units == "mm"
+                                else [
+                                    (
+                                        (cand.summary or {}).get("sensors") or [],
+                                        ((cand.summary or {}).get("calibration") or {}).get("scalar_mm_per_px"),
+                                    )
+                                ]
+                            )
+                            for s_list, scalar_fallback in sources_to_check:
+                                for s_entry in s_list:
                                     sp = s_entry.get("spec") or {}
                                     if sp.get("sensor_id") == preferred_sid or mm_per_px is None:
                                         jac = sp.get("local_jacobian_mm_per_px")
@@ -326,8 +348,8 @@ def run_mesh_analysis(
                                                 mm_per_px = est
                                                 if sp.get("sensor_id") == preferred_sid:
                                                     break
-                                if mm_per_px is None and cal.scalar_mm_per_px and cal.scalar_mm_per_px > 0:
-                                    mm_per_px = float(cal.scalar_mm_per_px)
+                                if mm_per_px is None and scalar_fallback and float(scalar_fallback) > 0:
+                                    mm_per_px = float(scalar_fallback)
                             if mm_per_px and mm_per_px > 1e-9:
                                 scale_factor = (mm_per_px ** 2) if cur_units == "mm" else (1.0 / (mm_per_px ** 2))
                         baseline_freqs = np.asarray(arrs.freqs_hz, dtype=np.float64)
@@ -397,15 +419,19 @@ def run_mesh_analysis(
             }
 
     arrays = mesh_arrays_from_result(mesh_res)
-    stored = storage.save_mesh_run(
-        summary=mesh_res,
-        arrays=arrays,
-        asset_id=request.asset_id,
-        calibration_id=cal_id,
-        spatial_baseline_id=request.spatial_baseline_id,
-        diagnostics_v2=diag_dict,
-        run_id=run_id,
-    )
+    try:
+        stored = storage.save_mesh_run(
+            summary=mesh_res,
+            arrays=arrays,
+            asset_id=request.asset_id,
+            calibration_id=cal_id,
+            spatial_baseline_id=request.spatial_baseline_id,
+            diagnostics_v2=diag_dict,
+            run_id=run_id,
+            owner_id=client_id,
+        )
+    except PermissionError as exc:
+        raise HTTPException(status_code=403, detail=str(exc))
     publish_mesh_progress(
         run_id, "completed", int(mesh_res["frames_analysed"]), int(mesh_res["frames_analysed"]), 0.0
     )
@@ -426,10 +452,14 @@ def list_mesh_runs(
     asset_id: str | None = Query(default=None),
     limit: int = Query(default=50, ge=1, le=500),
     storage: StorageManager = Depends(get_storage),
+    client_id: str = Depends(get_client_id),
 ) -> list[dict[str, Any]]:
-    """List persisted V2 mesh runs."""
+    """List persisted V2 mesh runs scoped to this browser workspace."""
     return sanitize_json(
-        [rec.to_dict() for rec in storage.list_mesh_runs(asset_id=asset_id, limit=limit)]
+        [
+            rec.to_dict()
+            for rec in storage.list_mesh_runs(asset_id=asset_id, limit=limit, owner_id=client_id)
+        ]
     )
 
 
@@ -438,11 +468,13 @@ def clear_mesh_runs(
     asset_id: str | None = Query(default=None),
     preserve_pinned_baselines: bool = Query(default=True),
     storage: StorageManager = Depends(get_storage),
+    client_id: str = Depends(get_client_id),
 ) -> dict[str, Any]:
-    """Clear persisted V2 mesh run history (preserving SpatialBaseline source runs by default)."""
+    """Clear only this browser workspace's V2 mesh run history."""
     deleted_count = storage.clear_mesh_runs(
         asset_id=asset_id,
         preserve_pinned_baselines=preserve_pinned_baselines,
+        owner_id=client_id,
     )
     return sanitize_json(
         {
@@ -456,9 +488,10 @@ def clear_mesh_runs(
 def delete_mesh_run(
     run_id: str,
     storage: StorageManager = Depends(get_storage),
+    client_id: str = Depends(get_client_id),
 ) -> dict[str, Any]:
-    """Delete a single persisted V2 mesh run by ID."""
-    deleted = storage.delete_mesh_run(run_id)
+    """Delete a single persisted V2 mesh run owned by this browser workspace."""
+    deleted = storage.delete_mesh_run(run_id, owner_id=client_id)
     if not deleted:
         raise HTTPException(status_code=404, detail=f"Mesh run '{run_id}' not found")
     return sanitize_json({"deleted": True, "run_id": run_id})
@@ -468,9 +501,10 @@ def delete_mesh_run(
 def get_mesh_run(
     run_id: str,
     storage: StorageManager = Depends(get_storage),
+    client_id: str = Depends(get_client_id),
 ) -> dict[str, Any]:
     """Retrieve full persisted V2 mesh run metadata, validity, ODS, and diagnostics."""
-    rec = storage.get_mesh_run(run_id)
+    rec = storage.get_mesh_run(run_id, owner_id=client_id)
     if rec is None:
         raise HTTPException(status_code=404, detail=f"Mesh run '{run_id}' not found")
     return sanitize_json(rec.to_dict())
@@ -483,15 +517,19 @@ def get_mesh_run_ods(
     reference_sensor_id: str | None = Query(default=None),
     min_coherence: float = Query(default=0.70, ge=0.0, le=1.0),
     storage: StorageManager = Depends(get_storage),
+    client_id: str = Depends(get_client_id),
 ) -> dict[str, Any]:
     """Evaluate ODS, coherence matrix slice, and baseline MAC at any frequency from NPZ v2 CSD."""
-    rec = storage.get_mesh_run(run_id)
+    rec = storage.get_mesh_run(run_id, owner_id=client_id)
     if rec is None:
         raise HTTPException(status_code=404, detail=f"Mesh run '{run_id}' not found")
     if not rec.npz_rel_path:
         raise HTTPException(status_code=400, detail=f"Mesh run '{run_id}' has no NPZ array artifact")
 
-    arrays = storage.load_mesh_arrays(rec.npz_rel_path)
+    try:
+        arrays = storage.load_mesh_arrays(rec.npz_rel_path)
+    except FileNotFoundError:
+        raise HTTPException(status_code=404, detail=f"NPZ array artifact missing for run '{run_id}'")
     csd = csd_from_mesh_arrays(arrays)
     if csd is None:
         raise HTTPException(
@@ -510,7 +548,7 @@ def get_mesh_run_ods(
 
     base_ods: OdsResult | None = None
     if rec.spatial_baseline_id:
-        sb_rec = storage.get_spatial_baseline(rec.spatial_baseline_id)
+        sb_rec = storage.get_spatial_baseline(rec.spatial_baseline_id, owner_id=client_id)
         if sb_rec is not None and sb_rec.spatial_baseline.reference_ods_by_freq:
             cand = min(
                 sb_rec.spatial_baseline.reference_ods_by_freq.values(),
@@ -549,16 +587,20 @@ def get_mesh_run_ods(
 def export_mesh_run_bundle(
     run_id: str,
     storage: StorageManager = Depends(get_storage),
+    client_id: str = Depends(get_client_id),
 ) -> StreamingResponse:
     """Export and stream a reproducible V2 audit ZIP (manifest.json + displacements.csv)."""
-    rec = storage.get_mesh_run(run_id)
+    rec = storage.get_mesh_run(run_id, owner_id=client_id)
     if rec is None:
         raise HTTPException(status_code=404, detail=f"Mesh run '{run_id}' not found")
 
     safe_run_id = re.sub(r"[^A-Za-z0-9_.-]", "_", run_id)
     bundle_path = storage.resolve_path(f"evidence/{safe_run_id}_audit_bundle.zip")
-    storage.export_mesh_audit_bundle(run_id, bundle_path)
-    zip_bytes = bundle_path.read_bytes()
+    try:
+        storage.export_mesh_audit_bundle(run_id, bundle_path)
+        zip_bytes = bundle_path.read_bytes()
+    except FileNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
     return StreamingResponse(
         iter([zip_bytes]),
         media_type="application/zip",
@@ -572,6 +614,7 @@ def export_mesh_run_bundle(
 def create_spatial_baseline(
     request: SpatialBaselineCreateRequest,
     storage: StorageManager = Depends(get_storage),
+    client_id: str = Depends(get_client_id),
 ) -> dict[str, Any]:
     """Save a healthy multi-point SpatialBaseline from explicit ODS dicts or a stored mesh run."""
     if storage.get_asset(request.asset_id) is None:
@@ -585,13 +628,16 @@ def create_spatial_baseline(
     sensor_ids: list[str] = list(request.sensor_ids) if request.sensor_ids else []
 
     if request.reference_ods_by_freq:
-        for k, ods_schema in request.reference_ods_by_freq.items():
-            ods_obj = OdsResult.from_dict(ods_schema.model_dump())
-            refs[str(k)] = ods_obj
-            if not sensor_ids:
-                sensor_ids = list(ods_obj.sensor_ids)
+        try:
+            for k, ods_schema in request.reference_ods_by_freq.items():
+                ods_obj = OdsResult.from_dict(ods_schema.model_dump())
+                refs[str(k)] = ods_obj
+                if not sensor_ids:
+                    sensor_ids = list(ods_obj.sensor_ids)
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=f"Invalid reference ODS: {exc}")
     elif request.run_id:
-        run_rec = storage.get_mesh_run(request.run_id)
+        run_rec = storage.get_mesh_run(request.run_id, owner_id=client_id)
         if run_rec is None:
             raise HTTPException(status_code=404, detail=f"Mesh run '{request.run_id}' not found")
         if not run_rec.ods_results:
@@ -626,7 +672,10 @@ def create_spatial_baseline(
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc))
 
-    stored = storage.save_spatial_baseline(sb)
+    try:
+        stored = storage.save_spatial_baseline(sb, owner_id=client_id)
+    except PermissionError as exc:
+        raise HTTPException(status_code=403, detail=str(exc))
     return sanitize_json(stored.to_dict())
 
 
@@ -634,8 +683,12 @@ def create_spatial_baseline(
 def list_spatial_baselines(
     asset_id: str | None = Query(default=None),
     storage: StorageManager = Depends(get_storage),
+    client_id: str = Depends(get_client_id),
 ) -> list[dict[str, Any]]:
-    """List persisted V2 SpatialBaselines optionally filtered by asset_id."""
+    """List persisted V2 SpatialBaselines scoped to this workspace + seeded baselines."""
     return sanitize_json(
-        [rec.to_dict() for rec in storage.list_spatial_baselines(asset_id=asset_id)]
+        [
+            rec.to_dict()
+            for rec in storage.list_spatial_baselines(asset_id=asset_id, owner_id=client_id)
+        ]
     )

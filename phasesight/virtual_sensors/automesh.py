@@ -707,6 +707,21 @@ def propose_virtual_sensor_mesh(
             same_edge = [c for c in target_eligible if abs(float(c["center"][1]) - ref_y) <= 16.0]
             if len(same_edge) >= min(int(max_targets), 3):
                 edge_pool = same_edge
+        elif int(max_anchors) > 0:
+            # Reserve quiet outer-rim patches (border_frac <= 0.16 and rel_rms < anchor_motion_ceiling)
+            # for static reference anchors so greedy target tiling never consumes all background anchors
+            # (e.g. on pure camera-shake scenes like portable_camera_only).
+            non_rim_or_moving = [
+                c
+                for c in edge_pool
+                if float(c["border_frac"]) > 0.16
+                or (c["rel_rms"] is not None and float(c["rel_rms"]) >= anchor_motion_ceiling)
+            ]
+            if len(non_rim_or_moving) >= 2:
+                edge_pool = non_rim_or_moving
+                if best_first not in edge_pool:
+                    best_first = max(edge_pool, key=_target_quality)
+                    selected_targets_raw = [best_first]
 
         # Greedy farthest-point spatial coverage optimization
         while len(selected_targets_raw) < int(max_targets):

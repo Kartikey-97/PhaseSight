@@ -80,6 +80,8 @@ class PacedVideoReplayAdapter:
         cap = cv2.VideoCapture(str(self.video_path))
         if not cap.isOpened():
             self._eof_reached = True
+            if hasattr(self.session, "mark_error"):
+                self.session.mark_error(f"Could not open replay video: {self.video_path.name}")
             return
 
         fps_container = float(cap.get(cv2.CAP_PROP_FPS))
@@ -96,21 +98,25 @@ class PacedVideoReplayAdapter:
         prev_pts_msec = 0.0
         wall_start = time.perf_counter()
         initial_sim_t: float | None = None
+        consecutive_eof = 0
 
         try:
             while not self._stop_event.is_set():
                 ret, frame = cap.read()
                 if not ret or frame is None:
-                    if self.loop:
+                    consecutive_eof += 1
+                    if self.loop and consecutive_eof <= 2:
                         time_offset = prev_sim_t + (1.0 / effective_fps)
                         cap.set(cv2.CAP_PROP_POS_FRAMES, 0)
                         frame_idx = 0
                         prev_pts_msec = 0.0
                         continue
-                    else:
-                        self._eof_reached = True
-                        break
+                    self._eof_reached = True
+                    if hasattr(self.session, "mark_stopped"):
+                        self.session.mark_stopped()
+                    break
 
+                consecutive_eof = 0
                 if self.fps_override is not None:
                     t_sim = time_offset + (frame_idx / effective_fps)
                 else:
@@ -130,7 +136,12 @@ class PacedVideoReplayAdapter:
                 with self._lock:
                     self._latest_frame = frame
 
-                self.session.ingest_frame(frame, t_sim)
+                try:
+                    self.session.ingest_frame(frame, t_sim)
+                except Exception as exc:
+                    if hasattr(self.session, "mark_error"):
+                        self.session.mark_error(f"Replay tracking error: {exc}")
+                    break
 
                 # Pacing control
                 sim_elapsed = t_sim - initial_sim_t

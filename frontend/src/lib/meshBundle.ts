@@ -4,6 +4,7 @@
  */
 
 import { API_BASE, WS_BASE } from "./config";
+import { clientAuthHeaders } from "./clientSession";
 import type { MeshProgressEventV2, SpectralMetrics } from "./types";
 
 export interface ParsedMeshDisplacements {
@@ -27,6 +28,7 @@ export interface ParsedMeshDisplacements {
 export async function downloadMeshAuditBundle(runId: string): Promise<void> {
   const res = await fetch(
     `${API_BASE}/api/runs/mesh/${encodeURIComponent(runId)}/export-bundle`,
+    { headers: clientAuthHeaders() },
   );
   if (!res.ok) {
     let detail = `Failed to download audit bundle (HTTP ${res.status})`;
@@ -46,7 +48,8 @@ export async function downloadMeshAuditBundle(runId: string): Promise<void> {
   document.body.appendChild(link);
   link.click();
   document.body.removeChild(link);
-  URL.revokeObjectURL(url);
+  // Delay revoking ObjectURL so Safari/Firefox never abort the active download stream
+  setTimeout(() => URL.revokeObjectURL(url), 4000);
 }
 
 /**
@@ -63,6 +66,7 @@ export async function previewMeshTextureWithFile(
   form.append("sensors", JSON.stringify(sensors));
   const res = await fetch(`${API_BASE}/api/mesh/preview-texture`, {
     method: "POST",
+    headers: clientAuthHeaders(),
     body: form,
   });
   if (!res.ok) {
@@ -204,6 +208,7 @@ export async function fetchMeshDisplacementsFromBundle(
 ): Promise<ParsedMeshDisplacements | null> {
   const res = await fetch(
     `${API_BASE}/api/runs/mesh/${encodeURIComponent(runId)}/export-bundle`,
+    { headers: clientAuthHeaders() },
   );
   if (!res.ok) return null;
   const buf = await res.arrayBuffer();

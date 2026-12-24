@@ -499,6 +499,7 @@ class MeshMonitoringConfig:
     nominal_rpm: float | None = None
     pinned_ods_freq_hz: float | None = None
     sensor_groups: dict[str, str] | None = None
+    owner_id: str = "default"
 
 
 class MeshMonitoringSession:
@@ -644,7 +645,9 @@ class MeshMonitoringSession:
                             self.state = "BUFFERING"
 
             self._last_timestamp_s = t_val
-            if self.config.source_type not in ("replay", "video_replay") or self._active_ws_clients > 0:
+            # Only refresh idle activity when an actual WS client is consuming or pushing frames
+            # so abandoned RTSP/replay/webcam streams reap cleanly instead of leaking forever.
+            if self._active_ws_clients > 0:
                 self._last_activity_monotonic = time.monotonic()
             assert self.tracker is not None
             results = self.tracker.process_frame(frame, t_val)
@@ -706,6 +709,12 @@ class MeshMonitoringSession:
             if self.state not in ("STOPPING", "STOPPED", "PERSISTED"):
                 self.state = "ERROR"
             self.error_message = str(message)
+
+    def mark_stopped(self) -> None:
+        """Mark session stopped on natural stream EOF or shutdown."""
+        with self._lock:
+            if self.state not in ("PERSISTED", "ERROR"):
+                self.state = "STOPPED"
 
     def get_latest_frame_jpeg(self) -> bytes | None:
         """Return latest preview JPEG if available, falling back to reference T0 JPEG."""
@@ -889,6 +898,7 @@ class MeshMonitoringSession:
                     spatial_baseline_id=self.config.spatial_baseline_id,
                     diagnostics_v2=diag_dict,
                     run_id=run_id,
+                    owner_id=self.config.owner_id,
                 )
                 saved_run_id = stored.run_id
                 stored_dict = stored.to_dict()

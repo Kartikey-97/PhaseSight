@@ -18,7 +18,8 @@ import numpy as np
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, Response, UploadFile, status
 from fastapi.responses import StreamingResponse
 
-from backend.deps import get_manager
+from backend.deps import get_client_id, get_manager, get_storage
+from phasesight.storage import StorageManager
 from backend.manager import MonitoringManager
 from backend.presets import get_preset, list_presets, resolve_video_path
 from backend.schemas import (
@@ -133,7 +134,8 @@ def _normalize_uploaded_video(video_path: Path) -> Path:
         if not ret or frame is None:
             return video_path
         h, w = int(frame.shape[0]), int(frame.shape[1])
-        if max(w, h) <= max_dim and (total_frames <= 0 or total_frames <= max_frames):
+        # Note: WebM/MKV clips often report total_frames <= 0; still normalize those to enforce max_frames cap!
+        if max(w, h) <= max_dim and 0 < total_frames <= max_frames:
             return video_path
 
         scale = min(1.0, float(max_dim) / float(max(w, h)))
@@ -247,10 +249,28 @@ def get_presets() -> list[PresetResponse]:
     return list_presets()
 
 
+def _prune_old_files(directory: Path, *, max_files: int = 25) -> None:
+    """Keep ephemeral uploads/stream_cache bounded on Render free-tier disk."""
+    try:
+        if not directory.is_dir():
+            return
+        files = sorted(
+            (p for p in directory.iterdir() if p.is_file() and not p.name.startswith(".")),
+            key=lambda p: p.stat().st_mtime,
+            reverse=True,
+        )
+        for stale in files[max_files:]:
+            stale.unlink(missing_ok=True)
+    except Exception:
+        pass
+
+
 @router.post("/preview", response_model=VideoPreviewResponse)
 async def preview_video(
     request: Request,
     manager: MonitoringManager = Depends(get_manager),
+    storage: StorageManager = Depends(get_storage),
+    client_id: str = Depends(get_client_id),
 ) -> VideoPreviewResponse:
     """Generate preview metadata and base64 PNG of frame 0."""
     content_type = request.headers.get("content-type", "")
@@ -283,8 +303,15 @@ async def preview_video(
         dest_path = manager.uploads_dir / f"{saved_upload_id}{ext}"
         await stream_upload_to_path(file, dest_path)
         resolved_path = await asyncio.to_thread(_normalize_uploaded_video, dest_path)
+        storage.register_upload(saved_upload_id, owner_id=client_id, filename=file.filename)
+        _prune_old_files(manager.uploads_dir, max_files=25)
         preset_id = None
     else:
+        if upload_id and not storage.can_access_upload(upload_id, client_id):
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail=f"Upload '{upload_id}' not found.",
+            )
         try:
             resolved_path = resolve_video_path(
                 preset_id, upload_id, manager.uploads_dir
@@ -725,11 +752,18 @@ async def stream_video(
     preset_id: str | None = None,
     upload_id: str | None = None,
     manager: MonitoringManager = Depends(get_manager),
+    storage: StorageManager = Depends(get_storage),
+    client_id: str = Depends(get_client_id),
 ) -> Response:
     if not preset_id and not upload_id:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="Either preset_id or upload_id must be provided.",
+        )
+    if upload_id and not storage.can_access_upload(upload_id, client_id):
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Upload '{upload_id}' not found.",
         )
     try:
         video_path = resolve_video_path(preset_id, upload_id, manager.uploads_dir)
@@ -739,6 +773,7 @@ async def stream_video(
     cache_dir = manager.uploads_dir.parent / "stream_cache"
     try:
         stream_path, media_type = await asyncio.to_thread(_ensure_browser_stream, video_path, cache_dir)
+        _prune_old_files(cache_dir, max_files=25)
     except (FileNotFoundError, RuntimeError, ValueError) as exc:
         raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail=str(exc)) from exc
 
@@ -750,11 +785,20 @@ async def stream_video_by_id(
     video_id: str,
     request: Request,
     manager: MonitoringManager = Depends(get_manager),
+    storage: StorageManager = Depends(get_storage),
+    client_id: str = Depends(get_client_id),
 ) -> Response:
     from backend.presets import CURATED_PRESETS, _SAFE_UPLOAD_ID_RE
 
     if video_id in CURATED_PRESETS:
-        return await stream_video(request=request, preset_id=video_id, upload_id=None, manager=manager)
+        return await stream_video(
+            request=request,
+            preset_id=video_id,
+            upload_id=None,
+            manager=manager,
+            storage=storage,
+            client_id=client_id,
+        )
     if not _SAFE_UPLOAD_ID_RE.match(video_id):
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=f"Invalid video_id '{video_id}'")
     is_upload = video_id.startswith("upl_") or (manager.uploads_dir / f"{video_id}.mp4").exists() or bool(
@@ -762,4 +806,11 @@ async def stream_video_by_id(
     )
     preset_id = None if is_upload else video_id
     upload_id = video_id if is_upload else None
-    return await stream_video(request=request, preset_id=preset_id, upload_id=upload_id, manager=manager)
+    return await stream_video(
+        request=request,
+        preset_id=preset_id,
+        upload_id=upload_id,
+        manager=manager,
+        storage=storage,
+        client_id=client_id,
+    )

@@ -185,9 +185,16 @@ export const CalibrationModal: React.FC<CalibrationModalProps> = ({
 
   const imgSrc = useMemo(() => {
     if (!previewImageBase64) return null;
-    return previewImageBase64.startsWith("data:")
-      ? previewImageBase64
-      : `data:image/png;base64,${previewImageBase64}`;
+    if (
+      previewImageBase64.startsWith("data:") ||
+      previewImageBase64.startsWith("/") ||
+      previewImageBase64.startsWith("http://") ||
+      previewImageBase64.startsWith("https://") ||
+      previewImageBase64.startsWith("blob:")
+    ) {
+      return previewImageBase64;
+    }
+    return `data:image/png;base64,${previewImageBase64}`;
   }, [previewImageBase64]);
 
   useEffect(() => {

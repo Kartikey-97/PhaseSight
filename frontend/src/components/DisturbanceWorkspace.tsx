@@ -115,9 +115,16 @@ export const DisturbanceWorkspace: React.FC<DisturbanceWorkspaceProps> = ({
   } | null>(null);
   const prevPresetRef = useRef<string>(selectedPresetId);
 
+  const [busySinglePreset, setBusySinglePreset] = useState<string | null>(null);
+  const [busySweepPreset, setBusySweepPreset] = useState<string | null>(null);
+  const busySingle = busySinglePreset === selectedPresetId;
+  const busySweep = busySweepPreset === selectedPresetId;
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+
   useEffect(() => {
     if (prevPresetRef.current !== selectedPresetId) {
       prevPresetRef.current = selectedPresetId;
+      inFlightSingleRef.current = false;
       setLastVerifiedRunMeta(null);
       onExperimentResultChange(null);
       onBoundaryCurveChange(null);
@@ -130,9 +137,6 @@ export const DisturbanceWorkspace: React.FC<DisturbanceWorkspaceProps> = ({
     if (onSweepParamChange) onSweepParamChange(next);
     else setInternalSweepParam(next);
   };
-  const [busySingle, setBusySingle] = useState<boolean>(false);
-  const [busySweep, setBusySweep] = useState<boolean>(false);
-  const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [curveSize, setCurveSize] = useState<{ w: number; h: number }>({ w: 460, h: 240 });
   const [hoveredSweepIdx, setHoveredSweepIdx] = useState<number | null>(null);
   const [previewSize, setPreviewSize] = useState<{ w: number; h: number }>({ w: 560, h: 300 });
@@ -427,7 +431,7 @@ export const DisturbanceWorkspace: React.FC<DisturbanceWorkspaceProps> = ({
     const reqPresetId = selectedPresetId;
     const reqSeq = presetSeqRef.current;
     inFlightSingleRef.current = true;
-    setBusySingle(true);
+    setBusySinglePreset(reqPresetId);
     setErrorMsg(null);
     try {
       const resp = await api.runDisturbanceLab({
@@ -452,7 +456,7 @@ export const DisturbanceWorkspace: React.FC<DisturbanceWorkspaceProps> = ({
       }
     } finally {
       inFlightSingleRef.current = false;
-      if (presetSeqRef.current === reqSeq) setBusySingle(false);
+      setBusySinglePreset((prev) => (prev === reqPresetId ? null : prev));
     }
   };
 
@@ -463,7 +467,7 @@ export const DisturbanceWorkspace: React.FC<DisturbanceWorkspaceProps> = ({
     }
     const reqPresetId = selectedPresetId;
     const reqSeq = presetSeqRef.current;
-    setBusySweep(true);
+    setBusySweepPreset(reqPresetId);
     setErrorMsg(null);
     try {
       const resp = await api.runDisturbanceLab({
@@ -486,7 +490,7 @@ export const DisturbanceWorkspace: React.FC<DisturbanceWorkspaceProps> = ({
         setErrorMsg(err instanceof Error ? err.message : "Operating boundary sweep failed.");
       }
     } finally {
-      if (presetSeqRef.current === reqSeq) setBusySweep(false);
+      setBusySweepPreset((prev) => (prev === reqPresetId ? null : prev));
     }
   };
 

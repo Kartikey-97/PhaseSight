@@ -159,12 +159,18 @@ export const RunupWorkspace: React.FC<RunupWorkspaceProps> = ({
     return () => ro.disconnect();
   }, []);
 
+  // Clean up debounced ODS slice timer on unmount so it never mutates parent state after tab switch
+  useEffect(() => {
+    return () => {
+      if (debounceTimerRef.current) {
+        clearTimeout(debounceTimerRef.current);
+        debounceTimerRef.current = null;
+      }
+    };
+  }, []);
+
   // Choose sensible default preset for transient analysis (4s runup if present)
-  const effectivePresetId = useMemo(() => {
-    if (selectedPresetId === "rotor_4s_unb1") return selectedPresetId;
-    const has4s = presets.some((p) => p.preset_id === "rotor_4s_unb1" && p.exists);
-    return has4s ? selectedPresetId : selectedPresetId;
-  }, [selectedPresetId, presets]);
+  const effectivePresetId = selectedPresetId;
 
   const selectedPresetMeta = useMemo(
     () => presets.find((p) => p.preset_id === effectivePresetId),
@@ -219,10 +225,13 @@ export const RunupWorkspace: React.FC<RunupWorkspaceProps> = ({
     };
   }, [effectivePresetId]);
 
+  const sliceSeqRef = useRef<number>(0);
+
   const queryOdsSlice = useCallback(
     async (tS: number, fHz: number, tId?: string): Promise<TransientOdsSliceResponseV3 | null> => {
       const targetId = tId || transientResult?.transient_id;
       if (!targetId || fHz <= 0.1) return null;
+      const mySliceSeq = ++sliceSeqRef.current;
       setSliceBusy(true);
       try {
         const res = await api.extractTransientOdsSlice({
@@ -232,13 +241,16 @@ export const RunupWorkspace: React.FC<RunupWorkspaceProps> = ({
           neighbor_time_bins: 4,
           min_coherence: 0.4,
         });
+        if (sliceSeqRef.current !== mySliceSeq) return null;
         onSliceResultChange(res);
         return res;
       } catch {
         // Ignore transient edge bins gracefully
         return null;
       } finally {
-        setSliceBusy(false);
+        if (sliceSeqRef.current === mySliceSeq) {
+          setSliceBusy(false);
+        }
       }
     },
     [transientResult?.transient_id, onSliceResultChange],
@@ -313,7 +325,13 @@ export const RunupWorkspace: React.FC<RunupWorkspaceProps> = ({
           ? Number(fpsOverride)
           : preset?.recommended_fps_override || undefined;
 
-      const rpmT = tachAssisted ? [0, 10] : undefined;
+      const rpmEndTimeS =
+        effectivePresetId === "rotor_4s_unb1"
+          ? 4.0
+          : transientResult?.stft.times_s?.length
+            ? Math.max(1.0, transientResult.stft.times_s[transientResult.stft.times_s.length - 1] ?? 4.0)
+            : 4.0;
+      const rpmT = tachAssisted ? [0, rpmEndTimeS] : undefined;
       const rpmV = tachAssisted
         ? [Math.max(60, Number(rpmStart) || 600), Math.max(120, Number(rpmEnd) || 3000)]
         : undefined;

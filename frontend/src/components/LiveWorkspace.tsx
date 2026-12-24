@@ -16,6 +16,7 @@ import type {
   VirtualSensorSpecV2,
 } from "@/lib/types";
 import { api, getVideoStreamUrl } from "@/lib/api";
+import { clientAuthHeaders, getPhaseSightClientId } from "@/lib/clientSession";
 import { API_BASE } from "@/lib/config";
 import { computeWelchSpectralMetrics } from "@/lib/meshBundle";
 import { useMeshTelemetrySocket } from "@/lib/useTelemetrySocket";
@@ -618,6 +619,11 @@ export const LiveWorkspace: React.FC<LiveWorkspaceProps> = ({
     };
   }, [sessionId]);
 
+  const onValidityChangeRef = useRef(onValidityChange);
+  useEffect(() => {
+    onValidityChangeRef.current = onValidityChange;
+  }, [onValidityChange]);
+
   // Clean unmount + page unload stop so closing Live never leaves orphaned backend sessions
   useEffect(() => {
     const beaconStop = () => {
@@ -628,7 +634,7 @@ export const LiveWorkspace: React.FC<LiveWorkspaceProps> = ({
       try {
         fetch(url, {
           method: "POST",
-          headers: { "Content-Type": "application/json" },
+          headers: { "Content-Type": "application/json", ...clientAuthHeaders() },
           body,
           keepalive: true,
         }).catch(() => {});
@@ -641,6 +647,7 @@ export const LiveWorkspace: React.FC<LiveWorkspaceProps> = ({
       window.removeEventListener("beforeunload", beaconStop);
       webcamRef.current?.stopStreaming();
       webcamRef.current?.stopCamera();
+      onValidityChangeRef.current?.(null);
       if (activeSessionIdRef.current) {
         api.stopMeshSession(activeSessionIdRef.current, false).catch(() => {});
       }
@@ -829,7 +836,10 @@ export const LiveWorkspace: React.FC<LiveWorkspaceProps> = ({
       }
     },
     onSessionEnded: () => {
-      setLiveState("ENDED");
+      webcamRef.current?.stopStreaming();
+      setSessionId(null);
+      setServerActiveSessionId(null);
+      setLiveState("STOPPED");
     },
     onIngestError: (detail) => {
       setErrMsg(detail);
@@ -1658,7 +1668,12 @@ export const LiveWorkspace: React.FC<LiveWorkspaceProps> = ({
             ? preset.recommended_playback_rate
             : 1.0,
         shutter_mode: shutterMode,
-        exposure_us: Number(exposureUs) > 0 ? Number(exposureUs) : undefined,
+        exposure_us:
+          sourceType === "browser_webcam"
+            ? undefined
+            : Number(exposureUs) > 0
+              ? Number(exposureUs)
+              : undefined,
         nperseg_override: nperseg,
         force_replace: true,
       });
@@ -1692,6 +1707,7 @@ export const LiveWorkspace: React.FC<LiveWorkspaceProps> = ({
         setServerActiveSessionId(null);
         setLiveState("STOPPED");
         if (resp.run_id) {
+          onSnapshotSaved?.(resp.run_id);
           const fetched = await api.getMeshRun(resp.run_id).catch(() => null);
           if (fetched) {
             setPersistedReportRun(fetched);
@@ -1708,7 +1724,7 @@ export const LiveWorkspace: React.FC<LiveWorkspaceProps> = ({
     } finally {
       setStopping(false);
     }
-  }, [sessionId, disconnect, onValidityChange]);
+  }, [sessionId, disconnect, onValidityChange, onSnapshotSaved]);
 
   const handlePinFreq = async () => {
     if (!sessionId) return;
@@ -2476,7 +2492,7 @@ export const LiveWorkspace: React.FC<LiveWorkspaceProps> = ({
               ) : sessionId ? (
                 // eslint-disable-next-line @next/next/no-img-element
                 <img
-                  src={`${API_BASE}/api/v1/sessions/mesh/${encodeURIComponent(sessionId)}/mjpeg`}
+                  src={`${API_BASE}/api/v1/sessions/mesh/${encodeURIComponent(sessionId)}/mjpeg?client_id=${encodeURIComponent(getPhaseSightClientId())}`}
                   alt="Live optical video feed"
                   className="w-full h-full object-contain"
                 />

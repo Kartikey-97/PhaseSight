@@ -302,7 +302,17 @@ export const InspectWorkspace: React.FC<InspectWorkspaceProps> = ({
       : !uploadId && selectedPresetMeta?.recommended_nperseg
         ? Number(selectedPresetMeta.recommended_nperseg)
         : 128;
-  const [placeMode, setPlaceMode] = useState<"TARGET" | "STATIC_ANCHOR" | null>(null);
+  const [placeModeState, setPlaceModeState] = useState<{
+    scope: string;
+    mode: "TARGET" | "STATIC_ANCHOR" | null;
+  } | null>(null);
+  const placeMode = placeModeState?.scope === activeScope ? placeModeState.mode : null;
+  const setPlaceMode = useCallback(
+    (mode: "TARGET" | "STATIC_ANCHOR" | null) => {
+      setPlaceModeState({ scope: activeScope, mode });
+    },
+    [activeScope],
+  );
 
   const [selectedSensorState, setSelectedSensorState] = useState<{
     scope: string;
@@ -372,9 +382,11 @@ export const InspectWorkspace: React.FC<InspectWorkspaceProps> = ({
   const runSeqRef = useRef<number>(0);
   const runningGuardRef = useRef<boolean>(false);
   const odsSeqRef = useRef<number>(0);
+  const textureSeqRef = useRef<number>(0);
   useEffect(() => {
     runSeqRef.current += 1;
     odsSeqRef.current += 1;
+    textureSeqRef.current += 1;
     runningGuardRef.current = false;
   }, [activeScope]);
   const [lockedOdsState, setLockedOdsState] = useState<{
@@ -763,7 +775,8 @@ export const InspectWorkspace: React.FC<InspectWorkspaceProps> = ({
 
   const handleCanvasClickAdd = (xPx: number, yPx: number) => {
     if (!placeMode) return;
-    const box = 45;
+    if (autoMeshProposal) onDiscardAutoMesh();
+    const box = Math.max(25, Math.min(45, Math.round(Math.min(nativeWidth, nativeHeight) * 0.08)));
     const bx = Math.max(0, Math.min(nativeWidth - box, Math.round(xPx - box / 2)));
     const by = Math.max(0, Math.min(nativeHeight - box, Math.round(yPx - box / 2)));
     const prefix = placeMode === "TARGET" ? "T" : "A";
@@ -791,6 +804,7 @@ export const InspectWorkspace: React.FC<InspectWorkspaceProps> = ({
     setSelectedSensorId(id);
     setPlaceMode(null);
 
+    const myTexSeq = ++textureSeqRef.current;
     api
       .previewMeshTexture({
         preset_id: uploadId ? undefined : selectedPresetId,
@@ -798,6 +812,7 @@ export const InspectWorkspace: React.FC<InspectWorkspaceProps> = ({
         sensors: updated.map((s) => ({ sensor_id: s.sensor_id, bbox_xywh: s.bbox_xywh })),
       })
       .then((res) => {
+        if (textureSeqRef.current !== myTexSeq) return;
         const nextMap: Record<string, TexturePreviewItemV2> = {};
         res.sensors.forEach((entry) => {
           nextMap[entry.sensor_id] = entry;
@@ -819,6 +834,11 @@ export const InspectWorkspace: React.FC<InspectWorkspaceProps> = ({
         : s,
     );
     onSensorsChange(updated);
+    // Clear stale spatial Mode ODS overlay so moved sensors never sit detached from an old hull
+    if (activeVibeField) {
+      onVibeFieldChange(null);
+      if (overlayMode !== "playback") onOverlayModeChange("playback");
+    }
   };
 
   const handleDeleteSensor = (sensorId: string) => {
@@ -826,6 +846,13 @@ export const InspectWorkspace: React.FC<InspectWorkspaceProps> = ({
     onSensorsChange(updated);
     if (selectedSensorId === sensorId) {
       setSelectedSensorId(updated[0]?.sensor_id ?? null);
+    }
+    if (spotlightSensorId === sensorId) {
+      setSpotlightSensorId(null);
+    }
+    if (activeVibeField) {
+      onVibeFieldChange(null);
+      if (overlayMode !== "playback") onOverlayModeChange("playback");
     }
   };
 
@@ -837,7 +864,7 @@ export const InspectWorkspace: React.FC<InspectWorkspaceProps> = ({
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [placeMode]);
+  }, [placeMode, setPlaceMode]);
 
   // Recompute VibeField Δ Base delta grids whenever a Pre-Repair Reference run is pinned or changed
   useEffect(() => {
@@ -994,8 +1021,8 @@ export const InspectWorkspace: React.FC<InspectWorkspaceProps> = ({
     } finally {
       if (runSeqRef.current === mySeq) {
         runningGuardRef.current = false;
-        setRunningScope((prev) => (prev === startedScope ? null : prev));
       }
+      setRunningScope((prev) => (prev === startedScope ? null : prev));
     }
   };
   useEffect(() => {
@@ -1003,11 +1030,19 @@ export const InspectWorkspace: React.FC<InspectWorkspaceProps> = ({
   });
 
   const handleFrequencyClick = async (freqHz: number, switchToOdsIfPlayback = false) => {
+    if (!activeRun?.run_id) return;
+    const rawFreqEnv = summary?.frequency_envelope as
+      | { phase_f_max_hz?: number | null; f_max_hz?: number | null }
+      | undefined;
+    const fMaxGuard =
+      rawFreqEnv?.phase_f_max_hz ?? rawFreqEnv?.f_max_hz ?? null;
+    if (fMaxGuard != null && Number.isFinite(fMaxGuard) && freqHz > fMaxGuard + 0.5) {
+      return;
+    }
     setMagnifyFreqOverride({ scope: activeScope, hz: freqHz });
     if (switchToOdsIfPlayback && overlayMode === "playback") {
       onOverlayModeChange("phase");
     }
-    if (!activeRun?.run_id) return;
     const myOdsSeq = ++odsSeqRef.current;
     setLockedOdsState({ runId: activeRun.run_id, hz: freqHz, userPicked: true });
     const hasMultiTargetOds =
@@ -1760,6 +1795,7 @@ export const InspectWorkspace: React.FC<InspectWorkspaceProps> = ({
                   type="button"
                   data-testid="btn-add-target-sensor"
                   onClick={() => {
+                    if (autoMeshProposal) onDiscardAutoMesh();
                     onOverlayModeChange("playback");
                     setPlaceMode(placeMode === "TARGET" ? null : "TARGET");
                   }}
@@ -1777,6 +1813,7 @@ export const InspectWorkspace: React.FC<InspectWorkspaceProps> = ({
                   type="button"
                   data-testid="btn-add-anchor-sensor"
                   onClick={() => {
+                    if (autoMeshProposal) onDiscardAutoMesh();
                     onOverlayModeChange("playback");
                     setPlaceMode(placeMode === "STATIC_ANCHOR" ? null : "STATIC_ANCHOR");
                   }}

@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, useCallback } from "react";
 import { WS_BASE } from "./config";
+import { getPhaseSightClientId } from "./clientSession";
 import type {
   BaselineAssessment,
   MeshLiveTraceSampleV2,
@@ -454,7 +455,8 @@ export function useMeshTelemetrySocket({
     function connect() {
       if (!isSubscribed || !sessionId) return;
       const activeSid = sessionId;
-      const url = `${WS_BASE}/ws/v1/sessions/mesh/${encodeURIComponent(activeSid)}`;
+      const cid = encodeURIComponent(getPhaseSightClientId());
+      const url = `${WS_BASE}/ws/v1/sessions/mesh/${encodeURIComponent(activeSid)}?client_id=${cid}`;
       const ws = new WebSocket(url);
       ws.binaryType = "arraybuffer";
       wsRef.current = ws;

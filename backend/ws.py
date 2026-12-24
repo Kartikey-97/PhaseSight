@@ -14,7 +14,7 @@ from typing import Any
 import numpy as np
 from fastapi import APIRouter, Depends, WebSocket, WebSocketDisconnect, status
 
-from backend.deps import get_manager
+from backend.deps import get_manager, normalize_client_id
 from backend.manager import MonitoringManager
 from backend.schemas import sanitize_json
 
@@ -305,7 +305,11 @@ async def websocket_mesh_session(
     manager: MonitoringManager = Depends(get_manager),
 ) -> None:
     """Bidirectional WebSocket for V2 mesh JPEG ingestion (webcam) + live telemetry streaming."""
-    session = manager.get_mesh_session(session_id)
+    client_id = normalize_client_id(
+        websocket.query_params.get("client_id")
+        or websocket.headers.get("x-phasesight-client")
+    )
+    session = manager.get_mesh_session(session_id, owner_id=client_id)
     if session is None:
         await websocket.close(code=4404, reason=f"Mesh session '{session_id}' not found.")
         return
@@ -324,7 +328,7 @@ async def websocket_mesh_session(
         last_sent_key = _mesh_telemetry_key(initial_telem)
 
         async def recv_loop() -> None:
-            while manager.get_mesh_session(session_id) is session:
+            while manager.get_mesh_session(session_id, owner_id=client_id) is session:
                 msg = await websocket.receive()
                 msg_type = msg.get("type")
                 if msg_type == "websocket.disconnect":
@@ -332,6 +336,14 @@ async def websocket_mesh_session(
 
                 raw_bytes = msg.get("bytes")
                 if raw_bytes is not None:
+                    if session.config.source_type != "browser_webcam":
+                        await safe_send_json(
+                            {
+                                "type": "ingest_error",
+                                "detail": "Binary JPEG ingestion is only permitted for browser_webcam sessions.",
+                            }
+                        )
+                        continue
                     session.touch_activity()
                     data = bytes(raw_bytes)
                     recalibrate = False

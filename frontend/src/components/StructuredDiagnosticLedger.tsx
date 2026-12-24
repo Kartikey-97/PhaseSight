@@ -1410,12 +1410,26 @@ export const OperatorSummaryPanel: React.FC<OperatorSummaryPanelProps> = ({
                 : `Pin a healthy baseline or check shaft balance/runout if vibration near Sensor ${hotspotCode} feels elevated.`);
 
   const targetSummaryRows = sensorSummaries
-    .filter((s) => s.spec.role === "TARGET")
+    .filter((s) => s.spec.role === "TARGET" && s.spec.dof_mode !== "REJECTED")
     .map((s) => {
       const odsIdx = activeOds ? activeOds.sensor_ids.indexOf(s.spec.sensor_id) : -1;
-      const odsAmp =
+      const rawOdsAmp =
         odsIdx >= 0 && activeOds && Number.isFinite(activeOds.amplitudes[odsIdx])
           ? activeOds.amplitudes[odsIdx]
+          : null;
+      const runAlreadyMm = (activeRun?.summary as Record<string, unknown> | undefined)?.ods_units === "mm";
+      const odsAmp =
+        rawOdsAmp != null
+          ? unit === "mm" && !runAlreadyMm && s.spec.local_jacobian_mm_per_px
+            ? rawOdsAmp *
+              Math.sqrt(
+                0.5 *
+                  (s.spec.local_jacobian_mm_per_px[0][0] ** 2 +
+                    s.spec.local_jacobian_mm_per_px[0][1] ** 2 +
+                    s.spec.local_jacobian_mm_per_px[1][0] ** 2 +
+                    s.spec.local_jacobian_mm_per_px[1][1] ** 2),
+              )
+            : rawOdsAmp
           : null;
       const rms =
         unit === "mm"
@@ -1451,7 +1465,11 @@ export const OperatorSummaryPanel: React.FC<OperatorSummaryPanelProps> = ({
           ? "text-[var(--accent-valid)]"
           : "text-[var(--text-primary)]";
 
-  const otherRuns = meshRuns.filter((r) => !activeRun || r.run_id !== activeRun.run_id);
+  const otherRuns = meshRuns.filter(
+    (r) =>
+      (!activeRun || r.run_id !== activeRun.run_id) &&
+      (!activeRun?.asset_id || !r.asset_id || r.asset_id === activeRun.asset_id),
+  );
 
   const reshootChecklist = Array.from(
     new Set(

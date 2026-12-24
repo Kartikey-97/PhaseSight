@@ -320,6 +320,10 @@ export const AppShell: React.FC<AppShellProps> = ({
 
   useEffect(() => {
     const onGlobalKey = (e: KeyboardEvent) => {
+      // Do not hijack shortcuts while a native modal <dialog open> (e.g. CalibrationModal) is open
+      if (typeof document !== "undefined" && document.querySelector("dialog[open]")) {
+        return;
+      }
       const target = e.target as HTMLElement | null;
       const isEditable = Boolean(
         target &&

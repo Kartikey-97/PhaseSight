@@ -138,7 +138,12 @@ def update_asset(
 def delete_asset(
     asset_id: str, storage: StorageManager = Depends(get_storage)
 ) -> dict[str, Any]:
-    """Delete asset and its cascaded baselines and runs."""
+    """Delete asset and its cascaded baselines and runs (protects system-seeded benchmark assets)."""
+    if asset_id == "portable_rotor_bench":
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="System-seeded benchmark asset 'portable_rotor_bench' cannot be deleted.",
+        )
     deleted = storage.delete_asset(asset_id)
     if not deleted:
         raise HTTPException(

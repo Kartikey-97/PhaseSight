@@ -7,7 +7,7 @@ from typing import Any
 from fastapi import APIRouter, Body, Depends, HTTPException, Response, status
 from fastapi.responses import StreamingResponse
 
-from backend.deps import get_manager, get_storage
+from backend.deps import get_client_id, get_manager, get_storage
 from backend.manager import MonitoringManager
 from backend.schemas import (
     MeshSessionOdsFreqRequest,
@@ -26,38 +26,22 @@ router = APIRouter(prefix="/sessions", tags=["sessions"])
 def get_active_session(
     storage: StorageManager = Depends(get_storage),
     manager: MonitoringManager = Depends(get_manager),
+    client_id: str = Depends(get_client_id),
 ) -> dict[str, Any]:
-    """Check currently active session status across V1 ROI and V2 mesh modes."""
-    manager.reap_stale_sessions(storage)
-    if manager.active_session is not None:
-        return {
-            "active": True,
-            "mode": "v1_roi",
-            "session_id": manager.active_session.config.session_id,
-            "state": manager.active_session.state,
-            "source_type": manager.active_session.config.source_type,
-            "metadata": manager.active_metadata,
-        }
-    if manager.active_mesh_session is not None:
-        return {
-            "active": True,
-            "mode": "v2_mesh",
-            "session_id": manager.active_mesh_session.config.session_id,
-            "state": manager.active_mesh_session.state,
-            "source_type": manager.active_mesh_session.config.source_type,
-            "sensor_count": len(manager.active_mesh_session.config.sensors),
-            "metadata": manager.active_metadata,
-        }
-    return {"active": False, "session_id": None, "mode": None}
+    """Check currently active session status scoped strictly to this browser workspace."""
+    return sanitize_json(manager.get_active_session_info(storage, owner_id=client_id))
 
 
 @router.post("/stop-active")
 def stop_active_session_route(
     storage: StorageManager = Depends(get_storage),
     manager: MonitoringManager = Depends(get_manager),
+    client_id: str = Depends(get_client_id),
 ) -> dict[str, Any]:
-    """Force-stop whichever monitoring session is currently active (orphaned or explicit)."""
-    return sanitize_json(manager.stop_active_session(storage, persist_run=False))
+    """Force-stop only this workspace's currently active monitoring session."""
+    return sanitize_json(
+        manager.stop_active_session(storage, persist_run=False, owner_id=client_id)
+    )
 
 
 @router.post("/mesh/start", status_code=status.HTTP_201_CREATED)
@@ -65,9 +49,10 @@ def start_mesh_session(
     request: MeshSessionStartRequest,
     storage: StorageManager = Depends(get_storage),
     manager: MonitoringManager = Depends(get_manager),
+    client_id: str = Depends(get_client_id),
 ) -> dict[str, Any]:
     """Start a real-time V2 multi-sensor mesh monitoring session (M <= 8)."""
-    session = manager.start_mesh_session(request, storage)
+    session = manager.start_mesh_session(request, storage, owner_id=client_id)
     return {
         "session_id": session.config.session_id,
         "state": session.state,
@@ -81,23 +66,24 @@ def start_mesh_session(
 def get_mesh_session_info(
     session_id: str,
     manager: MonitoringManager = Depends(get_manager),
+    client_id: str = Depends(get_client_id),
 ) -> dict[str, Any]:
     """Fetch current V2 mesh session rolling telemetry or cached completed report."""
-    session = manager.get_mesh_session(session_id)
+    session = manager.get_mesh_session(session_id, owner_id=client_id)
     if session is not None:
         session.touch_activity()
         return sanitize_json(session.get_rolling_telemetry(force=False))
 
-    for cached_id, rep in manager.recent_mesh_reports:
-        if cached_id == session_id:
-            return sanitize_json(
-                {
-                    "session_id": session_id,
-                    "state": "PERSISTED",
-                    "report": rep.get("report"),
-                    "run_id": rep.get("run_id"),
-                }
-            )
+    rep = manager.get_recent_mesh_report(session_id, owner_id=client_id)
+    if rep is not None:
+        return sanitize_json(
+            {
+                "session_id": session_id,
+                "state": "PERSISTED",
+                "report": rep.get("report"),
+                "run_id": rep.get("run_id"),
+            }
+        )
 
     raise HTTPException(
         status_code=status.HTTP_404_NOT_FOUND,
@@ -109,9 +95,10 @@ def get_mesh_session_info(
 def recalibrate_mesh_session(
     session_id: str,
     manager: MonitoringManager = Depends(get_manager),
+    client_id: str = Depends(get_client_id),
 ) -> dict[str, Any]:
     """Request reference T0 template re-capture on the next frame."""
-    manager.recalibrate_mesh_session(session_id)
+    manager.recalibrate_mesh_session(session_id, owner_id=client_id)
     return {"status": "recalibration_requested", "session_id": session_id}
 
 
@@ -120,9 +107,12 @@ def set_mesh_ods_frequency(
     session_id: str,
     request: MeshSessionOdsFreqRequest,
     manager: MonitoringManager = Depends(get_manager),
+    client_id: str = Depends(get_client_id),
 ) -> dict[str, Any]:
     """Dynamically set or clear the pinned live ODS frequency for a V2 mesh session."""
-    return sanitize_json(manager.set_mesh_ods_frequency(session_id, request.freq_hz))
+    return sanitize_json(
+        manager.set_mesh_ods_frequency(session_id, request.freq_hz, owner_id=client_id)
+    )
 
 
 @router.post("/mesh/{session_id}/snapshot")
@@ -130,9 +120,12 @@ def capture_mesh_snapshot(
     session_id: str,
     storage: StorageManager = Depends(get_storage),
     manager: MonitoringManager = Depends(get_manager),
+    client_id: str = Depends(get_client_id),
 ) -> dict[str, Any]:
     """Save the current rolling mesh window as a persisted V2 mesh run without stopping."""
-    return sanitize_json(manager.capture_mesh_snapshot(session_id, storage))
+    return sanitize_json(
+        manager.capture_mesh_snapshot(session_id, storage, owner_id=client_id)
+    )
 
 
 @router.post("/mesh/{session_id}/stop")
@@ -141,10 +134,13 @@ def stop_mesh_session(
     request: MeshSessionStopRequest | None = Body(default=None),
     storage: StorageManager = Depends(get_storage),
     manager: MonitoringManager = Depends(get_manager),
+    client_id: str = Depends(get_client_id),
 ) -> dict[str, Any]:
     """Stop active V2 mesh session and optionally persist final V2 mesh run."""
     persist_run = request.persist_run if request is not None else True
-    result = manager.stop_mesh_session(session_id, storage, persist_run=persist_run)
+    result = manager.stop_mesh_session(
+        session_id, storage, persist_run=persist_run, owner_id=client_id
+    )
     return sanitize_json(result)
 
 
@@ -152,18 +148,20 @@ def stop_mesh_session(
 def get_mesh_latest_frame(
     session_id: str,
     manager: MonitoringManager = Depends(get_manager),
+    client_id: str = Depends(get_client_id),
 ) -> Response:
-    """Fetch the latest frame from an active V2 mesh session as JPEG."""
-    session = manager.get_mesh_session(session_id)
+    """Fetch the latest frame from this workspace's active V2 mesh session as JPEG."""
+    session = manager.get_mesh_session(session_id, owner_id=client_id)
     if session is None:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail=f"Active mesh session '{session_id}' not found.",
         )
 
+    adapter = manager.get_mesh_adapter(session_id, owner_id=client_id)
     jpeg_bytes = session.get_latest_frame_jpeg()
-    if jpeg_bytes is None and manager.active_adapter is not None:
-        jpeg_bytes = manager.active_adapter.get_latest_frame_jpeg()
+    if jpeg_bytes is None and adapter is not None:
+        jpeg_bytes = adapter.get_latest_frame_jpeg()
     if not jpeg_bytes:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
@@ -181,16 +179,17 @@ def get_mesh_latest_frame(
 def stream_mesh_mjpeg(
     session_id: str,
     manager: MonitoringManager = Depends(get_manager),
+    client_id: str = Depends(get_client_id),
 ) -> StreamingResponse:
-    """Stream live multipart/x-mixed-replace JPEG feed from an active V2 mesh session."""
-    session = manager.get_mesh_session(session_id)
+    """Stream live multipart/x-mixed-replace JPEG feed from this workspace's V2 mesh session."""
+    session = manager.get_mesh_session(session_id, owner_id=client_id)
     if session is None:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail=f"Active mesh session '{session_id}' not found.",
         )
 
-    adapter = manager.active_adapter
+    adapter = manager.get_mesh_adapter(session_id, owner_id=client_id)
     if session.config.source_type in ("replay", "rtsp", "webcam") and adapter is None:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
@@ -199,7 +198,7 @@ def stream_mesh_mjpeg(
 
     async def mjpeg_generator():
         try:
-            while manager.active_mesh_session is session:
+            while manager.get_mesh_session(session_id, owner_id=client_id) is session:
                 if adapter is not None and not adapter.is_running:
                     break
                 jpeg = session.get_latest_frame_jpeg()

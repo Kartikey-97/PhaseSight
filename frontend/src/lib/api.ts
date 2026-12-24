@@ -1,4 +1,5 @@
 import { API_BASE } from "./config";
+import { clientAuthHeaders, getPhaseSightClientId } from "./clientSession";
 import type {
   Asset,
   BaselineSummary,
@@ -63,6 +64,7 @@ async function request<T>(path: string, options?: RequestInit): Promise<T> {
         ...options,
         signal,
         headers: {
+          ...clientAuthHeaders(),
           ...options?.headers,
         },
       });
@@ -680,6 +682,7 @@ export function getVideoStreamUrl(params: {
   const qs = new URLSearchParams();
   if (params.uploadId) {
     qs.set("upload_id", params.uploadId);
+    qs.set("client_id", getPhaseSightClientId());
   } else if (params.presetId) {
     qs.set("preset_id", params.presetId);
   } else {

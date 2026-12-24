@@ -35,10 +35,26 @@ from phasesight.virtual_sensors import CameraCalibration, VirtualSensorSpec
 class MonitoringManager:
     """Thread-safe lifecycle manager enforcing a single active session (V1 or V2 mesh)."""
 
-    def __init__(self, uploads_dir: Path | None = None, idle_timeout_s: float = 120.0) -> None:
+    def __init__(
+        self,
+        uploads_dir: Path | None = None,
+        idle_timeout_s: float = 120.0,
+        max_concurrent_mesh_sessions: int = 4,
+    ) -> None:
         self._lock = threading.RLock()
         self.idle_timeout_s: float = float(idle_timeout_s)
+        self.max_concurrent_mesh_sessions: int = max(1, int(max_concurrent_mesh_sessions))
         self.active_session: MonitoringSession | None = None
+        self._v1_owner_id: str = "default"
+        self._mesh_sessions: dict[
+            str,
+            tuple[
+                MeshMonitoringSession,
+                PacedVideoReplayAdapter | RtspStreamAdapter | LocalCameraAdapter | None,
+                dict[str, Any],
+                str,
+            ],
+        ] = {}
         self.active_mesh_session: MeshMonitoringSession | None = None
         self.active_adapter: (
             PacedVideoReplayAdapter | RtspStreamAdapter | LocalCameraAdapter | None
@@ -47,7 +63,7 @@ class MonitoringManager:
         self.recent_reports: collections.deque[tuple[str, dict[str, Any]]] = (
             collections.deque(maxlen=20)
         )
-        self.recent_mesh_reports: collections.deque[tuple[str, dict[str, Any]]] = (
+        self.recent_mesh_reports: collections.deque[tuple[str, dict[str, Any], str]] = (
             collections.deque(maxlen=20)
         )
         self.uploads_dir = (
@@ -55,34 +71,49 @@ class MonitoringManager:
         )
         self.uploads_dir.mkdir(parents=True, exist_ok=True)
 
+    def _sync_compat_active_refs_locked(self) -> None:
+        """Keep legacy single-session attributes synced to the most recent mesh session for test compat."""
+        if self._mesh_sessions:
+            last_sid = next(reversed(self._mesh_sessions))
+            sess, adapter, meta, _ = self._mesh_sessions[last_sid]
+            self.active_mesh_session = sess
+            self.active_adapter = adapter
+            self.active_metadata = meta
+        else:
+            self.active_mesh_session = None
+            if self.active_session is None:
+                self.active_adapter = None
+                self.active_metadata = {}
+
     def _reap_stale_sessions_locked(self, storage: StorageManager | None = None) -> bool:
         """Stop and clear any monitoring session idle beyond idle_timeout_s without incoming frames/clients."""
         reaped = False
-        if (
-            self.active_mesh_session is not None
-            and self.active_mesh_session.idle_seconds() >= self.idle_timeout_s
-        ):
-            sess = self.active_mesh_session
-            if self.active_adapter is not None:
+        stale_ids = [
+            sid
+            for sid, (sess, _ad, _meta, _own) in list(self._mesh_sessions.items())
+            if sess.idle_seconds() >= self.idle_timeout_s
+        ]
+        for sid in stale_ids:
+            sess, adapter, _meta, _own = self._mesh_sessions.pop(sid)
+            if adapter is not None:
                 try:
-                    self.active_adapter.stop()
+                    adapter.stop()
                 except Exception:
                     pass
-                self.active_adapter = None
             try:
                 sess.stop_and_persist(storage, persist_run=False)
             except Exception:
                 pass
-            self.active_mesh_session = None
-            self.active_metadata = {}
             reaped = True
+        if stale_ids:
+            self._sync_compat_active_refs_locked()
 
         if (
             self.active_session is not None
             and self.active_session.idle_seconds() >= self.idle_timeout_s
         ):
             v1_sess = self.active_session
-            if self.active_adapter is not None:
+            if self.active_adapter is not None and not self._mesh_sessions:
                 try:
                     self.active_adapter.stop()
                 except Exception:
@@ -93,7 +124,8 @@ class MonitoringManager:
             except Exception:
                 pass
             self.active_session = None
-            self.active_metadata = {}
+            if not self._mesh_sessions:
+                self.active_metadata = {}
             reaped = True
         return reaped
 
@@ -102,45 +134,88 @@ class MonitoringManager:
         with self._lock:
             return self._reap_stale_sessions_locked(storage)
 
+    def get_active_session_info(
+        self,
+        storage: StorageManager | None = None,
+        *,
+        owner_id: str | None = None,
+    ) -> dict[str, Any]:
+        """Thread-safe lookup of active session scoped strictly to owner_id when provided."""
+        with self._lock:
+            self._reap_stale_sessions_locked(storage)
+            if self.active_session is not None and (
+                owner_id is None or self._v1_owner_id == owner_id
+            ):
+                return {
+                    "active": True,
+                    "mode": "v1_roi",
+                    "session_id": self.active_session.config.session_id,
+                    "state": self.active_session.state,
+                    "source_type": self.active_session.config.source_type,
+                    "metadata": dict(self.active_metadata),
+                }
+            for sid in reversed(list(self._mesh_sessions.keys())):
+                sess, _adapter, meta, rec_owner = self._mesh_sessions[sid]
+                if owner_id is not None and rec_owner != owner_id:
+                    continue
+                return {
+                    "active": True,
+                    "mode": "v2_mesh",
+                    "session_id": sess.config.session_id,
+                    "state": sess.state,
+                    "source_type": sess.config.source_type,
+                    "sensor_count": len(sess.config.sensors),
+                    "metadata": dict(meta),
+                }
+            return {"active": False, "session_id": None, "mode": None}
+
     def stop_active_session(
         self,
         storage: StorageManager | None = None,
         *,
         persist_run: bool = False,
+        owner_id: str | None = None,
     ) -> dict[str, Any]:
-        """Cleanly terminate whichever V1 or V2 session is currently active."""
+        """Cleanly terminate the active session owned by owner_id (never killing another user's session)."""
         with self._lock:
-            if self.active_mesh_session is not None:
-                sid = self.active_mesh_session.config.session_id
-                if self.active_adapter is not None:
-                    self.active_adapter.stop()
-                    self.active_adapter = None
-                report = self.active_mesh_session.stop_and_persist(
+            target_sid: str | None = None
+            for sid in reversed(list(self._mesh_sessions.keys())):
+                _sess, _ad, _meta, rec_owner = self._mesh_sessions[sid]
+                if owner_id is None or rec_owner == owner_id:
+                    target_sid = sid
+                    break
+            if target_sid is not None:
+                sess, adapter, _meta, rec_owner = self._mesh_sessions.pop(target_sid)
+                if adapter is not None:
+                    adapter.stop()
+                report = sess.stop_and_persist(
                     storage, persist_run=bool(persist_run and storage is not None)
                 )
                 result = {
                     "stopped": True,
                     "mode": "v2_mesh",
-                    "session_id": sid,
+                    "session_id": target_sid,
                     "run_id": report.get("run_id"),
-                    "state": self.active_mesh_session.state,
+                    "state": sess.state,
                     "report": report,
                 }
-                self.recent_mesh_reports.append((sid, result))
-                self.active_mesh_session = None
-                self.active_metadata = {}
+                self.recent_mesh_reports.append((target_sid, result, rec_owner))
+                self._sync_compat_active_refs_locked()
                 return result
 
-            if self.active_session is not None:
+            if self.active_session is not None and (
+                owner_id is None or self._v1_owner_id == owner_id
+            ):
                 sid = self.active_session.config.session_id
-                if self.active_adapter is not None:
+                if self.active_adapter is not None and not self._mesh_sessions:
                     self.active_adapter.stop()
                     self.active_adapter = None
                 if persist_run and storage is not None:
                     return self.stop_session(sid, storage)
                 self.active_session.state = "STOPPED"
                 self.active_session = None
-                self.active_metadata = {}
+                if not self._mesh_sessions:
+                    self.active_metadata = {}
                 return {
                     "stopped": True,
                     "mode": "v1_roi",
@@ -157,8 +232,8 @@ class MonitoringManager:
             self._reap_stale_sessions_locked()
             if self.active_session is not None:
                 return self.active_session.config.session_id
-            if self.active_mesh_session is not None:
-                return self.active_mesh_session.config.session_id
+            if self._mesh_sessions:
+                return next(reversed(self._mesh_sessions))
             return None
 
     def get_session(self, session_id: str) -> MonitoringSession | None:
@@ -168,14 +243,38 @@ class MonitoringManager:
                 return self.active_session
             return None
 
-    def get_mesh_session(self, session_id: str) -> MeshMonitoringSession | None:
+    def get_mesh_session(
+        self, session_id: str, *, owner_id: str | None = None
+    ) -> MeshMonitoringSession | None:
         with self._lock:
             self._reap_stale_sessions_locked()
-            if (
-                self.active_mesh_session
-                and self.active_mesh_session.config.session_id == session_id
-            ):
-                return self.active_mesh_session
+            entry = self._mesh_sessions.get(session_id)
+            if entry is None:
+                return None
+            sess, _adapter, _meta, rec_owner = entry
+            if owner_id is not None and rec_owner != owner_id:
+                return None
+            return sess
+
+    def get_mesh_adapter(
+        self, session_id: str, *, owner_id: str | None = None
+    ) -> PacedVideoReplayAdapter | RtspStreamAdapter | LocalCameraAdapter | None:
+        with self._lock:
+            entry = self._mesh_sessions.get(session_id)
+            if entry is None:
+                return None
+            _sess, adapter, _meta, rec_owner = entry
+            if owner_id is not None and rec_owner != owner_id:
+                return None
+            return adapter
+
+    def get_recent_mesh_report(
+        self, session_id: str, *, owner_id: str | None = None
+    ) -> dict[str, Any] | None:
+        with self._lock:
+            for cached_id, rep, rec_owner in self.recent_mesh_reports:
+                if cached_id == session_id and (owner_id is None or rec_owner == owner_id):
+                    return rep
             return None
 
     def start_session(
@@ -407,18 +506,30 @@ class MonitoringManager:
         request: MeshSessionStartRequest,
         storage: StorageManager,
         base_dir: Path | None = None,
+        *,
+        owner_id: str = "default",
     ) -> MeshMonitoringSession:
         """Initialize and start a V2 real-time multi-sensor mesh monitoring session (M <= 8)."""
+        eff_owner = str(owner_id or "default")
         with self._lock:
             self._reap_stale_sessions_locked(storage)
-            if self.active_session is not None or self.active_mesh_session is not None:
+            owner_existing = [
+                sid for sid, (_s, _a, _m, rec_own) in self._mesh_sessions.items() if rec_own == eff_owner
+            ]
+            if owner_existing or (self.active_session is not None and self._v1_owner_id == eff_owner):
                 if request.force_replace:
-                    self.stop_active_session(storage, persist_run=False)
+                    self.stop_active_session(storage, persist_run=False, owner_id=eff_owner)
                 else:
+                    existing_id = owner_existing[-1] if owner_existing else self.active_session_id
                     raise HTTPException(
                         status_code=status.HTTP_409_CONFLICT,
-                        detail=f"A session is already active (id='{self.active_session_id}'). Stop it before starting a new one.",
+                        detail=f"A session is already active (id='{existing_id}'). Stop it before starting a new one.",
                     )
+            if len(self._mesh_sessions) >= self.max_concurrent_mesh_sessions:
+                raise HTTPException(
+                    status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                    detail="All live monitoring slots are currently in use. Please try again shortly.",
+                )
 
             session_id = request.session_id or f"mesh_sess_{uuid.uuid4().hex[:10]}"
             try:
@@ -437,17 +548,22 @@ class MonitoringManager:
             cal: CameraCalibration | None = None
             cal_id = request.calibration_id
             if request.calibration is not None:
-                cal = CameraCalibration.from_dict(request.calibration.model_dump())
+                try:
+                    cal = CameraCalibration.from_dict(request.calibration.model_dump())
+                except ValueError as exc:
+                    raise HTTPException(status_code=422, detail=f"Invalid calibration: {exc}")
                 cal_id = cal.calibration_id
             elif cal_id:
-                stored_cal = storage.get_calibration(cal_id)
+                stored_cal = storage.get_calibration(cal_id, owner_id=eff_owner)
                 if stored_cal is None:
                     raise HTTPException(status_code=404, detail=f"Calibration '{cal_id}' not found")
                 cal = stored_cal.calibration
 
             spatial_baseline: SpatialBaseline | None = None
             if request.spatial_baseline_id:
-                stored_sb = storage.get_spatial_baseline(request.spatial_baseline_id)
+                stored_sb = storage.get_spatial_baseline(
+                    request.spatial_baseline_id, owner_id=eff_owner
+                )
                 if stored_sb is None:
                     raise HTTPException(
                         status_code=404,
@@ -464,6 +580,11 @@ class MonitoringManager:
             video_file_path: Path | None = None
             validated_stream_url: str | None = None
             if source_type == "replay":
+                if request.upload_id and not storage.can_access_upload(request.upload_id, eff_owner):
+                    raise HTTPException(
+                        status_code=status.HTTP_404_NOT_FOUND,
+                        detail=f"Upload '{request.upload_id}' not found.",
+                    )
                 if request.video_path:
                     try:
                         cand = validate_client_media_path(
@@ -546,6 +667,7 @@ class MonitoringManager:
                 nominal_rpm=nominal_rpm,
                 pinned_ods_freq_hz=request.pinned_ods_freq_hz,
                 sensor_groups=request.sensor_groups,
+                owner_id=eff_owner,
             )
 
             session = MeshMonitoringSession(config)
@@ -573,9 +695,7 @@ class MonitoringManager:
                 )
                 adapter.start()
 
-            self.active_mesh_session = session
-            self.active_adapter = adapter
-            self.active_metadata = {
+            meta = {
                 "mode": "v2_mesh",
                 "created_at": datetime.datetime.now(datetime.timezone.utc).isoformat(),
                 "preset_id": request.preset_id,
@@ -585,12 +705,16 @@ class MonitoringManager:
                 "playback_rate": request.playback_rate,
                 "sensor_count": len(sensors),
             }
+            self._mesh_sessions[session_id] = (session, adapter, meta, eff_owner)
+            self._sync_compat_active_refs_locked()
             return session
 
-    def set_mesh_ods_frequency(self, session_id: str, freq_hz: float | None) -> dict[str, Any]:
+    def set_mesh_ods_frequency(
+        self, session_id: str, freq_hz: float | None, *, owner_id: str | None = None
+    ) -> dict[str, Any]:
         """Dynamically change or clear the live ODS target frequency for a running mesh session."""
         with self._lock:
-            session = self.get_mesh_session(session_id)
+            session = self.get_mesh_session(session_id, owner_id=owner_id)
             if not session:
                 raise HTTPException(
                     status_code=status.HTTP_404_NOT_FOUND,
@@ -600,10 +724,12 @@ class MonitoringManager:
             telem = session.get_rolling_telemetry(force=True)
             return {"session_id": session_id, "pinned_ods_freq_hz": freq_hz, "telemetry": telem}
 
-    def recalibrate_mesh_session(self, session_id: str) -> None:
+    def recalibrate_mesh_session(
+        self, session_id: str, *, owner_id: str | None = None
+    ) -> None:
         """Trigger V2 mesh reference re-capture on the next frame."""
         with self._lock:
-            session = self.get_mesh_session(session_id)
+            session = self.get_mesh_session(session_id, owner_id=owner_id)
             if not session:
                 raise HTTPException(
                     status_code=status.HTTP_404_NOT_FOUND,
@@ -612,11 +738,11 @@ class MonitoringManager:
             session.request_recalibration()
 
     def capture_mesh_snapshot(
-        self, session_id: str, storage: StorageManager
+        self, session_id: str, storage: StorageManager, *, owner_id: str | None = None
     ) -> dict[str, Any]:
         """Persist current live mesh window as a V2 mesh_runs record while keeping the stream active."""
         with self._lock:
-            session = self.get_mesh_session(session_id)
+            session = self.get_mesh_session(session_id, owner_id=owner_id)
             if not session:
                 raise HTTPException(
                     status_code=status.HTTP_404_NOT_FOUND,
@@ -630,40 +756,57 @@ class MonitoringManager:
         storage: StorageManager,
         *,
         persist_run: bool = True,
+        owner_id: str | None = None,
     ) -> dict[str, Any]:
         """Stop active V2 mesh session and adapter, optionally persisting a V2 mesh run."""
         with self._lock:
-            session = self.get_mesh_session(session_id)
+            session = self.get_mesh_session(session_id, owner_id=owner_id)
             if not session:
-                for cached_id, rep in self.recent_mesh_reports:
-                    if cached_id == session_id:
-                        return rep
+                cached = self.get_recent_mesh_report(session_id, owner_id=owner_id)
+                if cached is not None:
+                    return cached
                 raise HTTPException(
                     status_code=status.HTTP_404_NOT_FOUND,
                     detail=f"Active mesh session '{session_id}' not found.",
                 )
 
-            if self.active_adapter is not None:
-                self.active_adapter.stop()
-                self.active_adapter = None
+            sess, adapter, _meta, rec_owner = self._mesh_sessions.pop(session_id)
+            if adapter is not None:
+                adapter.stop()
 
-            report = session.stop_and_persist(storage, persist_run=persist_run)
+            report = sess.stop_and_persist(storage, persist_run=persist_run)
             result = {
                 "session_id": session_id,
                 "run_id": report.get("run_id"),
-                "state": session.state,
+                "state": sess.state,
                 "report": report,
             }
-            self.recent_mesh_reports.append((session_id, result))
-            self.active_mesh_session = None
-            self.active_metadata = {}
+            self.recent_mesh_reports.append((session_id, result, rec_owner))
+            self._sync_compat_active_refs_locked()
             return result
 
     def shutdown(self) -> None:
         """Clean shutdown invoked during application lifespan termination."""
         with self._lock:
+            for sid in list(self._mesh_sessions.keys()):
+                sess, adapter, _meta, _own = self._mesh_sessions.pop(sid)
+                if adapter is not None:
+                    try:
+                        adapter.stop()
+                    except Exception:
+                        pass
+                try:
+                    sess.mark_stopped()
+                except Exception:
+                    pass
             if self.active_adapter is not None:
-                self.active_adapter.stop()
+                try:
+                    self.active_adapter.stop()
+                except Exception:
+                    pass
                 self.active_adapter = None
-            self.active_session = None
+            if self.active_session is not None:
+                self.active_session.state = "STOPPED"
+                self.active_session = None
             self.active_mesh_session = None
+            self.active_metadata = {}

@@ -550,7 +550,10 @@ def run_disturbance_sweep(
     points: list[OperatingBoundaryPoint] = []
     for raw_v in values:
         kwargs = base.to_dict()
-        kwargs[param_name] = float(raw_v)
+        if param_name == "rolling_shutter_row_us" and float(raw_v) <= 0.0:
+            kwargs[param_name] = None
+        else:
+            kwargs[param_name] = float(raw_v)
         cfg = DisturbanceConfig(**kwargs)
         exp_res = run_disturbance_experiment(
             v_path,

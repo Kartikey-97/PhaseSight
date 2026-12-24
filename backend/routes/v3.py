@@ -14,7 +14,7 @@ import cv2
 import numpy as np
 from fastapi import APIRouter, Body, Depends, HTTPException, Query, Request
 
-from backend.deps import get_manager, get_storage
+from backend.deps import HEAVY_CV_SEMAPHORE, get_client_id, get_manager, get_storage
 from backend.manager import MonitoringManager
 from backend.presets import CURATED_PRESETS
 from backend.routes.mesh import _resolve_mesh_video_source
@@ -52,17 +52,25 @@ from phasesight.virtual_sensors import (
 
 router = APIRouter(tags=["v3"])
 
-_TRANSIENT_CACHE_MAX = 2
+_TRANSIENT_CACHE_MAX = 4
 _TRANSIENT_CACHE_LOCK = threading.Lock()
 
 
-def _get_transient_cache(request: Request) -> OrderedDict[str, dict[str, Any]]:
+def _get_transient_entry(
+    request: Request, entry_id: str, *, owner_id: str | None = None
+) -> dict[str, Any] | None:
     with _TRANSIENT_CACHE_LOCK:
         cache = getattr(request.app.state, "v3_transient_cache", None)
         if cache is None:
-            cache = OrderedDict()
-            request.app.state.v3_transient_cache = cache
-        return cache
+            return None
+        entry = cache.get(entry_id)
+        if entry is None:
+            return None
+        rec_owner = entry.get("owner_id")
+        if owner_id is not None and rec_owner is not None and rec_owner != owner_id:
+            return None
+        cache.move_to_end(entry_id)
+        return entry
 
 
 def _cache_transient_entry(request: Request, entry_id: str, payload: dict[str, Any]) -> None:
@@ -81,11 +89,16 @@ def _resolve_calibration(
     calibration_id: str | None,
     calibration_schema: CameraCalibrationSchema | None,
     storage: StorageManager,
+    *,
+    owner_id: str | None = None,
 ) -> CameraCalibration | None:
     if calibration_schema is not None:
-        return CameraCalibration.from_dict(calibration_schema.model_dump())
+        try:
+            return CameraCalibration.from_dict(calibration_schema.model_dump())
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=f"Invalid calibration: {exc}")
     if calibration_id:
-        rec = storage.get_calibration(calibration_id)
+        rec = storage.get_calibration(calibration_id, owner_id=owner_id)
         if rec is None:
             raise HTTPException(status_code=404, detail=f"Calibration '{calibration_id}' not found")
         return rec.calibration
@@ -145,9 +158,13 @@ def _extract_positions_and_dims(rec: Any) -> tuple[dict[str, tuple[float, float]
 @router.post("/automesh/propose")
 def propose_automesh_route(
     request: AutoMeshProposeRequest,
+    storage: StorageManager = Depends(get_storage),
     manager: MonitoringManager = Depends(get_manager),
+    client_id: str = Depends(get_client_id),
 ) -> dict[str, Any]:
     """Propose adaptive 21/31/45 virtual targets and confirmation-gated anchors from texture/CRLB/burst RMS."""
+    if request.upload_id and not storage.can_access_upload(request.upload_id, client_id):
+        raise HTTPException(status_code=404, detail=f"Upload '{request.upload_id}' not found")
     frames_gray = _load_preview_frames(request, manager.uploads_dir)
     target_y_band: tuple[float, float] | None = None
     target_x_bands: tuple[tuple[float, float], ...] | None = None
@@ -178,7 +195,7 @@ def propose_automesh_route(
                 # 4s-Unb1 shaft centerline sits around y/H ≈ 0.506
                 cy_norm = 0.506
                 anchor_y_exclude = (0.38, 0.59)
-            elif request.preset_id in ("rotor_1000rpm_unb1", "rotor_3000rpm_unb1"):
+            elif request.preset_id in ("rotor_1000rpm_unb1", "rotor_2000rpm_unb1", "rotor_3000rpm_unb1"):
                 # Keep anchors strictly on lower static bench pedestals/base (avoid upper disc & probe stands)
                 cy_norm = (
                     (float(roi["y"]) + 0.5 * float(roi["height"])) / float(h_f)
@@ -197,23 +214,24 @@ def propose_automesh_route(
             target_x_bands = ((0.23, 0.49), (0.53, 0.65), (0.78, 0.88))
             radial_axis = (0.0, 1.0)
     try:
-        proposal = propose_virtual_sensor_mesh(
-            frames_gray,
-            max_targets=eff_max_targets,
-            max_anchors=eff_max_anchors,
-            min_spacing_px=eff_min_spacing,
-            candidate_subset_sizes=request.candidate_subset_sizes,
-            sigma_intensity=request.sigma_intensity,
-            crlb_target_px=request.crlb_target_px,
-            asset_id=request.asset_id,
-            preview_frame_limit=request.preview_frames,
-            motion_threshold_px=request.motion_threshold_px,
-            target_y_range_norm=target_y_band,
-            target_x_ranges_norm=target_x_bands,
-            force_radial_axis=radial_axis,
-            anchor_y_exclude_range_norm=anchor_y_exclude,
-        )
-    except ValueError as exc:
+        with HEAVY_CV_SEMAPHORE:
+            proposal = propose_virtual_sensor_mesh(
+                frames_gray,
+                max_targets=eff_max_targets,
+                max_anchors=eff_max_anchors,
+                min_spacing_px=eff_min_spacing,
+                candidate_subset_sizes=request.candidate_subset_sizes,
+                sigma_intensity=request.sigma_intensity,
+                crlb_target_px=request.crlb_target_px,
+                asset_id=request.asset_id,
+                preview_frame_limit=request.preview_frames,
+                motion_threshold_px=request.motion_threshold_px,
+                target_y_range_norm=target_y_band,
+                target_x_ranges_norm=target_x_bands,
+                force_radial_axis=radial_axis,
+                anchor_y_exclude_range_norm=anchor_y_exclude,
+            )
+    except (ValueError, RuntimeError) as exc:
         raise HTTPException(status_code=422, detail=str(exc))
     out_payload = sanitize_json(proposal.to_dict())
     del frames_gray, proposal
@@ -233,15 +251,19 @@ def compute_run_vibefield(
     min_coherence: float = Query(default=0.70, ge=0.0, le=1.0),
     interpolation_method: Literal["linear", "cubic"] = Query(default="linear"),
     storage: StorageManager = Depends(get_storage),
+    client_id: str = Depends(get_client_id),
 ) -> dict[str, Any]:
     """Compute bounded Convex-Hull VibeField complex ODS surface and LONO CV error for a stored run."""
-    rec = storage.get_mesh_run(run_id)
+    rec = storage.get_mesh_run(run_id, owner_id=client_id)
     if rec is None:
         raise HTTPException(status_code=404, detail=f"Mesh run '{run_id}' not found")
     if not rec.npz_rel_path:
         raise HTTPException(status_code=400, detail=f"Mesh run '{run_id}' has no NPZ array artifact")
 
-    arrays = storage.load_mesh_arrays(rec.npz_rel_path)
+    try:
+        arrays = storage.load_mesh_arrays(rec.npz_rel_path)
+    except FileNotFoundError:
+        raise HTTPException(status_code=404, detail=f"NPZ array artifact missing for run '{run_id}'")
     csd = csd_from_mesh_arrays(arrays)
     if csd is None:
         raise HTTPException(
@@ -273,23 +295,29 @@ def compute_run_vibefield(
     validity = MeasurementValidity.from_dict(rec.validity) if rec.validity else None
     base_ods: OdsResult | None = None
     if eff_base_id:
-        base_rec = storage.get_mesh_run(eff_base_id)
+        base_rec = storage.get_mesh_run(eff_base_id, owner_id=client_id)
         if base_rec is None:
             raise HTTPException(status_code=404, detail=f"Baseline mesh run '{eff_base_id}' not found")
         if base_rec.npz_rel_path:
-            base_arrays = storage.load_mesh_arrays(base_rec.npz_rel_path)
-            base_csd = csd_from_mesh_arrays(base_arrays)
+            try:
+                base_arrays = storage.load_mesh_arrays(base_rec.npz_rel_path)
+            except FileNotFoundError:
+                base_arrays = None
+            base_csd = csd_from_mesh_arrays(base_arrays) if base_arrays is not None else None
             if base_csd is not None:
                 base_val = MeasurementValidity.from_dict(base_rec.validity) if base_rec.validity else None
-                base_ods = extract_ods(
-                    base_csd,
-                    eff_freq,
-                    validity=base_val,
-                    reference_sensor_id=eff_ref,
-                    min_coherence=eff_coh,
-                )
+                try:
+                    base_ods = extract_ods(
+                        base_csd,
+                        eff_freq,
+                        validity=base_val,
+                        reference_sensor_id=eff_ref,
+                        min_coherence=eff_coh,
+                    )
+                except ValueError:
+                    base_ods = None
     elif rec.spatial_baseline_id:
-        sb_rec = storage.get_spatial_baseline(rec.spatial_baseline_id)
+        sb_rec = storage.get_spatial_baseline(rec.spatial_baseline_id, owner_id=client_id)
         if sb_rec is not None and sb_rec.spatial_baseline.reference_ods_by_freq:
             cand = min(
                 sb_rec.spatial_baseline.reference_ods_by_freq.values(),
@@ -331,24 +359,28 @@ def analyze_transient_route(
     request: TransientAnalyzeRequest,
     storage: StorageManager = Depends(get_storage),
     manager: MonitoringManager = Depends(get_manager),
+    client_id: str = Depends(get_client_id),
 ) -> dict[str, Any]:
     """Run synchronized multi-point tracking + complex STFT + Mode A/B Campbell diagram analysis."""
+    if request.upload_id and not storage.can_access_upload(request.upload_id, client_id):
+        raise HTTPException(status_code=404, detail=f"Upload '{request.upload_id}' not found")
     v_path = _resolve_mesh_video_source(
         request.preset_id, request.upload_id, request.video_path, manager.uploads_dir
     )
-    cal = _resolve_calibration(request.calibration_id, request.calibration, storage)
+    cal = _resolve_calibration(request.calibration_id, request.calibration, storage, owner_id=client_id)
     try:
         sensors = [VirtualSensorSpec.from_dict(s.model_dump()) for s in request.sensors]
-        mesh_res = analyse_video_mesh(
-            v_path,
-            sensors,
-            fps_override=request.fps_override,
-            nperseg=min(request.nperseg, 512),
-            shutter_mode=request.shutter_mode,
-            exposure_us=request.exposure_us,
-            row_readout_us=request.row_readout_us,
-            calibration=cal,
-        )
+        with HEAVY_CV_SEMAPHORE:
+            mesh_res = analyse_video_mesh(
+                v_path,
+                sensors,
+                fps_override=request.fps_override,
+                nperseg=min(request.nperseg, 512),
+                shutter_mode=request.shutter_mode,
+                exposure_us=request.exposure_us,
+                row_readout_us=request.row_readout_us,
+                calibration=cal,
+            )
         ts = mesh_res["timeseries"]
         target_ids = list(mesh_res["target_sensor_ids"])
         if not target_ids:
@@ -382,7 +414,7 @@ def analyze_transient_route(
             rpm_trace_rpm=request.rpm_trace_rpm,
             orders=tuple(float(o) for o in request.orders),
         )
-    except ValueError as exc:
+    except (ValueError, RuntimeError) as exc:
         raise HTTPException(status_code=422, detail=str(exc))
 
     validity = MeasurementValidity.from_dict(mesh_res["measurement_validity"])
@@ -401,6 +433,7 @@ def analyze_transient_route(
             "frame_width": fw,
             "frame_height": fh,
             "ods_units": transient_units,
+            "owner_id": client_id,
         },
     )
 
@@ -431,9 +464,9 @@ def extract_transient_ods_slice_route(
     request: TransientOdsSliceRequest,
     storage: StorageManager = Depends(get_storage),
     manager: MonitoringManager = Depends(get_manager),
+    client_id: str = Depends(get_client_id),
 ) -> dict[str, Any]:
     """Extract time-localized transient ODS and Convex-Hull VibeField at (time_s, freq_hz)."""
-    cache = _get_transient_cache(http_request)
     stft_obj = None
     validity: MeasurementValidity | None = None
     pos_map: dict[str, tuple[float, float]] = {}
@@ -441,7 +474,7 @@ def extract_transient_ods_slice_route(
     fh = 720
 
     if request.transient_id:
-        cached = cache.get(request.transient_id)
+        cached = _get_transient_entry(http_request, request.transient_id, owner_id=client_id)
         if cached is None:
             raise HTTPException(
                 status_code=404,
@@ -453,23 +486,32 @@ def extract_transient_ods_slice_route(
         fw = int(cached["frame_width"])
         fh = int(cached["frame_height"])
     elif request.run_id:
-        rec = storage.get_mesh_run(request.run_id)
+        rec = storage.get_mesh_run(request.run_id, owner_id=client_id)
         if rec is None:
             raise HTTPException(status_code=404, detail=f"Mesh run '{request.run_id}' not found")
         if not rec.npz_rel_path:
             raise HTTPException(status_code=400, detail=f"Mesh run '{request.run_id}' has no NPZ artifact")
-        arrays = storage.load_mesh_arrays(rec.npz_rel_path)
+        try:
+            arrays = storage.load_mesh_arrays(rec.npz_rel_path)
+        except FileNotFoundError:
+            raise HTTPException(status_code=404, detail=f"NPZ artifact missing for run '{request.run_id}'")
         if arrays.ego_comp_px is None or not arrays.csd_sensor_ids or len(arrays.timestamps_s) < 16:
             raise HTTPException(
                 status_code=400, detail=f"Mesh run '{request.run_id}' lacks multi-target trajectories"
             )
         dt_s = float(np.median(np.diff(arrays.timestamps_s)))
         fs_hz = 1.0 / dt_s if dt_s > 0.0 else float(rec.summary.get("fps_used") or 30.0)
+        disp_arr = arrays.disp_mm if arrays.disp_mm is not None else arrays.ego_comp_px
+        vm_arr = (
+            arrays.valid_frame_mask
+            if arrays.valid_frame_mask is not None
+            else np.ones((len(arrays.sensor_ids), len(arrays.timestamps_s)), dtype=bool)
+        )
         sig_mat, mask_mat, pos_map, _ = project_target_displacements(
             rec.summary.get("sensors") or [],
             arrays.csd_sensor_ids,
-            arrays.ego_comp_px,
-            arrays.valid_frame_mask,
+            disp_arr,
+            vm_arr,
             all_sensor_ids=arrays.sensor_ids,
         )
         try:
@@ -486,17 +528,20 @@ def extract_transient_ods_slice_route(
         validity = MeasurementValidity.from_dict(rec.validity) if rec.validity else None
         _, fw, fh = _extract_positions_and_dims(rec)
     elif request.sensors and (request.video_path or request.preset_id or request.upload_id):
+        if request.upload_id and not storage.can_access_upload(request.upload_id, client_id):
+            raise HTTPException(status_code=404, detail=f"Upload '{request.upload_id}' not found")
         v_path = _resolve_mesh_video_source(
             request.preset_id, request.upload_id, request.video_path, manager.uploads_dir
         )
         try:
             sensors = [VirtualSensorSpec.from_dict(s.model_dump()) for s in request.sensors]
-            mesh_res = analyse_video_mesh(
-                v_path,
-                sensors,
-                fps_override=request.fps_override,
-                nperseg=min(request.nperseg, 256),
-            )
+            with HEAVY_CV_SEMAPHORE:
+                mesh_res = analyse_video_mesh(
+                    v_path,
+                    sensors,
+                    fps_override=request.fps_override,
+                    nperseg=min(request.nperseg, 256),
+                )
             ts = mesh_res["timeseries"]
             target_ids = list(mesh_res["target_sensor_ids"])
             sig_mat, mask_mat, pos_map, _ = project_target_displacements(
@@ -517,7 +562,7 @@ def extract_transient_ods_slice_route(
             acq = mesh_res["acquisition_metadata"]
             fw = int(acq.get("width") or 1280)
             fh = int(acq.get("height") or 720)
-        except ValueError as exc:
+        except (ValueError, RuntimeError) as exc:
             raise HTTPException(status_code=422, detail=str(exc))
     else:
         raise HTTPException(
@@ -564,12 +609,16 @@ def run_disturbance_lab_route(
     request: DisturbanceLabRunRequest,
     storage: StorageManager = Depends(get_storage),
     manager: MonitoringManager = Depends(get_manager),
+    client_id: str = Depends(get_client_id),
 ) -> dict[str, Any]:
     """Run real perturbed optical experiments or Operating Boundary sweep through full metrology gates."""
+    if request.upload_id and not storage.can_access_upload(request.upload_id, client_id):
+        raise HTTPException(status_code=404, detail=f"Upload '{request.upload_id}' not found")
     v_path = _resolve_mesh_video_source(
         request.preset_id, request.upload_id, request.video_path, manager.uploads_dir
     )
-    cal = _resolve_calibration(request.calibration_id, request.calibration, storage)
+    cal = _resolve_calibration(request.calibration_id, request.calibration, storage, owner_id=client_id)
+    eff_max_frames = min(int(request.max_frames or 72), 300)
     try:
         sensors = [VirtualSensorSpec.from_dict(s.model_dump()) for s in request.sensors]
         cfg = DisturbanceConfig(**request.config.model_dump())
@@ -579,36 +628,38 @@ def run_disturbance_lab_route(
                 raise HTTPException(
                     status_code=422, detail="sweep_values must be non-empty when sweep_param is set"
                 )
-            curve = run_disturbance_sweep(
-                v_path,
-                sensors,
-                request.sweep_param,
-                request.sweep_values,
-                base_config=cfg,
-                calibration=cal,
-                fps_override=request.fps_override,
-                nperseg=request.nperseg,
-                nominal_rpm=request.nominal_rpm,
-                exposure_us=request.exposure_us,
-                max_frames=request.max_frames,
-            )
+            with HEAVY_CV_SEMAPHORE:
+                curve = run_disturbance_sweep(
+                    v_path,
+                    sensors,
+                    request.sweep_param,
+                    request.sweep_values,
+                    base_config=cfg,
+                    calibration=cal,
+                    fps_override=request.fps_override,
+                    nperseg=request.nperseg,
+                    nominal_rpm=request.nominal_rpm,
+                    exposure_us=request.exposure_us,
+                    max_frames=eff_max_frames,
+                )
             out_sweep = sanitize_json({"mode": "sweep", "sweep": curve.to_dict()})
             del curve
             gc.collect()
             return out_sweep
 
-        exp = run_disturbance_experiment(
-            v_path,
-            sensors,
-            cfg,
-            calibration=cal,
-            fps_override=request.fps_override,
-            nperseg=request.nperseg,
-            nominal_rpm=request.nominal_rpm,
-            exposure_us=request.exposure_us,
-            max_frames=request.max_frames,
-        )
-    except ValueError as exc:
+        with HEAVY_CV_SEMAPHORE:
+            exp = run_disturbance_experiment(
+                v_path,
+                sensors,
+                cfg,
+                calibration=cal,
+                fps_override=request.fps_override,
+                nperseg=request.nperseg,
+                nominal_rpm=request.nominal_rpm,
+                exposure_us=request.exposure_us,
+                max_frames=eff_max_frames,
+            )
+    except (ValueError, RuntimeError) as exc:
         raise HTTPException(status_code=422, detail=str(exc))
 
     out_single = sanitize_json({"mode": "single", "result": exp.to_dict()})

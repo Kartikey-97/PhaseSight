@@ -607,7 +607,7 @@ class DisturbanceLabRunRequest(BaseModel):
     nperseg: int = Field(default=128, ge=16)
     nominal_rpm: float | None = Field(default=None, gt=0)
     exposure_us: float | None = Field(default=500.0, gt=0)
-    max_frames: int | None = Field(default=72, ge=32)
+    max_frames: int | None = Field(default=72, ge=32, le=300)
     config: DisturbanceConfigSchema = Field(default_factory=DisturbanceConfigSchema)
     sweep_param: Literal[
         "camera_shake_px",
@@ -617,5 +617,5 @@ class DisturbanceLabRunRequest(BaseModel):
         "frame_drop_rate",
         "rolling_shutter_row_us",
     ] | None = None
-    sweep_values: list[float] | None = None
+    sweep_values: list[float] | None = Field(default=None, max_length=12)
 

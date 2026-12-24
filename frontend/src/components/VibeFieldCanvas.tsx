@@ -2410,18 +2410,35 @@ export const VibeFieldCanvas: React.FC<VibeFieldCanvasProps> = ({
             );
           })()}
 
-          {!isPlaybackMode && isCollinear1D && !(!useVerticalBenchColorbar && colorbarStats && viewportSize.w < 640) && (
-            <>
-              <span className="text-[var(--text-muted)] hidden sm:inline shrink-0">·</span>
-              <span
-                data-testid="vibefield-collinear-notice"
-                title="1D Shaft Spine — collinear sensor support"
-                className="hidden sm:inline text-[var(--text-secondary)] truncate min-w-0"
-              >
-                1D Spine
-              </span>
-            </>
-          )}
+          {!isPlaybackMode && isCollinear1D && !(!useVerticalBenchColorbar && colorbarStats && viewportSize.w < 640) && (() => {
+            const targetSensors = sensors.filter((s) => s.role === "TARGET");
+            const validIds = vibefield?.valid_sensor_ids ?? [];
+            const excludedSensors =
+              validIds.length > 0
+                ? targetSensors
+                    .filter((s) => !validIds.includes(s.sensor_id))
+                    .map((s) => shortSensorCode(s.sensor_id))
+                : [];
+            const partialSpine = excludedSensors.length > 0 && targetSensors.length > 0;
+            return (
+              <>
+                <span className="text-[var(--text-muted)] hidden sm:inline shrink-0">·</span>
+                <span
+                  data-testid="vibefield-collinear-notice"
+                  title={
+                    partialSpine
+                      ? `1D Shaft Spine — low-coherence nodal sensors excluded: ${excludedSensors.join(", ")}`
+                      : "1D Shaft Spine — collinear sensor support"
+                  }
+                  className="hidden sm:inline text-[var(--text-secondary)] truncate min-w-0"
+                >
+                  {partialSpine
+                    ? `1D Spine · ${validIds.length}/${targetSensors.length} coherent`
+                    : "1D Spine"}
+                </span>
+              </>
+            );
+          })()}
         </div>
 
         <div className="flex items-center gap-2 shrink-0">

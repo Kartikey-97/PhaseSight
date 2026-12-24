@@ -722,6 +722,36 @@ def init_schema(conn: sqlite3.Connection) -> None:
             """
         )
         conn.commit()
+        current_version = 2
+
+    if current_version < 3:
+        for tbl in ("calibrations", "mesh_runs", "spatial_baselines"):
+            cols = {
+                str(r["name"])
+                for r in cur.execute(f"PRAGMA table_info({tbl});").fetchall()
+            }
+            if "owner_id" not in cols:
+                cur.execute(
+                    f"ALTER TABLE {tbl} ADD COLUMN owner_id TEXT NOT NULL DEFAULT 'default';"
+                )
+        cur.executescript(
+            """
+            CREATE TABLE IF NOT EXISTS upload_owners (
+                upload_id TEXT PRIMARY KEY,
+                owner_id TEXT NOT NULL DEFAULT 'default',
+                filename TEXT NOT NULL DEFAULT '',
+                created_at TEXT NOT NULL
+            );
+
+            CREATE INDEX IF NOT EXISTS idx_calibrations_owner_id ON calibrations(owner_id);
+            CREATE INDEX IF NOT EXISTS idx_mesh_runs_owner_id ON mesh_runs(owner_id);
+            CREATE INDEX IF NOT EXISTS idx_spatial_baselines_owner_id ON spatial_baselines(owner_id);
+            CREATE INDEX IF NOT EXISTS idx_upload_owners_owner_id ON upload_owners(owner_id);
+
+            PRAGMA user_version = 3;
+            """
+        )
+        conn.commit()
 
 
 # ---------------------------------------------------------------------------
@@ -1898,30 +1928,84 @@ class StorageManager:
         abs_path = self.resolve_path(rel_posix)
         return MeshRunArrays.load_npz(abs_path)
 
+    def register_upload(
+        self,
+        upload_id: str,
+        owner_id: str = "default",
+        filename: str = "",
+    ) -> None:
+        """Record upload ownership so another browser workspace cannot stream/preview private uploads."""
+        now = _utc_now_iso()
+        with self._tx() as cur:
+            cur.execute(
+                """
+                INSERT INTO upload_owners (upload_id, owner_id, filename, created_at)
+                VALUES (?, ?, ?, ?)
+                ON CONFLICT(upload_id) DO UPDATE SET
+                    owner_id = excluded.owner_id,
+                    filename = excluded.filename,
+                    created_at = excluded.created_at;
+                """,
+                (str(upload_id), str(owner_id or "default"), str(filename or ""), now),
+            )
+
+    def can_access_upload(self, upload_id: str, owner_id: str | None = None) -> bool:
+        """Return True if upload_id belongs to owner_id, is unowned legacy/system, or owner_id is None."""
+        if owner_id is None:
+            return True
+        with self._lock:
+            cur = self._conn.cursor()
+            cur.execute(
+                "SELECT owner_id FROM upload_owners WHERE upload_id = ?;",
+                (str(upload_id),),
+            )
+            row = cur.fetchone()
+        if row is None:
+            return True
+        rec_owner = str(row["owner_id"])
+        return rec_owner in (owner_id, "__system__")
+
     def save_calibration(
         self,
         calibration: CameraCalibration,
         *,
         asset_id: str | None = None,
         created_at: str | None = None,
+        owner_id: str = "default",
     ) -> StoredCalibration:
         """Persist or update a V2 CameraCalibration record."""
         now = created_at or _utc_now_iso()
         payload = _dumps_strict_json(calibration.to_dict())
-        with self._lock:
-            self._conn.execute(
+        eff_owner = str(owner_id or "default")
+        with self._tx() as cur:
+            cur.execute(
+                "SELECT owner_id FROM calibrations WHERE calibration_id = ?;",
+                (calibration.calibration_id,),
+            )
+            existing = cur.fetchone()
+            if existing is not None:
+                ex_owner = str(existing["owner_id"])
+                if ex_owner == "__system__" and eff_owner != "__system__":
+                    raise PermissionError(
+                        f"System calibration '{calibration.calibration_id}' is read-only"
+                    )
+                if ex_owner not in (eff_owner, "__system__") and eff_owner != "__system__":
+                    raise PermissionError(
+                        f"Calibration '{calibration.calibration_id}' belongs to another workspace"
+                    )
+            cur.execute(
                 """
-                INSERT INTO calibrations (calibration_id, asset_id, level, payload_json, created_at)
-                VALUES (?, ?, ?, ?, ?)
+                INSERT INTO calibrations (calibration_id, asset_id, level, payload_json, created_at, owner_id)
+                VALUES (?, ?, ?, ?, ?, ?)
                 ON CONFLICT(calibration_id) DO UPDATE SET
                     asset_id = excluded.asset_id,
                     level = excluded.level,
                     payload_json = excluded.payload_json,
-                    created_at = excluded.created_at;
+                    created_at = excluded.created_at,
+                    owner_id = excluded.owner_id;
                 """,
-                (calibration.calibration_id, asset_id, calibration.level, payload, now),
+                (calibration.calibration_id, asset_id, calibration.level, payload, now, eff_owner),
             )
-            self._conn.commit()
         return StoredCalibration(
             calibration_id=calibration.calibration_id,
             asset_id=asset_id,
@@ -1930,17 +2014,29 @@ class StorageManager:
             created_at=now,
         )
 
-    def get_calibration(self, calibration_id: str) -> StoredCalibration | None:
-        """Fetch persisted V2 calibration by ID."""
+    def get_calibration(
+        self, calibration_id: str, *, owner_id: str | None = None
+    ) -> StoredCalibration | None:
+        """Fetch persisted V2 calibration by ID (scoped to owner_id + __system__ when provided)."""
         with self._lock:
             cur = self._conn.cursor()
-            cur.execute(
-                """
-                SELECT calibration_id, asset_id, level, payload_json, created_at
-                FROM calibrations WHERE calibration_id = ?;
-                """,
-                (calibration_id,),
-            )
+            if owner_id is not None:
+                cur.execute(
+                    """
+                    SELECT calibration_id, asset_id, level, payload_json, created_at
+                    FROM calibrations
+                    WHERE calibration_id = ? AND owner_id IN (?, '__system__');
+                    """,
+                    (calibration_id, str(owner_id)),
+                )
+            else:
+                cur.execute(
+                    """
+                    SELECT calibration_id, asset_id, level, payload_json, created_at
+                    FROM calibrations WHERE calibration_id = ?;
+                    """,
+                    (calibration_id,),
+                )
             row = cur.fetchone()
             if not row:
                 return None
@@ -1952,25 +2048,28 @@ class StorageManager:
                 created_at=row["created_at"],
             )
 
-    def list_calibrations(self, asset_id: str | None = None) -> list[StoredCalibration]:
-        """List persisted V2 calibrations optionally filtered by asset_id."""
+    def list_calibrations(
+        self, asset_id: str | None = None, *, owner_id: str | None = None
+    ) -> list[StoredCalibration]:
+        """List persisted V2 calibrations optionally filtered by asset_id and owner_id."""
         with self._lock:
             cur = self._conn.cursor()
+            where_clauses: list[str] = []
+            params: list[Any] = []
             if asset_id is not None:
-                cur.execute(
-                    """
-                    SELECT calibration_id, asset_id, level, payload_json, created_at
-                    FROM calibrations WHERE asset_id = ? ORDER BY created_at DESC;
-                    """,
-                    (asset_id,),
-                )
-            else:
-                cur.execute(
-                    """
-                    SELECT calibration_id, asset_id, level, payload_json, created_at
-                    FROM calibrations ORDER BY created_at DESC;
-                    """
-                )
+                where_clauses.append("asset_id = ?")
+                params.append(asset_id)
+            if owner_id is not None:
+                where_clauses.append("owner_id IN (?, '__system__')")
+                params.append(str(owner_id))
+            where_sql = f"WHERE {' AND '.join(where_clauses)}" if where_clauses else ""
+            cur.execute(
+                f"""
+                SELECT calibration_id, asset_id, level, payload_json, created_at
+                FROM calibrations {where_sql} ORDER BY created_at DESC;
+                """,
+                tuple(params),
+            )
             rows = cur.fetchall()
         return [
             StoredCalibration(
@@ -1988,21 +2087,41 @@ class StorageManager:
         spatial_baseline: SpatialBaseline,
         *,
         created_at: str | None = None,
+        owner_id: str = "default",
     ) -> StoredSpatialBaseline:
         """Persist or update a V2 SpatialBaseline linked to an asset."""
         now = created_at or spatial_baseline.created_at or _utc_now_iso()
         layout_hash = spatial_baseline.sensor_layout_hash
         payload = _dumps_strict_json(spatial_baseline.to_dict())
-        with self._lock:
-            self._conn.execute(
+        eff_owner = str(owner_id or "default")
+        with self._tx() as cur:
+            cur.execute(
+                "SELECT owner_id FROM spatial_baselines WHERE baseline_id = ?;",
+                (spatial_baseline.baseline_id,),
+            )
+            existing = cur.fetchone()
+            if existing is not None:
+                ex_owner = str(existing["owner_id"])
+                if ex_owner == "__system__" and eff_owner != "__system__":
+                    raise PermissionError(
+                        f"System spatial baseline '{spatial_baseline.baseline_id}' is read-only"
+                    )
+                if ex_owner not in (eff_owner, "__system__") and eff_owner != "__system__":
+                    raise PermissionError(
+                        f"Spatial baseline '{spatial_baseline.baseline_id}' belongs to another workspace"
+                    )
+            cur.execute(
                 """
-                INSERT INTO spatial_baselines (baseline_id, asset_id, sensor_layout_hash, payload_json, created_at)
-                VALUES (?, ?, ?, ?, ?)
+                INSERT INTO spatial_baselines (
+                    baseline_id, asset_id, sensor_layout_hash, payload_json, created_at, owner_id
+                )
+                VALUES (?, ?, ?, ?, ?, ?)
                 ON CONFLICT(baseline_id) DO UPDATE SET
                     asset_id = excluded.asset_id,
                     sensor_layout_hash = excluded.sensor_layout_hash,
                     payload_json = excluded.payload_json,
-                    created_at = excluded.created_at;
+                    created_at = excluded.created_at,
+                    owner_id = excluded.owner_id;
                 """,
                 (
                     spatial_baseline.baseline_id,
@@ -2010,9 +2129,9 @@ class StorageManager:
                     layout_hash,
                     payload,
                     now,
+                    eff_owner,
                 ),
             )
-            self._conn.commit()
         return StoredSpatialBaseline(
             baseline_id=spatial_baseline.baseline_id,
             asset_id=spatial_baseline.asset_id,
@@ -2021,17 +2140,29 @@ class StorageManager:
             created_at=now,
         )
 
-    def get_spatial_baseline(self, baseline_id: str) -> StoredSpatialBaseline | None:
-        """Fetch a persisted V2 SpatialBaseline by ID."""
+    def get_spatial_baseline(
+        self, baseline_id: str, *, owner_id: str | None = None
+    ) -> StoredSpatialBaseline | None:
+        """Fetch a persisted V2 SpatialBaseline by ID (scoped to owner_id + __system__ when provided)."""
         with self._lock:
             cur = self._conn.cursor()
-            cur.execute(
-                """
-                SELECT baseline_id, asset_id, sensor_layout_hash, payload_json, created_at
-                FROM spatial_baselines WHERE baseline_id = ?;
-                """,
-                (baseline_id,),
-            )
+            if owner_id is not None:
+                cur.execute(
+                    """
+                    SELECT baseline_id, asset_id, sensor_layout_hash, payload_json, created_at
+                    FROM spatial_baselines
+                    WHERE baseline_id = ? AND owner_id IN (?, '__system__');
+                    """,
+                    (baseline_id, str(owner_id)),
+                )
+            else:
+                cur.execute(
+                    """
+                    SELECT baseline_id, asset_id, sensor_layout_hash, payload_json, created_at
+                    FROM spatial_baselines WHERE baseline_id = ?;
+                    """,
+                    (baseline_id,),
+                )
             row = cur.fetchone()
             if not row:
                 return None
@@ -2043,25 +2174,28 @@ class StorageManager:
                 created_at=row["created_at"],
             )
 
-    def list_spatial_baselines(self, asset_id: str | None = None) -> list[StoredSpatialBaseline]:
-        """List persisted V2 SpatialBaselines optionally filtered by asset_id."""
+    def list_spatial_baselines(
+        self, asset_id: str | None = None, *, owner_id: str | None = None
+    ) -> list[StoredSpatialBaseline]:
+        """List persisted V2 SpatialBaselines optionally filtered by asset_id and owner_id."""
         with self._lock:
             cur = self._conn.cursor()
+            where_clauses: list[str] = []
+            params: list[Any] = []
             if asset_id is not None:
-                cur.execute(
-                    """
-                    SELECT baseline_id, asset_id, sensor_layout_hash, payload_json, created_at
-                    FROM spatial_baselines WHERE asset_id = ? ORDER BY created_at DESC;
-                    """,
-                    (asset_id,),
-                )
-            else:
-                cur.execute(
-                    """
-                    SELECT baseline_id, asset_id, sensor_layout_hash, payload_json, created_at
-                    FROM spatial_baselines ORDER BY created_at DESC;
-                    """
-                )
+                where_clauses.append("asset_id = ?")
+                params.append(asset_id)
+            if owner_id is not None:
+                where_clauses.append("owner_id IN (?, '__system__')")
+                params.append(str(owner_id))
+            where_sql = f"WHERE {' AND '.join(where_clauses)}" if where_clauses else ""
+            cur.execute(
+                f"""
+                SELECT baseline_id, asset_id, sensor_layout_hash, payload_json, created_at
+                FROM spatial_baselines {where_sql} ORDER BY created_at DESC;
+                """,
+                tuple(params),
+            )
             rows = cur.fetchall()
         return [
             StoredSpatialBaseline(
@@ -2085,10 +2219,12 @@ class StorageManager:
         diagnostics_v2: Mapping[str, Any] | None = None,
         run_id: str | None = None,
         timestamp: str | None = None,
+        owner_id: str = "default",
     ) -> StoredMeshRun:
         """Persist a V2 mesh analysis run (metadata JSONs + NPZ v2 arrays)."""
         assigned_id = run_id or f"mesh_{uuid.uuid4().hex[:10]}"
         ts_iso = timestamp or _utc_now_iso()
+        eff_owner = str(owner_id or "default")
         non_json_keys = {"timeseries", "ego_compensated_px", "disp_mm", "csd"}
         clean_summary = _json_safe({k: v for k, v in summary.items() if k not in non_json_keys})
 
@@ -2103,12 +2239,17 @@ class StorageManager:
             cal_obj = clean_summary.get("calibration")
             if isinstance(cal_obj, Mapping) and cal_obj.get("calibration_id"):
                 cand_cid = str(cal_obj["calibration_id"])
-                if self.get_calibration(cand_cid) is not None:
+                if self.get_calibration(cand_cid, owner_id=eff_owner) is not None:
                     calibration_id = cand_cid
-        elif self.get_calibration(calibration_id) is None:
+        elif self.get_calibration(calibration_id, owner_id=eff_owner) is None:
             cal_obj = clean_summary.get("calibration")
             if isinstance(cal_obj, Mapping) and str(cal_obj.get("calibration_id") or "") == calibration_id:
-                self.save_calibration(CameraCalibration.from_dict(cal_obj), asset_id=asset_id)
+                try:
+                    self.save_calibration(
+                        CameraCalibration.from_dict(cal_obj), asset_id=asset_id, owner_id=eff_owner
+                    )
+                except PermissionError:
+                    calibration_id = None
             else:
                 calibration_id = None
 
@@ -2117,13 +2258,19 @@ class StorageManager:
             npz_rel_path = self.save_mesh_arrays(assigned_id, arrays)
 
         with self._tx() as cur:
+            cur.execute("SELECT owner_id FROM mesh_runs WHERE run_id = ?;", (assigned_id,))
+            existing = cur.fetchone()
+            if existing is not None:
+                ex_owner = str(existing["owner_id"])
+                if ex_owner == "__system__" and eff_owner != "__system__":
+                    raise PermissionError(f"System mesh run '{assigned_id}' is read-only")
             cur.execute(
                 """
                 INSERT INTO mesh_runs (
                     run_id, asset_id, calibration_id, spatial_baseline_id, schema_version,
                     timestamp, video_path, sensor_count, validity_json, ods_json,
-                    diagnostics_v2_json, summary_json, npz_rel_path
-                ) VALUES (?, ?, ?, ?, '2.0', ?, ?, ?, ?, ?, ?, ?, ?)
+                    diagnostics_v2_json, summary_json, npz_rel_path, owner_id
+                ) VALUES (?, ?, ?, ?, '2.0', ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 ON CONFLICT(run_id) DO UPDATE SET
                     asset_id = excluded.asset_id,
                     calibration_id = excluded.calibration_id,
@@ -2135,7 +2282,8 @@ class StorageManager:
                     ods_json = excluded.ods_json,
                     diagnostics_v2_json = excluded.diagnostics_v2_json,
                     summary_json = excluded.summary_json,
-                    npz_rel_path = excluded.npz_rel_path;
+                    npz_rel_path = excluded.npz_rel_path,
+                    owner_id = excluded.owner_id;
                 """,
                 (
                     assigned_id,
@@ -2150,6 +2298,7 @@ class StorageManager:
                     _dumps_strict_json(diag_dict) if diag_dict is not None else None,
                     _dumps_strict_json(clean_summary),
                     npz_rel_path,
+                    eff_owner,
                 ),
             )
 
@@ -2169,19 +2318,33 @@ class StorageManager:
             npz_rel_path=npz_rel_path,
         )
 
-    def get_mesh_run(self, run_id: str) -> StoredMeshRun | None:
-        """Fetch a persisted V2 mesh run by ID."""
+    def get_mesh_run(
+        self, run_id: str, *, owner_id: str | None = None
+    ) -> StoredMeshRun | None:
+        """Fetch a persisted V2 mesh run by ID (scoped to owner_id + __system__ when provided)."""
         with self._lock:
             cur = self._conn.cursor()
-            cur.execute(
-                """
-                SELECT run_id, asset_id, calibration_id, spatial_baseline_id, schema_version,
-                       timestamp, video_path, sensor_count, validity_json, ods_json,
-                       diagnostics_v2_json, summary_json, npz_rel_path
-                FROM mesh_runs WHERE run_id = ?;
-                """,
-                (run_id,),
-            )
+            if owner_id is not None:
+                cur.execute(
+                    """
+                    SELECT run_id, asset_id, calibration_id, spatial_baseline_id, schema_version,
+                           timestamp, video_path, sensor_count, validity_json, ods_json,
+                           diagnostics_v2_json, summary_json, npz_rel_path
+                    FROM mesh_runs
+                    WHERE run_id = ? AND owner_id IN (?, '__system__');
+                    """,
+                    (run_id, str(owner_id)),
+                )
+            else:
+                cur.execute(
+                    """
+                    SELECT run_id, asset_id, calibration_id, spatial_baseline_id, schema_version,
+                           timestamp, video_path, sensor_count, validity_json, ods_json,
+                           diagnostics_v2_json, summary_json, npz_rel_path
+                    FROM mesh_runs WHERE run_id = ?;
+                    """,
+                    (run_id,),
+                )
             row = cur.fetchone()
             if not row:
                 return None
@@ -2206,31 +2369,34 @@ class StorageManager:
             )
 
     def list_mesh_runs(
-        self, asset_id: str | None = None, limit: int = 100
+        self,
+        asset_id: str | None = None,
+        limit: int = 100,
+        *,
+        owner_id: str | None = None,
     ) -> list[StoredMeshRun]:
-        """List persisted V2 mesh runs optionally filtered by asset_id."""
+        """List persisted V2 mesh runs optionally filtered by asset_id and owner_id."""
         with self._lock:
             cur = self._conn.cursor()
+            where_clauses: list[str] = []
+            params: list[Any] = []
             if asset_id is not None:
-                cur.execute(
-                    """
-                    SELECT run_id, asset_id, calibration_id, spatial_baseline_id, schema_version,
-                           timestamp, video_path, sensor_count, validity_json, ods_json,
-                           diagnostics_v2_json, summary_json, npz_rel_path
-                    FROM mesh_runs WHERE asset_id = ? ORDER BY timestamp DESC LIMIT ?;
-                    """,
-                    (asset_id, int(limit)),
-                )
-            else:
-                cur.execute(
-                    """
-                    SELECT run_id, asset_id, calibration_id, spatial_baseline_id, schema_version,
-                           timestamp, video_path, sensor_count, validity_json, ods_json,
-                           diagnostics_v2_json, summary_json, npz_rel_path
-                    FROM mesh_runs ORDER BY timestamp DESC LIMIT ?;
-                    """,
-                    (int(limit),),
-                )
+                where_clauses.append("asset_id = ?")
+                params.append(asset_id)
+            if owner_id is not None:
+                where_clauses.append("owner_id = ?")
+                params.append(str(owner_id))
+            where_sql = f"WHERE {' AND '.join(where_clauses)}" if where_clauses else ""
+            params.append(int(limit))
+            cur.execute(
+                f"""
+                SELECT run_id, asset_id, calibration_id, spatial_baseline_id, schema_version,
+                       timestamp, video_path, sensor_count, validity_json, ods_json,
+                       diagnostics_v2_json, summary_json, npz_rel_path
+                FROM mesh_runs {where_sql} ORDER BY timestamp DESC LIMIT ?;
+                """,
+                tuple(params),
+            )
             rows = cur.fetchall()
         return [
             StoredMeshRun(
@@ -2253,20 +2419,46 @@ class StorageManager:
             for r in rows
         ]
 
-    def delete_mesh_run(self, run_id: str, delete_files: bool = True) -> bool:
-        """Delete a persisted V2 mesh run and its associated NPZ/bundle files."""
+    def delete_mesh_run(
+        self,
+        run_id: str,
+        delete_files: bool = True,
+        *,
+        owner_id: str | None = None,
+    ) -> bool:
+        """Delete a persisted V2 mesh run (never deleting __system__ or another workspace's runs)."""
+        import re as _re
+
         npz_path: str | None = None
-        with self._lock:
-            cur = self._conn.cursor()
-            cur.execute("SELECT npz_rel_path FROM mesh_runs WHERE run_id = ?;", (run_id,))
+        with self._tx() as cur:
+            if owner_id is not None:
+                cur.execute(
+                    "SELECT npz_rel_path, owner_id FROM mesh_runs WHERE run_id = ? AND owner_id = ?;",
+                    (run_id, str(owner_id)),
+                )
+            else:
+                cur.execute(
+                    "SELECT npz_rel_path, owner_id FROM mesh_runs WHERE run_id = ?;",
+                    (run_id,),
+                )
             row = cur.fetchone()
             if not row:
                 return False
+            if str(row["owner_id"]) == "__system__" and owner_id != "__system__":
+                return False
             npz_path = row["npz_rel_path"]
             cur.execute("DELETE FROM mesh_runs WHERE run_id = ?;", (run_id,))
-            self._conn.commit()
         if delete_files:
-            for rel_path in [p for p in (npz_path, f"evidence/{run_id}_audit_bundle.zip") if p]:
+            safe_rid = _re.sub(r"[^A-Za-z0-9_.-]", "_", run_id)
+            for rel_path in [
+                p
+                for p in (
+                    npz_path,
+                    f"evidence/{run_id}_audit_bundle.zip",
+                    f"evidence/{safe_rid}_audit_bundle.zip",
+                )
+                if p
+            ]:
                 try:
                     p = self.resolve_path(rel_path)
                     if p.is_file():
@@ -2281,8 +2473,9 @@ class StorageManager:
         asset_id: str | None = None,
         preserve_pinned_baselines: bool = True,
         delete_files: bool = True,
+        owner_id: str | None = None,
     ) -> int:
-        """Delete V2 mesh run history rows while optionally preserving runs pinned to SpatialBaselines."""
+        """Delete V2 mesh run history rows scoped to owner_id (never wiping __system__ or other users)."""
         import re
 
         files_to_delete: list[str] = []
@@ -2299,22 +2492,30 @@ class StorageManager:
                     except Exception:
                         continue
 
+            where_clauses: list[str] = ["owner_id != '__system__'"]
+            params: list[Any] = []
             if asset_id is not None:
-                cur.execute(
-                    "SELECT run_id, npz_rel_path FROM mesh_runs WHERE asset_id = ?;",
-                    (asset_id,),
-                )
-            else:
-                cur.execute("SELECT run_id, npz_rel_path FROM mesh_runs;")
+                where_clauses.append("asset_id = ?")
+                params.append(asset_id)
+            if owner_id is not None:
+                where_clauses.append("owner_id = ?")
+                params.append(str(owner_id))
+            cur.execute(
+                f"SELECT run_id, npz_rel_path FROM mesh_runs WHERE {' AND '.join(where_clauses)};",
+                tuple(params),
+            )
             rows = cur.fetchall()
             to_delete = [r for r in rows if r["run_id"] not in protected_ids]
             for r in to_delete:
                 rid = str(r["run_id"])
+                safe_rid = re.sub(r"[^A-Za-z0-9_.-]", "_", rid)
                 cur.execute("DELETE FROM mesh_runs WHERE run_id = ?;", (rid,))
                 if delete_files:
                     if r["npz_rel_path"]:
                         files_to_delete.append(str(r["npz_rel_path"]))
                     files_to_delete.append(f"evidence/{rid}_audit_bundle.zip")
+                    if safe_rid != rid:
+                        files_to_delete.append(f"evidence/{safe_rid}_audit_bundle.zip")
 
         if delete_files:
             for rel_path in files_to_delete:
@@ -2414,9 +2615,18 @@ class StorageManager:
 
         out_zip = Path(dest_zip_path)
         out_zip.parent.mkdir(parents=True, exist_ok=True)
-        with zipfile.ZipFile(out_zip, "w", compression=zipfile.ZIP_DEFLATED) as zf:
-            zf.writestr("manifest.json", _dumps_strict_json(manifest, indent=2))
-            zf.writestr("displacements.csv", csv_buf.getvalue())
+        tmp_zip = out_zip.with_name(f".{out_zip.name}.{uuid.uuid4().hex[:8]}.tmp")
+        try:
+            with zipfile.ZipFile(tmp_zip, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+                zf.writestr("manifest.json", _dumps_strict_json(manifest, indent=2))
+                zf.writestr("displacements.csv", csv_buf.getvalue())
+            os.replace(tmp_zip, out_zip)
+        finally:
+            if tmp_zip.exists():
+                try:
+                    tmp_zip.unlink()
+                except Exception:
+                    pass
 
         return out_zip
 
