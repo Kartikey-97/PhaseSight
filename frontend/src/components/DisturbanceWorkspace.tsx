@@ -286,11 +286,17 @@ export const DisturbanceWorkspace: React.FC<DisturbanceWorkspaceProps> = ({
     () => (experimentResult?.config ? JSON.stringify(experimentResult.config) : null),
     [experimentResult],
   );
+  const presetSeqRef = useRef<number>(0);
+  useEffect(() => {
+    presetSeqRef.current += 1;
+  }, [selectedPresetId]);
+
   const showBackendResultImage = Boolean(
     experimentResult?.preview_corrupted_jpeg_b64 &&
-      lastVerifiedRunMeta &&
-      lastVerifiedRunMeta.presetId === selectedPresetId &&
-      (lastVerifiedRunMeta.cfgKey === currentCfgKey || resultCfgKey === currentCfgKey),
+      ((lastVerifiedRunMeta &&
+        lastVerifiedRunMeta.presetId === selectedPresetId &&
+        (lastVerifiedRunMeta.cfgKey === currentCfgKey || resultCfgKey === currentCfgKey)) ||
+        (!lastVerifiedRunMeta && resultCfgKey === currentCfgKey)),
   );
 
   // Instant 0 ms interactive client-side disturbance canvas renderer
@@ -418,12 +424,14 @@ export const DisturbanceWorkspace: React.FC<DisturbanceWorkspaceProps> = ({
     }
     const cfg = overrideCfg || config;
     const cfgKey = JSON.stringify(cfg);
+    const reqPresetId = selectedPresetId;
+    const reqSeq = presetSeqRef.current;
     inFlightSingleRef.current = true;
     setBusySingle(true);
     setErrorMsg(null);
     try {
       const resp = await api.runDisturbanceLab({
-        preset_id: selectedPresetId,
+        preset_id: reqPresetId,
         sensors: effectiveSensors,
         calibration: effectiveDisturbanceCal,
         fps_override: selectedPresetMeta?.recommended_fps_override ?? undefined,
@@ -433,15 +441,18 @@ export const DisturbanceWorkspace: React.FC<DisturbanceWorkspaceProps> = ({
         nperseg: 64,
         config: cfg,
       });
+      if (presetSeqRef.current !== reqSeq) return;
       if (resp.result) {
-        setLastVerifiedRunMeta({ cfgKey, presetId: selectedPresetId });
+        setLastVerifiedRunMeta({ cfgKey, presetId: reqPresetId });
         onExperimentResultChange(resp.result);
       }
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : "Disturbance injection failed.");
+      if (presetSeqRef.current === reqSeq) {
+        setErrorMsg(err instanceof Error ? err.message : "Disturbance injection failed.");
+      }
     } finally {
       inFlightSingleRef.current = false;
-      setBusySingle(false);
+      if (presetSeqRef.current === reqSeq) setBusySingle(false);
     }
   };
 
@@ -450,11 +461,13 @@ export const DisturbanceWorkspace: React.FC<DisturbanceWorkspaceProps> = ({
       setErrorMsg("At least one target sensor is required (click AutoMesh first).");
       return;
     }
+    const reqPresetId = selectedPresetId;
+    const reqSeq = presetSeqRef.current;
     setBusySweep(true);
     setErrorMsg(null);
     try {
       const resp = await api.runDisturbanceLab({
-        preset_id: selectedPresetId,
+        preset_id: reqPresetId,
         sensors: effectiveSensors,
         calibration: effectiveDisturbanceCal,
         fps_override: selectedPresetMeta?.recommended_fps_override ?? undefined,
@@ -466,11 +479,14 @@ export const DisturbanceWorkspace: React.FC<DisturbanceWorkspaceProps> = ({
         sweep_param: sweepParam,
         sweep_values: SWEEP_GRIDS[sweepParam],
       });
+      if (presetSeqRef.current !== reqSeq) return;
       if (resp.sweep) onBoundaryCurveChange(resp.sweep);
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : "Operating boundary sweep failed.");
+      if (presetSeqRef.current === reqSeq) {
+        setErrorMsg(err instanceof Error ? err.message : "Operating boundary sweep failed.");
+      }
     } finally {
-      setBusySweep(false);
+      if (presetSeqRef.current === reqSeq) setBusySweep(false);
     }
   };
 
@@ -991,7 +1007,7 @@ export const DisturbanceWorkspace: React.FC<DisturbanceWorkspaceProps> = ({
             <input
               type="range"
               min={0}
-              max={0.4}
+              max={0.5}
               step={0.02}
               value={config.lighting_flicker_amp}
               onChange={(e) =>

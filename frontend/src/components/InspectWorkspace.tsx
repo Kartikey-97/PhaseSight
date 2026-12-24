@@ -767,9 +767,11 @@ export const InspectWorkspace: React.FC<InspectWorkspaceProps> = ({
     const bx = Math.max(0, Math.min(nativeWidth - box, Math.round(xPx - box / 2)));
     const by = Math.max(0, Math.min(nativeHeight - box, Math.round(yPx - box / 2)));
     const prefix = placeMode === "TARGET" ? "T" : "A";
+    // Parse shortSensorCode so AutoMesh IDs ("auto_T1".."auto_T6") increment cleanly to T7 instead of duplicating T1
     const existingNums = sensors
-      .filter((s) => s.sensor_id.startsWith(prefix))
-      .map((s) => Number(s.sensor_id.slice(1)))
+      .map((s) => shortSensorCode(s.sensor_id))
+      .filter((code) => code.startsWith(prefix))
+      .map((code) => Number(code.slice(1)))
       .filter(Number.isFinite);
     const nextNum = existingNums.length > 0 ? Math.max(...existingNums) + 1 : 1;
     const id = `${prefix}${nextNum}`;
@@ -837,6 +839,29 @@ export const InspectWorkspace: React.FC<InspectWorkspaceProps> = ({
     return () => window.removeEventListener("keydown", onKey);
   }, [placeMode]);
 
+  // Recompute VibeField Δ Base delta grids whenever a Pre-Repair Reference run is pinned or changed
+  useEffect(() => {
+    if (!activeRun?.run_id) return;
+    const hasMultiTargetOds =
+      (activeRun.ods_results?.length ?? 0) > 0 &&
+      sensorSummaries.filter((s) => s.spec.role === "TARGET" && s.spec.dof_mode !== "REJECTED")
+        .length >= 2;
+    if (!hasMultiTargetOds) return;
+    let cancelled = false;
+    api
+      .computeRunVibeField(activeRun.run_id, {
+        freq_hz: lockedOdsFreqHz ?? activeRun.ods_results?.[0]?.frequency_hz,
+        baseline_run_id: referenceRun?.run_id || undefined,
+      })
+      .then((vf) => {
+        if (!cancelled) onVibeFieldChange(vf);
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [referenceRun?.run_id, activeRun?.run_id]);
   // Automatically re-run analysis when user activates a calibration over an existing run
   const lastAppliedCalSeqRef = useRef<number>(calibrationSeq);
   const handleRunMeshRef = useRef<(() => Promise<void>) | null>(null);
@@ -933,6 +958,8 @@ export const InspectWorkspace: React.FC<InspectWorkspaceProps> = ({
         machine_type: effectiveMachineType,
       });
       if (runSeqRef.current !== mySeq) return;
+      // Reset manual sensor selection on new analysis so Hero Card always shows true global Peak ODS
+      setSelectedSensorId(null);
       onRunCompleted(run);
       // After Run Analysis returns, open directly into Playback (live slow-motion video playing) with Mode ODS 1 click away
       setPlayOverride({ runId: run.run_id, playing: true });
@@ -1151,8 +1178,11 @@ export const InspectWorkspace: React.FC<InspectWorkspaceProps> = ({
     );
     try {
       const rpmVal = nominalRpm.trim() !== "" && Number(nominalRpm) > 0 ? Number(nominalRpm) : undefined;
+      const clickedSpectrumHz =
+        magnifyFreqOverride?.scope === activeScope ? magnifyFreqOverride.hz : undefined;
       const effFreqHz =
         explicitHz ??
+        clickedSpectrumHz ??
         (effectiveMachineType === "STRUCTURAL"
           ? targetMagnifyHz ?? (heroStats.usableMaxHz ? Math.min(20, heroStats.usableMaxHz * 0.5) : 20)
           : undefined);
@@ -1280,7 +1310,7 @@ export const InspectWorkspace: React.FC<InspectWorkspaceProps> = ({
                   onSelectPresetId(e.target.value);
                 }
               }}
-              className="h-8 font-sans text-[12.5px] font-medium pl-2.5 pr-7 rounded-md border border-[var(--border-hairline)] bg-[var(--bg-surface-solid)] hover:border-[var(--border-strong)] text-[var(--text-primary)] min-w-[140px] min-[1380px]:min-w-[215px] w-auto max-w-[225px] min-[1380px]:max-w-[255px] truncate cursor-pointer transition-colors"
+              className="h-8 font-sans text-[12.5px] font-medium pl-2.5 pr-7 rounded-md border border-[var(--border-hairline)] bg-[var(--bg-surface-solid)] hover:border-[var(--border-strong)] text-[var(--text-primary)] min-w-[140px] 2xl:min-w-[215px] w-auto max-w-[195px] 2xl:max-w-[255px] truncate cursor-pointer transition-colors"
             >
               {realPresets.length === 0 && syntheticPresets.length === 0 && !uploadId && (
                 <option value={selectedPresetId}>
@@ -1352,17 +1382,6 @@ export const InspectWorkspace: React.FC<InspectWorkspaceProps> = ({
                 }`}
               />
             </button>
-
-            {placeMode && (
-              <button
-                type="button"
-                onClick={() => setPlaceMode(null)}
-                className="shrink-0 inline-flex items-center gap-1 px-2.5 py-1 rounded-full border border-[var(--accent-telemetry)] bg-[var(--accent-telemetry-dim)] text-[var(--accent-telemetry)] text-xs font-sans font-medium whitespace-nowrap cursor-pointer"
-              >
-                <span>Click video to place {placeMode === "TARGET" ? "Target" : "Anchor"}</span>
-                <X className="w-3.5 h-3.5" />
-              </button>
-            )}
           </div>
 
           <span
@@ -1789,9 +1808,20 @@ export const InspectWorkspace: React.FC<InspectWorkspaceProps> = ({
                 }`}
               >
                 <span className="truncate">
-                  {effectiveMachineType === "STRUCTURAL"
-                    ? `Structural Band ≤ ${cameraPreflight.fMaxPreflight.toFixed(1)} Hz`
-                    : `Usable Band ≤ ${cameraPreflight.fMaxPreflight.toFixed(1)} Hz · Max 1X: ${cameraPreflight.max1xRpm.toLocaleString("en-US")} RPM`}
+                  {effectiveMachineType === "STRUCTURAL" ? (
+                    `Band ≤ ${cameraPreflight.fMaxPreflight.toFixed(0)} Hz`
+                  ) : (
+                    <>
+                      <span className="hidden 2xl:inline">
+                        Usable Band ≤ {cameraPreflight.fMaxPreflight.toFixed(1)} Hz · Max 1X:{" "}
+                        {cameraPreflight.max1xRpm.toLocaleString("en-US")} RPM
+                      </span>
+                      <span className="2xl:hidden">
+                        Usable Band ≤ {cameraPreflight.fMaxPreflight.toFixed(0)} Hz · Max 1X:{" "}
+                        {cameraPreflight.max1xRpm.toLocaleString("en-US")}
+                      </span>
+                    </>
+                  )}
                 </span>
                 {cameraPreflight.warn && effectiveMachineType === "ROTATING" && (
                   <span

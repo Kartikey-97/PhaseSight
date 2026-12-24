@@ -796,14 +796,51 @@ export default function PhaseSightWorkstationPage() {
     }
   };
 
-  // Action: Open Historical / Live Run in Inspect
+  // Action: Open Historical / Live Run in Inspect (restores source, dims, calibration & clears precomputed demo)
   const handleOpenRunInInspect = async (run: StoredMeshRunV2) => {
-    setActiveRun(run);
-    setActiveOdsQuery(null);
-    if (!run.calibration_id) {
+    userInteractedRef.current = true;
+    usingPrecomputedDemoRef.current = false;
+    setUsingPrecomputedDemo(false);
+    setPrecomputedBundle(null);
+    setPrecomputedVideoUrl(null);
+    setAutoMeshProposal(null);
+
+    // Match preset source from video_path when possible so the correct clip & preview load
+    const vp = (run.video_path || "").toLowerCase();
+    const matchedPreset = presets.find((p) => {
+      if (!p.rel_path) return false;
+      const base = p.rel_path.split("/").pop()?.toLowerCase() || "";
+      return base.length > 3 && vp.endsWith(base);
+    });
+    let nextScope = currentInspectScope;
+    if (matchedPreset) {
+      setUploadId(null);
+      setUploadedFileName(null);
+      setSelectedPresetId(matchedPreset.preset_id);
+      nextScope = `preset:${matchedPreset.preset_id}`;
+    }
+
+    const acq = run.summary?.acquisition_metadata as
+      | { width?: number; height?: number; measured_fps?: number }
+      | undefined;
+    if (acq?.width && acq?.height) {
+      setNativeDims({ w: Number(acq.width), h: Number(acq.height) });
+    }
+    if (acq?.measured_fps && Number.isFinite(Number(acq.measured_fps))) {
+      setPreviewFps(Number(acq.measured_fps));
+    }
+
+    const runCal = (run.summary?.calibration as CameraCalibrationV2 | null | undefined) ?? null;
+    if (runCal && run.calibration_id) {
+      setActiveCalibration(runCal);
+      setCalibrationScope(nextScope);
+    } else if (!run.calibration_id) {
       setActiveCalibration(null);
       setCalibrationScope(null);
     }
+
+    setActiveRun(run);
+    setActiveOdsQuery(null);
     const extracted = ((run.summary?.sensors as import("@/lib/types").MeshSensorSummaryEntryV2[]) || []).map(
       (s) => s.spec,
     );
@@ -1148,6 +1185,8 @@ export default function PhaseSightWorkstationPage() {
       setReferenceRun(null);
       setActiveVibeField(null);
       setActiveOdsQuery(null);
+      setTransientResult(null);
+      setTransientSlice(null);
       setAutoMeshProposal(null);
       setTextureScores({});
       setOverlayMode("playback");
@@ -1487,6 +1526,11 @@ export default function PhaseSightWorkstationPage() {
           setCalibrationScope(currentInspectScope);
           setCalibrationSeq((n) => n + 1);
           showToast(`Calibration active (${cal.level === "PLANAR_CALIBRATED" ? "Planar mm" : "Scalar mm"}) — updating analysis`);
+        }}
+        onClearCalibration={() => {
+          setActiveCalibration(null);
+          setCalibrationScope(null);
+          showToast("Calibration cleared — returning to pixel units on next run");
         }}
       />
 

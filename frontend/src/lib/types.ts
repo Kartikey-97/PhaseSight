@@ -1024,6 +1024,7 @@ export interface TransientAnalyzeResponseV3 {
   transient_id: string;
   frames_analysed: number;
   fps_used: number;
+  ods_units?: "mm" | "px";
   analysis_axis: "x" | "y";
   frame_width: number;
   frame_height: number;

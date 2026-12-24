@@ -186,7 +186,6 @@ function getHistoryGroupMeta(iso: string, mode: "day" | "week" | "month"): { key
 export const AssetsWorkspace: React.FC<AssetsWorkspaceProps> = ({
   assets,
   presets = [],
-  activeAsset,
   onSelectActiveAsset,
   meshRuns,
   spatialBaselines,
@@ -375,11 +374,14 @@ export const AssetsWorkspace: React.FC<AssetsWorkspaceProps> = ({
 
             <select
               data-testid="select-active-asset"
-              value={filterAssetId || activeAsset?.asset_id || ""}
+              value={filterAssetId}
               onChange={(e) => {
-                setFilterAssetId(e.target.value);
-                const found = assets.find((a) => a.asset_id === e.target.value) || null;
-                onSelectActiveAsset(found);
+                const nextId = e.target.value;
+                setFilterAssetId(nextId);
+                if (nextId) {
+                  const found = assets.find((a) => a.asset_id === nextId) || null;
+                  if (found) onSelectActiveAsset(found);
+                }
               }}
               className="h-8 font-sans text-[12px] px-2.5 rounded-md border border-[var(--border-hairline)] bg-[var(--bg-subtle)] hover:border-[var(--border-strong)] cursor-pointer transition-colors"
             >

@@ -42,6 +42,7 @@ interface CalibrationModalProps {
   assetId?: string | null;
   activeCalibration: CameraCalibrationV2 | null;
   onCalibrationSelected: (cal: CameraCalibrationV2) => void;
+  onClearCalibration?: () => void;
 }
 
 interface Pt {
@@ -97,6 +98,7 @@ export const CalibrationModal: React.FC<CalibrationModalProps> = ({
   assetId,
   activeCalibration,
   onCalibrationSelected,
+  onClearCalibration,
 }) => {
   const dialogRef = useRef<HTMLDialogElement | null>(null);
   const stageCanvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -219,8 +221,14 @@ export const CalibrationModal: React.FC<CalibrationModalProps> = ({
     }
   };
 
+  // Only show fitResult when it matches the active clip's calibration (never leak across clip switches)
+  const visibleFitResult =
+    fitResult && activeCalibration?.calibration_id === fitResult.cal.calibration_id
+      ? fitResult
+      : null;
+
   const activeHomography =
-    fitResult?.cal.homography_px_to_mm ||
+    visibleFitResult?.cal.homography_px_to_mm ||
     (activeCalibration?.level === "PLANAR_CALIBRATED"
       ? activeCalibration.homography_px_to_mm
       : null);
@@ -518,9 +526,24 @@ export const CalibrationModal: React.FC<CalibrationModalProps> = ({
               Planar Homography Calibration &amp; Scale Lock
             </h2>
             {activeCalibration && (
-              <span className="px-2 py-0.5 rounded font-sans text-[11px] font-medium border border-[var(--accent-valid)]/30 bg-[var(--accent-valid-dim)] text-[var(--accent-valid)]">
-                {humanizeCalibrationLevel(activeCalibration.level)}
-              </span>
+              <>
+                <span className="px-2 py-0.5 rounded font-sans text-[11px] font-medium border border-[var(--accent-valid)]/30 bg-[var(--accent-valid-dim)] text-[var(--accent-valid)]">
+                  {humanizeCalibrationLevel(activeCalibration.level)}
+                </span>
+                {onClearCalibration && (
+                  <button
+                    type="button"
+                    data-testid="btn-clear-calibration"
+                    onClick={() => {
+                      setFitResult(null);
+                      onClearCalibration();
+                    }}
+                    className="px-2 py-0.5 rounded font-sans text-[11px] font-medium border border-[var(--border-hairline)] bg-[var(--bg-subtle)] text-[var(--text-secondary)] hover:text-rose-400 hover:border-rose-400/40 cursor-pointer transition-colors"
+                  >
+                    Clear
+                  </button>
+                )}
+              </>
             )}
           </div>
           <button
@@ -782,18 +805,18 @@ export const CalibrationModal: React.FC<CalibrationModalProps> = ({
               </div>
             )}
 
-            {fitResult && (
+            {visibleFitResult && (
               <div
                 data-testid="cal-wizard-status"
                 className="p-2.5 rounded-lg border border-emerald-500/35 bg-emerald-500/10 text-emerald-400 text-[11px] font-mono flex flex-wrap items-center justify-between gap-2"
               >
                 <span className="flex items-center gap-1.5 whitespace-nowrap">
                   <CheckCircle2 className="w-4 h-4 shrink-0" />
-                  {humanizeCalibrationLevel(fitResult.cal.level)} · Scale {fitResult.sampleScale.toFixed(4)} mm/px
+                  {humanizeCalibrationLevel(visibleFitResult.cal.level)} · Scale {visibleFitResult.sampleScale.toFixed(4)} mm/px
                 </span>
                 <div className="flex items-center gap-2">
                   <span className="whitespace-nowrap">
-                    RMSE {(fitResult.cal.reprojection_rmse_px ?? 0).toFixed(3)} px
+                    RMSE {(visibleFitResult.cal.reprojection_rmse_px ?? 0).toFixed(3)} px
                   </span>
                   <button
                     type="button"

@@ -304,8 +304,34 @@ def run_mesh_analysis(
                         c_idx = 0
                     psd_col = np.real(arrs.csd_real[:, c_idx, c_idx]).astype(np.float64)
                     if len(arrs.freqs_hz) >= 4 and len(psd_col) == len(arrs.freqs_hz):
+                        # Keep baseline_psd in the exact same physical units (mm^2/Hz vs px^2/Hz) as current run
+                        cur_units = str(mesh_res.get("ods_units") or ("mm" if cal is not None else "px"))
+                        cand_units = str(
+                            (cand.summary or {}).get("ods_units")
+                            or ("mm" if cand.calibration_id else "px")
+                        )
+                        scale_factor = 1.0
+                        if cur_units != cand_units:
+                            # Derive current run's local mm/px scale from preferred sensor if calibrated
+                            mm_per_px: float | None = None
+                            if cal is not None:
+                                for s_entry in mesh_res.get("sensors") or []:
+                                    sp = s_entry.get("spec") or {}
+                                    if sp.get("sensor_id") == preferred_sid or mm_per_px is None:
+                                        jac = sp.get("local_jacobian_mm_per_px")
+                                        if jac and len(jac) == 2 and len(jac[0]) == 2:
+                                            j = np.asarray(jac, dtype=np.float64)
+                                            est = float(np.sqrt(0.5 * np.sum(j * j)))
+                                            if est > 1e-9:
+                                                mm_per_px = est
+                                                if sp.get("sensor_id") == preferred_sid:
+                                                    break
+                                if mm_per_px is None and cal.scalar_mm_per_px and cal.scalar_mm_per_px > 0:
+                                    mm_per_px = float(cal.scalar_mm_per_px)
+                            if mm_per_px and mm_per_px > 1e-9:
+                                scale_factor = (mm_per_px ** 2) if cur_units == "mm" else (1.0 / (mm_per_px ** 2))
                         baseline_freqs = np.asarray(arrs.freqs_hz, dtype=np.float64)
-                        baseline_psd = np.maximum(psd_col, 0.0)
+                        baseline_psd = np.maximum(psd_col * scale_factor, 0.0)
                         break
                 elif arrs.ego_comp_px is not None and len(arrs.timestamps_s) >= 32:
                     dt = float(np.median(np.diff(arrs.timestamps_s)))

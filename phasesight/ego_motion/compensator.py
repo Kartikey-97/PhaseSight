@@ -498,12 +498,12 @@ def _detect_resonant_used_anchors(
         return []
 
     tgt_filled = np.zeros_like(compensated_targets)
-    tgt_sq: list[float] = []
+    per_target_rms: list[float] = []
     for ti in range(n_targets):
         vm_t = np.all(np.isfinite(compensated_targets[ti]), axis=1)
         if int(np.sum(vm_t)) >= 8:
             centered_t = compensated_targets[ti, vm_t, :] - np.mean(compensated_targets[ti, vm_t, :], axis=0)
-            tgt_sq.extend(np.sum(centered_t ** 2, axis=1).tolist())
+            per_target_rms.append(float(np.sqrt(np.mean(np.sum(centered_t ** 2, axis=1)))))
             t_mean = np.mean(compensated_targets[ti, vm_t, :], axis=0)
             t_cent = compensated_targets[ti] - t_mean
             ax_rms_x = float(np.sqrt(np.mean(centered_t[:, 0] ** 2)))
@@ -515,7 +515,9 @@ def _detect_resonant_used_anchors(
                 tgt_filled[ti, :, 0] = _interpolate_invalid_for_spectral(t_cent[:, 0], vm_t)
             if ax_rms_y >= 0.05 or (dom_rms > 0.0 and ax_rms_y >= 0.5 * dom_rms):
                 tgt_filled[ti, :, 1] = _interpolate_invalid_for_spectral(t_cent[:, 1], vm_t)
-    tgt_rms = float(np.sqrt(np.mean(tgt_sq))) if tgt_sq else 0.0
+    # Compare anchor motion against peak vibrating target RMS (not pooled mean) so adding
+    # a target on a stiff collar, coupling, or nodal point never falsely flips a quiet anchor.
+    tgt_rms = max(per_target_rms) if per_target_rms else 0.0
     if tgt_rms < 0.015:
         return []
 

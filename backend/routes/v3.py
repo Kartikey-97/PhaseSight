@@ -355,10 +355,16 @@ def analyze_transient_route(
             raise HTTPException(
                 status_code=422, detail="At least one TARGET virtual sensor is required for transient STFT"
             )
+        disp_source = (
+            mesh_res["disp_mm"]
+            if mesh_res.get("disp_mm") is not None
+            else mesh_res["ego_compensated_px"]
+        )
+        transient_units = "mm" if mesh_res.get("disp_mm") is not None else "px"
         sig_mat, mask_mat, pos_map, axis_col = project_target_displacements(
             mesh_res["sensors"],
             target_ids,
-            mesh_res["ego_compensated_px"],
+            disp_source,
             ts.valid_mask,
         )
         stft = compute_multipoint_stft(
@@ -394,6 +400,7 @@ def analyze_transient_route(
             "sensor_positions_px": pos_map,
             "frame_width": fw,
             "frame_height": fh,
+            "ods_units": transient_units,
         },
     )
 
@@ -402,6 +409,7 @@ def analyze_transient_route(
             "transient_id": transient_id,
             "frames_analysed": int(mesh_res["frames_analysed"]),
             "fps_used": float(mesh_res["fps_used"]),
+            "ods_units": transient_units,
             "analysis_axis": "y" if axis_col == 1 else "x",
             "frame_width": fw,
             "frame_height": fh,

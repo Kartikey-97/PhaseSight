@@ -2488,7 +2488,7 @@ export const VibeFieldCanvas: React.FC<VibeFieldCanvasProps> = ({
         <div
           data-testid="vibefield-transport-pill"
           className={`shrink-0 border-t border-[var(--border-hairline)] bg-[var(--bg-surface-solid)] flex items-center justify-between text-xs ${
-            viewportSize.w < 460
+            viewportSize.w < 560
               ? "px-2 py-1 flex-wrap gap-1.5"
               : viewportSize.w < 640
                 ? "h-10 px-1.5 flex-nowrap gap-1"

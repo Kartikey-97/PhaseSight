@@ -1631,6 +1631,10 @@ export const LiveWorkspace: React.FC<LiveWorkspaceProps> = ({
       }
 
       const preset = presets.find((p) => p.preset_id === effectivePresetId);
+      // Scope Inspect's asset_id & spatial_baseline_id strictly to matching Replay clip
+      // so Webcam/RTSP streams never inherit an unrelated 1,000 RPM steel-rotor asset or baseline.
+      const shareInspectAsset =
+        sourceType === "replay" && inspectSourceKey != null && liveSourceKey === inspectSourceKey;
       const started = await api.startMeshSession({
         source_type: sourceType,
         sensors: launchSensors,
@@ -1641,8 +1645,8 @@ export const LiveWorkspace: React.FC<LiveWorkspaceProps> = ({
           ? scopedCalibration.calibration_id
           : undefined,
         calibration: scopedCalibration || undefined,
-        spatial_baseline_id: activeSpatialBaselineId || undefined,
-        asset_id: activeAsset?.asset_id,
+        spatial_baseline_id: shareInspectAsset ? activeSpatialBaselineId || undefined : undefined,
+        asset_id: shareInspectAsset ? activeAsset?.asset_id : undefined,
         nominal_rpm: Number(nominalRpm) > 0 ? Number(nominalRpm) : undefined,
         expected_fps: sourceType === "browser_webcam" ? (isHostedOrigin ? 15 : 30) : undefined,
         fps_override:
@@ -1861,6 +1865,12 @@ export const LiveWorkspace: React.FC<LiveWorkspaceProps> = ({
                     }
                     setErrMsg(null);
                     setSnapNotice(null);
+                    setTelemetry(null);
+                    setPersistedReportRun(null);
+                    traceBufRef.current = [];
+                    setTraceSamples([]);
+                    setLiveState("IDLE");
+                    onValidityChange?.(null);
                     setSourceType(id);
                   }}
                   disabled={Boolean(sessionId) || starting}
@@ -1899,6 +1909,12 @@ export const LiveWorkspace: React.FC<LiveWorkspaceProps> = ({
                   if (e.target.value !== "__upload__") {
                     setUploadId(null);
                     setPresetId(e.target.value);
+                    setTelemetry(null);
+                    setPersistedReportRun(null);
+                    traceBufRef.current = [];
+                    setTraceSamples([]);
+                    setLiveState("IDLE");
+                    onValidityChange?.(null);
                   }
                 }}
                 disabled={Boolean(sessionId)}
@@ -2281,8 +2297,9 @@ export const LiveWorkspace: React.FC<LiveWorkspaceProps> = ({
                               const fw = Math.max(240, webcamDims.w);
                               const fh = Math.max(180, webcamDims.h);
                               const nums = safeLiveSensors
-                                .filter((s) => s.sensor_id.startsWith("T"))
-                                .map((s) => Number(s.sensor_id.slice(1)))
+                                .map((s) => shortSensorCode(s.sensor_id))
+                                .filter((c) => c.startsWith("T"))
+                                .map((c) => Number(c.slice(1)))
                                 .filter(Number.isFinite);
                               const nid = `T${nums.length ? Math.max(...nums) + 1 : 1}`;
                               const box = 32;
@@ -2315,8 +2332,9 @@ export const LiveWorkspace: React.FC<LiveWorkspaceProps> = ({
                             data-testid="btn-live-add-anchor"
                             onClick={() => {
                               const nums = safeLiveSensors
-                                .filter((s) => s.sensor_id.startsWith("A"))
-                                .map((s) => Number(s.sensor_id.slice(1)))
+                                .map((s) => shortSensorCode(s.sensor_id))
+                                .filter((c) => c.startsWith("A"))
+                                .map((c) => Number(c.slice(1)))
                                 .filter(Number.isFinite);
                               const nid = `A${nums.length ? Math.max(...nums) + 1 : 1}`;
                               const box = 30;

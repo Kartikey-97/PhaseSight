@@ -185,10 +185,16 @@ export const RunupWorkspace: React.FC<RunupWorkspaceProps> = ({
     return sensors;
   }, [runupCustomSensors, effectivePresetId, selectedPresetMeta, sensors]);
 
+  const prevPresetIdRef = useRef<string>(effectivePresetId);
   useEffect(() => {
     campbellSeqRef.current += 1;
     busyRef.current = false;
-  }, [effectivePresetId]);
+    if (prevPresetIdRef.current !== effectivePresetId) {
+      prevPresetIdRef.current = effectivePresetId;
+      onTransientResultChange(null);
+      onSliceResultChange(null);
+    }
+  }, [effectivePresetId, onTransientResultChange, onSliceResultChange]);
 
   useEffect(() => {
     if (!effectivePresetId) return;
@@ -916,7 +922,7 @@ export const RunupWorkspace: React.FC<RunupWorkspaceProps> = ({
             <span className="text-lg font-bold">
               {sliceResult
                 ? `${Math.max(...sliceResult.ods.amplitudes, 0).toFixed(4)} ${
-                    activeCalibration && activeCalibration.level !== "PIXEL_ONLY" ? "mm" : "px"
+                    transientResult?.ods_units === "mm" ? "mm" : "px"
                   } @ ${sliceResult.freq_hz.toFixed(1)} Hz`
                 : "--"}
             </span>
@@ -967,6 +973,7 @@ export const RunupWorkspace: React.FC<RunupWorkspaceProps> = ({
             ods={sliceResult?.ods || null}
             validity={transientResult?.measurement_validity || null}
             calibration={activeCalibration}
+            odsUnits={transientResult?.ods_units ?? "px"}
             overlayMode={vfOverlayMode}
             onOverlayModeChange={setVfOverlayMode}
             phaseDeg={phaseDeg}
