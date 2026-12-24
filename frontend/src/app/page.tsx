@@ -1146,6 +1146,16 @@ export default function PhaseSightWorkstationPage() {
         setActiveCalibration(null);
         setCalibrationScope(null);
       }
+
+      // Pick up any background-seeded SpatialBaseline (e.g. sb_portable_healthy_510rpm)
+      api
+        .listSpatialBaselines()
+        .then((sbList) => {
+          if (Array.isArray(sbList) && sbList.length > 0) {
+            setSpatialBaselines(sbList);
+          }
+        })
+        .catch(() => {});
     },
     [presets, assets, ensureAssetRegistered],
   );

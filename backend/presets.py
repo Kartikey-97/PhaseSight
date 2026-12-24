@@ -181,6 +181,30 @@ _KANG_4S_FALLBACK_SENSORS_640: list[dict[str, Any]] = [
     ),
 ]
 
+_PORTABLE_DEFAULT_SENSORS: list[dict[str, Any]] = [
+    _make_sensor(
+        "T1",
+        "Primary Rotor Bearing",
+        "TARGET",
+        (360, 110, 80, 80),
+        plane_relation="COPLANAR_VERIFIED",
+    ),
+    _make_sensor(
+        "T2",
+        "Drive End Housing",
+        "TARGET",
+        (440, 190, 80, 80),
+        plane_relation="COPLANAR_VERIFIED",
+    ),
+    _make_sensor(
+        "A1",
+        "Static Reference Anchor",
+        "STATIC_ANCHOR",
+        (60, 100, 80, 80),
+        plane_relation="COPLANAR_VERIFIED",
+    ),
+]
+
 
 CURATED_PRESETS: dict[str, dict[str, Any]] = {
     "ladisk_plate_2d": {
@@ -297,6 +321,7 @@ CURATED_PRESETS: dict[str, dict[str, Any]] = {
         "recommended_nominal_rpm": 510.0,
         "default_target_roi": {"x": 360, "y": 110, "width": 160, "height": 160},
         "default_anchor_roi": {"x": 60, "y": 100, "width": 160, "height": 160},
+        "default_sensors": _PORTABLE_DEFAULT_SENSORS,
         "description": "Synthetic 8.5 Hz healthy baseline fixture with subpixel translation and lighting drift.",
     },
     "portable_changed": {
@@ -312,6 +337,7 @@ CURATED_PRESETS: dict[str, dict[str, Any]] = {
         "recommended_nominal_rpm": 510.0,
         "default_target_roi": {"x": 360, "y": 110, "width": 160, "height": 160},
         "default_anchor_roi": {"x": 60, "y": 100, "width": 160, "height": 160},
+        "default_sensors": _PORTABLE_DEFAULT_SENSORS,
         "description": "Synthetic altered vibration fixture with elevated amplitude and 2X misalignment harmonic.",
     },
     "portable_camera_only": {

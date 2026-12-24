@@ -630,13 +630,18 @@ class MeshMonitoringSession:
                 if self.config.timebase_source != "explicit_fps_override":
                     expected_dt = 1.0 / max(self.config.expected_fps, 1.0)
                     dt = t_val - self._last_timestamp_s
+                    is_browser_cam = self.config.source_type == "browser_webcam"
                     if dt > 2.5 * expected_dt and len(self.rolling_buffer) >= 10:
                         self._dropped_frames_estimate += max(1, int(round(dt / expected_dt)) - 1)
-                        self.rolling_buffer.clear()
-                        self.warnings.append(
-                            f"Severe timestamp gap ({dt:.3f}s > 2.5 * {expected_dt:.3f}s); reset rolling window."
-                        )
-                        self.state = "BUFFERING"
+                        # On cloud WebSocket webcams, brief Wi-Fi/4G jitter (>2.5x dt) shouldn't wipe
+                        # warmup every few seconds; only flush the rolling buffer on true stalls (>350ms).
+                        stall_limit = max(0.35, 4.5 * expected_dt) if is_browser_cam else (2.5 * expected_dt)
+                        if dt > stall_limit:
+                            self.rolling_buffer.clear()
+                            self.warnings.append(
+                                f"Severe timestamp gap ({dt:.3f}s > {stall_limit:.3f}s); reset rolling window."
+                            )
+                            self.state = "BUFFERING"
 
             self._last_timestamp_s = t_val
             if self.config.source_type not in ("replay", "video_replay") or self._active_ws_clients > 0:

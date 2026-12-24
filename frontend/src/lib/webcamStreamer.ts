@@ -425,6 +425,7 @@ export class MeshWebcamStreamer {
   private droppedFrames = 0;
   private lastStatsTime = 0;
   private lastPushTime = 0;
+  private lastSentTimestamp = -1;
   private maxFpsCap: number | null = null;
   private maxWidthCap: number | null = null;
   private binarySender: ((buf: ArrayBuffer) => { sent: boolean; bufferedAmount: number }) | null = null;
@@ -435,6 +436,28 @@ export class MeshWebcamStreamer {
     bufferedAmount: number;
   }) => void;
   public onStreamError?: (msg: string) => void;
+
+  static async enumerateCameras(): Promise<Array<{ deviceId: string; label: string }>> {
+    if (typeof navigator === "undefined" || !navigator.mediaDevices?.enumerateDevices) {
+      return [];
+    }
+    try {
+      const devices = await navigator.mediaDevices.enumerateDevices();
+      return devices
+        .filter((d) => d.kind === "videoinput")
+        .map((d, idx) => ({
+          deviceId: d.deviceId,
+          label: d.label || `Camera ${idx + 1}`,
+        }));
+    } catch {
+      return [];
+    }
+  }
+
+  hasActiveStream(): boolean {
+    if (!this.stream) return false;
+    return this.stream.getVideoTracks().some((t) => t.readyState === "live");
+  }
 
   private ensureCanvas(): boolean {
     if (typeof document === "undefined") return false;
@@ -449,22 +472,48 @@ export class MeshWebcamStreamer {
 
   async openCamera(
     deviceId?: string,
-    opts?: { maxWidth?: number; maxHeight?: number; maxFps?: number },
+    opts?: {
+      maxWidth?: number;
+      maxHeight?: number;
+      maxFps?: number;
+      facingMode?: "environment" | "user";
+    },
   ): Promise<MediaStream> {
     this.stopCamera();
     const targetW = opts?.maxWidth ? Math.min(1280, opts.maxWidth) : 1280;
     const targetH = opts?.maxHeight ? Math.min(720, opts.maxHeight) : 720;
     const targetFps = opts?.maxFps ? Math.min(30, opts.maxFps) : 30;
-    const constraints: MediaStreamConstraints = {
-      video: {
-        deviceId: deviceId ? { exact: deviceId } : undefined,
-        width: { ideal: targetW },
-        height: { ideal: targetH },
-        frameRate: { ideal: targetFps },
-      },
-      audio: false,
+    const videoConstraint: MediaTrackConstraints = {
+      width: { ideal: targetW },
+      height: { ideal: targetH },
+      frameRate: { ideal: targetFps },
     };
-    const stream = await navigator.mediaDevices.getUserMedia(constraints);
+    if (deviceId) {
+      videoConstraint.deviceId = { exact: deviceId };
+    } else if (opts?.facingMode) {
+      videoConstraint.facingMode = { ideal: opts.facingMode };
+    }
+    let stream: MediaStream;
+    try {
+      stream = await navigator.mediaDevices.getUserMedia({
+        video: videoConstraint,
+        audio: false,
+      });
+    } catch (err: unknown) {
+      const name =
+        typeof err === "object" && err !== null && "name" in err
+          ? String((err as { name?: unknown }).name)
+          : "";
+      if (name === "OverconstrainedError" || name === "ConstraintNotSatisfiedError") {
+        // Fallback cleanly for strict mobile/Safari camera drivers
+        stream = await navigator.mediaDevices.getUserMedia({
+          video: opts?.facingMode ? { facingMode: { ideal: opts.facingMode } } : true,
+          audio: false,
+        });
+      } else {
+        throw err;
+      }
+    }
     this.stream = stream;
     if (this.videoEl) {
       this.videoEl.srcObject = stream;
@@ -486,11 +535,13 @@ export class MeshWebcamStreamer {
     const track = this.stream.getVideoTracks()[0];
     if (!track) return null;
     const settings = track.getSettings();
+    const vw = this.videoEl?.videoWidth || settings.width || 640;
+    const vh = this.videoEl?.videoHeight || settings.height || 480;
     return {
       deviceId: settings.deviceId || "",
       label: track.label || "Camera",
-      width: settings.width || 1280,
-      height: settings.height || 720,
+      width: vw,
+      height: vh,
       frameRate: settings.frameRate || 30,
     };
   }
@@ -527,25 +578,28 @@ export class MeshWebcamStreamer {
     this.maxFpsCap = opts?.maxFps && opts.maxFps > 0 ? opts.maxFps : null;
     this.maxWidthCap = opts?.maxWidth && opts.maxWidth > 0 ? opts.maxWidth : null;
     this.lastPushTime = 0;
+    this.lastSentTimestamp = -1;
     this.isStreaming = true;
     this.frameCount = 0;
     this.droppedFrames = 0;
     this.isEncoding = false;
     this.lastStatsTime = performance.now();
 
-    const pump = (now: DOMHighResTimeStamp, metadata?: { mediaTime?: number }) => {
+    const pump = (now: DOMHighResTimeStamp) => {
       if (!this.isStreaming) return;
+      // Always use strictly monotonic high-resolution wall clock so Safari/mobile
+      // browsers with frozen metadata.mediaTime=0 never stall backend ingestion.
+      const rawSec = (Number.isFinite(now) && now > 0 ? now : performance.now()) / 1000.0;
       const mediaTime =
-        metadata && typeof metadata.mediaTime === "number"
-          ? metadata.mediaTime
-          : now / 1000.0;
+        this.lastSentTimestamp >= 0 && rawSec <= this.lastSentTimestamp
+          ? this.lastSentTimestamp + 1e-3
+          : rawSec;
 
       this.encodeAndPushFrame(mediaTime);
 
       if (this.videoEl?.requestVideoFrameCallback) {
         this.videoCallbackId = this.videoEl.requestVideoFrameCallback(
-          (cbNow: DOMHighResTimeStamp, cbMeta: { mediaTime?: number }) =>
-            pump(cbNow, cbMeta),
+          (cbNow: DOMHighResTimeStamp) => pump(cbNow),
         );
       } else {
         this.animFrameId = requestAnimationFrame((rafNow) => pump(rafNow));
@@ -554,8 +608,7 @@ export class MeshWebcamStreamer {
 
     if (this.videoEl?.requestVideoFrameCallback) {
       this.videoCallbackId = this.videoEl.requestVideoFrameCallback(
-        (cbNow: DOMHighResTimeStamp, cbMeta: { mediaTime?: number }) =>
-          pump(cbNow, cbMeta),
+        (cbNow: DOMHighResTimeStamp) => pump(cbNow),
       );
     } else {
       this.animFrameId = requestAnimationFrame((rafNow) => pump(rafNow));
@@ -584,6 +637,7 @@ export class MeshWebcamStreamer {
       return;
     }
     this.lastPushTime = nowMs;
+    this.lastSentTimestamp = mediaTime;
 
     const outW = this.maxWidthCap && vw > this.maxWidthCap ? this.maxWidthCap : vw;
     const outH = Math.max(2, Math.round((vh * outW) / vw));
@@ -638,7 +692,7 @@ export class MeshWebcamStreamer {
         }
       },
       "image/jpeg",
-      0.85,
+      0.82,
     );
   }
 

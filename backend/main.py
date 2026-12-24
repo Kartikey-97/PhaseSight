@@ -4,12 +4,14 @@ from __future__ import annotations
 
 from contextlib import asynccontextmanager
 import os
+import threading
 from typing import AsyncGenerator
 
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
 from backend.deps import get_manager, get_storage
+from backend.seed import seed_default_healthy_baselines, should_auto_seed_on_startup
 from backend.routes.assets import router as assets_router
 from backend.routes.baselines import router as baselines_router
 from backend.routes.calibrations import router as calibrations_router
@@ -31,6 +33,14 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
     storage = get_storage()
     manager = get_manager()
     load_fault_ranker()
+    if should_auto_seed_on_startup():
+        # Seed curated healthy reference baseline asynchronously so /api/v1/health responds instantly
+        threading.Thread(
+            target=seed_default_healthy_baselines,
+            args=(storage,),
+            name="phasesight-baseline-seed",
+            daemon=True,
+        ).start()
     yield
     # Shutdown: clean up background threads and database handles
     manager.shutdown()

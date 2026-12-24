@@ -708,3 +708,51 @@ def test_compressed_noisy_mp4_upload_survives_cleanly(
     assert payload["validity"]["validity_state"] in ("VALID", "DEGRADED", "REJECTED")
     raw_txt = json.dumps(payload)
     assert "NaN" not in raw_txt and "Infinity" not in raw_txt
+
+
+def test_auto_seed_healthy_baseline_unlocks_first_click_ai(
+    fresh_client: TestClient, tmp_path: Path
+) -> None:
+    """Startup seeding creates an idempotent healthy baseline so first-click AI Diagnostics ranks faults."""
+    from backend.deps import get_storage
+    from backend.seed import (
+        PORTABLE_BASELINE_ASSET_ID,
+        PORTABLE_BASELINE_ID,
+        seed_default_healthy_baselines,
+    )
+
+    sm = get_storage()
+    res1 = seed_default_healthy_baselines(sm)
+    assert res1["seeded"] is True
+    assert res1["baseline_id"] == PORTABLE_BASELINE_ID
+
+    # Second call must be a zero-cost idempotent no-op
+    res2 = seed_default_healthy_baselines(sm)
+    assert res2["seeded"] is False and res2["reason"] == "already_exists"
+
+    presets = {p["preset_id"]: p for p in fresh_client.get("/api/v1/videos/presets").json()}
+    p = presets["portable_changed"]
+    assert len(p["default_sensors"]) == 3
+    sensors = [{**s, "asset_id": PORTABLE_BASELINE_ASSET_ID} for s in p["default_sensors"]]
+
+    resp = fresh_client.post(
+        "/api/runs/mesh",
+        json={
+            "preset_id": "portable_changed",
+            "asset_id": PORTABLE_BASELINE_ASSET_ID,
+            "sensors": sensors,
+            "spatial_baseline_id": PORTABLE_BASELINE_ID,
+            "nominal_rpm": 510,
+            "nperseg": 128,
+            "shutter_mode": "GLOBAL",
+            "exposure_us": 1000,
+        },
+    )
+    assert resp.status_code == 200, resp.text
+    l2 = resp.json()["diagnostics_v2"]["layer2_ml"]
+    assert l2["status"] == "CANDIDATE_MECHANISMS"
+    me = l2["model_evidence"]
+    assert me["candidate_mechanisms"][0]["mechanism"] == "misalignment"
+    assert me["candidate_mechanisms"][0]["probability"] >= 0.65
+    assert len(me["evidence_reasoning"]["delta_rows"]) >= 2
+

@@ -35,6 +35,7 @@ import {
   RotateCcw,
   SlidersHorizontal,
   Square,
+  SwitchCamera,
   Upload,
   Video,
 } from "lucide-react";
@@ -410,6 +411,24 @@ function buildWebcamDefaultSensors(assetId: string, fw: number, fh: number): Vir
   ];
 }
 
+const HOSTED_WEBCAM_MAX_WIDTH = 640;
+
+function computeWebcamEncodedDims(
+  rawW: number,
+  rawH: number,
+  isHosted: boolean,
+): { w: number; h: number } {
+  const safeW = Math.max(240, Math.round(rawW || 640));
+  const safeH = Math.max(180, Math.round(rawH || 480));
+  if (isHosted && safeW > HOSTED_WEBCAM_MAX_WIDTH) {
+    return {
+      w: HOSTED_WEBCAM_MAX_WIDTH,
+      h: Math.max(180, Math.round((safeH * HOSTED_WEBCAM_MAX_WIDTH) / safeW)),
+    };
+  }
+  return { w: safeW, h: safeH };
+}
+
 const emptySubscribe = () => () => {};
 
 export const LiveWorkspace: React.FC<LiveWorkspaceProps> = ({
@@ -526,6 +545,15 @@ export const LiveWorkspace: React.FC<LiveWorkspaceProps> = ({
   const [serverActiveSessionId, setServerActiveSessionId] = useState<string | null>(null);
   const [webcamDims, setWebcamDims] = useState<{ w: number; h: number }>({ w: 640, h: 480 });
   const [webcamReady, setWebcamReady] = useState<boolean>(false);
+  const [webcamDevices, setWebcamDevices] = useState<Array<{ deviceId: string; label: string }>>([]);
+  const [selectedCameraId, setSelectedCameraId] = useState<string>("");
+  const [facingMode, setFacingMode] = useState<"environment" | "user">(() => {
+    if (typeof navigator !== "undefined" && /Mobi|Android|iPhone|iPad/i.test(navigator.userAgent)) {
+      return "environment";
+    }
+    return "user";
+  });
+  const [webcamTxStats, setWebcamTxStats] = useState<{ fps: number; dropped: number } | null>(null);
   const [webcamSensorsOverride, setWebcamSensorsOverride] = useState<VirtualSensorSpecV2[] | null>(
     null,
   );
@@ -778,7 +806,7 @@ export const LiveWorkspace: React.FC<LiveWorkspaceProps> = ({
     activeAsset?.asset_id,
   ]);
 
-  const { sendBinary, disconnect } = useMeshTelemetrySocket({
+  const { isConnected: wsConnected, sendBinary, disconnect } = useMeshTelemetrySocket({
     sessionId,
     onSnapshot: (pkt) => {
       setTelemetry(pkt);
@@ -811,11 +839,30 @@ export const LiveWorkspace: React.FC<LiveWorkspaceProps> = ({
   useEffect(() => {
     const streamer = new MeshWebcamStreamer();
     streamer.onStreamError = (msg) => setErrMsg(msg);
+    streamer.onStatsUpdate = (st) =>
+      setWebcamTxStats({ fps: st.fps, dropped: st.droppedFrames });
     webcamRef.current = streamer;
     return () => {
       streamer.stopCamera();
     };
   }, []);
+
+  // Wait until the WebSocket is actually OPEN before pumping webcam JPEGs so zero startup frames drop
+  useEffect(() => {
+    const streamer = webcamRef.current;
+    if (!streamer) return;
+    if (sourceType === "browser_webcam" && sessionId && wsConnected) {
+      streamer.startStreaming(sendBinary, {
+        maxWidth: webcamDims.w,
+        maxFps: isHostedOrigin ? 15 : 30,
+      });
+      return () => {
+        streamer.stopStreaming();
+      };
+    }
+    streamer.stopStreaming();
+    return undefined;
+  }, [sourceType, sessionId, wsConnected, sendBinary, webcamDims.w, isHostedOrigin]);
 
   useEffect(() => {
     const slotEl = leftSlotRef.current;
@@ -859,37 +906,47 @@ export const LiveWorkspace: React.FC<LiveWorkspaceProps> = ({
   const fittedW = Math.max(240, Math.floor(Math.min(slotSize.w, slotSize.h * videoAspect)));
   const fittedH = Math.max(180, Math.floor(fittedW / videoAspect));
 
-  const openWebcamPreview = useCallback(async () => {
-    if (!webcamRef.current) return null;
-    if (
-      typeof navigator === "undefined" ||
-      !navigator.mediaDevices ||
-      !navigator.mediaDevices.getUserMedia
-    ) {
-      throw new Error(
-        "Browser camera API unavailable (requires HTTPS or localhost with getUserMedia support).",
+  const openWebcamPreview = useCallback(
+    async (opts?: { deviceId?: string; facing?: "environment" | "user" }) => {
+      if (!webcamRef.current) return null;
+      if (
+        typeof navigator === "undefined" ||
+        !navigator.mediaDevices ||
+        !navigator.mediaDevices.getUserMedia
+      ) {
+        throw new Error(
+          "Browser camera API unavailable (requires HTTPS or localhost with getUserMedia support).",
+        );
+      }
+      const useDevice = opts?.deviceId !== undefined ? opts.deviceId : selectedCameraId;
+      const useFacing = opts?.facing ?? facingMode;
+      const stream = await webcamRef.current.openCamera(useDevice || undefined, {
+        maxWidth: isHostedOrigin ? HOSTED_WEBCAM_MAX_WIDTH : 1280,
+        maxHeight: isHostedOrigin ? 480 : 720,
+        maxFps: isHostedOrigin ? 15 : 30,
+        facingMode: useDevice ? undefined : useFacing,
+      });
+      if (videoRef.current) {
+        webcamRef.current.attachVideoElement(videoRef.current);
+      }
+      // Enumerate available cameras once permission is granted
+      const cams = await MeshWebcamStreamer.enumerateCameras();
+      setWebcamDevices(cams);
+      const settings = webcamRef.current.getTrackSettings();
+      if (settings?.deviceId && !useDevice) {
+        setSelectedCameraId(settings.deviceId);
+      }
+      const dims = computeWebcamEncodedDims(
+        videoRef.current?.videoWidth || settings?.width || 640,
+        videoRef.current?.videoHeight || settings?.height || 480,
+        isHostedOrigin,
       );
-    }
-    const stream = await webcamRef.current.openCamera(
-      undefined,
-      isHostedOrigin ? { maxWidth: 480, maxHeight: 360, maxFps: 15 } : undefined,
-    );
-    if (videoRef.current) {
-      webcamRef.current.attachVideoElement(videoRef.current);
-    }
-    const settings = webcamRef.current.getTrackSettings();
-    const actualW =
-      (isHostedOrigin && settings?.width && settings.width > 480
-        ? 480
-        : settings?.width) || 640;
-    const actualH =
-      settings?.width && settings?.height && isHostedOrigin && settings.width > 480
-        ? Math.max(180, Math.round((settings.height * 480) / settings.width))
-        : settings?.height || 480;
-    setWebcamDims({ w: actualW, h: actualH });
-    setWebcamReady(true);
-    return { stream, width: actualW, height: actualH };
-  }, [isHostedOrigin]);
+      setWebcamDims(dims);
+      setWebcamReady(true);
+      return { stream, width: dims.w, height: dims.h };
+    },
+    [isHostedOrigin, selectedCameraId, facingMode],
+  );
 
   // Draw live optical sensor reticles & ODS phasor vectors on the viewfinder overlay
   useEffect(() => {
@@ -908,18 +965,9 @@ export const LiveWorkspace: React.FC<LiveWorkspaceProps> = ({
 
     if (!sessionId && sourceType !== "browser_webcam" && sourceType !== "replay") return;
 
-    const fw = Math.max(
-      1,
-      sourceType === "replay"
-        ? sourceDims.w
-        : videoRef.current?.videoWidth || webcamDims.w || 640,
-    );
-    const fh = Math.max(
-      1,
-      sourceType === "replay"
-        ? sourceDims.h
-        : videoRef.current?.videoHeight || webcamDims.h || 480,
-    );
+    // Always use canonical encoded webcamDims so overlay boxes match transmitted JPEG coordinates 1:1
+    const fw = Math.max(1, sourceType === "replay" ? sourceDims.w : webcamDims.w || 640);
+    const fh = Math.max(1, sourceType === "replay" ? sourceDims.h : webcamDims.h || 480);
     const scale = Math.min(cw / fw, ch / fh);
     const dw = fw * scale;
     const dh = fh * scale;
@@ -1459,8 +1507,13 @@ export const LiveWorkspace: React.FC<LiveWorkspaceProps> = ({
   const runDeterministicWebcamPlacement = useCallback(
     (regionOverride?: WebcamRegionBox) => {
       const video = videoRef.current;
-      const fw = Math.max(240, video?.videoWidth || webcamDims.w);
-      const fh = Math.max(180, video?.videoHeight || webcamDims.h);
+      if (!video || video.videoWidth <= 0 || video.videoHeight <= 0) {
+        throw new Error("Allow browser webcam access to auto-place sensors onto live video.");
+      }
+      const dims = computeWebcamEncodedDims(video.videoWidth, video.videoHeight, isHostedOrigin);
+      const fw = dims.w;
+      const fh = dims.h;
+      setWebcamDims(dims);
       const region = clampWebcamRegion(
         regionOverride ?? targetRegion ?? getDefaultWebcamRegion(fw, fh),
         fw,
@@ -1468,9 +1521,6 @@ export const LiveWorkspace: React.FC<LiveWorkspaceProps> = ({
       );
       setTargetRegion(region);
 
-      if (!video || video.videoWidth <= 0 || video.videoHeight <= 0) {
-        throw new Error("Allow browser webcam access to auto-place sensors onto live video.");
-      }
       const snapCanvas = document.createElement("canvas");
       snapCanvas.width = fw;
       snapCanvas.height = fh;
@@ -1487,7 +1537,7 @@ export const LiveWorkspace: React.FC<LiveWorkspaceProps> = ({
         `Placed ${nTargets} target sensors inside Machine Box & ${nAnchors} quiet corner anchor(s) outside.`,
       );
     },
-    [webcamDims, targetRegion, activeAsset],
+    [isHostedOrigin, targetRegion, activeAsset],
   );
 
   // In-place Auto-Place Sensors (strictly stays in Live, deterministic region-bounded on Webcam)
@@ -1545,23 +1595,37 @@ export const LiveWorkspace: React.FC<LiveWorkspaceProps> = ({
     try {
       let launchSensors = safeLiveSensors;
       if (sourceType === "browser_webcam") {
-        const camInfo = await openWebcamPreview();
-        if (camInfo) {
-          const fw = camInfo.width;
-          const fh = camInfo.height;
-          if (
-            !webcamSensorsOverride ||
-            webcamSensorsOverride.some((s) => {
-              const [bx, by, bw, bh] = s.bbox_xywh;
-              return bx + bw > fw || by + bh > fh;
-            })
-          ) {
-            launchSensors = buildWebcamDefaultSensors(
-              activeAsset?.asset_id || "webcam_asset",
-              fw,
-              fh,
-            );
+        // Reuse already-warm preview stream to avoid Frame-0 auto-exposure flash
+        let fw = webcamDims.w;
+        let fh = webcamDims.h;
+        if (!webcamRef.current?.hasActiveStream()) {
+          const camInfo = await openWebcamPreview();
+          if (camInfo) {
+            fw = camInfo.width;
+            fh = camInfo.height;
           }
+        } else if (videoRef.current && videoRef.current.videoWidth > 0) {
+          const dims = computeWebcamEncodedDims(
+            videoRef.current.videoWidth,
+            videoRef.current.videoHeight,
+            isHostedOrigin,
+          );
+          fw = dims.w;
+          fh = dims.h;
+          setWebcamDims(dims);
+        }
+        if (
+          !webcamSensorsOverride ||
+          webcamSensorsOverride.some((s) => {
+            const [bx, by, bw, bh] = s.bbox_xywh;
+            return bx + bw > fw || by + bh > fh;
+          })
+        ) {
+          launchSensors = buildWebcamDefaultSensors(
+            activeAsset?.asset_id || "webcam_asset",
+            fw,
+            fh,
+          );
         }
         setExposureOverride({ presetId: effectivePresetId, val: exposureUs || "" });
       }
@@ -1598,13 +1662,7 @@ export const LiveWorkspace: React.FC<LiveWorkspaceProps> = ({
       setSessionId(started.session_id);
       setServerActiveSessionId(started.session_id);
       setLiveState(started.state);
-
-      if (sourceType === "browser_webcam" && webcamRef.current) {
-        webcamRef.current.startStreaming(
-          sendBinary,
-          isHostedOrigin ? { maxWidth: 480, maxFps: 15 } : undefined,
-        );
-      }
+      // Webcam JPEG streaming starts automatically via useEffect once WebSocket is OPEN
     } catch (err) {
       if (sourceType === "browser_webcam") {
         webcamRef.current?.stopStreaming();
@@ -2124,6 +2182,48 @@ export const LiveWorkspace: React.FC<LiveWorkspaceProps> = ({
               <div className="flex flex-wrap items-center gap-1.5 min-w-0">
                 {!sessionId && (
                   <>
+                    {webcamDevices.length > 1 ? (
+                      <select
+                        data-testid="select-webcam-device"
+                        value={selectedCameraId}
+                        onChange={(e) => {
+                          const nextId = e.target.value;
+                          setSelectedCameraId(nextId);
+                          setErrMsg(null);
+                          openWebcamPreview({ deviceId: nextId }).catch((err) =>
+                            setErrMsg(err instanceof Error ? err.message : "Failed to switch camera."),
+                          );
+                        }}
+                        className="h-7 max-w-[165px] truncate px-2 rounded-md border border-[var(--border-hairline)] bg-[var(--bg-subtle)] text-[11.5px] font-sans text-[var(--text-primary)] cursor-pointer"
+                        title="Select video camera"
+                      >
+                        {webcamDevices.map((d) => (
+                          <option key={d.deviceId} value={d.deviceId}>
+                            {d.label}
+                          </option>
+                        ))}
+                      </select>
+                    ) : (
+                      <button
+                        type="button"
+                        data-testid="btn-flip-webcam"
+                        onClick={() => {
+                          const nextFacing = facingMode === "environment" ? "user" : "environment";
+                          setFacingMode(nextFacing);
+                          setSelectedCameraId("");
+                          setErrMsg(null);
+                          openWebcamPreview({ deviceId: "", facing: nextFacing }).catch((err) =>
+                            setErrMsg(err instanceof Error ? err.message : "Failed to switch camera."),
+                          );
+                        }}
+                        title="Switch between rear and front camera"
+                        className="h-7 flex items-center gap-1 px-2 rounded-md border border-[var(--border-hairline)] bg-[var(--bg-subtle)] hover:bg-[var(--bg-subtle-hover)] text-[var(--text-primary)] text-[11.5px] font-medium cursor-pointer transition-colors"
+                      >
+                        <SwitchCamera className="w-3 h-3 shrink-0" />
+                        <span>{facingMode === "environment" ? "Rear Cam" : "Front Cam"}</span>
+                      </button>
+                    )}
+
                     <button
                       type="button"
                       data-testid="btn-live-draw-box"
@@ -2190,9 +2290,18 @@ export const LiveWorkspace: React.FC<LiveWorkspaceProps> = ({
               </div>
 
               <div className="flex items-center gap-1.5 shrink-0">
+                {sessionId && wsConnected && webcamTxStats && (
+                  <span
+                    data-testid="webcam-tx-stats"
+                    className="font-mono text-[10.5px] text-emerald-400 px-1.5 py-0.5 rounded border border-emerald-500/35 bg-emerald-500/10 whitespace-nowrap tabular-nums"
+                  >
+                    TX {webcamTxStats.fps.toFixed(1)} FPS
+                    {webcamTxStats.dropped > 0 ? ` · ${webcamTxStats.dropped} drop` : ""}
+                  </span>
+                )}
                 {isHostedOrigin && (
                   <span className="font-mono text-[10.5px] text-[var(--text-secondary)] px-1.5 py-0.5 rounded border border-[var(--border-hairline)] bg-[var(--bg-subtle)] whitespace-nowrap">
-                    Hosted cap: 480p · 15 FPS
+                    Hosted cap: 640p · 15 FPS
                   </span>
                 )}
                 {rollingGateTriggered && (
@@ -2226,12 +2335,12 @@ export const LiveWorkspace: React.FC<LiveWorkspaceProps> = ({
                     onLoadedMetadata={(e) => {
                       const v = e.currentTarget;
                       if (v.videoWidth > 0 && v.videoHeight > 0) {
-                        const actualW = isHostedOrigin && v.videoWidth > 480 ? 480 : v.videoWidth;
-                        const actualH =
-                          isHostedOrigin && v.videoWidth > 480
-                            ? Math.max(180, Math.round((v.videoHeight * 480) / v.videoWidth))
-                            : v.videoHeight;
-                        setWebcamDims({ w: actualW, h: actualH });
+                        const dims = computeWebcamEncodedDims(
+                          v.videoWidth,
+                          v.videoHeight,
+                          isHostedOrigin,
+                        );
+                        setWebcamDims(dims);
                         setWebcamReady(true);
                       }
                     }}
@@ -2290,10 +2399,15 @@ export const LiveWorkspace: React.FC<LiveWorkspaceProps> = ({
               <canvas
                 ref={overlayCanvasRef}
                 data-testid="live-viewfinder-overlay"
-                onMouseDown={(e) => {
+                onPointerDown={(e) => {
                   if (sourceType !== "browser_webcam" || sessionId) return;
                   const canvas = overlayCanvasRef.current;
                   if (!canvas) return;
+                  try {
+                    canvas.setPointerCapture(e.pointerId);
+                  } catch {
+                    // Ignore capture errors on synthetic events
+                  }
                   const rect = canvas.getBoundingClientRect();
                   const fw = Math.max(1, webcamDims.w);
                   const fh = Math.max(1, webcamDims.h);
@@ -2318,7 +2432,7 @@ export const LiveWorkspace: React.FC<LiveWorkspaceProps> = ({
                     setSelectedWebcamSensorId(hit.sensor_id);
                     setDraggingSensorId(hit.sensor_id);
                   } else if (fx >= 0 && fx <= fw && fy >= 0 && fy <= fh) {
-                    // Click-to-place/nudge the selected sensor cleanly to clicked frame position
+                    // Click/tap-to-place/nudge the selected sensor cleanly to tapped frame position
                     const targetSid = selectedWebcamSensorId || safeLiveSensors[0]?.sensor_id;
                     if (targetSid) {
                       const next = safeLiveSensors.map((s) => {
@@ -2337,7 +2451,7 @@ export const LiveWorkspace: React.FC<LiveWorkspaceProps> = ({
                     }
                   }
                 }}
-                onMouseMove={(e) => {
+                onPointerMove={(e) => {
                   if (sourceType !== "browser_webcam" || sessionId) return;
                   if (!drawingRect && !draggingSensorId) return;
                   const canvas = overlayCanvasRef.current;
@@ -2380,7 +2494,12 @@ export const LiveWorkspace: React.FC<LiveWorkspaceProps> = ({
                     setWebcamSensorsOverride(next);
                   }
                 }}
-                onMouseUp={() => {
+                onPointerUp={(e) => {
+                  try {
+                    overlayCanvasRef.current?.releasePointerCapture(e.pointerId);
+                  } catch {
+                    // Ignore
+                  }
                   if (drawingRect) {
                     const fw = Math.max(240, webcamDims.w);
                     const fh = Math.max(180, webcamDims.h);
@@ -2408,11 +2527,11 @@ export const LiveWorkspace: React.FC<LiveWorkspaceProps> = ({
                   }
                   setDraggingSensorId(null);
                 }}
-                onMouseLeave={() => {
+                onPointerCancel={() => {
                   if (drawingRect) setDrawingRect(null);
                   setDraggingSensorId(null);
                 }}
-                className={`absolute inset-0 w-full h-full ${
+                className={`absolute inset-0 w-full h-full touch-none ${
                   sourceType === "browser_webcam" && !sessionId
                     ? drawBoxMode
                       ? "cursor-crosshair"
