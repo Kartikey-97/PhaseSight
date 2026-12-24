@@ -11,7 +11,11 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
 from backend.deps import get_manager, get_storage
-from backend.seed import seed_default_healthy_baselines, should_auto_seed_on_startup
+from backend.seed import (
+    seed_default_healthy_baselines,
+    seed_system_preset_calibrations,
+    should_auto_seed_on_startup,
+)
 from backend.routes.assets import router as assets_router
 from backend.routes.baselines import router as baselines_router
 from backend.routes.calibrations import router as calibrations_router
@@ -32,6 +36,7 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
     # Startup: initialize storage, session manager, and warm local ML artifact cache
     storage = get_storage()
     manager = get_manager()
+    seed_system_preset_calibrations(storage)
     load_fault_ranker()
     if should_auto_seed_on_startup():
         # Seed curated healthy reference baseline asynchronously so /api/v1/health responds instantly

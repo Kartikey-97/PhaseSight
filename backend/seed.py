@@ -7,18 +7,56 @@ import os
 from pathlib import Path
 from typing import Any
 
-from backend.presets import get_preset, resolve_video_path
+from backend.presets import CURATED_PRESETS, get_preset, resolve_video_path
 from phasesight.baseline import SpatialBaseline
 from phasesight.diagnostics import run_two_layer_diagnostics
 from phasesight.storage import StorageManager, mesh_arrays_from_result
 from phasesight.video import analyse_video_mesh
-from phasesight.virtual_sensors.models import OdsResult, VirtualSensorSpec
+from phasesight.virtual_sensors.models import CameraCalibration, OdsResult, VirtualSensorSpec
 
 logger = logging.getLogger(__name__)
 
 PORTABLE_BASELINE_ASSET_ID = "portable_rotor_bench"
 PORTABLE_BASELINE_ID = "sb_portable_healthy_510rpm"
 PORTABLE_BASELINE_RUN_ID = "mesh_seed_portable_510rpm"
+
+
+def seed_system_preset_calibrations(storage: StorageManager) -> int:
+    """Persist built-in preset calibrations under '__system__' so all workspaces can read them.
+
+    Also upgrades any legacy 'default'-owned copies of built-in preset calibrations or
+    seeded baseline records left over from pre-v3 databases.
+    """
+    seeded_count = 0
+    for preset in CURATED_PRESETS.values():
+        cal_dict = preset.get("default_calibration")
+        if not isinstance(cal_dict, dict):
+            continue
+        try:
+            cal = CameraCalibration.from_dict(cal_dict)
+            storage.save_calibration(cal, asset_id=None, owner_id="__system__")
+            seeded_count += 1
+        except Exception as exc:
+            logger.warning(
+                "Could not seed preset calibration '%s': %s",
+                cal_dict.get("calibration_id"),
+                exc,
+            )
+
+    # Ensure legacy v2->v3 migrated seeded baseline records are visible to all workspaces
+    try:
+        with storage._tx() as cur:
+            cur.execute(
+                "UPDATE spatial_baselines SET owner_id = '__system__' WHERE baseline_id = ? AND owner_id = 'default';",
+                (PORTABLE_BASELINE_ID,),
+            )
+            cur.execute(
+                "UPDATE mesh_runs SET owner_id = '__system__' WHERE run_id = ? AND owner_id = 'default';",
+                (PORTABLE_BASELINE_RUN_ID,),
+            )
+    except Exception as exc:
+        logger.warning("Could not normalize seeded baseline ownership: %s", exc)
+    return seeded_count
 
 
 def seed_default_healthy_baselines(

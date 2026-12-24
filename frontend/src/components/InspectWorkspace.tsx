@@ -41,6 +41,7 @@ import {
   BookmarkCheck,
   CheckCircle2,
   ChevronDown,
+  Compass,
   Crosshair,
   LayoutGrid,
   Loader2,
@@ -107,6 +108,7 @@ interface InspectWorkspaceProps {
   canSaveBaseline: boolean;
   onOpenCalibrate: () => void;
   onJumpToRunup?: () => void;
+  onStartGuidedDemo?: () => void;
   calibrationLabel?: string | null;
   preferredDiagnosticLayer?: "layer1" | "layer2";
   preferredDiagnosticLayerSeq?: number;
@@ -190,6 +192,7 @@ export const InspectWorkspace: React.FC<InspectWorkspaceProps> = ({
   canSaveBaseline,
   onOpenCalibrate,
   onJumpToRunup,
+  onStartGuidedDemo,
   calibrationLabel,
   preferredDiagnosticLayer = "layer1",
   preferredDiagnosticLayerSeq = 0,
@@ -1850,12 +1853,12 @@ export const InspectWorkspace: React.FC<InspectWorkspaceProps> = ({
                   ) : (
                     <>
                       <span className="hidden 2xl:inline">
-                        Usable Band ≤ {cameraPreflight.fMaxPreflight.toFixed(1)} Hz · Max 1X:{" "}
+                        Band ≤ {cameraPreflight.fMaxPreflight.toFixed(1)} Hz · Max 1X:{" "}
                         {cameraPreflight.max1xRpm.toLocaleString("en-US")} RPM
                       </span>
                       <span className="2xl:hidden">
-                        Usable Band ≤ {cameraPreflight.fMaxPreflight.toFixed(0)} Hz · Max 1X:{" "}
-                        {cameraPreflight.max1xRpm.toLocaleString("en-US")}
+                        Band ≤ {cameraPreflight.fMaxPreflight.toFixed(0)} Hz · ≤{" "}
+                        {cameraPreflight.max1xRpm.toLocaleString("en-US")} RPM
                       </span>
                     </>
                   )}
@@ -2449,16 +2452,17 @@ export const InspectWorkspace: React.FC<InspectWorkspaceProps> = ({
                     Optical Vibration Inspection Ready
                   </h2>
                 </div>
-                <button
-                  type="button"
-                  data-testid="btn-preflight-run-analysis"
-                  onClick={handleRunMesh}
-                  disabled={isRunning}
-                  className="h-7 shrink-0 inline-flex items-center gap-1.5 px-2.5 rounded-md border border-[var(--border-strong)] bg-[var(--bg-subtle)] hover:bg-[var(--bg-subtle-hover)] text-[var(--text-primary)] font-medium text-[12px] cursor-pointer disabled:opacity-50 transition-colors"
-                >
-                  {isRunning ? <Loader2 className="w-3 h-3 animate-spin" /> : <Play className="w-3 h-3" />}
-                  <span>{isRunning ? "Running..." : "Run Analysis"}</span>
-                </button>
+                {onStartGuidedDemo && (
+                  <button
+                    type="button"
+                    data-testid="btn-preflight-guided-tour"
+                    onClick={onStartGuidedDemo}
+                    className="h-7 shrink-0 inline-flex items-center gap-1.5 px-2.5 rounded-md border border-[var(--accent-telemetry)]/40 bg-[var(--accent-telemetry-dim)] hover:bg-[var(--accent-telemetry)]/20 text-[var(--accent-telemetry)] font-medium text-[12px] cursor-pointer transition-colors"
+                  >
+                    <Compass className="w-3.5 h-3.5" />
+                    <span>Guided Tour</span>
+                  </button>
+                )}
               </div>
               <p className="text-[13px] text-[var(--text-secondary)] leading-relaxed">
                 Subpixel phase-correlation tracks micro-motion directly from video frames without physical accelerometers.
@@ -2545,10 +2549,78 @@ export const InspectWorkspace: React.FC<InspectWorkspaceProps> = ({
               </div>
             </div>
 
+            {/* Curated Hardware & Fault Benchmarks */}
+            <div>
+              <div className="px-4 py-2 bg-[var(--bg-subtle)]/50 border-b border-[var(--border-hairline)] flex items-center justify-between gap-2">
+                <span className="inspector-section-label">Curated Benchmarks</span>
+                <span className="font-mono text-[11px] text-[var(--text-muted)]">
+                  Click to stage
+                </span>
+              </div>
+              <div className="divide-y divide-[var(--border-hairline)]">
+                {[
+                  {
+                    id: "rotor_1000rpm_unb1",
+                    title: "Steel Rotor · 1,000 RPM",
+                    meta: "500 FPS · 1X Unbalance & 1D Shaft Mode",
+                  },
+                  {
+                    id: "ladisk_plate_2d",
+                    title: "2D Structural Plate · 1,000 FPS",
+                    meta: "Calibrated mm · Bounded 2D Modal Shape",
+                  },
+                  {
+                    id: "portable_changed",
+                    title: "Portable Rig · Misalignment",
+                    meta: "60 FPS · Baseline-Relative AI Diagnosis",
+                  },
+                ]
+                  .filter((b) => presets.some((p) => p.preset_id === b.id && p.exists))
+                  .map((b) => {
+                    const isSelected = !uploadId && selectedPresetId === b.id;
+                    return (
+                      <button
+                        key={b.id}
+                        type="button"
+                        onClick={() => onSelectPresetId(b.id)}
+                        className={`w-full text-left px-4 py-2.5 flex items-center justify-between gap-2.5 cursor-pointer transition-colors ${
+                          isSelected
+                            ? "bg-[var(--accent-telemetry-dim)]/50"
+                            : "hover:bg-[var(--bg-subtle-hover)]"
+                        }`}
+                      >
+                        <div className="min-w-0">
+                          <div
+                            className={`text-[12.5px] font-medium truncate ${
+                              isSelected
+                                ? "text-[var(--accent-telemetry)]"
+                                : "text-[var(--text-primary)]"
+                            }`}
+                          >
+                            {b.title}
+                          </div>
+                          <div className="text-[11.5px] text-[var(--text-secondary)] truncate">
+                            {b.meta}
+                          </div>
+                        </div>
+                        <span
+                          className={`text-[11px] font-mono shrink-0 ${
+                            isSelected
+                              ? "text-[var(--accent-telemetry)] font-semibold"
+                              : "text-[var(--text-muted)]"
+                          }`}
+                        >
+                          {isSelected ? "Active" : "Load"}
+                        </span>
+                      </button>
+                    );
+                  })}
+              </div>
+            </div>
+
             {/* Quiet Workflow Note */}
             <div className="px-4 py-3 text-[12px] text-[var(--text-muted)] leading-relaxed">
-              Use <strong className="text-[var(--text-primary)] font-medium">AutoMesh</strong> to refine placements or{" "}
-              <strong className="text-[var(--text-primary)] font-medium">Run Analysis</strong> in the toolbar to compute ODS, Welch PSD, and two-layer diagnostics.
+              Click <strong className="text-[var(--text-primary)] font-medium">Run Analysis</strong> above to compute ODS, Welch PSD, and two-layer diagnostics — or upload any <span className="font-mono text-[11.5px]">.mp4</span> / <span className="font-mono text-[11.5px]">.avi</span> clip.
             </div>
           </div>
         ) : (

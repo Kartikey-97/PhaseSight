@@ -6,6 +6,8 @@ import { api } from "@/lib/api";
 import {
   Activity,
   ChevronDown,
+  ChevronLeft,
+  ChevronRight,
   Command,
   Compass,
   Crosshair,
@@ -648,6 +650,33 @@ export const AppShell: React.FC<AppShellProps> = ({
               className="h-[38px] shrink-0 glass-bar border-b px-3.5 flex items-center justify-between gap-3 text-xs z-30"
             >
               <div className="flex items-center gap-1.5 shrink-0">
+                <div className="inline-flex items-center rounded-md border border-[var(--border-hairline)] bg-[var(--bg-subtle)] p-0.5 mr-0.5">
+                  <button
+                    type="button"
+                    data-testid="guided-demo-prev"
+                    disabled={guidedDemoStep <= 1}
+                    onClick={() =>
+                      onSelectDemoStep(Math.max(1, guidedDemoStep - 1) as GuidedDemoStep)
+                    }
+                    title="Previous step"
+                    className="h-6 w-6 inline-flex items-center justify-center rounded text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-subtle-hover)] disabled:opacity-35 disabled:cursor-not-allowed cursor-pointer transition-colors"
+                  >
+                    <ChevronLeft className="w-3.5 h-3.5" />
+                  </button>
+                  <button
+                    type="button"
+                    data-testid="guided-demo-next"
+                    disabled={guidedDemoStep >= 4}
+                    onClick={() =>
+                      onSelectDemoStep(Math.min(4, guidedDemoStep + 1) as GuidedDemoStep)
+                    }
+                    title="Next step"
+                    className="h-6 w-6 inline-flex items-center justify-center rounded text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-subtle-hover)] disabled:opacity-35 disabled:cursor-not-allowed cursor-pointer transition-colors"
+                  >
+                    <ChevronRight className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+
                 {GUIDED_DEMO_STEPS.map((item) => {
                   const isCurrent = guidedDemoStep === item.step;
                   return (
@@ -655,15 +684,17 @@ export const AppShell: React.FC<AppShellProps> = ({
                       key={item.step}
                       type="button"
                       data-testid={`guided-demo-step-${item.step}`}
-                      disabled={guidedDemoBusy}
                       onClick={() => onSelectDemoStep(item.step)}
-                      className={`px-2.5 py-1 rounded-md text-xs font-medium whitespace-nowrap cursor-pointer border transition-colors ${
+                      className={`px-2.5 py-1 rounded-md text-xs font-medium whitespace-nowrap cursor-pointer border inline-flex items-center gap-1.5 transition-colors ${
                         isCurrent
                           ? "bg-[var(--accent-telemetry-dim)] text-[var(--accent-telemetry)] border-[var(--accent-telemetry)]/40 font-semibold"
                           : "border-transparent text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-subtle-hover)]"
                       }`}
                     >
-                      {item.label}
+                      {isCurrent && guidedDemoBusy && (
+                        <Loader2 className="w-3 h-3 animate-spin shrink-0" />
+                      )}
+                      <span>{item.label}</span>
                     </button>
                   );
                 })}
@@ -671,7 +702,9 @@ export const AppShell: React.FC<AppShellProps> = ({
 
               <div className="flex items-center gap-2 min-w-0">
                 <span className="text-xs text-[var(--text-secondary)] truncate">
-                  {guidedDemoBusy ? "Loading live metrology demonstration..." : currentStepMeta.takeaway}
+                  {guidedDemoBusy
+                    ? `Running Step ${guidedDemoStep} — click any step to jump...`
+                    : currentStepMeta.takeaway}
                 </span>
                 <button
                   type="button"

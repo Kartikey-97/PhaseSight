@@ -158,7 +158,9 @@ def test_multiuser_mesh_runs_calibrations_uploads_and_clear_history_isolated(
     )
     assert cal_a.status_code == 200, cal_a.text
     cal_a_id = cal_a.json()["calibration"]["calibration_id"]
-    assert isolated_client.get("/api/calibrations", headers=hdr_b).json() == []
+    cal_b_ids = [c["calibration_id"] for c in isolated_client.get("/api/calibrations", headers=hdr_b).json()]
+    assert cal_a_id not in cal_b_ids
+    assert "ladisk_view1_320" in cal_b_ids
     assert isolated_client.get(f"/api/calibrations/{cal_a_id}", headers=hdr_b).status_code == 404
 
 
@@ -284,3 +286,48 @@ def test_api_hardening_no_500s_and_automesh_camera_only_has_anchors(
             json={"preset_id": "ladisk_plate_2d", "target_freq_hz": 90.0, "gain": 12.0},
         )
         assert mag.status_code == 200, mag.text
+
+
+def test_two_users_can_share_preset_calibration_without_403(isolated_client):
+    """Built-in preset calibrations (ladisk_view1_320) must be readable by all workspaces."""
+    presets = isolated_client.get("/api/v1/videos/presets").json()
+    lad = next((p for p in presets if p["preset_id"] == "ladisk_plate_2d" and p.get("exists")), None)
+    if lad is None or not lad.get("default_calibration"):
+        pytest.skip("ladisk_plate_2d preset not available")
+
+    cal = lad["default_calibration"]
+    sensors = lad["default_sensors"][:3]
+
+    # User A runs ladisk_plate_2d with inline preset calibration
+    ra = isolated_client.post(
+        "/api/runs/mesh",
+        headers={"X-PhaseSight-Client": "judge-alpha"},
+        json={
+            "preset_id": "ladisk_plate_2d",
+            "sensors": sensors,
+            "calibration_id": cal["calibration_id"],
+            "calibration": cal,
+            "fps_override": 1000,
+            "nperseg": 64,
+            "shutter_mode": "GLOBAL",
+            "machine_type": "STRUCTURAL",
+        },
+    )
+    assert ra.status_code == 200, ra.text
+
+    # User B runs ladisk_plate_2d with the same preset calibration -> must succeed (never 403)
+    rb = isolated_client.post(
+        "/api/runs/mesh",
+        headers={"X-PhaseSight-Client": "judge-beta"},
+        json={
+            "preset_id": "ladisk_plate_2d",
+            "sensors": sensors,
+            "calibration_id": cal["calibration_id"],
+            "calibration": cal,
+            "fps_override": 1000,
+            "nperseg": 64,
+            "shutter_mode": "GLOBAL",
+            "machine_type": "STRUCTURAL",
+        },
+    )
+    assert rb.status_code == 200, rb.text

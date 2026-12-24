@@ -840,6 +840,7 @@ export default function PhaseSightWorkstationPage() {
         default_target_roi: { x: 360, y: 110, width: 160, height: 160 },
         default_anchor_roi: { x: 60, y: 100, width: 160, height: 160 },
       });
+      if (isCanceled()) return;
       if (ensuredAsset) setActiveAsset(ensuredAsset);
 
       if (step === 1) {
@@ -855,6 +856,7 @@ export default function PhaseSightWorkstationPage() {
           default_target_roi: ladPreset?.default_target_roi || { x: 150, y: 145, width: 32, height: 32 },
           default_anchor_roi: ladPreset?.default_anchor_roi || { x: 150, y: 145, width: 32, height: 32 },
         });
+        if (isCanceled()) return;
         const step1AssetId = step1Asset?.asset_id || demoAssetId;
         if (step1Asset) setActiveAsset(step1Asset);
         const step1Scope = `preset:${step1PresetId}`;
@@ -882,6 +884,7 @@ export default function PhaseSightWorkstationPage() {
             preview_frames: 24,
             asset_id: step1AssetId,
           });
+          if (isCanceled()) return;
           step1Sensors = [
             ...prop.targets.map((c) => c.spec),
             ...prop.anchors.map((c) => ({ ...c.spec, plane_relation: "COPLANAR_VERIFIED" as const })),
@@ -904,9 +907,11 @@ export default function PhaseSightWorkstationPage() {
           exposure_us: ladPreset?.recommended_exposure_us ?? 100,
           machine_type: ladPreset?.machine_type ?? (ladPreset ? "STRUCTURAL" : "ROTATING"),
         });
+        if (isCanceled()) return;
         setActiveRun(run);
         setActiveOdsQuery(null);
         const vf = await api.computeRunVibeField(run.run_id, {}).catch(() => null);
+        if (isCanceled()) return;
         setActiveVibeField(vf);
         setOverlayMode(vf && vf.status === "OK" ? "phase" : "playback");
         await refreshMetadata();
@@ -941,6 +946,7 @@ export default function PhaseSightWorkstationPage() {
                   ...prop.anchors.map((c) => ({ ...c.spec, plane_relation: "COPLANAR_VERIFIED" as const })),
                 ];
               })();
+        if (isCanceled()) return;
         setSensors(transientSensors);
         const tr = await api.analyzeTransient({
           preset_id: targetPreset,
@@ -950,6 +956,7 @@ export default function PhaseSightWorkstationPage() {
           nperseg: 128,
           overlap_frac: 0.75,
         });
+        if (isCanceled()) return;
         setTransientResult(tr);
         const cr = tr.campbell.candidate_crossings[0];
         const mid = Math.floor((tr.stft.times_s.length || 1) / 2);
@@ -959,6 +966,7 @@ export default function PhaseSightWorkstationPage() {
           freq_hz: cr?.frequency_hz ?? tr.stft.ridge_freqs_hz[mid] ?? 20,
           min_coherence: 0.35,
         });
+        if (isCanceled()) return;
         setTransientSlice(sl);
       } else if (step === 3) {
         // Step 3: Two-Layer Fault Diagnosis on portable_changed against healthy baseline (auto-open AI Diagnostics)
@@ -1089,6 +1097,7 @@ export default function PhaseSightWorkstationPage() {
           preview_frames: 15,
           asset_id: demoAssetId,
         });
+        if (isCanceled()) return;
         const distSensors = [
           ...prop.targets.map((c) => c.spec),
           ...prop.anchors.map((c) => ({ ...c.spec, plane_relation: "COPLANAR_VERIFIED" as const })),
@@ -1100,6 +1109,7 @@ export default function PhaseSightWorkstationPage() {
           nperseg: 64,
           config: rejectedCfg,
         });
+        if (isCanceled()) return;
         if (resp.result) setDisturbanceResult(resp.result);
         const sweepResp = await api
           .runDisturbanceLab({
@@ -1120,12 +1130,17 @@ export default function PhaseSightWorkstationPage() {
             sweep_values: [0, 0.5, 1.0, 2.0, 3.0, 4.0],
           })
           .catch(() => null);
+        if (isCanceled()) return;
         if (sweepResp?.sweep) setDisturbanceCurve(sweepResp.sweep);
       }
     } catch (err) {
-      showToast(err instanceof Error ? err.message : `Guided Demo Step ${step} failed`);
+      if (!isCanceled()) {
+        showToast(err instanceof Error ? err.message : `Guided Demo Step ${step} failed`);
+      }
     } finally {
-      setGuidedDemoBusy(false);
+      if (!isCanceled()) {
+        setGuidedDemoBusy(false);
+      }
     }
   };
 
@@ -1412,6 +1427,7 @@ export default function PhaseSightWorkstationPage() {
           canSaveBaseline={Boolean(activeRun?.run_id && activeRun.ods_results?.length)}
           onOpenCalibrate={() => setIsCalModalOpen(true)}
           onJumpToRunup={() => handleTabChange("runup")}
+          onStartGuidedDemo={handleToggleGuidedDemo}
           calibrationLabel={scopedCalibration?.calibration_id}
           preferredDiagnosticLayer={preferredDiagLayer}
           preferredDiagnosticLayerSeq={preferredDiagLayerSeq}
