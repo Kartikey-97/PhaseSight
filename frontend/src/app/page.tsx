@@ -565,8 +565,17 @@ export default function PhaseSightWorkstationPage() {
     };
   }, [selectedPresetId, uploadId, previewNonce]);
 
+  const [pinnedUploadBaseline, setPinnedUploadBaseline] = useState<{
+    uploadId: string;
+    baselineId: string;
+  } | null>(null);
+
   const activeSpatialBaselineId = useMemo(() => {
-    if (uploadId) return null;
+    if (uploadId) {
+      return pinnedUploadBaseline?.uploadId === uploadId
+        ? pinnedUploadBaseline.baselineId
+        : null;
+    }
     const presetMeta = presets.find((p) => p.preset_id === selectedPresetId);
     const expectedHz =
       presetMeta?.recommended_nominal_rpm && presetMeta.recommended_nominal_rpm > 0
@@ -586,7 +595,7 @@ export default function PhaseSightWorkstationPage() {
       return speedMatched?.spatial_baseline.baseline_id ?? null;
     }
     return candidates[0]?.spatial_baseline.baseline_id ?? null;
-  }, [uploadId, activeAsset, spatialBaselines, presets, selectedPresetId]);
+  }, [uploadId, pinnedUploadBaseline, activeAsset, spatialBaselines, presets, selectedPresetId]);
 
   const currentInspectScope = uploadId ? `upload:${uploadId}` : `preset:${selectedPresetId}`;
   const scopedCalibration =
@@ -726,7 +735,7 @@ export default function PhaseSightWorkstationPage() {
     showToast(`Committed ${committed.length} confirmed sensors to active mesh`);
   }, [autoMeshProposal, showToast]);
 
-  // Action: Top Bar Register SpatialBaseline
+  // Action: Top Bar / AI Panel Register SpatialBaseline
   const handleSaveBaseline = async () => {
     if (!activeRun?.run_id) return;
     let targetAssetId = activeRun.asset_id || activeAsset?.asset_id;
@@ -738,14 +747,27 @@ export default function PhaseSightWorkstationPage() {
           default_anchor_roi: { x: 60, y: 120, width: 80, height: 80 },
         });
         targetAssetId = created.asset_id;
+        setActiveAsset(created);
       }
-      await api.createSpatialBaseline({
+      const saved = await api.createSpatialBaseline({
         asset_id: targetAssetId,
         run_id: activeRun.run_id,
         notes: "Registered from Spatial Workstation",
       });
+      setSpatialBaselines((prev) => [
+        saved,
+        ...prev.filter(
+          (b) => b.spatial_baseline.baseline_id !== saved.spatial_baseline.baseline_id,
+        ),
+      ]);
+      if (uploadId) {
+        setPinnedUploadBaseline({
+          uploadId,
+          baselineId: saved.spatial_baseline.baseline_id,
+        });
+      }
       await refreshMetadata();
-      showToast(`Registered SpatialBaseline from ${activeRun.run_id}`);
+      showToast(`Saved healthy baseline ${saved.spatial_baseline.baseline_id}`);
     } catch (err) {
       showToast(err instanceof Error ? err.message : "Failed to register SpatialBaseline");
     }

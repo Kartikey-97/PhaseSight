@@ -104,7 +104,7 @@ interface InspectWorkspaceProps {
   onOverlayModeChange: (mode: ViewfinderOverlayMode) => void;
   onAutoMesh: () => void;
   isAutoMeshing?: boolean;
-  onSaveBaseline: () => void;
+  onSaveBaseline: () => void | Promise<unknown>;
   canSaveBaseline: boolean;
   onOpenCalibrate: () => void;
   onJumpToRunup?: () => void;
@@ -2834,6 +2834,14 @@ export const InspectWorkspace: React.FC<InspectWorkspaceProps> = ({
                   baselineLabel={linkedSpatialBaseline?.spatial_baseline.baseline_id ?? activeSpatialBaselineId}
                   onSaveBaseline={onSaveBaseline}
                   canSaveBaseline={canSaveBaseline}
+                  onRerunWithBaseline={handleRunMesh}
+                  isRerunning={isRunning}
+                  onLoadBaselinedDemo={
+                    selectedPresetId !== "portable_changed" &&
+                    presets.some((p) => p.preset_id === "portable_changed" && p.exists)
+                      ? () => onSelectPresetId("portable_changed")
+                      : undefined
+                  }
                   onOpenCalibrate={onOpenCalibrate}
                   onOpenSettings={() => setSettingsOpen(true)}
                   preferredLayer={preferredDiagnosticLayer}

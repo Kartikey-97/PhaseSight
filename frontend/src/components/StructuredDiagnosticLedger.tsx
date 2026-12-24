@@ -14,11 +14,14 @@ import {
   Activity,
   AlertTriangle,
   BookmarkCheck,
+  CheckCircle2,
   ChevronDown,
   ChevronRight,
   Crosshair,
   Info,
+  Loader2,
   Lock,
+  Play,
   Ruler,
   ShieldAlert,
   SlidersHorizontal,
@@ -72,7 +75,10 @@ export const EngineerVerdictCard: React.FC<EngineerVerdictCardProps> = ({
   const isStructural =
     (diagnosticsV2.machine_type ?? l1.machine_type) === "STRUCTURAL" ||
     l2?.model_evidence?.model_architecture === "StructuralModalBypass";
-  const hasBaselineContext = l2?.baseline_status === "WITHIN_BASELINE";
+  const hasBaselineContext =
+    l2?.status === "WITHIN_BASELINE" ||
+    l2?.baseline_status === "WITHIN_BASELINE" ||
+    l2?.baseline_status === "normal";
 
   const p1xInd = l1.indicators.find((i) => i.indicator_name === "order_1x_prominence_db")?.value;
   const p2xInd = l1.indicators.find((i) => i.indicator_name === "order_2x_prominence_db")?.value;
@@ -320,8 +326,11 @@ interface StructuredDiagnosticLedgerProps {
   isCalibrated?: boolean;
   calibrationLabel?: string | null;
   baselineLabel?: string | null;
-  onSaveBaseline?: () => void;
+  onSaveBaseline?: () => void | Promise<unknown>;
   canSaveBaseline?: boolean;
+  onRerunWithBaseline?: () => void;
+  isRerunning?: boolean;
+  onLoadBaselinedDemo?: () => void;
   onOpenCalibrate?: () => void;
   onOpenSettings?: () => void;
   preferredLayer?: "layer1" | "layer2";
@@ -336,6 +345,9 @@ export const StructuredDiagnosticLedger: React.FC<StructuredDiagnosticLedgerProp
   baselineLabel = null,
   onSaveBaseline,
   canSaveBaseline = false,
+  onRerunWithBaseline,
+  isRerunning = false,
+  onLoadBaselinedDemo,
   onOpenCalibrate,
   onOpenSettings,
   preferredLayer = "layer1",
@@ -351,6 +363,16 @@ export const StructuredDiagnosticLedger: React.FC<StructuredDiagnosticLedgerProp
     setLayerOverride({ seq: preferredLayerSeq, val });
   const [detailsOpen, setDetailsOpen] = useState<boolean>(false);
   const [whyBaselineOpen, setWhyBaselineOpen] = useState<boolean>(false);
+  const [savingBaseline, setSavingBaseline] = useState<boolean>(false);
+  const handleSaveBaselineClick = async () => {
+    if (!onSaveBaseline || savingBaseline) return;
+    setSavingBaseline(true);
+    try {
+      await onSaveBaseline();
+    } finally {
+      setSavingBaseline(false);
+    }
+  };
   const tab1Id = useId();
   const tab2Id = useId();
 
@@ -796,12 +818,99 @@ export const StructuredDiagnosticLedger: React.FC<StructuredDiagnosticLedgerProp
                   <strong className="text-[var(--text-primary)]">Verify:</strong> {cleanTechnicalProse(l2.recommended_inspection)}
                 </div>
               </div>
+            ) : l2.status === "WITHIN_BASELINE" ? (
+              <div
+                data-testid="layer2-ml-within-baseline"
+                className="rounded-lg border border-emerald-500/35 bg-emerald-500/8 p-3.5 flex flex-col gap-2 text-[13.5px]"
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2">
+                    <CheckCircle2 className="w-4 h-4 text-[var(--accent-valid)] shrink-0" />
+                    <span data-testid="layer2-ml-title" className="font-semibold text-[14px] text-[var(--text-primary)]">
+                      Within Healthy Baseline — Nominal
+                    </span>
+                  </div>
+                  <span className="px-2 py-0.5 rounded-full text-[11px] font-medium border border-emerald-500/35 bg-emerald-500/10 text-[var(--accent-valid)] shrink-0">
+                    No Fault Shift
+                  </span>
+                </div>
+                {(l2.reference_id || baselineLabel) && (
+                  <div className="text-[12px] text-[var(--text-secondary)]">
+                    Compared against saved baseline{" "}
+                    <span className="font-mono text-[var(--text-primary)]">
+                      {l2.reference_id || baselineLabel}
+                    </span>
+                  </div>
+                )}
+                <p className="text-[13.5px] text-[var(--text-secondary)] leading-relaxed">
+                  Harmonic order deltas stay within the pinned healthy baseline envelope — no elevated fault signature detected.
+                </p>
+                {onLoadBaselinedDemo && (
+                  <button
+                    type="button"
+                    onClick={onLoadBaselinedDemo}
+                    className="self-start inline-flex items-center gap-1.5 text-[12.5px] font-medium text-[var(--accent-telemetry)] hover:underline cursor-pointer"
+                  >
+                    <span>Compare a fault clip (Portable Rig · Misalignment)</span>
+                    <ChevronRight className="w-3.5 h-3.5" />
+                  </button>
+                )}
+              </div>
             ) : l2.status === "BASELINE_REQUIRED" ||
               (l2.status === "OUTSIDE_ENVELOPE" &&
                 (!l2.baseline_status ||
                   /no reference healthy baseline/i.test(
                     l2.model_evidence?.abstention_reason || "",
                   ))) ? (
+              baselineLabel ? (
+                <div
+                  data-testid="layer2-ml-baseline-saved"
+                  className="rounded-lg border border-emerald-500/35 bg-emerald-500/8 p-3.5 flex flex-col gap-2.5 text-[13.5px]"
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-2 min-w-0">
+                      <CheckCircle2 className="w-4 h-4 text-[var(--accent-valid)] shrink-0" />
+                      <span data-testid="layer2-ml-title" className="font-semibold text-[14px] text-[var(--text-primary)] truncate">
+                        Healthy Baseline Pinned
+                      </span>
+                    </div>
+                    <span className="font-mono text-[11.5px] text-[var(--accent-valid)] shrink-0">
+                      {baselineLabel}
+                    </span>
+                  </div>
+                  <p className="text-[13.5px] text-[var(--text-secondary)] leading-relaxed">
+                    Reference baseline saved for this machine. Re-run this clip to verify baseline match, or switch to a fault / higher-load clip to rank ΔOrder fault shifts.
+                  </p>
+                  <div className="flex flex-wrap items-center gap-2">
+                    {onRerunWithBaseline && (
+                      <button
+                        type="button"
+                        data-testid="btn-ai-rerun-baseline"
+                        onClick={onRerunWithBaseline}
+                        disabled={isRerunning}
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-emerald-500/45 bg-emerald-500/15 hover:bg-emerald-500/25 text-[13px] font-semibold text-[var(--accent-valid)] cursor-pointer disabled:opacity-50 transition-colors"
+                      >
+                        {isRerunning ? (
+                          <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
+                        ) : (
+                          <Play className="w-3.5 h-3.5 shrink-0" />
+                        )}
+                        <span>{isRerunning ? "Scoring..." : "Re-Run Against Baseline"}</span>
+                      </button>
+                    )}
+                    {onLoadBaselinedDemo && (
+                      <button
+                        type="button"
+                        onClick={onLoadBaselinedDemo}
+                        className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface-solid)] hover:bg-[var(--bg-subtle-hover)] text-[12.5px] font-medium text-[var(--text-primary)] cursor-pointer transition-colors"
+                      >
+                        <span>Load Fault Demo</span>
+                        <ChevronRight className="w-3.5 h-3.5" />
+                      </button>
+                    )}
+                  </div>
+                </div>
+              ) : (
               <div
                 data-testid="layer2-ml-baseline-required"
                 className="rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-subtle)] p-3.5 flex flex-col gap-2.5 text-[13.5px]"
@@ -816,21 +925,38 @@ export const StructuredDiagnosticLedger: React.FC<StructuredDiagnosticLedgerProp
                     body="Compares spectral shifts against a pinned healthy run from this exact camera mount so machine-to-machine geometry differences never trigger false alarms."
                   />
                 </div>
-                <p className="text-[14px] text-[var(--text-secondary)] leading-relaxed">
+                <p className="text-[13.5px] text-[var(--text-secondary)] leading-relaxed">
                   AI fault ranking compares harmonic shifts against a healthy reference to prevent false positives across different machines.
                 </p>
-                {onSaveBaseline && (
-                  <button
-                    type="button"
-                    data-testid="btn-ai-save-baseline"
-                    onClick={onSaveBaseline}
-                    disabled={!canSaveBaseline}
-                    className="self-start inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-[var(--accent-telemetry)]/45 bg-[var(--accent-telemetry-dim)] hover:opacity-90 text-[13px] font-semibold text-[var(--accent-telemetry)] cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed transition-opacity"
-                  >
-                    <BookmarkCheck className="w-4 h-4 shrink-0" />
-                    <span>Save This Run as Healthy Baseline</span>
-                  </button>
-                )}
+                <div className="flex flex-wrap items-center gap-2">
+                  {onSaveBaseline && (
+                    <button
+                      type="button"
+                      data-testid="btn-ai-save-baseline"
+                      onClick={handleSaveBaselineClick}
+                      disabled={!canSaveBaseline || savingBaseline}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-[var(--accent-telemetry)]/45 bg-[var(--accent-telemetry-dim)] hover:opacity-90 text-[13px] font-semibold text-[var(--accent-telemetry)] cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed transition-opacity"
+                    >
+                      {savingBaseline ? (
+                        <Loader2 className="w-4 h-4 animate-spin shrink-0" />
+                      ) : (
+                        <BookmarkCheck className="w-4 h-4 shrink-0" />
+                      )}
+                      <span>{savingBaseline ? "Saving Baseline..." : "Save This Run as Healthy Baseline"}</span>
+                    </button>
+                  )}
+                  {onLoadBaselinedDemo && (
+                    <button
+                      type="button"
+                      data-testid="btn-ai-load-fault-demo"
+                      onClick={onLoadBaselinedDemo}
+                      className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface-solid)] hover:bg-[var(--bg-subtle-hover)] text-[12.5px] font-medium text-[var(--text-primary)] cursor-pointer transition-colors"
+                    >
+                      <span>Try Pre-Baselined Fault Clip</span>
+                      <ChevronRight className="w-3.5 h-3.5" />
+                    </button>
+                  )}
+                </div>
                 <div>
                   <button
                     type="button"
@@ -849,6 +975,7 @@ export const StructuredDiagnosticLedger: React.FC<StructuredDiagnosticLedgerProp
                   )}
                 </div>
               </div>
+              )
             ) : (
               <div className="rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-subtle)] p-3.5 flex flex-col gap-2 text-[14px]">
                 <div className="flex items-center justify-between gap-2">
@@ -1242,7 +1369,9 @@ export const OperatorSummaryPanel: React.FC<OperatorSummaryPanelProps> = ({
   const hasBaselineContext =
     Boolean(activeRun?.spatial_baseline_id) ||
     Boolean(referenceRun) ||
-    l2?.baseline_status === "WITHIN_BASELINE";
+    l2?.status === "WITHIN_BASELINE" ||
+    l2?.baseline_status === "WITHIN_BASELINE" ||
+    l2?.baseline_status === "normal";
 
   const structModes = diagnosticsV2?.layer1_physics?.structural_modes || [];
   const p1x = l1Inds.find((i) => i.indicator_name === "order_1x_prominence_db")?.value;
