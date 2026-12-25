@@ -639,36 +639,97 @@ export const DisturbanceWorkspace: React.FC<DisturbanceWorkspaceProps> = ({
     ctx.restore();
 
     if (pts.length > 0) {
-      // Translucent area gradient under RMSE polyline
-      ctx.save();
-      ctx.beginPath();
-      pts.forEach((p, idx) => {
-        const x = xOf(p.param_value);
-        const y = yOf(p.rms_error_px ?? 0);
-        if (idx === 0) ctx.moveTo(x, y);
-        else ctx.lineTo(x, y);
-      });
-      ctx.lineTo(xOf(pts[pts.length - 1].param_value), pad.t + ph);
-      ctx.lineTo(xOf(pts[0].param_value), pad.t + ph);
-      ctx.closePath();
+      // Split into contiguous segments with finite measured RMSE (never coerce null/unmeasured to 0!)
+      const measuredSegments: Array<typeof pts> = [];
+      let curSeg: typeof pts = [];
+      for (const p of pts) {
+        if (p.rms_error_px != null && Number.isFinite(p.rms_error_px)) {
+          curSeg.push(p);
+        } else if (curSeg.length > 0) {
+          measuredSegments.push(curSeg);
+          curSeg = [];
+        }
+      }
+      if (curSeg.length > 0) measuredSegments.push(curSeg);
+
+      // Translucent area gradient under each measured RMSE segment
       const grad = ctx.createLinearGradient(0, pad.t, 0, pad.t + ph);
       grad.addColorStop(0, isLight ? "rgba(15, 118, 110, 0.20)" : "rgba(45, 212, 191, 0.22)");
       grad.addColorStop(1, "rgba(45, 212, 191, 0.0)");
-      ctx.fillStyle = grad;
-      ctx.fill();
-      ctx.restore();
+      measuredSegments.forEach((seg) => {
+        if (seg.length < 2) return;
+        ctx.save();
+        ctx.beginPath();
+        seg.forEach((p, idx) => {
+          const x = xOf(p.param_value);
+          const y = yOf(p.rms_error_px as number);
+          if (idx === 0) ctx.moveTo(x, y);
+          else ctx.lineTo(x, y);
+        });
+        ctx.lineTo(xOf(seg[seg.length - 1].param_value), pad.t + ph);
+        ctx.lineTo(xOf(seg[0].param_value), pad.t + ph);
+        ctx.closePath();
+        ctx.fillStyle = grad;
+        ctx.fill();
+        ctx.restore();
+      });
 
-      // RMSE polyline
+      // RMSE polyline across finite measured points only (gaps clearly left open when tracking is lost)
+      ctx.save();
       ctx.strokeStyle = isLight ? "#0F766E" : "#2DD4BF";
       ctx.lineWidth = 2.1;
-      ctx.beginPath();
-      pts.forEach((p, idx) => {
-        const x = xOf(p.param_value);
-        const y = yOf(p.rms_error_px ?? 0);
-        if (idx === 0) ctx.moveTo(x, y);
-        else ctx.lineTo(x, y);
+      measuredSegments.forEach((seg) => {
+        if (seg.length < 2) return;
+        ctx.beginPath();
+        seg.forEach((p, idx) => {
+          const x = xOf(p.param_value);
+          const y = yOf(p.rms_error_px as number);
+          if (idx === 0) ctx.moveTo(x, y);
+          else ctx.lineTo(x, y);
+        });
+        ctx.stroke();
       });
-      ctx.stroke();
+      ctx.restore();
+
+      // Label contiguous unmeasured (null RMSE) spans explicitly as N/A · NOT EVALUATED
+      const nullSpans: Array<{ x0: number; x1: number }> = [];
+      let nullStartIdx: number | null = null;
+      pts.forEach((p, idx) => {
+        const isNull = p.rms_error_px == null || !Number.isFinite(p.rms_error_px);
+        if (isNull && nullStartIdx === null) {
+          nullStartIdx = idx;
+        } else if (!isNull && nullStartIdx !== null) {
+          const leftEdge =
+            nullStartIdx === 0
+              ? pad.l
+              : 0.5 * (xOf(pts[nullStartIdx - 1].param_value) + xOf(pts[nullStartIdx].param_value));
+          const rightEdge =
+            0.5 * (xOf(pts[idx - 1].param_value) + xOf(pts[idx].param_value));
+          nullSpans.push({ x0: leftEdge, x1: rightEdge });
+          nullStartIdx = null;
+        }
+      });
+      if (nullStartIdx !== null) {
+        const leftEdge =
+          nullStartIdx === 0
+            ? pad.l
+            : 0.5 * (xOf(pts[nullStartIdx - 1].param_value) + xOf(pts[nullStartIdx].param_value));
+        nullSpans.push({ x0: leftEdge, x1: pad.l + pw });
+      }
+      nullSpans.forEach((sp) => {
+        if (sp.x1 - sp.x0 < 48) return;
+        const midX = (sp.x0 + sp.x1) * 0.5;
+        const midY = pad.t + ph * 0.52;
+        ctx.save();
+        ctx.textAlign = "center";
+        ctx.font = "700 12px monospace";
+        ctx.fillStyle = isLight ? "rgba(185, 28, 28, 0.85)" : "rgba(248, 113, 113, 0.88)";
+        ctx.fillText("N/A", midX, midY - 2);
+        ctx.font = "600 9px sans-serif";
+        ctx.fillStyle = isLight ? "rgba(153, 27, 27, 0.72)" : "rgba(252, 165, 165, 0.70)";
+        ctx.fillText("NOT EVALUATED", midX, midY + 11);
+        ctx.restore();
+      });
 
       // Live indicator showing where current slider setting sits on the swept axis
       if (
@@ -698,20 +759,22 @@ export const DisturbanceWorkspace: React.FC<DisturbanceWorkspaceProps> = ({
         ctx.restore();
       }
 
-      // Valid / Degraded / Rejected colored nodes + X tick labels
+      // Valid / Degraded / Rejected colored nodes + X tick labels (only plot nodes for measured points)
       pts.forEach((p, idx) => {
         const x = xOf(p.param_value);
-        const y = yOf(p.rms_error_px ?? 0);
         const st = p.perturbed_validity_state;
         const isHov = hoveredSweepIdx === idx;
-        ctx.fillStyle =
-          st === "VALID" ? "#22C55E" : st === "DEGRADED" ? "#F59E0B" : "#EF4444";
-        ctx.strokeStyle = isLight ? "#FFFFFF" : "#09090B";
-        ctx.lineWidth = isHov ? 2.4 : 1.5;
-        ctx.beginPath();
-        ctx.arc(x, y, isHov ? 6 : 4.5, 0, Math.PI * 2);
-        ctx.fill();
-        ctx.stroke();
+        if (p.rms_error_px != null && Number.isFinite(p.rms_error_px)) {
+          const y = yOf(p.rms_error_px);
+          ctx.fillStyle =
+            st === "VALID" ? "#22C55E" : st === "DEGRADED" ? "#F59E0B" : "#EF4444";
+          ctx.strokeStyle = isLight ? "#FFFFFF" : "#09090B";
+          ctx.lineWidth = isHov ? 2.4 : 1.5;
+          ctx.beginPath();
+          ctx.arc(x, y, isHov ? 6 : 4.5, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.stroke();
+        }
 
         ctx.save();
         ctx.font = isHov ? "700 10px monospace" : "10px monospace";
@@ -1298,8 +1361,11 @@ export const DisturbanceWorkspace: React.FC<DisturbanceWorkspaceProps> = ({
                     <span className={`font-sans font-semibold ${toneCls}`}>{stateLabel}</span>
                   </div>
                   <div className="text-[var(--text-secondary)]">
-                    RMSE {pt.rms_error_px != null ? `${pt.rms_error_px.toFixed(3)} px` : "--"} · ZNCC{" "}
-                    {pt.mean_valid_zncc != null ? pt.mean_valid_zncc.toFixed(3) : "--"}
+                    RMSE{" "}
+                    {pt.rms_error_px != null
+                      ? `${pt.rms_error_px.toFixed(3)} px`
+                      : "N/A (Not Evaluated)"}{" "}
+                    · ZNCC {pt.mean_valid_zncc != null ? pt.mean_valid_zncc.toFixed(3) : "--"}
                   </div>
                 </div>
               );
