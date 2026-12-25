@@ -7,6 +7,7 @@ import { Activity, ArrowLeft, Gauge, Maximize2, Minimize2, SunMedium } from "luc
 const FREQUENCIES = [
   { label: "OFF", value: 0.0 },
   { label: "2.0 Hz", value: 2.0 },
+  { label: "3.0 Hz", value: 3.0 },
   { label: "3.5 Hz", value: 3.5 },
   { label: "4.0 Hz", value: 4.0 },
   { label: "5.0 Hz", value: 5.0 },
@@ -20,6 +21,7 @@ const FREQUENCIES = [
 const FULLSCREEN_FREQUENCIES = [
   { label: "OFF", value: 0.0 },
   { label: "2.0 Hz", value: 2.0 },
+  { label: "3.0 Hz", value: 3.0 },
   { label: "4.0 Hz", value: 4.0 },
   { label: "5.0 Hz", value: 5.0 },
   { label: "6.0 Hz", value: 6.0 },
@@ -81,7 +83,7 @@ interface VendorFullscreenDocument extends Document {
 }
 
 export default function OpticalTargetPage() {
-  const [frequency, setFrequency] = useState<number>(4.0);
+  const [frequency, setFrequency] = useState<number>(3.0);
   const [amplitude, setAmplitude] = useState<number>(12);
   const [enableHarmonic, setEnableHarmonic] = useState<boolean>(false);
   const [vibrationAxis, setVibrationAxis] = useState<"horizontal" | "vertical">("horizontal");
@@ -102,7 +104,7 @@ export default function OpticalTargetPage() {
 
   // Live mutable refs so the persistent requestAnimationFrame loop reads latest state without teardown/stale closures
   const paramsRef = useRef({
-    frequency: 4.0,
+    frequency: 3.0,
     amplitude: 12,
     enableHarmonic: false,
     vibrationAxis: "horizontal" as "horizontal" | "vertical",
@@ -463,17 +465,17 @@ export default function OpticalTargetPage() {
           </div>
         )}
 
-        {/* The Two Panels: Left Anchor, Right Target */}
+        {/* The Two Panels: Left/Top Static Anchor, Right/Bottom Vibrating Target */}
         <div
           data-testid="target-panels-grid"
           className={
             isFullscreen
-              ? "grid grid-cols-2 gap-4 items-center justify-items-center flex-1 w-full max-w-5xl mx-auto select-none"
+              ? "grid portrait:grid-cols-1 landscape:grid-cols-2 gap-3 sm:gap-5 items-center justify-items-center content-center flex-1 w-full max-w-5xl mx-auto select-none"
               : "flex flex-col sm:flex-row items-center justify-center gap-6 sm:gap-8 w-full max-w-3xl select-none"
           }
         >
-          {/* Left Panel: Static Anchor */}
-          <div className="flex flex-col items-center gap-1.5">
+          {/* Left/Top Panel: Static Anchor */}
+          <div className="flex flex-col items-center gap-2">
             <div className="text-[11px] sm:text-xs font-mono font-bold text-[#F59E0B] flex items-center gap-1.5">
               <span className="w-2 h-2 sm:w-2.5 sm:h-2.5 rounded-full bg-[#F59E0B]" />
               STATIC ANCHOR (0.00 Hz)
@@ -482,8 +484,8 @@ export default function OpticalTargetPage() {
               data-testid="anchor-panel-box"
               className={
                 isFullscreen
-                  ? "w-[min(42vw,68dvh)] aspect-square relative p-1.5 sm:p-2 bg-black border-2 border-[#F59E0B]/80 rounded-xl overflow-hidden flex items-center justify-center"
-                  : "relative p-3 sm:p-4 bg-[#070B12] border-2 border-[#F59E0B]/70 rounded-xl shadow-2xl shadow-[#F59E0B]/10 overflow-hidden"
+                  ? "portrait:w-[min(74vw,35dvh)] landscape:w-[min(42vw,68dvh)] aspect-square relative p-1.5 sm:p-2 bg-black border border-[#F59E0B]/35 rounded-xl overflow-hidden flex items-center justify-center"
+                  : "relative p-3 sm:p-4 bg-[#070B12] border border-[#F59E0B]/40 rounded-xl shadow-2xl shadow-[#F59E0B]/10 overflow-hidden"
               }
             >
               <canvas
@@ -500,13 +502,13 @@ export default function OpticalTargetPage() {
             </div>
             {!isFullscreen && (
               <span className="text-[11px] font-mono text-slate-400">
-                Stationary Ground (Draw 80×80–100×100 ROI inside)
+                Stationary Ground (Place Anchor A1 inside)
               </span>
             )}
           </div>
 
-          {/* Right Panel: Vibrating Target */}
-          <div className="flex flex-col items-center gap-1.5">
+          {/* Right/Bottom Panel: Vibrating Target */}
+          <div className="flex flex-col items-center gap-2">
             <div
               data-testid="vibrating-target-label"
               className="text-[11px] sm:text-xs font-mono font-bold text-[#22D3EE] flex items-center gap-1.5"
@@ -518,8 +520,8 @@ export default function OpticalTargetPage() {
               data-testid="target-panel-box"
               className={
                 isFullscreen
-                  ? "w-[min(42vw,68dvh)] aspect-square relative p-1.5 sm:p-2 bg-black border-2 border-[#22D3EE]/80 rounded-xl overflow-hidden flex items-center justify-center"
-                  : "relative p-3 sm:p-4 bg-[#070B12] border-2 border-[#22D3EE]/70 rounded-xl shadow-2xl shadow-[#22D3EE]/10 overflow-hidden"
+                  ? "portrait:w-[min(74vw,35dvh)] landscape:w-[min(42vw,68dvh)] aspect-square relative p-1.5 sm:p-2 bg-black border border-[#22D3EE]/35 rounded-xl overflow-hidden flex items-center justify-center"
+                  : "relative p-3 sm:p-4 bg-[#070B12] border border-[#22D3EE]/40 rounded-xl shadow-2xl shadow-[#22D3EE]/10 overflow-hidden"
               }
             >
               <canvas

@@ -213,21 +213,23 @@ function placeWebcamSensorsDeterministically(
     }
   }
 
-  const grad = new Float32Array(total);
+  const gx = new Float32Array(total);
+  const gy = new Float32Array(total);
   for (let y = 1; y < fh - 1; y++) {
     for (let x = 1; x < fw - 1; x++) {
       const idx = y * fw + x;
-      grad[idx] =
-        Math.abs(smooth[idx + 1] - smooth[idx - 1]) +
-        Math.abs(smooth[idx + fw] - smooth[idx - fw]);
+      gx[idx] = Math.abs(smooth[idx + 1] - smooth[idx - 1]);
+      gy[idx] = Math.abs(smooth[idx + fw] - smooth[idx - fw]);
     }
   }
 
   const patchStats = (bx: number, by: number, size: number) => {
-    let gSum = 0;
+    let gxSum = 0;
+    let gySum = 0;
     let lSum = 0;
     let lMin = 255;
     let lMax = 0;
+    let clippedCnt = 0;
     let cnt = 0;
     const yEnd = Math.min(fh, by + size);
     const xEnd = Math.min(fw, bx + size);
@@ -235,30 +237,40 @@ function placeWebcamSensorsDeterministically(
       for (let px = bx; px < xEnd; px += 2) {
         const idx = py * fw + px;
         const lv = smooth[idx];
-        gSum += grad[idx];
+        gxSum += gx[idx];
+        gySum += gy[idx];
         lSum += lv;
         if (lv < lMin) lMin = lv;
         if (lv > lMax) lMax = lv;
+        if (lv >= 240 || lv <= 6) clippedCnt++;
         cnt++;
       }
     }
     const n = Math.max(1, cnt);
+    const gxMean = gxSum / n;
+    const gyMean = gySum / n;
+    const clippedFrac = clippedCnt / n;
+    // 2D cornerness prefers true isotropic 2D speckle over 1D panel borders or clipped status-bar icons
+    const cornerScore = Math.min(gxMean, gyMean) * Math.max(0.05, 1 - clippedFrac * 4);
     return {
-      gradMean: gSum / n,
+      gradMean: gxMean + gyMean,
+      cornerScore,
       meanLum: lSum / n,
       dynRange: lMax - lMin,
+      clippedFrac,
     };
   };
 
   // 4 targets strictly inside region across 4 deterministic quadrants (TL, TR, BL, BR)
-  const tBox = Math.max(22, Math.min(38, Math.floor(Math.min(region.w, region.h) * 0.36)));
+  const tBox = Math.max(22, Math.min(36, Math.floor(Math.min(region.w, region.h) * 0.34)));
+  const inset = Math.min(8, Math.floor(tBox * 0.2));
   const midX = region.x + Math.floor(region.w / 2);
   const midY = region.y + Math.floor(region.h / 2);
   const quadDefs: Array<[number, number, number, number]> = [
-    [region.x, region.y, midX, midY],
-    [midX, region.y, region.x + region.w, midY],
-    [region.x, midY, midX, region.y + region.h],
-    [midX, midY, region.x + region.w, region.y + region.h],
+    [region.x + inset, region.y + inset, midX, midY],
+    [midX, region.y + inset, region.x + region.w - inset, midY],
+    [region.x + inset, midY, midX, region.y + region.h - inset],
+    [midX, midY, region.x + region.w - inset, region.y + region.h - inset],
   ];
 
   const out: VirtualSensorSpecV2[] = [];
@@ -277,8 +289,8 @@ function placeWebcamSensorsDeterministically(
     for (let y = minY; y <= maxY; y += stride) {
       for (let x = minX; x <= maxX; x += stride) {
         const st = patchStats(x, y, tBox);
-        const satOk = st.meanLum >= 8 && st.meanLum <= 247 ? 1 : 0.05;
-        const score = st.gradMean * satOk;
+        const satOk = st.meanLum >= 12 && st.meanLum <= 238 ? 1 : 0.05;
+        const score = st.cornerScore * satOk;
         if (score > bestScore + 1e-6) {
           bestScore = score;
           bestX = x;
@@ -302,44 +314,44 @@ function placeWebcamSensorsDeterministically(
     });
   });
 
-  // 1-2 stationary anchors strictly OUTSIDE region on quiet corners
-  const aBox = Math.max(22, Math.min(34, Math.round(Math.min(fw, fh) * 0.08)));
-  const margin = 10;
-  const cornerRings = [margin, margin + 22];
-  const cornerCands: Array<{ x: number; y: number; gradMean: number; dynRange: number; satOk: boolean }> = [];
-  for (const pad of cornerRings) {
-    const rawPts: Array<[number, number]> = [
-      [pad, pad],
-      [fw - pad - aBox, pad],
-      [pad, fh - pad - aBox],
-      [fw - pad - aBox, fh - pad - aBox],
-    ];
-    for (const [cx, cy] of rawPts) {
-      if (cx < 4 || cy < 4 || cx + aBox > fw - 4 || cy + aBox > fh - 4) continue;
-      if (boxesOverlapPad(cx, cy, aBox, aBox, region, 10)) continue;
+  // 1-2 stationary anchors strictly OUTSIDE region — pick HIGHEST 2D texture (never blank black corners!)
+  const aBox = Math.max(24, Math.min(36, Math.round(Math.min(fw, fh) * 0.09)));
+  const aStride = Math.max(10, Math.floor(aBox * 0.5));
+  const anchorCands: Array<{
+    x: number;
+    y: number;
+    cornerScore: number;
+    gradMean: number;
+    dynRange: number;
+    satOk: boolean;
+  }> = [];
+  for (let cy = 8; cy <= fh - aBox - 8; cy += aStride) {
+    for (let cx = 8; cx <= fw - aBox - 8; cx += aStride) {
+      if (boxesOverlapPad(cx, cy, aBox, aBox, region, 12)) continue;
       const st = patchStats(cx, cy, aBox);
-      cornerCands.push({
+      anchorCands.push({
         x: cx,
         y: cy,
+        cornerScore: st.cornerScore,
         gradMean: st.gradMean,
         dynRange: st.dynRange,
-        satOk: st.meanLum >= 6 && st.meanLum <= 249,
+        satOk: st.meanLum >= 16 && st.meanLum <= 238 && st.clippedFrac < 0.2,
       });
     }
   }
 
-  cornerCands.sort((a, b) => {
+  anchorCands.sort((a, b) => {
     if (a.satOk !== b.satOk) return a.satOk ? -1 : 1;
-    const aTextured = a.dynRange >= 6;
-    const bTextured = b.dynRange >= 6;
+    const aTextured = a.dynRange >= 15;
+    const bTextured = b.dynRange >= 15;
     if (aTextured !== bTextured) return aTextured ? -1 : 1;
-    return a.gradMean - b.gradMean || a.y - b.y || a.x - b.x;
+    return b.cornerScore - a.cornerScore || b.gradMean - a.gradMean || a.y - b.y || a.x - b.x;
   });
 
   const pickedAnchors: Array<{ x: number; y: number }> = [];
-  for (const c of cornerCands) {
+  for (const c of anchorCands) {
     if (pickedAnchors.length >= 2) break;
-    if (pickedAnchors.every((p) => Math.hypot(p.x - c.x, p.y - c.y) >= aBox * 2.2)) {
+    if (pickedAnchors.every((p) => Math.hypot(p.x - c.x, p.y - c.y) >= aBox * 2.5)) {
       pickedAnchors.push({ x: c.x, y: c.y });
     }
   }
@@ -412,7 +424,7 @@ function buildWebcamDefaultSensors(assetId: string, fw: number, fh: number): Vir
   ];
 }
 
-const HOSTED_WEBCAM_MAX_WIDTH = 640;
+const HOSTED_WEBCAM_MAX_WIDTH = 480;
 
 function computeWebcamEncodedDims(
   rawW: number,
@@ -2384,7 +2396,7 @@ export const LiveWorkspace: React.FC<LiveWorkspaceProps> = ({
                   </>
                 )}
                 <span className="text-[11px] text-[var(--text-muted)] whitespace-nowrap">
-                  Tip: open{" "}
+                  Tip: on{" "}
                   <a
                     href="/target"
                     target="_blank"
@@ -2392,8 +2404,8 @@ export const LiveWorkspace: React.FC<LiveWorkspaceProps> = ({
                     className="font-mono text-[var(--accent-telemetry)] hover:underline"
                   >
                     /target
-                  </a>{" "}
-                  on a phone for calibration test
+                  </a>
+                  , draw Machine Box on the Vibrating panel only, then Auto-Place
                 </span>
               </div>
 
@@ -2409,7 +2421,7 @@ export const LiveWorkspace: React.FC<LiveWorkspaceProps> = ({
                 )}
                 {isHostedOrigin && (
                   <span className="font-mono text-[10.5px] text-[var(--text-secondary)] px-1.5 py-0.5 rounded border border-[var(--border-hairline)] bg-[var(--bg-subtle)] whitespace-nowrap">
-                    Hosted cap: 640p · 15 FPS
+                    Hosted cap: 480p · 15 FPS
                   </span>
                 )}
                 {rollingGateTriggered && (

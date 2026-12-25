@@ -924,7 +924,18 @@ class RollingMeshAnalyzer:
                 status_reasons=["FPS overridden by operator (--fps)."],
             )
         elif n_frames >= 32:
-            stability = calculate_timestamp_stability(timestamps_raw, nominal_fps=self.expected_fps)
+            if self.timebase_source == "browser_media_time":
+                stability = calculate_timestamp_stability(
+                    timestamps_raw,
+                    nominal_fps=self.expected_fps,
+                    warning_jitter_threshold=0.10,
+                    reject_jitter_threshold=0.25,
+                    max_tolerated_dropped_frames=max(6, int(round(0.05 * n_frames))),
+                )
+            else:
+                stability = calculate_timestamp_stability(
+                    timestamps_raw, nominal_fps=self.expected_fps
+                )
             timestamps = timestamps_raw
             duration_s = float(timestamps[-1] - timestamps[0])
             fps = (

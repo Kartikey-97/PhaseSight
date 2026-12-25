@@ -633,7 +633,10 @@ export class MeshWebcamStreamer {
     if (vw <= 0 || vh <= 0) return;
 
     const nowMs = performance.now();
-    if (this.maxFpsCap && nowMs - this.lastPushTime < 1000 / this.maxFpsCap) {
+    // Phase-locked 0.82 tolerance prevents 30 FPS -> 15 FPS beat-frequency skipping
+    // (66.4 ms camera frames never miss a 66.67 ms cap and fall to 99.8 ms / 10 FPS).
+    const minIntervalMs = this.maxFpsCap ? (1000 / this.maxFpsCap) * 0.82 : 0;
+    if (minIntervalMs > 0 && this.lastPushTime > 0 && nowMs - this.lastPushTime < minIntervalMs) {
       return;
     }
     this.lastPushTime = nowMs;
@@ -692,7 +695,7 @@ export class MeshWebcamStreamer {
         }
       },
       "image/jpeg",
-      0.82,
+      0.72,
     );
   }
 
