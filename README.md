@@ -146,7 +146,7 @@ flowchart LR
 
 ## Benchmarks
 
-All numbers below come directly from reproducible scripts and committed reports in `reports/` (`333/333` passing pytest checks across `29` modules + Playwright Chromium & WebKit audits).
+All numbers below come directly from reproducible scripts and committed reports in `reports/` (`339` pytest checks across `30` modules: `339/339` passing locally, `336` passing and `3` optional raw-dataset skips in GitHub CI, plus Playwright Chromium & WebKit audits).
 
 ### 1. Synthetic Metrology & Invariance Matrix
 Reports: [`v1_vs_v2_audit.json`](reports/v2_benchmark/v1_vs_v2_audit.json), [`PRODUCTION_HARDENING_AND_STRESS_TEST_REPORT.md`](reports/PRODUCTION_HARDENING_AND_STRESS_TEST_REPORT.md) *(earlier v2-core baseline snapshot archived in [`PHASESIGHT_BASELINE_AUDIT.md`](reports/PHASESIGHT_BASELINE_AUDIT.md))*
@@ -264,7 +264,7 @@ MPLCONFIGDIR=/tmp .venv/bin/python -m phasesight.cli validate --test all
 | **`phasesight/`** | Core library: `calibration/`, `diagnostics/`, `ego_motion/`, `metrology/` (incl. `disturbance_lab.py`), `ml/`, `modal/` (`csd.py`, `ods.py`, `fdd.py`, `transient.py`, `vibefield.py`), `monitoring/`, `virtual_sensors/` (`automesh.py`, `dic.py`), `analysis.py`, `capture.py`, `cli.py`, `magnifier.py`, `storage.py`, `tracker.py`, `video.py` |
 | **`backend/`** | FastAPI server (`50` OpenAPI paths / `55` ops + `4` WebSockets) |
 | **`frontend/src/`** | Next.js 16 + React 19 + Tailwind CSS 4 UI (`Inspect`, `Run-up`, `Live`, `Disturbance`, `Assets`) |
-| **`tests/`, `reports/`, `tools/`** | `333` pytest tests across `29` modules; benchmark runners (`tools/benchmarks/`, `tools/ml_audit/`); Playwright UI audit (`scripts/capture_ui_audit.py`) |
+| **`tests/`, `reports/`, `tools/`** | `339` pytest tests across `30` modules (`339/339` local; `336` passed, `3` raw-dataset skips in CI); benchmark runners (`tools/benchmarks/`, `tools/ml_audit/`); Playwright UI audit (`scripts/capture_ui_audit.py`) |
 
 ```bash
 MPLCONFIGDIR=/tmp .venv/bin/pytest -v
