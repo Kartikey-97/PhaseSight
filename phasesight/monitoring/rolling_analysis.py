@@ -1308,8 +1308,17 @@ class RollingMeshAnalyzer:
             if np.any(band):
                 sum_psd = np.sum(csd_res.psd_matrix, axis=1)
                 band_idx = np.flatnonzero(band)
-                pk = int(band_idx[np.argmax(sum_psd[band_idx])])
-                if csd_res.freqs_hz[pk] > 0.0:
+                band_vals = sum_psd[band_idx]
+                pk_local = int(np.argmax(band_vals))
+                pk_val = float(band_vals[pk_local])
+                med_val = float(np.median(band_vals))
+                prominence_db = (
+                    10.0 * math.log10(max(pk_val, 1e-18) / max(med_val, 1e-18))
+                    if len(band_vals) >= 4
+                    else 0.0
+                )
+                pk = int(band_idx[pk_local])
+                if csd_res.freqs_hz[pk] > 0.0 and prominence_db >= 8.0:
                     query_freqs = [float(csd_res.freqs_hz[pk])]
 
         if extra_ods_frequencies_hz:

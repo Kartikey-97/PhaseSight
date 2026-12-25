@@ -425,6 +425,7 @@ function buildWebcamDefaultSensors(assetId: string, fw: number, fh: number): Vir
 }
 
 const HOSTED_WEBCAM_MAX_WIDTH = 480;
+const LOCAL_WEBCAM_MAX_WIDTH = 640;
 
 function computeWebcamEncodedDims(
   rawW: number,
@@ -433,10 +434,11 @@ function computeWebcamEncodedDims(
 ): { w: number; h: number } {
   const safeW = Math.max(240, Math.round(rawW || 640));
   const safeH = Math.max(180, Math.round(rawH || 480));
-  if (isHosted && safeW > HOSTED_WEBCAM_MAX_WIDTH) {
+  const maxW = isHosted ? HOSTED_WEBCAM_MAX_WIDTH : LOCAL_WEBCAM_MAX_WIDTH;
+  if (safeW > maxW) {
     return {
-      w: HOSTED_WEBCAM_MAX_WIDTH,
-      h: Math.max(180, Math.round((safeH * HOSTED_WEBCAM_MAX_WIDTH) / safeW)),
+      w: maxW,
+      h: Math.max(180, Math.round((safeH * maxW) / safeW)),
     };
   }
   return { w: safeW, h: safeH };
@@ -876,7 +878,7 @@ export const LiveWorkspace: React.FC<LiveWorkspaceProps> = ({
     if (sourceType === "browser_webcam" && sessionId && wsConnected) {
       streamer.startStreaming(sendBinary, {
         maxWidth: webcamDims.w,
-        maxFps: isHostedOrigin ? 15 : 30,
+        maxFps: isHostedOrigin ? 15 : undefined,
       });
       return () => {
         streamer.stopStreaming();
@@ -943,8 +945,8 @@ export const LiveWorkspace: React.FC<LiveWorkspaceProps> = ({
       const useDevice = opts?.deviceId !== undefined ? opts.deviceId : selectedCameraId;
       const useFacing = opts?.facing ?? facingMode;
       const stream = await webcamRef.current.openCamera(useDevice || undefined, {
-        maxWidth: isHostedOrigin ? HOSTED_WEBCAM_MAX_WIDTH : 1280,
-        maxHeight: isHostedOrigin ? 480 : 720,
+        maxWidth: isHostedOrigin ? HOSTED_WEBCAM_MAX_WIDTH : LOCAL_WEBCAM_MAX_WIDTH,
+        maxHeight: isHostedOrigin ? 360 : 480,
         maxFps: isHostedOrigin ? 15 : 30,
         facingMode: useDevice ? undefined : useFacing,
       });
@@ -1281,15 +1283,18 @@ export const LiveWorkspace: React.FC<LiveWorkspaceProps> = ({
     if (seriesOut.length === 0) return null;
     const normDiv = Math.max(1, compositeCount);
 
-    let bestPeakFreq = telemetry?.active_ods_freq_hz ?? telemetry?.ods_live?.frequency_hz ?? null;
+    let bestPeakFreq: number | null =
+      telemetry?.active_ods_freq_hz ?? telemetry?.ods_live?.frequency_hz ?? null;
     let bestPeakDb = -Infinity;
     let bestK = -1;
+    const bandDbVals: number[] = [];
     for (let k = 0; k < compositeFreqs.length; k++) {
       const f = compositeFreqs[k];
       if (f > 0.4) {
         const avgLin = compositeLinear[k] / normDiv;
         if (avgLin > 0) {
           const dbVal = 10 * Math.log10(avgLin);
+          bandDbVals.push(dbVal);
           if (dbVal > bestPeakDb) {
             bestPeakDb = dbVal;
             bestPeakFreq = f;
@@ -1298,8 +1303,18 @@ export const LiveWorkspace: React.FC<LiveWorkspaceProps> = ({
         }
       }
     }
-    // 3-point parabolic interpolation on dB bins to avoid coarse FFT grid bias (e.g. 15.63 -> ~16.7 Hz)
-    if (bestK > 0 && bestK < compositeFreqs.length - 1) {
+    // Prominence gate: reject flat camera noise floor (e.g. target OFF) instead of hallucinating a Peak Hz
+    let isTonalPeak = false;
+    if (bestK >= 0 && bandDbVals.length >= 4 && Number.isFinite(bestPeakDb)) {
+      const sortedDb = [...bandDbVals].sort((a, b) => a - b);
+      const medianDb = sortedDb[Math.floor(sortedDb.length / 2)];
+      const prominenceDb = bestPeakDb - medianDb;
+      isTonalPeak = prominenceDb >= 8.0 && bestPeakDb > -38;
+    }
+    if (!isTonalPeak) {
+      bestPeakFreq = null;
+    } else if (bestK > 0 && bestK < compositeFreqs.length - 1) {
+      // 3-point parabolic interpolation on dB bins to avoid coarse FFT grid bias (e.g. 15.63 -> ~16.7 Hz)
       const y0 = 10 * Math.log10(Math.max(1e-12, compositeLinear[bestK - 1] / normDiv));
       const y1 = bestPeakDb;
       const y2 = 10 * Math.log10(Math.max(1e-12, compositeLinear[bestK + 1] / normDiv));
@@ -1315,6 +1330,7 @@ export const LiveWorkspace: React.FC<LiveWorkspaceProps> = ({
       fMaxHud: telemetry?.validity?.frequency_envelope?.f_max_hz ?? fsEff * 0.42,
       peakFreqHz: bestPeakFreq,
       peakDb: Number.isFinite(bestPeakDb) ? bestPeakDb : null,
+      noiseFloorQuiet: !isTonalPeak,
       series: seriesOut,
     };
   }, [traceSamples, safeLiveSensors, telemetry, nperseg]);
@@ -2985,10 +3001,18 @@ export const LiveWorkspace: React.FC<LiveWorkspaceProps> = ({
                     </button>
                   </div>
                 )}
-                <span className="font-mono text-xs text-[var(--accent-telemetry)] tabular-nums whitespace-nowrap">
+                <span
+                  className={`font-mono text-xs tabular-nums whitespace-nowrap ${
+                    liveFftData?.peakFreqHz != null
+                      ? "text-[var(--accent-telemetry)]"
+                      : "text-[var(--text-muted)]"
+                  }`}
+                >
                   {liveFftData?.peakFreqHz != null
                     ? `Peak ${liveFftData.peakFreqHz.toFixed(2)} Hz`
-                    : "Buffering..."}
+                    : liveFftData?.noiseFloorQuiet
+                      ? "Quiet (Noise Floor)"
+                      : "Buffering..."}
                 </span>
               </div>
             </div>
