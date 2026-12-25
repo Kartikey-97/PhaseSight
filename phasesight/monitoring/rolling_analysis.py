@@ -931,6 +931,8 @@ class RollingMeshAnalyzer:
                     warning_jitter_threshold=0.10,
                     reject_jitter_threshold=0.25,
                     max_tolerated_dropped_frames=max(6, int(round(0.05 * n_frames))),
+                    large_gap_ratio=5.0,
+                    max_tolerated_large_gaps=2,
                 )
             else:
                 stability = calculate_timestamp_stability(

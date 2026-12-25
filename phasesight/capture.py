@@ -78,6 +78,8 @@ def calculate_timestamp_stability(
     warning_jitter_threshold: float = 0.05,
     reject_jitter_threshold: float = 0.15,
     max_tolerated_dropped_frames: int = 3,
+    large_gap_ratio: float = 2.5,
+    max_tolerated_large_gaps: int = 0,
 ) -> CaptureStabilityReport:
     """Quantify timestamp regularity, dropped frames, and acquisition stability.
 
@@ -171,7 +173,7 @@ def calculate_timestamp_stability(
             if est_drops > 0:
                 dropped_count += est_drops
                 drop_indices.append(idx)
-        if ratio > 2.5:
+        if ratio > large_gap_ratio:
             large_gaps += 1
 
     # Continuous jitter evaluation (excluding dropped frame gaps)
@@ -189,10 +191,10 @@ def calculate_timestamp_stability(
             f"Excessive dropped frames: {dropped_count} frames dropped (> {max_tolerated_dropped_frames} tolerated limit)."
         )
 
-    if large_gaps > 0:
+    if large_gaps > max_tolerated_large_gaps:
         is_rejected = True
         reasons.append(
-            f"Severe acquisition stalls detected: {large_gaps} inter-frame gap(s) exceeded 2.5x median interval ({2.5 * median_dt:.4f}s)."
+            f"Severe acquisition stalls detected: {large_gaps} inter-frame gap(s) exceeded {large_gap_ratio:.1f}x median interval ({large_gap_ratio * median_dt:.4f}s)."
         )
 
     if effective_jitter >= reject_jitter_threshold:

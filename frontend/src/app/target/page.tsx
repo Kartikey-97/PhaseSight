@@ -484,8 +484,8 @@ export default function OpticalTargetPage() {
               data-testid="anchor-panel-box"
               className={
                 isFullscreen
-                  ? "portrait:w-[min(74vw,35dvh)] landscape:w-[min(42vw,68dvh)] aspect-square relative p-1.5 sm:p-2 bg-black border border-[#F59E0B]/35 rounded-xl overflow-hidden flex items-center justify-center"
-                  : "relative p-3 sm:p-4 bg-[#070B12] border border-[#F59E0B]/40 rounded-xl shadow-2xl shadow-[#F59E0B]/10 overflow-hidden"
+                  ? "portrait:w-[min(74vw,35dvh)] landscape:w-[min(42vw,68dvh)] aspect-square relative p-2.5 bg-[#0B0F17] border border-[#F59E0B]/20 rounded-xl overflow-hidden flex items-center justify-center"
+                  : "relative p-3 sm:p-4 bg-[#0B0F17] border border-[#F59E0B]/25 rounded-xl shadow-2xl shadow-[#F59E0B]/10 overflow-hidden"
               }
             >
               <canvas
@@ -520,8 +520,8 @@ export default function OpticalTargetPage() {
               data-testid="target-panel-box"
               className={
                 isFullscreen
-                  ? "portrait:w-[min(74vw,35dvh)] landscape:w-[min(42vw,68dvh)] aspect-square relative p-1.5 sm:p-2 bg-black border border-[#22D3EE]/35 rounded-xl overflow-hidden flex items-center justify-center"
-                  : "relative p-3 sm:p-4 bg-[#070B12] border border-[#22D3EE]/40 rounded-xl shadow-2xl shadow-[#22D3EE]/10 overflow-hidden"
+                  ? "portrait:w-[min(74vw,35dvh)] landscape:w-[min(42vw,68dvh)] aspect-square relative p-2.5 bg-[#0B0F17] border border-[#22D3EE]/20 rounded-xl overflow-hidden flex items-center justify-center"
+                  : "relative p-3 sm:p-4 bg-[#0B0F17] border border-[#22D3EE]/25 rounded-xl shadow-2xl shadow-[#22D3EE]/10 overflow-hidden"
               }
             >
               <canvas

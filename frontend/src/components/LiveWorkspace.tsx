@@ -1190,20 +1190,65 @@ export const LiveWorkspace: React.FC<LiveWorkspaceProps> = ({
     const seriesOut: Array<{ id: string; freqs: number[]; db: number[]; color: string }> = [];
     const compositeFreqs: number[] = [];
     const compositeLinear: number[] = [];
+    let compositeCount = 0;
 
-    activeList.forEach((s, idx) => {
-      const dxVals: number[] = [];
-      const dyVals: number[] = [];
-      for (const sample of buf) {
-        const ch = sample.channels?.[s.sensor_id];
-        if (ch && ch[3]) {
-          dxVals.push(ch[0]);
-          dyVals.push(ch[1]);
-        } else {
-          dxVals.push(0);
-          dyVals.push(0);
+    // Helper: linearly interpolate invalid gaps and demean so dropout gaps never inject fake 2X/3X harmonics
+    const cleanInterpolateAndDemean = (raw: Array<number | null>): number[] | null => {
+      const validIndices: number[] = [];
+      for (let i = 0; i < raw.length; i++) {
+        if (raw[i] !== null && Number.isFinite(raw[i] as number)) validIndices.push(i);
+      }
+      if (validIndices.length < 16) return null;
+      const filled = new Array<number>(raw.length);
+      const firstIdx = validIndices[0];
+      const lastIdx = validIndices[validIndices.length - 1];
+      for (let i = 0; i <= firstIdx; i++) filled[i] = raw[firstIdx] as number;
+      for (let i = lastIdx; i < raw.length; i++) filled[i] = raw[lastIdx] as number;
+      for (let vi = 0; vi < validIndices.length - 1; vi++) {
+        const i0 = validIndices[vi];
+        const i1 = validIndices[vi + 1];
+        const v0 = raw[i0] as number;
+        const v1 = raw[i1] as number;
+        filled[i0] = v0;
+        const span = i1 - i0;
+        for (let k = 1; k < span; k++) {
+          filled[i0 + k] = v0 + ((v1 - v0) * k) / span;
         }
       }
+      let mean = 0;
+      for (let i = 0; i < filled.length; i++) mean += filled[i];
+      mean /= filled.length;
+      for (let i = 0; i < filled.length; i++) filled[i] -= mean;
+      return filled;
+    };
+
+    const prepared = activeList.map((s, idx) => {
+      const rawDx: Array<number | null> = [];
+      const rawDy: Array<number | null> = [];
+      let validCnt = 0;
+      for (const sample of buf) {
+        const ch = sample.channels?.[s.sensor_id];
+        if (ch && ch[3] && Number.isFinite(ch[0]) && Number.isFinite(ch[1])) {
+          rawDx.push(ch[0]);
+          rawDy.push(ch[1]);
+          validCnt++;
+        } else {
+          rawDx.push(null);
+          rawDy.push(null);
+        }
+      }
+      return {
+        s,
+        idx,
+        validFrac: buf.length > 0 ? validCnt / buf.length : 0,
+        dxVals: cleanInterpolateAndDemean(rawDx),
+        dyVals: cleanInterpolateAndDemean(rawDy),
+      };
+    });
+    const hasHighQualityTarget = prepared.some((p) => p.validFrac >= 0.75 && p.dxVals !== null);
+
+    prepared.forEach(({ s, idx, validFrac, dxVals, dyVals }) => {
+      if (!dxVals || !dyVals) return;
       const wx = computeWelchSpectralMetrics(dxVals, fsEff, nSeg);
       const wy = computeWelchSpectralMetrics(dyVals, fsEff, nSeg);
       const refW = wx || wy;
@@ -1214,11 +1259,13 @@ export const LiveWorkspace: React.FC<LiveWorkspaceProps> = ({
           compositeLinear.push(0);
         }
       }
+      const includeInComposite = !hasHighQualityTarget || validFrac >= 0.75;
+      if (includeInComposite) compositeCount++;
       const dbArr = refW.frequencies.map((_f, k) => {
         const px = wx?.psd?.[k] ?? 0;
         const py = wy?.psd?.[k] ?? 0;
         const tot = Math.max(1e-12, px + py);
-        if (k < compositeLinear.length) {
+        if (includeInComposite && k < compositeLinear.length) {
           compositeLinear[k] += tot;
         }
         return 10 * Math.log10(tot);
@@ -1232,6 +1279,7 @@ export const LiveWorkspace: React.FC<LiveWorkspaceProps> = ({
     });
 
     if (seriesOut.length === 0) return null;
+    const normDiv = Math.max(1, compositeCount);
 
     let bestPeakFreq = telemetry?.active_ods_freq_hz ?? telemetry?.ods_live?.frequency_hz ?? null;
     let bestPeakDb = -Infinity;
@@ -1239,7 +1287,7 @@ export const LiveWorkspace: React.FC<LiveWorkspaceProps> = ({
     for (let k = 0; k < compositeFreqs.length; k++) {
       const f = compositeFreqs[k];
       if (f > 0.4) {
-        const avgLin = compositeLinear[k] / seriesOut.length;
+        const avgLin = compositeLinear[k] / normDiv;
         if (avgLin > 0) {
           const dbVal = 10 * Math.log10(avgLin);
           if (dbVal > bestPeakDb) {
@@ -1252,9 +1300,9 @@ export const LiveWorkspace: React.FC<LiveWorkspaceProps> = ({
     }
     // 3-point parabolic interpolation on dB bins to avoid coarse FFT grid bias (e.g. 15.63 -> ~16.7 Hz)
     if (bestK > 0 && bestK < compositeFreqs.length - 1) {
-      const y0 = 10 * Math.log10(Math.max(1e-12, compositeLinear[bestK - 1] / seriesOut.length));
+      const y0 = 10 * Math.log10(Math.max(1e-12, compositeLinear[bestK - 1] / normDiv));
       const y1 = bestPeakDb;
-      const y2 = 10 * Math.log10(Math.max(1e-12, compositeLinear[bestK + 1] / seriesOut.length));
+      const y2 = 10 * Math.log10(Math.max(1e-12, compositeLinear[bestK + 1] / normDiv));
       const denom = y0 - 2 * y1 + y2;
       if (denom < -1e-9) {
         const delta = Math.max(-0.5, Math.min(0.5, (0.5 * (y0 - y2)) / denom));
